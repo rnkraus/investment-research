@@ -16,10 +16,10 @@ from scripts.portfolio_snapshots import (
     RecordedPassage,
     RecordedSelection,
     evidence_ranks,
-    passage_matches_target,
+    passage_matches_locator,
     selection_key,
 )
-from scripts.score_portfolio_retrieval import Case, Target
+from scripts.score_portfolio_retrieval import Case, EvidencePassage, Target
 
 _RANK_LABELS: dict[CandidateStage, str] = {
     "lexical": "Keyword",
@@ -181,7 +181,7 @@ def metadata(run: SavedRun, heading: str) -> str:
     )
 
 
-def _target_quote(target: Target, rows: tuple[RecordedSelection, ...]) -> str:
+def _target_quote(target: EvidencePassage, rows: tuple[RecordedSelection, ...]) -> str:
     if target.expected_quote is not None:
         return (
             f"<small>Expected quote</small><blockquote>{text(target.expected_quote)}</blockquote>"
@@ -191,7 +191,7 @@ def _target_quote(target: Target, rows: tuple[RecordedSelection, ...]) -> str:
             passage
             for row in rows
             for passage in (*row.selected, *(item.passage for item in row.candidate_passages or ()))
-            if passage_matches_target(passage, target)
+            if passage_matches_locator(passage, target)
         ),
         key=lambda passage: passage.text_is_truncated,
         default=None,
@@ -206,13 +206,31 @@ def _target_quote(target: Target, rows: tuple[RecordedSelection, ...]) -> str:
     return "<small>Expected passage text unavailable in this recording.</small>"
 
 
-def _target_place(target: Target, source_title: str) -> str:
+def _target_place(target: EvidencePassage, source_title: str) -> str:
     place = source_title
     if target.pages:
         place += " · " + " / ".join(f"p. {page}" if page else "text" for page in target.pages)
     if target.chunk_id is not None:
         place += " · exact chunk"
     return place
+
+
+def _alternative_quotes(
+    target: Target, rows: tuple[RecordedSelection, ...], titles: dict[str, str]
+) -> str:
+    if not target.alternatives:
+        return ""
+    contents = []
+    for locator in target.alternatives:
+        title = titles.get(locator.source, locator.source)
+        contents.append(
+            f"<div><strong>{text(_target_place(locator, title))}</strong>"
+            f"<div>{_target_quote(locator, rows)}</div></div>"
+        )
+    return (
+        f"<details><summary>Equivalent passages ({len(target.alternatives)})</summary>"
+        f"{''.join(contents)}</details>"
+    )
 
 
 def _target_outcome(ranks: list[int], *, candidate_found: bool, candidate_unknown: bool) -> str:
@@ -302,7 +320,7 @@ def _marker_cell(case: Case, row: RecordedSelection) -> str:
         label = badge(f"{count}/{len(found)} markers", color)
     lines = []
     for target in case.context_targets:
-        place = _target_place(target, target.source)
+        place = " or ".join(_target_place(locator, locator.source) for locator in target.passages)
         lines.append(
             f'<div class="target"><strong>{text(target.id)}</strong> · {text(place)}<br>'
             f"{_target_result(target, row, found[target.id])}</div>"
@@ -424,6 +442,7 @@ def _render_detailed_run(run: SavedRun) -> str:
             f'<div class="target"><strong>{text(target.id)}</strong> · '
             f"{text(_target_place(target, titles.get(target.source, target.source)))}"
             f"<div>{_target_quote(target, tuple(rows))}</div>"
+            f"{_alternative_quotes(target, tuple(rows), titles)}"
             f'<ul class="mode-results">{"".join(targets[target.id])}</ul></div>'
             for target in case.context_targets
         )

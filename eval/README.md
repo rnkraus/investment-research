@@ -199,6 +199,13 @@ Use `expected_quote` to save a reviewed quotation for display even when the pass
 from the results. A quotation is display data. The source, page, markers, or chunk UUID still
 determine the match.
 
+A target may include an `alternatives` array. Each entry uses its own `source`, `pages` and
+`markers` or exact `chunk_id`, with an optional `expected_quote`. Use an alternative only when
+its passage supports the same fact and meets any source requested in the question. Add each
+alternative source to the case's `document_scope` for research cases. Each target contributes
+one covered item even if several accepted passages match. Use separate targets for facts that
+must each be present.
+
 The HTML report shows each target's final position and labels it **Top 8**,
 **Retrieved outside top 8**, or **Not retrieved in recorded results**. For new research runs it
 also shows available Keyword, Vector, RRF and preflight ranks. Vector ranks describe canonical

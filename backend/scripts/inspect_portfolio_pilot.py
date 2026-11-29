@@ -142,7 +142,10 @@ def inspect_capture(
             target.id: [
                 rank
                 for rank, (alias, page, text) in enumerate(passages, start=1)
-                if alias == target.source and matches_target(target, page, text)
+                if any(
+                    alias == locator.source and matches_target(locator, page, text)
+                    for locator in target.passages
+                )
             ]
             for target in case.context_targets
         },

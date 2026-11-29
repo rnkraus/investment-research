@@ -20,7 +20,7 @@ from scripts.evaluation_report import render_comparison, render_run, write_repor
 from scripts.evaluation_run_artifacts import load_run
 from scripts.portfolio_snapshots import OfflineEvaluationError, RecordedSelection, settings_for
 from scripts.run_portfolio_evaluation import preview
-from scripts.score_portfolio_retrieval import Case, Target
+from scripts.score_portfolio_retrieval import Case, EvidencePassage, Target
 from tests.unit.test_evaluate_portfolio import saved as saved
 from tests.unit.test_evaluation_profiles import prepared as prepared
 from tests.unit.test_evaluation_profiles import write_toml
@@ -218,9 +218,17 @@ def test_detail_report_shows_one_expected_quote_with_results_per_search_mode(
     passage = run.scored.rows[0].selected[0]
     target = Target(
         id="expected",
-        source=passage.source,
-        chunk_id=passage.chunk_id,
+        source="original",
+        pages=(2,),
+        markers=("Primary text marker",),
         expected_quote="One reviewed quotation",
+        alternatives=(
+            EvidencePassage(
+                source=passage.source,
+                chunk_id=passage.chunk_id,
+                expected_quote="One approved alternative",
+            ),
+        ),
     )
     case = Case(
         id="D10",
@@ -263,6 +271,8 @@ def test_detail_report_shows_one_expected_quote_with_results_per_search_mode(
         include_passages=True,
     )
     assert detailed.count("One reviewed quotation") == 1
+    assert detailed.count("One approved alternative") == 1
+    assert "Equivalent passages (1)" in detailed
     outcomes = detailed.split('<ul class="mode-results">', 1)[1].split("</ul>", 1)[0]
     keyword, semantic, hybrid, preflight, final, _ = outcomes.split("</li>")
     assert "Keyword" in keyword and "Not retrieved" in keyword

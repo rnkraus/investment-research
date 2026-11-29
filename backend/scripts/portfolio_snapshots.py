@@ -20,7 +20,13 @@ from scripts.evaluation_profiles import (
     ProfileModel,
     SelectionDefinition,
 )
-from scripts.score_portfolio_retrieval import Case, Target, matches_target, normalized
+from scripts.score_portfolio_retrieval import (
+    Case,
+    EvidencePassage,
+    Target,
+    matches_target,
+    normalized,
+)
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Identifier = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9_.-]+$")]
@@ -246,7 +252,9 @@ def selected_rows(
             raise OfflineEvaluationError("a catalog source alias has a different recorded title")
     sources = {source.alias for source in snapshot.sources}
     for case in resolved.cases:
-        required = set(case.document_scope) | {target.source for target in case.context_targets}
+        required = set(case.document_scope) | {
+            passage.source for target in case.context_targets for passage in target.passages
+        }
         if not required <= sources:
             raise OfflineEvaluationError("snapshot is missing a selected case's declared sources")
     for selection in snapshot.selections:
@@ -289,10 +297,14 @@ def selected_rows(
     return tuple(rows)
 
 
-def passage_matches_target(passage: RecordedPassage, target: Target) -> bool:
-    return passage.source == target.source and matches_target(
-        target, passage.page, normalized(passage.text), chunk_id=passage.chunk_id
+def passage_matches_locator(passage: RecordedPassage, locator: EvidencePassage) -> bool:
+    return passage.source == locator.source and matches_target(
+        locator, passage.page, normalized(passage.text), chunk_id=passage.chunk_id
     )
+
+
+def passage_matches_target(passage: RecordedPassage, target: Target) -> bool:
+    return any(passage_matches_locator(passage, locator) for locator in target.passages)
 
 
 def evidence_ranks(case: Case, row: RecordedSelection) -> dict[str, list[int]]:
