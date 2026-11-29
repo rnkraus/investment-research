@@ -45,12 +45,15 @@ identities; it is not a live canonical-eligibility or complete source-content ve
 | `stage` | `archive_results`, `selection_before_generation_preflight`, or `final_generation_context`. |
 | `candidate_pool_sha256` | Optional hash captured from the complete original candidate pool. |
 | `candidate_evidence_ranks` | Optional research-only map from target ID to ranks by stage. Stages are `lexical`, `dense`, `rrf`, `structured`, and `before_preflight`. An empty map for a target means none of the recorded candidates matched. Omitted or null means candidate ranks were unavailable. |
+| `candidate_passages` | Optional research-only array of unique `passage` and `ranks` pairs. A passage uses the same fields as a selected passage. Each rank is the recorded position for a candidate stage. Null or omitted means the text pool is unavailable. |
 | `selected` | Ordered list of `chunk_id`, source alias in `source`, physical PDF `page` or null, and unchanged `text`. |
 
 Each passage may set `text_is_truncated` (default false). Only a 4000-character archive preview
 may set it to true. The same chunk may appear as that exact prefix in archive search and with
 longer unchanged text in the research context; other conflicting content remains invalid.
 This flag describes a display preview, never evidence authorization or a synthesized full chunk.
+Use `--include-passages` to capture candidate texts for a local detailed report. Candidate
+passages are full, canonical chunks. They must agree with selected passages of the same identity.
 
 Research selections contain at most eight chunks and respect their recorded chunk/character
 limits. Discovery permits twenty previews. Every passage must reference a known source. Duplicate

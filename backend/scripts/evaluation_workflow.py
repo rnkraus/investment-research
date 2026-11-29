@@ -31,7 +31,9 @@ def new_reference(directory: str, name: str) -> str:
     return f"outputs/{directory}/{name}-{stamp}-{uuid4().hex[:8]}"
 
 
-def docker_command(profile: Path, output: str, cases: tuple[str, ...]) -> list[str]:
+def docker_command(
+    profile: Path, output: str, cases: tuple[str, ...], *, include_passages: bool = False
+) -> list[str]:
     """Preserve the previously verified Compose topology, mounts and unprivileged user."""
 
     root = evaluation_profiles.REPOSITORY_ROOT
@@ -79,15 +81,19 @@ def docker_command(profile: Path, output: str, cases: tuple[str, ...]) -> list[s
     )
     for case in cases:
         command.extend(("--case", case))
+    if include_passages:
+        command.append("--include-passages")
     return command
 
 
-def save_run_report(reference: str, output: str | None = None) -> Path:
+def save_run_report(
+    reference: str, output: str | None = None, *, include_passages: bool = False
+) -> Path:
     run = load_run(reference)
     destination = (
         output or new_reference("evaluation-reports", run.definition.profile.name) + ".html"
     )
-    return write_report(destination, render_run(run))
+    return write_report(destination, render_run(run, include_passages=include_passages))
 
 
 def main() -> int:
@@ -101,9 +107,11 @@ def main() -> int:
             command.add_argument("--execute", action="store_true")
             command.add_argument("--confirm-public-synthetic", action="store_true")
             command.add_argument("--output", help="New run directory beneath outputs/")
+            command.add_argument("--include-passages", action="store_true")
     report = commands.add_parser("report")
     report.add_argument("run", help="Saved run directory beneath outputs/")
     report.add_argument("--output", help="New .html file beneath outputs/")
+    report.add_argument("--include-passages", action="store_true")
     compare = commands.add_parser("compare")
     compare.add_argument("baseline", help="Earlier saved run directory")
     compare.add_argument("candidate", help="Later saved run directory")
@@ -111,7 +119,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         if args.command == "report":
-            path = save_run_report(args.run, args.output)
+            path = save_run_report(args.run, args.output, include_passages=args.include_passages)
             print(f"Report written: {path}")
             return 0
         if args.command == "compare":
@@ -139,14 +147,15 @@ def main() -> int:
         (root / "outputs").mkdir(exist_ok=True)
         print(f"Planned run directory: {root / output}", flush=True)
         completed = subprocess.run(
-            docker_command(path, output, tuple(args.case)),
+            docker_command(path, output, tuple(args.case), include_passages=args.include_passages),
             cwd=root,
             check=False,
         )
         if completed.returncode:
             print("Evaluation stopped. Retain the run's journal and manifest for diagnosis.")
             return completed.returncode
-        print(f"Report written: {save_run_report(output)}")
+        report_path = save_run_report(output, include_passages=args.include_passages)
+        print(f"Report written: {report_path}")
         return 0
     except (OSError, ValueError, TypeError) as error:
         print(

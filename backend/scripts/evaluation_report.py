@@ -1,5 +1,6 @@
-"""Render escaped, self-contained evaluation summaries without raw questions or source text."""
+"""Render escaped evaluation summaries and opt-in local passage reports."""
 
+from collections.abc import Sequence
 from html import escape
 from pathlib import Path
 from statistics import median
@@ -11,17 +12,26 @@ from scripts.evaluation_run_artifacts import RunArtifactError, SavedRun
 from scripts.evaluation_usage import UsageSummary
 from scripts.portfolio_snapshots import (
     EVIDENCE_TOP_K,
+    CandidateStage,
+    RecordedPassage,
     RecordedSelection,
     evidence_ranks,
+    passage_matches_target,
     selection_key,
 )
-from scripts.score_portfolio_retrieval import Case
+from scripts.score_portfolio_retrieval import Case, Target
 
-_RANK_LABELS = {
+_RANK_LABELS: dict[CandidateStage, str] = {
     "lexical": "Keyword",
     "dense": "Vector",
     "rrf": "RRF",
     "structured": "Structured",
+    "before_preflight": "Before context preflight",
+}
+_RESEARCH_SEARCH_STAGES: dict[CandidateStage, str] = {
+    "lexical": "Keyword (lexical)",
+    "dense": "Semantic (vector)",
+    "rrf": "Hybrid (RRF)",
     "before_preflight": "Before context preflight",
 }
 
@@ -38,6 +48,15 @@ th{background:#eef2f7}td{overflow-wrap:anywhere}.green{color:#14532d;background:
 .gray{color:#334155;background:#e2e8f0}
 .badge{display:inline-block;padding:3px 9px;border-radius:6px;font-weight:600}
 code{font-size:.9em}dt{font-weight:600}dd{margin:0 0 12px}.small{font-size:.9em;color:#465568}
+.case{border-bottom:1px solid #dbe1e8;padding:16px 0}
+.case:last-child{border-bottom:0}.case h3{margin:4px 0 12px}
+.target{margin:8px 0;padding:10px 12px;background:#f5f7fa;border-radius:6px}
+.mode-results{list-style:none;padding:0;margin:6px 0 0}
+.mode-results li{display:flex;align-items:baseline;gap:6px 10px;flex-wrap:wrap;padding:4px 0}
+details{padding:8px 0}summary{cursor:pointer;font-weight:600}
+blockquote{white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0 12px;padding:4px 12px;
+border-inline-start:3px solid #7890a8}
+.passages{padding-inline-start:24px}.passages li+li{margin-top:16px}
 @media(max-width:700px){main{padding:16px}th,td{padding:8px}h1{font-size:1.7rem}}
 """
 
@@ -162,6 +181,117 @@ def metadata(run: SavedRun, heading: str) -> str:
     )
 
 
+def _target_quote(target: Target, rows: tuple[RecordedSelection, ...]) -> str:
+    if target.expected_quote is not None:
+        return (
+            f"<small>Expected quote</small><blockquote>{text(target.expected_quote)}</blockquote>"
+        )
+    match = min(
+        (
+            passage
+            for row in rows
+            for passage in (*row.selected, *(item.passage for item in row.candidate_passages or ()))
+            if passage_matches_target(passage, target)
+        ),
+        key=lambda passage: passage.text_is_truncated,
+        default=None,
+    )
+    if match is not None:
+        label = "Recorded passage preview" if match.text_is_truncated else "Recorded source passage"
+        return f"<small>{label}</small><blockquote>{text(match.text)}</blockquote>"
+    if target.markers:
+        return "<small>Reviewed text markers</small>" + "".join(
+            f"<blockquote>{text(marker)}</blockquote>" for marker in target.markers
+        )
+    return "<small>Expected passage text unavailable in this recording.</small>"
+
+
+def _target_place(target: Target, source_title: str) -> str:
+    place = source_title
+    if target.pages:
+        place += " · " + " / ".join(f"p. {page}" if page else "text" for page in target.pages)
+    if target.chunk_id is not None:
+        place += " · exact chunk"
+    return place
+
+
+def _target_outcome(ranks: list[int], *, candidate_found: bool, candidate_unknown: bool) -> str:
+    if ranks and ranks[0] <= EVIDENCE_TOP_K:
+        return badge("Top 8", "green")
+    if ranks or candidate_found:
+        return badge("Retrieved outside top 8", "orange")
+    if candidate_unknown:
+        return badge("Outside recorded context", "gray")
+    return badge("Not retrieved in recorded results", "red")
+
+
+def _target_result(target: Target, row: RecordedSelection, ranks: list[int]) -> str:
+    candidates = row.candidate_evidence_ranks
+    stages = candidates[target.id] if candidates is not None else {}
+    candidate_unknown = candidates is None and row.archive_mode is None
+    outcome = _target_outcome(
+        ranks, candidate_found=bool(stages), candidate_unknown=candidate_unknown
+    )
+    rank_label = "Result" if row.archive_mode else "Final context"
+    detail = [f"{rank_label} #{', #'.join(map(str, ranks))}" if ranks else f"{rank_label} —"]
+    detail.extend(
+        f"{_RANK_LABELS[stage]} #{', #'.join(map(str, stages[stage]))}"
+        for stage in _RANK_LABELS
+        if stage in stages
+    )
+    if candidate_unknown:
+        detail.append("Candidate ranks not recorded")
+    return f"{outcome} <small>{text(' · '.join(detail))}</small>"
+
+
+def _rank_position(ranks: Sequence[int]) -> str:
+    return badge(f"Rank #{', #'.join(map(str, ranks))}", "gray")
+
+
+def _rank_with_coverage(ranks: list[int]) -> str:
+    coverage = _target_outcome(ranks, candidate_found=False, candidate_unknown=False)
+    return f"{_rank_position(ranks)} {coverage}"
+
+
+def _rank_row(label: str, result: str) -> str:
+    return f"<li><strong>{text(label)}</strong> {result}</li>"
+
+
+def _archive_target_result(row: RecordedSelection | None, ranks: list[int]) -> str:
+    if row is None:
+        return badge("Rank not recorded", "gray")
+    return _rank_with_coverage(ranks) if ranks else badge("Not retrieved", "red")
+
+
+def _research_target_results(
+    target: Target, row: RecordedSelection | None, final_ranks: list[int], repeat_label: str
+) -> str:
+    candidates = row.candidate_evidence_ranks if row is not None else None
+    stages = candidates[target.id] if candidates is not None else {}
+    rows = []
+    for stage, label in _RESEARCH_SEARCH_STAGES.items():
+        ranks = stages.get(stage)
+        if ranks:
+            result = _rank_position(ranks)
+        elif candidates is None:
+            result = badge("Rank not recorded", "gray")
+        else:
+            result = badge("Not retrieved", "red")
+        rows.append(_rank_row(label + repeat_label, result))
+    if structured := stages.get("structured"):
+        rows.append(
+            _rank_row(_RANK_LABELS["structured"] + repeat_label, _rank_position(structured))
+        )
+    if final_ranks:
+        outcome = _rank_with_coverage(final_ranks)
+    elif row is None:
+        outcome = badge("Rank not recorded", "gray")
+    else:
+        outcome = badge("Outside final context", "orange" if stages else "gray")
+    rows.append(_rank_row("Final context" + repeat_label, outcome))
+    return "".join(rows)
+
+
 def _marker_cell(case: Case, row: RecordedSelection) -> str:
     found = evidence_ranks(case, row)
     if case.kind == "abstention" or not found:
@@ -172,50 +302,153 @@ def _marker_cell(case: Case, row: RecordedSelection) -> str:
         label = badge(f"{count}/{len(found)} markers", color)
     lines = []
     for target in case.context_targets:
-        ranks = found[target.id]
-        candidates = row.candidate_evidence_ranks
-        stages = candidates[target.id] if candidates is not None else {}
-        if ranks and ranks[0] <= EVIDENCE_TOP_K:
-            outcome = badge("Top 8", "green")
-        elif ranks or stages:
-            outcome = badge("Retrieved outside top 8", "orange")
-        elif candidates is None and row.archive_mode is None:
-            outcome = badge("Outside recorded context", "gray")
-        else:
-            outcome = badge("Not retrieved in recorded results", "red")
-        place = target.source
-        if target.pages:
-            place += " · " + " / ".join(f"p. {page}" if page else "text" for page in target.pages)
-        if target.chunk_id is not None:
-            place += " · exact chunk"
-        rank_label = "Result" if row.archive_mode else "Final context"
-        detail = [f"{rank_label} #{', #'.join(map(str, ranks))}" if ranks else f"{rank_label} —"]
-        detail.extend(
-            f"{_RANK_LABELS[stage]} #{', #'.join(map(str, stages[stage]))}"
-            for stage in _RANK_LABELS
-            if stage in stages
-        )
-        if candidates is None and row.archive_mode is None:
-            detail.append("Candidate ranks not recorded")
+        place = _target_place(target, target.source)
         lines.append(
-            f"<div><strong>{text(target.id)}</strong> · {text(place)}<br>{outcome}"
-            f"<br><small>{text(' · '.join(detail))}</small></div>"
+            f'<div class="target"><strong>{text(target.id)}</strong> · {text(place)}<br>'
+            f"{_target_result(target, row, found[target.id])}</div>"
         )
     return label + "".join(lines)
 
 
-def render_run(run: SavedRun) -> str:
+def _passage_item(passage: RecordedPassage, source_title: str, ranks: str) -> str:
+    location = f"{source_title} · page {passage.page}" if passage.page is not None else source_title
+    preview = " · preview" if passage.text_is_truncated else ""
+    return (
+        f"<li><strong>{text(location)}</strong><br><small>{text(ranks + preview)}"
+        f" · <code>{text(passage.chunk_id)}</code></small>"
+        f"<blockquote>{text(passage.text)}</blockquote></li>"
+    )
+
+
+def _passage_details(label: str, items: list[str]) -> str:
+    contents = (
+        '<ul class="passages">' + "".join(items) + "</ul>" if items else "<p>No passages.</p>"
+    )
+    return f"<details><summary>{label} ({len(items)})</summary>{contents}</details>"
+
+
+def _passage_lists(row: RecordedSelection, titles: dict[str, str]) -> str:
+    candidate_ranks = {item.passage.chunk_id: item.ranks for item in row.candidate_passages or ()}
+
+    def item(passage: RecordedPassage, position: str = "") -> str:
+        ranks = candidate_ranks.get(passage.chunk_id, {})
+        labels = ([position] if position else []) + [
+            f"{label} #{ranks[stage]}" for stage, label in _RANK_LABELS.items() if stage in ranks
+        ]
+        title = titles.get(passage.source, passage.source)
+        return _passage_item(passage, title, " · ".join(labels))
+
+    first = row.selected[:EVIDENCE_TOP_K]
+    name = "Top 8 search results" if row.archive_mode else "Final context"
+    rank_name = "Result" if row.archive_mode else "Final context"
+    context_items = [item(passage, f"{rank_name} #{rank}") for rank, passage in enumerate(first, 1)]
+    other_items = [
+        item(passage, f"Result #{rank}")
+        for rank, passage in enumerate(row.selected[EVIDENCE_TOP_K:], EVIDENCE_TOP_K + 1)
+    ]
+    shown = {passage.chunk_id for passage in row.selected}
+    other_items += [
+        item(candidate.passage)
+        for candidate in sorted(
+            row.candidate_passages or (),
+            key=lambda candidate: (
+                "rrf" not in candidate.ranks,
+                candidate.ranks.get("rrf", min(candidate.ranks.values())),
+            ),
+        )
+        if candidate.passage.chunk_id not in shown
+    ]
+    if row.archive_mode is None and row.candidate_passages is None:
+        other = '<p class="small">Candidate texts are unavailable for this observation.</p>'
+    else:
+        other = _passage_details("Other recorded search hits", other_items)
+    return _passage_details(name, context_items) + other
+
+
+def _render_detailed_run(run: SavedRun) -> str:
+    observations = {item.key: item for item in run.observations}
+    selections = {selection_key(row): row for row in run.scored.rows} if run.scored else {}
+    titles = dict(run.definition.catalog.sources)
+    if run.scored:
+        titles.update(
+            {source.alias: source.title or source.alias for source in run.scored.snapshot.sources}
+        )
+    modes: tuple[str | None, ...] = (None, "keyword", "semantic", "hybrid")
+    groups: dict[str, list[tuple[str, str | None, int]]] = {
+        case.id: [] for case in run.definition.cases
+    }
+    for key in run.expected_keys:
+        groups[key[0]].append(key)
+    entries = []
+    for case in run.definition.cases:
+        keys = sorted(groups[case.id], key=lambda key: (modes.index(key[1]), key[2]))
+        targets: dict[str, list[str]] = {target.id: [] for target in case.context_targets}
+        details = []
+        rows = []
+        for key in keys:
+            _, mode, repetition = key
+            observed, row = observations.get(key), selections.get(key)
+            repeat_label = (
+                f" · repeat {repetition}" if run.definition.profile.repetitions > 1 else ""
+            )
+            mode_label = (mode or "research").capitalize() + repeat_label
+            status = (
+                f"{observed.status} · {observed.elapsed_ms} ms"
+                if observed is not None
+                else "Not run"
+            )
+            found = evidence_ranks(case, row) if row is not None else {}
+            for target in case.context_targets:
+                ranks = found.get(target.id, [])
+                if mode is None:
+                    result = _research_target_results(target, row, ranks, repeat_label)
+                else:
+                    result = _rank_row(mode_label, _archive_target_result(row, ranks))
+                targets[target.id].append(result)
+            passages = (
+                _passage_lists(row, titles) if row is not None else "<p>No passages recorded.</p>"
+            )
+            details.append(
+                f'<div><p class="small">{text(mode_label)} · {text(status)}</p>{passages}</div>'
+            )
+            if row is not None:
+                rows.append(row)
+        if case.kind == "discovery":
+            unavailable = badge("Not applicable", "gray")
+            for results in targets.values():
+                results.extend(
+                    _rank_row(label, unavailable)
+                    for label in ("Before context preflight", "Final context")
+                )
+        evidence = "".join(
+            f'<div class="target"><strong>{text(target.id)}</strong> · '
+            f"{text(_target_place(target, titles.get(target.source, target.source)))}"
+            f"<div>{_target_quote(target, tuple(rows))}</div>"
+            f'<ul class="mode-results">{"".join(targets[target.id])}</ul></div>'
+            for target in case.context_targets
+        )
+        entries.append(
+            f'<article class="case"><div class="small">{text(case.id)}</div>'
+            f"<h3>{text(case.question)}</h3>{evidence}{''.join(details)}</article>"
+        )
+    body = (
+        '<section><h2>Questions and evidence</h2><p class="small">'
+        "Local report. Contains questions and document passages. Research ranks show stages "
+        "of one request. Archive search modes show results from separate requests, "
+        "without preparing a model context.</p>" + "".join(entries) + "</section>"
+    )
+    body += metadata(run, "Recorded configuration and execution") + usage_roles(run)
+    return document("Evaluation report", body)
+
+
+def render_run(run: SavedRun, *, include_passages: bool = False) -> str:
+    if include_passages:
+        return _render_detailed_run(run)
     observations = {item.key: item for item in run.observations}
     selections = {selection_key(row): row for row in run.scored.rows} if run.scored else {}
     cases = {case.id: case for case in run.definition.cases}
     usage_by_case: dict[tuple[str, str | None, int], UsageSummary] = {
         item.key: item.usage for item in run.manifest.usage_by_case
-    }
-    source_labels = {
-        source.alias: source.alias
-        if source.alias in run.definition.catalog.sources
-        else f"Other source {index}"
-        for index, source in enumerate(run.scored.snapshot.sources if run.scored else (), 1)
     }
     lines = []
     for key in run.expected_keys:
@@ -236,23 +469,13 @@ def render_run(run: SavedRun) -> str:
             if row is None
             else _marker_cell(cases[case_id], row)
         )
-        locations = (
-            "; ".join(
-                f"{source_labels[item.source]} p.{item.page}"
-                if item.page is not None
-                else source_labels[item.source]
-                for item in row.selected
-            )
-            if row
-            else ""
-        )
         values = (
             text(f"{case_id} · {mode or 'research'} · repeat {repetition}"),
             execution,
             markers,
             text(observed.status if observed else "Not run"),
             text(f"{observed.elapsed_ms} ms" if observed else "—"),
-            text(locations or "No selected passages"),
+            text(len(row.selected) if row else "—"),
             text(token_text(usage)),
             text(cost_text(usage)),
             text(completeness_text(usage)),
@@ -273,7 +496,7 @@ def render_run(run: SavedRun) -> str:
                 "Retrieval evidence",
                 "Recorded outcome",
                 "Duration",
-                "Selected sources",
+                "Selected passages",
                 "Known input / output tokens",
                 "Estimated usage cost",
                 "Usage capture",
