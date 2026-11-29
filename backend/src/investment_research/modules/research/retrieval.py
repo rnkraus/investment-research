@@ -259,6 +259,7 @@ class RetrieveResearchService:
             filters=filters,
             lexical_config_version=self._search_profile.lexical_config_version,
             candidate_limit=self._search_profile.candidate_limit,
+            lexical_strategy=retrieval_input.lexical_strategy,
         )
         retrieval_run_id = self._identifier_factory()
 

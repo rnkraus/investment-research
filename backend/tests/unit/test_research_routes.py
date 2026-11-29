@@ -485,6 +485,30 @@ def test_research_route_rejects_unknown_model_before_starting_research(
     assert service.calls == []
 
 
+def test_research_route_validates_and_forwards_lexical_strategy(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+) -> None:
+    client, service = research_client
+    body = {"question": QUESTION}
+
+    assert (
+        client.post(
+            "/api/v1/research-requests", json={**body, "lexical_strategy": "unknown"}
+        ).status_code
+        == 422
+    )
+    assert service.calls == []
+    assert (
+        client.post(
+            "/api/v1/research-requests", json={**body, "lexical_strategy": "plain_or"}
+        ).status_code
+        == 200
+    )
+    assert service.calls == [
+        (make_context(), ResearchRetrievalInput(**body, lexical_strategy="plain_or"))
+    ]
+
+
 def test_research_models_endpoint_reports_actual_runtime_availability(
     research_client: tuple[TestClient, FakeAnswerResearchRequestService],
 ) -> None:

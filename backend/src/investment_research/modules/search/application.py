@@ -14,6 +14,7 @@ from investment_research.modules.search.contracts import (
     EmbeddingResult,
     EmbeddingVector,
     LexicalSearchQuery,
+    LexicalSearchStrategy,
 )
 from investment_research.modules.search.domain import (
     ConfigurationVersion,
@@ -50,6 +51,7 @@ def build_lexical_search_query(
     filters: RetrievalFilters,
     lexical_config_version: ConfigurationVersion,
     candidate_limit: int,
+    lexical_strategy: LexicalSearchStrategy | None = None,
 ) -> LexicalSearchQuery:
     """Build the complete typed query passed to a lexical-search adapter."""
 
@@ -58,6 +60,7 @@ def build_lexical_search_query(
         filters=filters,
         lexical_config_version=lexical_config_version,
         candidate_limit=candidate_limit,
+        lexical_strategy=lexical_strategy,
     )
 
 

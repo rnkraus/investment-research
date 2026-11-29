@@ -5,7 +5,6 @@ from calendar import month_abbr, month_name
 from collections import defaultdict
 from collections.abc import Callable, Sequence
 from datetime import date
-from typing import Literal
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -57,6 +56,7 @@ from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     LexicalSearchHit,
     LexicalSearchQuery,
+    LexicalSearchStrategy,
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import RetrievalFilters
@@ -84,9 +84,7 @@ _QUARTER_TITLE_PATTERN = r"\m(q[1-4]|[1-4]q[0-9]*|(first|second|third|fourth)[ -
 class PostgresLexicalSearch:
     """Select eligible canonical chunks through PostgreSQL full-text search."""
 
-    def __init__(
-        self, session: Session, *, strategy: Literal["websearch", "weighted_or"] = "websearch"
-    ) -> None:
+    def __init__(self, session: Session, *, strategy: LexicalSearchStrategy = "websearch") -> None:
         self._session = session
         self._strategy = strategy
 
@@ -97,10 +95,11 @@ class PostgresLexicalSearch:
     ) -> tuple[LexicalSearchHit, ...]:
         """Return bounded hits after all canonical eligibility predicates pass."""
 
-        statement = self.build_statement(context, query)
-        if self._strategy == "weighted_or" and not _EXPLICIT_WEBSEARCH_SYNTAX.search(
-            query.normalized_query
-        ):
+        strategy = query.lexical_strategy or self._strategy
+        if strategy != "websearch" and _EXPLICIT_WEBSEARCH_SYNTAX.search(query.normalized_query):
+            strategy = "websearch"
+        statement = self.build_statement(context, query, use_disjunction=strategy == "plain_or")
+        if strategy == "weighted_or":
             terms = tuple(
                 self._session.scalar(
                     select(
@@ -139,10 +138,17 @@ class PostgresLexicalSearch:
     def build_statement(
         context: WorkspaceContext,
         query: LexicalSearchQuery,
+        *,
+        use_disjunction: bool = False,
     ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
         """Build one query that filters canonical state before ranking and limiting."""
 
-        text_query = func.websearch_to_tsquery("english", query.normalized_query)
+        if use_disjunction:
+            # Rewrite only the operators emitted by the fixed English plain-text parser.
+            conjunction = func.plainto_tsquery("english", query.normalized_query).cast(Text)
+            text_query: ColumnElement[str] = func.replace(conjunction, " & ", " | ").cast(TSQUERY)
+        else:
+            text_query = func.websearch_to_tsquery("english", query.normalized_query)
         raw_score = func.ts_rank_cd(ChunkRow.search_vector, text_query).label("raw_score")
 
         return (
