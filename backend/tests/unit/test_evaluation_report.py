@@ -138,6 +138,38 @@ def test_report_colors_only_retrieval_markers_and_preserves_unreviewed_outcomes(
     assert "Not captured by this runner version" in rendered
 
 
+def test_report_shows_candidate_rank_and_top_eight_as_distinct_states(
+    bundle: tuple[Path, Path],
+) -> None:
+    root, _ = bundle
+    directory = root / "outputs/run"
+    cases = {
+        case["id"]: case.get("context_targets", [])
+        for case in json.loads((directory / "catalog.json").read_text())["cases"]
+    }
+
+    def add_candidate_ranks(value: dict[str, Any]) -> None:
+        for row in value["selections"]:
+            targets = cases[row["case"]]
+            row["candidate_evidence_ranks"] = {target["id"]: {} for target in targets}
+        first, second, third, *_ = value["selections"]
+        second["candidate_evidence_ranks"][cases[second["case"]][0]["id"]] = {
+            "lexical": [12],
+            "dense": [4],
+            "rrf": [9],
+        }
+        second["selected"].clear()
+        third["selected"].clear()
+        assert first["selected"]
+
+    mutate(directory / "snapshot.json", add_candidate_ranks)
+    rendered = render_run(load_run("outputs/run"))
+    assert "Top 8" in rendered and "Final context #1" in rendered
+    assert "Retrieved outside top 8" in rendered
+    assert "Keyword #12" in rendered and "Vector #4" in rendered and "RRF #9" in rendered
+    assert "Not retrieved in recorded results" in rendered
+
+
 @pytest.mark.parametrize(
     "change", ["profile", "catalog", "code", "counts", "duplicate", "missing", "status"]
 )

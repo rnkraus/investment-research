@@ -92,9 +92,9 @@ def collect_discovery(
     started = monotonic()
     try:
         result = container.search_archive_service.search(context, command)
-        identities = [(item.document_id, item.document_version_id) for item in result.documents] + [
-            (item.document_id, item.document_version_id) for item in result.items
-        ]
+        # Title matches can describe an original whose processing failed. Only passage hits
+        # participate in scoring and must belong to the frozen searchable corpus.
+        identities = [(item.document_id, item.document_version_id) for item in result.items]
         for document_id, version_id in identities:
             source = by_document.get(document_id)
             if source is None or source.document_version_id != version_id:

@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from time import monotonic
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from investment_research.bootstrap import ApiContainer, build_api_container
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
@@ -23,6 +25,7 @@ from scripts.evaluation_profiles import (
     checked_repository_file,
     resolve_profile,
 )
+from scripts.portfolio_candidate_ranks import candidate_evidence_ranks
 from scripts.portfolio_discovery import collect_discovery, discovery_commands
 from scripts.portfolio_live_runtime import (
     LiveEvaluationError,
@@ -135,11 +138,13 @@ def collect_case(
         rerank_with_luna=profile.reranking.strategy == "luna",
     )
     selected: RecordedSelection | None = None
+    prepared_input: AnswerGenerationInput | None = None
     record: dict[str, object] = {"case": case.id, "repetition": repetition}
 
     def capture(prepared: AnswerGenerationInput) -> None:
-        nonlocal selected
+        nonlocal prepared_input, selected
         selected = selection(case, repetition, prepared, sources)
+        prepared_input = prepared
 
     started = monotonic()
     try:
@@ -169,6 +174,15 @@ def collect_case(
         record.update(status="failed", exception_type=type(error).__name__)
     record["elapsed_ms"] = round((monotonic() - started) * 1_000)
     if selected is not None:
+        assert prepared_input is not None
+        try:
+            ranks = candidate_evidence_ranks(
+                container, context, prepared_input.research_request_id, case, sources
+            )
+        except LiveEvaluationError, SQLAlchemyError:
+            record["candidate_diagnostics"] = "unavailable"
+        else:
+            selected = selected.model_copy(update={"candidate_evidence_ranks": ranks})
         record["retrieval_score"] = score_selection(case, selected)
     record["manual_answer_review_required"] = True
     return selected, record

@@ -20,11 +20,16 @@ from scripts.evaluation_profiles import (
     ProfileModel,
     SelectionDefinition,
 )
-from scripts.score_portfolio_retrieval import Case, matches_target, normalized
+from scripts.score_portfolio_retrieval import Case, Target, matches_target, normalized
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Identifier = Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z0-9_.-]+$")]
 ArchiveMode = Literal["keyword", "semantic", "hybrid"]
+CandidateStage = Literal["lexical", "dense", "rrf", "structured", "before_preflight"]
+PositiveRank = Annotated[int, Field(ge=1)]
+RankList = Annotated[tuple[PositiveRank, ...], Field(min_length=1)]
+CandidateRanks = dict[str, dict[CandidateStage, RankList]]
+EVIDENCE_TOP_K = 8
 
 
 class OfflineEvaluationError(ValueError):
@@ -127,6 +132,7 @@ class RecordedSelection(ProfileModel):
         "final_generation_context", "selection_before_generation_preflight", "archive_results"
     ]
     candidate_pool_sha256: Digest | None = None
+    candidate_evidence_ranks: CandidateRanks | None = None
     selected: tuple[RecordedPassage, ...] = Field(max_length=20)
 
     @model_validator(mode="after")
@@ -135,6 +141,8 @@ class RecordedSelection(ProfileModel):
             raise ValueError("selected chunk IDs must be unique")
         if (self.archive_mode is not None) != (self.stage == "archive_results"):
             raise ValueError("only archive results may specify a discovery mode")
+        if self.archive_mode is not None and self.candidate_evidence_ranks is not None:
+            raise ValueError("only research snapshots record separate candidate ranks")
         if self.archive_mode is None and len(self.selected) > 8:
             raise ValueError("research selection exceeds eight chunks")
         if any(
@@ -222,7 +230,8 @@ def selected_rows(
             raise OfflineEvaluationError("a catalog source alias has a different recorded title")
     sources = {source.alias for source in snapshot.sources}
     for case in resolved.cases:
-        if not set(case.document_scope) <= sources:
+        required = set(case.document_scope) | {target.source for target in case.context_targets}
+        if not required <= sources:
             raise OfflineEvaluationError("snapshot is missing a selected case's declared sources")
     for selection in snapshot.selections:
         saved_case = catalog_cases.get(selection.case)
@@ -230,6 +239,11 @@ def selected_rows(
             raise OfflineEvaluationError("saved case or question differs from the reviewed catalog")
         if (saved_case.kind == "discovery") != (selection.archive_mode is not None):
             raise OfflineEvaluationError("saved selection does not match its catalog case kind")
+        if selection.candidate_evidence_ranks is not None and (
+            selection.candidate_evidence_ranks.keys()
+            != {target.id for target in saved_case.context_targets}
+        ):
+            raise OfflineEvaluationError("saved candidate ranks differ from the reviewed targets")
         if (
             saved_case.kind != "discovery"
             and snapshot.settings.scope == "catalog_documents"
@@ -255,13 +269,18 @@ def selected_rows(
     return tuple(rows)
 
 
+def passage_matches_target(passage: RecordedPassage, target: Target) -> bool:
+    return passage.source == target.source and matches_target(
+        target, passage.page, normalized(passage.text), chunk_id=passage.chunk_id
+    )
+
+
 def evidence_ranks(case: Case, row: RecordedSelection) -> dict[str, list[int]]:
     return {
         target.id: [
             rank
             for rank, passage in enumerate(row.selected, 1)
-            if passage.source == target.source
-            and matches_target(target, passage.page, normalized(passage.text))
+            if passage_matches_target(passage, target)
         ]
         for target in case.context_targets
     }
@@ -285,6 +304,10 @@ def score_selection(case: Case, row: RecordedSelection) -> dict[str, object]:
         "stage": row.stage,
         "selected_count": len(row.selected),
         "evidence_marker_ranks": ranks,
+        "evidence_in_top_8": {
+            target: any(rank <= EVIDENCE_TOP_K for rank in found) for target, found in ranks.items()
+        },
+        "candidate_evidence_ranks": row.candidate_evidence_ranks,
         "all_markers_found": all(ranks.values()) if case.kind == "answer" else None,
         "selected": [describe_passage(item) for item in row.selected],
         "manual_review_required": True,

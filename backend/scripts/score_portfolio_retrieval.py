@@ -6,9 +6,10 @@ import json
 import sys
 import unicodedata
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
+from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFAULT_CATALOG = Path(__file__).resolve().parents[2] / "eval" / "portfolio-cases-v1.json"
 ShortText = Annotated[str, Field(min_length=1)]
@@ -22,8 +23,15 @@ class CatalogModel(BaseModel):
 class Target(CatalogModel):
     id: ShortText
     source: ShortText
-    pages: Annotated[tuple[Page | None, ...], Field(min_length=1)]
-    markers: Annotated[tuple[ShortText, ...], Field(min_length=1)]
+    pages: tuple[Page | None, ...] = ()
+    markers: tuple[ShortText, ...] = ()
+    chunk_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def require_passage_locator(self) -> Self:
+        if self.chunk_id is None and (not self.pages or not self.markers):
+            raise ValueError("evidence requires a chunk ID or a page and text markers")
+        return self
 
 
 class Case(CatalogModel):
@@ -66,10 +74,14 @@ def normalized(text: str) -> str:
     return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
 
 
-def matches_target(target: Target, page: int | None, normalized_text: str) -> bool:
+def matches_target(
+    target: Target, page: int | None, normalized_text: str, *, chunk_id: UUID | None = None
+) -> bool:
     """Match evidence markers in one passage from an already matched source."""
-    return page in target.pages and all(
-        normalized(marker) in normalized_text for marker in target.markers
+    return (
+        (target.chunk_id is None or target.chunk_id == chunk_id)
+        and (not target.pages or page in target.pages)
+        and all(normalized(marker) in normalized_text for marker in target.markers)
     )
 
 
@@ -95,18 +107,20 @@ def validate_catalog(catalog: Catalog, *, require_portfolio_cases: bool = True) 
         raise SnapshotError("source titles must be unique")
     for case in catalog.cases:
         if case.kind == "discovery":
-            if not case.discovery_scope or case.document_scope or case.context_targets:
+            if not case.discovery_scope or case.document_scope:
                 raise SnapshotError(f"{case.id}: invalid discovery scope")
-            continue
-        if (
+        elif (
             case.discovery_scope
             or not case.document_scope
             or not case.context_targets
             or not set(case.document_scope) <= catalog.sources.keys()
-            or len({target.id for target in case.context_targets}) != len(case.context_targets)
-            or any(target.source not in case.document_scope for target in case.context_targets)
         ):
             raise SnapshotError(f"{case.id}: invalid source scope or evidence targets")
+        allowed_sources = catalog.sources if case.kind == "discovery" else case.document_scope
+        if len({target.id for target in case.context_targets}) != len(case.context_targets) or any(
+            target.source not in allowed_sources for target in case.context_targets
+        ):
+            raise SnapshotError(f"{case.id}: invalid evidence targets")
         if any(
             not normalized(marker) for target in case.context_targets for marker in target.markers
         ):
@@ -116,6 +130,10 @@ def validate_catalog(catalog: Catalog, *, require_portfolio_cases: bool = True) 
 def score(catalog: Catalog, snapshot: bytes) -> dict[str, object]:
     validate_catalog(catalog)
     cases = {case.id: case for case in catalog.cases if case.kind != "discovery"}
+    if any(
+        target.chunk_id is not None for case in cases.values() for target in case.context_targets
+    ):
+        raise SnapshotError("map exact chunk targets to a canonical evaluation snapshot")
     observed: set[str] = set()
     selectors: set[str] = set()
     rows: list[dict[str, object]] = []

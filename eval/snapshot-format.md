@@ -44,6 +44,7 @@ identities; it is not a live canonical-eligibility or complete source-content ve
 | `archive_mode` | `keyword`, `semantic`, or `hybrid` for discovery; null for research. |
 | `stage` | `archive_results`, `selection_before_generation_preflight`, or `final_generation_context`. |
 | `candidate_pool_sha256` | Optional hash captured from the complete original candidate pool. |
+| `candidate_evidence_ranks` | Optional research-only map from target ID to ranks by stage. Stages are `lexical`, `dense`, `rrf`, `structured`, and `before_preflight`. An empty map for a target means none of the recorded candidates matched. Omitted or null means candidate ranks were unavailable. |
 | `selected` | Ordered list of `chunk_id`, source alias in `source`, physical PDF `page` or null, and unchanged `text`. |
 
 Each passage may set `text_is_truncated` (default false). Only a 4000-character archive preview
@@ -60,10 +61,12 @@ these files must never authorize product answers or citations.
 
 ## Scoring and comparison
 
-Research marker ranks reuse the existing source/page/normalized-text matcher. Each target's
-markers must all occur in the same selected passage. Only answer cases contribute to the
-all-markers summary; abstention markers remain context diagnostics. Marker coverage is not a
-verdict on a generated answer. Discovery expectations currently use prose, so the report lists
+Marker ranks compare the selected passages with the source and either an exact chunk UUID or
+the reviewed page and normalized text. All markers for a target must occur in the same
+passage. The final rank and the top-eight flag come from the recorded selection order.
+Only answer cases contribute to the all-markers summary. Abstention targets remain context
+diagnostics. Marker coverage does not grade a generated answer. Discovery can score declared
+passage targets. For other discovery expectations, the report lists
 their selections for manual review without inventing automatic pass/fail grades.
 
 Comparisons require the same catalog, recorded corpus identities, selected case/mode/repetition
