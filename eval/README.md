@@ -333,6 +333,8 @@ offline workflow, not a fresh quality measurement or a rerun of the earlier live
 
 ## Recorded evaluations
 
+- [Lexical retrieval comparison across 44 cases](lexical-strategy-comparison.md) compares
+  Weighted OR, Simple OR, and Websearch in archive Keyword search and fixed-vector RAG replay.
 - [Quarter comparison follow-up](quarter-comparison-follow-up.md) records the improvement
   from 17 to 20 complete retrieval cases and the three targeted live answer checks.
 - [Observation-date follow-up](observation-date-followup.md) records the targeted U03
@@ -447,3 +449,6 @@ expected targets in the final context from 40/55 to 46/55 and fully covered answ
 20/30 to 24/30. One previously complete case lost a target. The replay reused the original
 document scopes and measured retrieval only. Archive-wide latency and answer quality remain
 separate checks.
+
+The [44-case comparison](lexical-strategy-comparison.md) adds Simple OR and measures archive
+latency and final RAG evidence coverage on the later reviewed catalog.
