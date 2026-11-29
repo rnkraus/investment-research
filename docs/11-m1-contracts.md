@@ -519,7 +519,8 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v12` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v13` preserves ID selection and server-resolved original text.
+The v4 provider input uses compact unit metadata within the existing generation-input reservation.
 When a question names a source that reports another person's statement, the prompt asks for both
 the reporting source and the speaker in the answer if the evidence identifies them. The answer
 cites the reported statement and the attribution unit when they are separate.

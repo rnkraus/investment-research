@@ -79,14 +79,14 @@ Citation scoring and runtime evidence validation are unchanged in this correctio
 
 ## Current source-unit answer prompt
 
-New `--answer-policy citable_units` plans use `m1-5-citable-units-en-answer-prompt-v11` and the
-model-specific `m1-5-<model>-low-citable-units-en-v11` generation configuration. The prompt
+New `--answer-policy citable_units` plans use `m1-5-citable-units-en-answer-prompt-v13` and the
+model-specific `m1-5-<model>-low-citable-units-en-v13` generation configuration. The prompt
 limits the answer to the requested facts and preserves uncertainty, time scope, and conflict.
 It asks for exact date precision when supported, attribution to the reporting source, and
 evidence linking the change to its effect in how questions. Title and date units provide
 attribution. Factual claims require supporting text.
 
-Transport uses `openai-responses-citable-units-v3` and source selection uses
+Transport uses `openai-responses-citable-units-v4` and source selection uses
 `m1-5-citable-units-en-v3`. Each answer can include up to eight statements with up to two
 source units per statement. Generate a fresh preflight plan and output filename for a new
 comparison. Historical reports identify the prompt versions used in their original runs.

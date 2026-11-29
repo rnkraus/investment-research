@@ -26,7 +26,7 @@ evaluation commands use their own profiles.
 
 **Current source-unit rule:** Preparation uses `m1-5-citable-units-en-v3`, which
 retains the v2 PDF-heading behavior and protects `U.S.`/`U.K.` continuations from false sentence
-boundaries. Live answer configuration identifiers end in `low-citable-units-en-v12` and include
+boundaries. Live answer configuration identifiers end in `low-citable-units-en-v13` and include
 the date-precision, reporting-source, and mechanism guidance described in [M1 contracts](11-m1-contracts.md).
 See the [abbreviation amendment](#country-abbreviation-amendment-2026-10-13).
 
@@ -392,19 +392,20 @@ request-scoped, not a permanent citation ID, secret, or authorization token. Res
 current server-owned catalog, never through a global lookup or by decoding model-supplied metadata.
 
 Present units in selected-source order and block-offset order, grouped under their source. The
-current **v3 provider input** assigns short handles `u1` through `uN` in catalog order and pairs
-each handle, in the provider's `source_unit_id` field, directly with its unchanged unit `text`.
+current **v4 provider input** assigns short handles `u1` through `uN` in catalog order and pairs
+each handle, in the provider's `id` field, directly with its unchanged unit `text`.
 Keep the alias-to-UUID mapping server-owned and local to the validated current request. Handle
 spelling may recur in another request, but no mapping is reused across requests. The adapter maps
 selected handles back to internal UUIDs before the existing exact-range resolver; the model never
 receives these UUIDs as unit references.
-Each entry's `separator_before` and its source's `trailing_separator` retain the original boundary
-whitespace. Concatenating those separators and texts in order reproduces the complete original
-block exactly. Do not additionally serialize the full block, send character offsets, duplicate
+Each entry's `before` and its source's `after` retain the original boundary whitespace.
+Concatenating those separators and texts in order reproduces the complete original block
+exactly. The shorter field names conserve space under the existing generation-input reservation.
+Do not additionally serialize the full block, send character offsets, duplicate
 unit text, or discard surrounding visible content. Canonical ranges remain server-owned;
 separators are not additional citable units. Quote-like instructions inside a source remain
 untrusted data. The model selects one or two distinct supplied
-`source_unit_id` values per statement; it returns neither `exact_text` nor offsets nor a
+`source_unit_ids` per statement; it returns neither `exact_text` nor offsets nor a
 retrieval-candidate ID for this profile. Keep the existing 8-statement limit, four coverage states,
 and `missing_information` rules. A claim requiring more than two units must be decomposed into
 independently supported statements or safely omitted, not bypass the evidence limit.

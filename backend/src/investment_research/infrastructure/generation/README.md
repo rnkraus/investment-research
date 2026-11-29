@@ -93,17 +93,17 @@ check owns any real-provider verification.
 validation, safe failure mapping, and explicitly injected local-output callbacks. Its prompt,
 schema, and evidence resolution are separate extension points; M1's exact-substring behavior and
 version identifiers remain unchanged. The evaluation runner can select this profile explicitly
-with `--answer-policy citable_units`; the API and website retain M1 by default and can explicitly
-opt into the same adapter through the configured research profile.
+with `--answer-policy citable_units`. The provider-backed local API uses this adapter by default
+through its source-ID research profile.
 The [Step 2 contract](../../../../../docs/13-m1-5-rag-quality-plan.md#step-2-contract--citable-units-v1)
 governs comparison and adoption.
 
 The adapter requires `CitableAnswerGenerationInput`, whose trusted workspace, request, ordered
 sources, and canonical catalog must agree. It revalidates that input before requesting generation.
-The v3 provider input pairs each offered short handle (`u1`, `u2`, and so on) directly with its
+The v4 provider input pairs each offered short handle (`id`, such as `u1` or `u2`) directly with its
 exact unit text, in original source and range order. Character offsets remain server-side.
-`separator_before` on each unit and
-`trailing_separator` on each source preserve the original boundary whitespace; concatenating the
+`before` on each unit and `after` on each source preserve the original boundary whitespace.
+These compact field names reduce repeated input metadata within the existing reservation. Concatenating the
 separators and unit texts reproduces the complete block without a second full-text copy. Those
 separators are not citable units. This removes the need for the model to associate offsets with
 passages, but does not prove that its selected passage supports its claim. The strict provider
@@ -116,8 +116,8 @@ handle may mean a different unit in another request; no shared alias state or gl
 ```mermaid
 flowchart LR
     INPUT[Scoped canonical catalog and question] --> PREFLIGHT[Validate scope and input reservation]
-    PREFLIGHT --> INPUT_V3[Short handles paired with exact original unit text]
-    INPUT_V3 --> MODEL[One bounded Responses call]
+    PREFLIGHT --> INPUT_V4[Short handles paired with exact original unit text]
+    INPUT_V4 --> MODEL[One bounded Responses call]
     MODEL --> IDS[Statements with source-unit IDs]
     IDS --> MAP[Map current-request handles to internal UUIDs]
     MAP --> RESOLVE[Resolve exact catalog ranges and text]
