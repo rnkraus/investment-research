@@ -183,7 +183,11 @@ flowchart LR
 - Store a versioned PostgreSQL `tsvector`, index it with GIN, and rank candidates with `ts_rank_cd` as the low-operations lexical baseline.
 - Local source-ID research with RRF uses Weighted OR by default. It admits partial matches
   and scores distinct terms by their inverse document frequency in the eligible chunk scope.
-  Explicit full-text syntax and queries outside the supported term count use `websearch`.
+  In provider-backed **Ask the archive**, users can select Simple OR for partial matches
+  scored with PostgreSQL cover density, or Websearch for PostgreSQL web-style query syntax.
+  Both OR modes preserve explicit full-text syntax through Websearch. Weighted OR also falls
+  back to Websearch if the query exceeds its term limit. RRF still combines the keyword
+  ranking with the dense ranking.
   Archive discovery retains `websearch`; evaluation profiles select their own strategy.
 - Use `pg_trgm` only for explicitly designed phrase, identifier, or fuzzy-match behavior; it does not replace full-text search.
 - Use Pinecone for dense multilingual candidates.

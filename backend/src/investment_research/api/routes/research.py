@@ -353,6 +353,7 @@ def answer_research_request(
         decompose_query=request.decompose_query,
         query_decomposition_mode=request.query_decomposition_mode,
         rerank_with_luna=request.rerank_with_luna,
+        lexical_strategy=request.lexical_strategy,
     )
     return StreamingResponse(
         stream_research_events(

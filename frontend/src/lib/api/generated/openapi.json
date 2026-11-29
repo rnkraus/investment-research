@@ -1438,6 +1438,14 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "LexicalSearchStrategy": {
+        "enum": [
+          "websearch",
+          "plain_or",
+          "weighted_or"
+        ],
+        "type": "string"
+      },
       "OriginalMediaType": {
         "description": "Original media types accepted by the archive capture boundary.",
         "enum": [
@@ -2131,6 +2139,16 @@
           "generation_model": {
             "$ref": "#/components/schemas/ResearchModel",
             "default": "gpt-5.6-terra"
+          },
+          "lexical_strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LexicalSearchStrategy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "query_decomposition_mode": {
             "anyOf": [

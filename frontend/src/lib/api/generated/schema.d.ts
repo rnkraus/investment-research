@@ -1038,6 +1038,8 @@ export interface components {
             /** Version */
             readonly version: string;
         };
+        /** @enum {string} */
+        readonly LexicalSearchStrategy: "websearch" | "plain_or" | "weighted_or";
         /**
          * OriginalMediaType
          * @description Original media types accepted by the archive capture boundary.
@@ -1350,6 +1352,7 @@ export interface components {
             readonly decompose_query: boolean;
             /** @default gpt-5.6-terra */
             readonly generation_model: components["schemas"]["ResearchModel"];
+            readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
             /** Question */
             readonly question: string;

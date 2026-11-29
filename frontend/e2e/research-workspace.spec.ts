@@ -15,7 +15,7 @@ test.beforeEach(async ({ context }) => {
   );
 });
 
-test("Automatic is opt-in and reaches the API as the auto decomposition mode", async ({
+test("Automatic search and the keyword strategy are independent request choices", async ({
   page,
   context,
 }) => {
@@ -50,6 +50,12 @@ test("Automatic is opt-in and reaches the API as the auto decomposition mode", a
     .getByLabel("Search mode", { exact: true });
   await expect(mode).toHaveValue("standard");
   await mode.selectOption({ label: "Automatic" });
+  const strategy = page.getByLabel("Keyword strategy", { exact: true });
+  await expect(strategy).toHaveValue("weighted_or");
+  await expect(strategy.getByRole("option", { name: "Websearch" })).toHaveCount(
+    1,
+  );
+  await strategy.selectOption({ label: "Simple OR" });
   const question = "What was revenue, and why did it grow?";
   await page.getByLabel("Research question").fill(question);
   const request = page.waitForRequest(
@@ -63,6 +69,7 @@ test("Automatic is opt-in and reaches the API as the auto decomposition mode", a
     question,
     query_decomposition_mode: "auto",
     decompose_query: false,
+    lexical_strategy: "plain_or",
   });
   await expect(page.getByText("No supporting evidence found.")).toBeVisible();
 });

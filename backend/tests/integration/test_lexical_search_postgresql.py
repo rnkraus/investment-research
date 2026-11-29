@@ -233,7 +233,7 @@ def test_known_passage_is_retrieved_and_unanswerable_question_returns_no_hit(
     assert unanswerable_hits == ()
 
 
-def test_weighted_or_returns_scoped_partial_matches_and_rewards_rare_terms(
+def test_research_lexical_strategies_respect_scope_and_weight_rare_terms(
     integration_database_engine: Engine,
 ) -> None:
     rare = with_chunk_texts(
@@ -253,20 +253,25 @@ def test_weighted_or_returns_scoped_partial_matches_and_rewards_rare_terms(
         candidate_limit=2,
     )
     with create_session_factory(integration_database_engine)() as session:
-        assert PostgresLexicalSearch(session).search(rare.context, query) == ()
-        weighted = PostgresLexicalSearch(session, strategy="weighted_or")
-        hits = weighted.search(rare.context, query)
-        limited_hits = weighted.search(
-            rare.context, query.model_copy(update={"candidate_limit": 1})
+        lexical = PostgresLexicalSearch(session, strategy="weighted_or")
+        hits = lexical.search(rare.context, query)
+        limited_hits = lexical.search(rare.context, query.model_copy(update={"candidate_limit": 1}))
+        plain_hits = lexical.search(
+            rare.context, query.model_copy(update={"lexical_strategy": "plain_or"})
+        )
+        websearch_hits = lexical.search(
+            rare.context, query.model_copy(update={"lexical_strategy": "websearch"})
         )
 
     assert [hit.chunk_id for hit in hits] == [chunk.id for chunk in rare.chunks]
     assert limited_hits == hits[:1]
     # The rare term adds more to the first score than the common term shared by both.
     assert hits[0].raw_score > 2 * hits[1].raw_score
+    assert {hit.chunk_id for hit in plain_hits} == {chunk.id for chunk in rare.chunks}
+    assert websearch_hits == ()
 
 
-def test_weighted_or_preserves_explicit_phrase_and_exclusion(
+def test_or_strategies_preserve_explicit_phrase_and_exclusion(
     integration_database_engine: Engine,
 ) -> None:
     source = with_chunk_texts(
@@ -280,9 +285,12 @@ def test_weighted_or_preserves_explicit_phrase_and_exclusion(
         filters=RetrievalFilters(document_ids=(source.document.id,)),
     )
     with create_session_factory(integration_database_engine)() as session:
-        hits = PostgresLexicalSearch(session, strategy="weighted_or").search(source.context, query)
-
-    assert [hit.chunk_id for hit in hits] == [source.chunks[0].id]
+        lexical = PostgresLexicalSearch(session)
+        for strategy in ("plain_or", "weighted_or"):
+            hits = lexical.search(
+                source.context, query.model_copy(update={"lexical_strategy": strategy})
+            )
+            assert [hit.chunk_id for hit in hits] == [source.chunks[0].id]
 
 
 def test_pasted_text_hit_preserves_text_passage_locator(

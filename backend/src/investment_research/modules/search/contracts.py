@@ -2,7 +2,7 @@
 
 from enum import StrEnum
 from math import isfinite
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import (
@@ -25,6 +25,7 @@ from investment_research.modules.search.domain import (
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 
 SearchableText = Annotated[str, StringConstraints(min_length=1)]
+type LexicalSearchStrategy = Literal["websearch", "plain_or", "weighted_or"]
 DenseVectorId = Annotated[
     str,
     StringConstraints(pattern=r"^v1:[a-f0-9]{64}$"),
@@ -68,6 +69,7 @@ class LexicalSearchQuery(ImmutableSearchContract):
     filters: RetrievalFilters
     lexical_config_version: ConfigurationVersion
     candidate_limit: int = Field(ge=1, le=100)
+    lexical_strategy: LexicalSearchStrategy | None = None
 
 
 class LexicalSearchHit(ImmutableSearchContract):

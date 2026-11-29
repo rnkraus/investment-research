@@ -28,6 +28,7 @@ from investment_research.modules.research.domain import (
 )
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
+    LexicalSearchStrategy,
 )
 from investment_research.modules.search.domain import (
     QueryText,
@@ -113,6 +114,7 @@ class ResearchRetrievalInput(
     generation_model: ResearchModel = ResearchModel.TERRA
     support_model: ResearchModel = ResearchModel.TERRA
     rerank_with_luna: bool = False
+    lexical_strategy: LexicalSearchStrategy | None = None
 
     @field_validator("question")
     @classmethod

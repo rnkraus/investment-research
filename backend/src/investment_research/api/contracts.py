@@ -41,7 +41,10 @@ from investment_research.modules.research.contracts import (
     ResearchProgressStage,
 )
 from investment_research.modules.research.domain import TemporalMode
-from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
+from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    LexicalSearchStrategy,
+)
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 
 TrimmedTitle = Annotated[
@@ -223,6 +226,7 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     generation_model: ResearchModel = ResearchModel.TERRA
     support_model: ResearchModel = ResearchModel.TERRA
     rerank_with_luna: bool = False
+    lexical_strategy: LexicalSearchStrategy | None = None
 
 
 class ResearchModelOptions(StrictContract):
