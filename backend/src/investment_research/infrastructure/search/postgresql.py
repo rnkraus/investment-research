@@ -162,17 +162,31 @@ class PostgresLexicalSearch:
             raise ValueError("weighted OR requires bounded distinct lexemes")
 
         # PostgreSQL serializes each already stemmed lexeme as one quoted tsquery operand.
-        matches = tuple(
+        term_predicates = tuple(
             ChunkRow.search_vector.bool_op("@@")(
                 func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY)
             )
             for term in terms
         )
         eligible = PostgresLexicalSearch._eligible_chunks(context, query)
-        frequencies = eligible.with_only_columns(
-            func.count().label("total"),
-            *(func.count().filter(match).label(f"df_{i}") for i, match in enumerate(matches)),
-        ).cte("scoped_lexeme_frequencies")
+        # Reuse the same eligible matches for frequencies and ranking, without materializing text.
+        scoped_matches = (
+            eligible.with_only_columns(
+                ChunkRow.id.label("chunk_id"),
+                *(predicate.label(f"term_{i}") for i, predicate in enumerate(term_predicates)),
+            )
+            .cte("scoped_lexeme_matches")
+            .prefix_with("MATERIALIZED")
+        )
+        matches = tuple(scoped_matches.c[f"term_{i}"] for i in range(len(terms)))
+        frequencies = (
+            select(
+                func.count().label("total"),
+                *(func.count().filter(match).label(f"df_{i}") for i, match in enumerate(matches)),
+            )
+            .select_from(scoped_matches)
+            .cte("scoped_lexeme_frequencies")
+        )
         score: ColumnElement[float] = literal(0.0)
         for i, match in enumerate(matches):
             frequency = frequencies.c[f"df_{i}"]
@@ -184,12 +198,18 @@ class PostgresLexicalSearch:
                 else_=0.0,
             )
         raw_score = score.label("raw_score")
-        return (
-            eligible.join_from(ChunkRow, frequencies, true())
-            .add_columns(raw_score)
+        ranked = (
+            select(scoped_matches.c.chunk_id, raw_score)
+            .select_from(scoped_matches.join(frequencies, true()))
             .where(or_(*matches))
-            .order_by(raw_score.desc(), ChunkRow.id.asc())
+            .order_by(raw_score.desc(), scoped_matches.c.chunk_id.asc())
             .limit(query.candidate_limit)
+            .subquery()
+        )
+        return (
+            eligible.join_from(ChunkRow, ranked, ranked.c.chunk_id == ChunkRow.id)
+            .add_columns(ranked.c.raw_score)
+            .order_by(ranked.c.raw_score.desc(), ChunkRow.id.asc())
         )
 
     @staticmethod

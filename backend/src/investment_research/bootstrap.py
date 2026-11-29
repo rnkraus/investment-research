@@ -863,9 +863,15 @@ def build_api_container(
                 output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
             ),
         )
+    lexical_strategy = options.lexical_strategy or (
+        "weighted_or"
+        if m1_query_retrieval is not None
+        and isinstance(m1_query_retrieval.selection_profile, RrfSelectionProfile)
+        else "websearch"
+    )
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
-            database.session_factory, lexical_strategy=options.lexical_strategy
+            database.session_factory, lexical_strategy=lexical_strategy
         ),
         search_profile=LexicalSearchProfile(
             lexical_config_version=processing_profile.lexical_config_version,

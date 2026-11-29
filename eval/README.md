@@ -387,13 +387,14 @@ ledger afterward. Keep raw streams, local IDs, and unreviewed results out of Git
 
 ## Weighted OR lexical retrieval experiment
 
-The PostgreSQL adapter supports an opt-in `weighted_or` strategy for plain queries. A chunk
+Local source-ID research with RRF defaults to `weighted_or` for plain queries. A chunk
 can match any query lexeme. Its score sums the inverse document frequency of each distinct
 matched lexeme, where the corpus consists of the eligible chunks in the query's scope. The
 formula is `ln(1 + (N - df + 0.5) / (df + 0.5))`, with `N` eligible chunks and `df` eligible
 chunks containing the lexeme. Queries using explicit phrases, `OR`, or exclusions, and
-queries outside the one-to-16-lexeme range, use the existing `websearch` strategy. The app
-continues to use `websearch` by default.
+queries outside the one-to-16-lexeme range, use the existing `websearch` strategy.
+Evaluation profiles select the strategy explicitly. Keep `websearch` for runs that include
+archive discovery, and select only research cases to evaluate `weighted_or` in the live runner.
 
 The 2026-11-17 pilot replay used the original document scopes, the same saved Pinecone hits,
 and the existing RRF and context expansion. The comparison measures ranks in the eight
@@ -408,4 +409,8 @@ selected passages before generation preflight. It made no provider calls.
 
 In a separate lexical-adapter control for D07, both strategies returned five stem matches in
 the IREN scope and zero exact `Inferize` matches. The experiment measured retrieval only.
-Archive-wide latency and answer quality remain open checks before making this an app option.
+In a later fixed-vector replay of 36 research cases, Weighted OR increased the number of
+expected targets in the final context from 40/55 to 46/55 and fully covered answer cases from
+20/30 to 24/30. One previously complete case lost a target. The replay reused the original
+document scopes and measured retrieval only. Archive-wide latency and answer quality remain
+separate checks.

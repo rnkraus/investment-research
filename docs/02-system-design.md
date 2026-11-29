@@ -181,6 +181,10 @@ flowchart LR
 
 - Route structured aggregation and metadata lookup to PostgreSQL.
 - Store a versioned PostgreSQL `tsvector`, index it with GIN, and rank candidates with `ts_rank_cd` as the low-operations lexical baseline.
+- Local source-ID research with RRF uses Weighted OR by default. It admits partial matches
+  and scores distinct terms by their inverse document frequency in the eligible chunk scope.
+  Explicit full-text syntax and queries outside the supported term count use `websearch`.
+  Archive discovery retains `websearch`; evaluation profiles select their own strategy.
 - Use `pg_trgm` only for explicitly designed phrase, identifier, or fuzzy-match behavior; it does not replace full-text search.
 - Use Pinecone for dense multilingual candidates.
 - Fuse independent rankings with unweighted Reciprocal Rank Fusion (RRF).
