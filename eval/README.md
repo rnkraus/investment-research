@@ -166,6 +166,46 @@ Archive discovery uses the existing keyword/semantic/hybrid service, independent
 mode; it never generates answers. Its lexical strategy remains `websearch`; a mixed discovery
 profile selecting research `weighted_or` is rejected rather than silently relabeled.
 
+### Review retrieval ranks
+
+Define the question and a `context_targets` entry for each required passage. The source is an
+alias from the catalog's `sources` mapping. Use a physical PDF page and a short line from the
+original, or use an exact chunk UUID from a retrieval diagnostic.
+
+```json
+{
+  "id": "reported-revenue",
+  "source": "earnings-release",
+  "pages": [2],
+  "markers": ["total revenue was"]
+}
+```
+
+```json
+{
+  "id": "reported-revenue",
+  "source": "earnings-release",
+  "chunk_id": "00000000-0000-4000-8000-000000000001"
+}
+```
+
+Use `"pages": [null]` for a plain-text source. All supplied text markers must match the same
+passage after case and whitespace normalization. A chunk UUID applies to the recorded
+processing version. Page and line targets are preferable for comparisons across rechunking.
+Discovery cases can declare targets for passages. Company cards and title-only expectations
+still require manual review.
+
+The HTML report shows each target's final position and labels it **Top 8**,
+**Retrieved outside top 8**, or **Not retrieved in recorded results**. For new research runs it
+also shows available Keyword, Vector, RRF and preflight ranks. Vector ranks describe canonical
+qualified candidates. A previous selection without candidate ranks is labeled separately when a
+target is missing from its context. The short `evaluation_workflow run` command writes the report
+after the run. Use `evaluation_workflow report` to view the new presentation for an earlier run.
+
+Searchable documents define passage scoring. A retained failed processing record does not
+block collection if another searchable document resolves its required title or that title is
+outside the selected cases. Wait for in-progress processing before starting an evaluation.
+
 For all 19 cases, use [the full profile](profiles/full-retrieval.example.toml). With all three
 archive modes it requests **33 observations**: 12 research contexts plus 7 discovery cases in
 three modes. Selecting only `archive.modes = ["keyword"]` requests 19 observations. Repetitions

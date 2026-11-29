@@ -2,6 +2,7 @@
 
 import json
 import sys
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -33,6 +34,8 @@ from investment_research.modules.research.contracts import (
     QueryDecompositionMode,
     ResearchModel,
 )
+from investment_research.modules.search.domain import RetrievalFilters, RetrievalOrigin
+from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from scripts import run_portfolio_evaluation as runner
 from scripts.evaluation_profiles import ResolvedEvaluationProfile, resolve_profile
 from scripts.portfolio_live_runtime import (
@@ -153,13 +156,20 @@ def stub_container(live: ResolvedEvaluationProfile) -> tuple[ApiContainer, Answe
                 document_id=source.document_id,
                 document_version_id=source.document_version_id,
                 structure_block_id=UUID(int=904),
-                source_locator_kind=SourceLocatorKind.PDF_PAGE,
-                page_number=target.pages[0] or 1,
+                source_locator_kind=(
+                    SourceLocatorKind.PDF_PAGE
+                    if target.pages[0]
+                    else SourceLocatorKind.TEXT_PASSAGE
+                ),
+                page_number=target.pages[0],
                 text=" ".join(target.markers),
             ),
         ),
     )
     container = Mock(spec=ApiContainer)
+    session = Mock()
+    session.scalars.return_value.one_or_none.return_value = None
+    container.session_factory.return_value = nullcontext(session)
     container.list_documents_service = Mock()
     container.retrieve_research_service = Mock()
     container.answer_research_request_service = Mock()
@@ -187,6 +197,81 @@ def test_fresh_retrieval_runs_app_search_but_never_generates_an_answer(
     assert snapshot["selections"][0]["stage"] == "final_generation_context"
     assert snapshot["settings"]["text_neighbors"] is True
     assert json.loads((tmp_path / "results.jsonl").read_text())["manual_answer_review_required"]
+
+
+def test_collector_ranks_candidates_even_when_outside_final_context(
+    live: ResolvedEvaluationProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    container, prepared = stub_container(live)
+    source = prepared.sources[0]
+    target = live.cases[0].context_targets[0]
+    context = container.identity_context_provider.resolve()
+    session = Mock()
+    container.session_factory.return_value = nullcontext(session)  # type: ignore[attr-defined]
+    session.scalars.return_value.one_or_none.return_value.to_domain.return_value = SimpleNamespace(
+        id=UUID(int=999),
+        normalized_query=live.cases[0].question,
+        filters=RetrievalFilters(),
+        lexical_config_version="m1-english-lexical-v1",
+        lexical_candidate_limit=20,
+    )
+    candidate_id = UUID(int=905)
+    session.execute.return_value.tuples.return_value = (
+        (
+            candidate_id,
+            source.document_id,
+            source.document_version_id,
+            source.structure_block_id,
+            source.source_locator_kind,
+            source.page_number,
+            source.text,
+        ),
+    )
+    monkeypatch.setattr(
+        SqlAlchemyRetrievalRepository,
+        "list_candidates",
+        Mock(
+            return_value=(
+                SimpleNamespace(
+                    chunk_id=candidate_id,
+                    origin=RetrievalOrigin.LEXICAL,
+                    rank=12,
+                    fused_rank=9,
+                    selection_rank=None,
+                ),
+            )
+        ),
+    )
+    service = container.answer_research_request_service.model_services
+    assert service is not None
+    service[(ResearchModel.TERRA, ResearchModel.TERRA)].prepare_generation_input.return_value = (  # type: ignore[attr-defined]
+        prepared.model_copy(update={"sources": ()})
+    )
+    result = runner.collect(container, live, RunBudget(80_000, 8), tmp_path)
+    assert result["status"] == "completed"
+    record = json.loads((tmp_path / "results.jsonl").read_text())["retrieval_score"]
+    assert record["candidate_evidence_ranks"][target.id] == {"lexical": [12], "rrf": [9]}
+    assert record["evidence_in_top_8"][target.id] is False
+    assert context.workspace_id in session.scalars.call_args.args[0].compile().params.values()
+
+
+def test_corpus_accepts_a_failed_duplicate_but_requires_the_searchable_target(
+    live: ResolvedEvaluationProfile,
+) -> None:
+    container, prepared = stub_container(live)
+    catalog = container.list_documents_service.list_documents.return_value  # type: ignore[attr-defined]
+    entries = tuple(catalog.items)
+    source = next(item for item in entries if item.document_id == prepared.sources[0].document_id)
+    assert source.processing is not None
+    failed = source.model_copy(
+        update={
+            "document_id": UUID(int=800),
+            "processing": source.processing.model_copy(update={"state": ProcessingState.FAILED}),
+        }
+    )
+    assert len(sources_for(live, (*entries, failed))) == len(entries)
+    with pytest.raises(LiveEvaluationError, match="one searchable document"):
+        sources_for(live, tuple(item for item in (*entries, failed) if item is not source))
 
 
 def test_collector_persists_matching_case_journal_and_run_usage(

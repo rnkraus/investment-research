@@ -1,6 +1,5 @@
 """Render escaped, self-contained evaluation summaries without raw questions or source text."""
 
-from collections.abc import Mapping
 from html import escape
 from pathlib import Path
 from statistics import median
@@ -10,7 +9,21 @@ from scripts.evaluate_portfolio import compare_saved
 from scripts.evaluation_profiles import checked_repository_file
 from scripts.evaluation_run_artifacts import RunArtifactError, SavedRun
 from scripts.evaluation_usage import UsageSummary
-from scripts.portfolio_snapshots import evidence_ranks, selection_key
+from scripts.portfolio_snapshots import (
+    EVIDENCE_TOP_K,
+    RecordedSelection,
+    evidence_ranks,
+    selection_key,
+)
+from scripts.score_portfolio_retrieval import Case
+
+_RANK_LABELS = {
+    "lexical": "Keyword",
+    "dense": "Vector",
+    "rrf": "RRF",
+    "structured": "Structured",
+    "before_preflight": "Before context preflight",
+}
 
 _STYLE = """
 body{font:16px/1.5 system-ui,sans-serif;color:#17202e;background:#f5f7fa;margin:0}
@@ -149,18 +162,46 @@ def metadata(run: SavedRun, heading: str) -> str:
     )
 
 
-def _marker_cell(found: Mapping[str, list[int]], *, answer: bool) -> str:
-    if not answer:
+def _marker_cell(case: Case, row: RecordedSelection) -> str:
+    found = evidence_ranks(case, row)
+    if case.kind == "abstention" or not found:
         label = badge("Manual review", "gray")
     else:
         count = sum(bool(ranks) for ranks in found.values())
         color = "green" if found and count == len(found) else "orange" if count else "red"
         label = badge(f"{count}/{len(found)} markers", color)
-    detail = "; ".join(
-        f"{name}: {', '.join(map(str, ranks)) if ranks else 'missing'}"
-        for name, ranks in found.items()
-    )
-    return label + (f"<br><small>{text(detail)}</small>" if detail else "")
+    lines = []
+    for target in case.context_targets:
+        ranks = found[target.id]
+        candidates = row.candidate_evidence_ranks
+        stages = candidates[target.id] if candidates is not None else {}
+        if ranks and ranks[0] <= EVIDENCE_TOP_K:
+            outcome = badge("Top 8", "green")
+        elif ranks or stages:
+            outcome = badge("Retrieved outside top 8", "orange")
+        elif candidates is None and row.archive_mode is None:
+            outcome = badge("Outside recorded context", "gray")
+        else:
+            outcome = badge("Not retrieved in recorded results", "red")
+        place = target.source
+        if target.pages:
+            place += " · " + " / ".join(f"p. {page}" if page else "text" for page in target.pages)
+        if target.chunk_id is not None:
+            place += " · exact chunk"
+        rank_label = "Result" if row.archive_mode else "Final context"
+        detail = [f"{rank_label} #{', #'.join(map(str, ranks))}" if ranks else f"{rank_label} —"]
+        detail.extend(
+            f"{_RANK_LABELS[stage]} #{', #'.join(map(str, stages[stage]))}"
+            for stage in _RANK_LABELS
+            if stage in stages
+        )
+        if candidates is None and row.archive_mode is None:
+            detail.append("Candidate ranks not recorded")
+        lines.append(
+            f"<div><strong>{text(target.id)}</strong> · {text(place)}<br>{outcome}"
+            f"<br><small>{text(' · '.join(detail))}</small></div>"
+        )
+    return label + "".join(lines)
 
 
 def render_run(run: SavedRun) -> str:
@@ -193,10 +234,7 @@ def render_run(run: SavedRun) -> str:
         markers = (
             badge("No context recorded", "gray")
             if row is None
-            else _marker_cell(
-                evidence_ranks(cases[case_id], row),
-                answer=cases[case_id].kind == "answer",
-            )
+            else _marker_cell(cases[case_id], row)
         )
         locations = (
             "; ".join(
@@ -220,8 +258,7 @@ def render_run(run: SavedRun) -> str:
             text(completeness_text(usage)),
         )
         lines.append("<tr>" + "".join(f"<td>{value}</td>" for value in values) + "</tr>")
-    body = metadata(run, "Recorded configuration and execution")
-    body += "<section><h2>Per-case results</h2><p class=small>Model outcomes are recorded states, "
+    body = "<section><h2>Per-case results</h2><p class=small>Model outcomes are recorded states, "
     body += (
         "not independent quality judgments. Company cards and title hits "
         "remain in results.jsonl.</p>"
@@ -246,7 +283,7 @@ def render_run(run: SavedRun) -> str:
         + "".join(lines)
         + "</tbody></table></div></section>"
     )
-    body += usage_roles(run)
+    body += metadata(run, "Recorded configuration and execution") + usage_roles(run)
     return document("Evaluation report", body)
 
 
@@ -320,7 +357,6 @@ def render_comparison(baseline: SavedRun, candidate: SavedRun) -> str:
     for change in changes:
         key = change["case"], change["archive_mode"], change["repetition"]
         old, new = before[key], after[key]
-        answer = cases[key[0]].kind == "answer"
         delta = (
             "Gained: "
             + ", ".join(change["gained_evidence_markers"] or ["none"])
@@ -338,8 +374,8 @@ def render_comparison(baseline: SavedRun, candidate: SavedRun) -> str:
         )
         values = (
             text(f"{key[0]} · {key[1] or 'research'} · repeat {key[2]}"),
-            _marker_cell(evidence_ranks(cases[key[0]], old), answer=answer),
-            _marker_cell(evidence_ranks(cases[key[0]], new), answer=answer),
+            _marker_cell(cases[key[0]], old),
+            _marker_cell(cases[key[0]], new),
             text(delta + ("; ranks: " + ranks if ranks else "")),
             text(f"+{len(change['added_passages'])} / -{len(change['removed_passages'])}"),
             text(f"{bt.get(key, '—')} → {ct.get(key, '—')} ms"),

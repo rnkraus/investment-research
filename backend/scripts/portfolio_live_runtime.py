@@ -18,6 +18,7 @@ from investment_research.modules.operations.application import (
     ProviderOperationCompletion,
 )
 from investment_research.modules.operations.domain import ProviderOperationState
+from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.search.contracts import DenseRetrievalHit, DenseRetrievalQuery
 from investment_research.modules.search.ports import DenseRetriever
 from scripts.evaluation_profiles import REPOSITORY_ROOT, ResolvedEvaluationProfile
@@ -232,14 +233,25 @@ def inventory(container: ApiContainer, context: WorkspaceContext) -> tuple[Docum
 def sources_for(
     resolved: ResolvedEvaluationProfile, items: tuple[DocumentListEntry, ...]
 ) -> tuple[RecordedSource, ...]:
-    titles = [item.title for item in items]
-    required = {alias for case in resolved.cases for alias in case.document_scope}
-    if any(titles.count(resolved.catalog.sources[alias]) != 1 for alias in required):
-        raise LiveEvaluationError("required catalog titles must resolve to one current document")
-    if not items or any(
-        item.processing is None or item.processing.state != "SEARCHABLE" for item in items
+    if any(
+        item.processing is None
+        or item.processing.state not in {ProcessingState.SEARCHABLE, ProcessingState.FAILED}
+        for item in items
     ):
-        raise LiveEvaluationError("freeze a nonempty, fully searchable corpus before execution")
+        raise LiveEvaluationError("freeze the corpus after document processing ends")
+    searchable = tuple(
+        item
+        for item in items
+        if item.processing is not None and item.processing.state == ProcessingState.SEARCHABLE
+    )
+    titles = [item.title for item in searchable]
+    required = {alias for case in resolved.cases for alias in case.document_scope} | {
+        target.source for case in resolved.cases for target in case.context_targets
+    }
+    if any(titles.count(resolved.catalog.sources[alias]) != 1 for alias in required):
+        raise LiveEvaluationError("required catalog titles must resolve to one searchable document")
+    if not searchable:
+        raise LiveEvaluationError("freeze a nonempty searchable corpus before execution")
     aliases = {title: alias for alias, title in resolved.catalog.sources.items()}
     sources = tuple(
         RecordedSource(
@@ -248,7 +260,7 @@ def sources_for(
             document_version_id=item.document_version_id,
             title=item.title,
         )
-        for item in items
+        for item in searchable
     )
     if len({item.alias for item in sources}) != len(sources):
         raise LiveEvaluationError("catalog source titles must identify unique documents")

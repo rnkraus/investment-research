@@ -2,10 +2,49 @@
 
 import json
 from typing import Literal
+from uuid import UUID
 
 import pytest
 
+from scripts.portfolio_snapshots import RecordedPassage, RecordedSelection, score_selection
 from scripts.score_portfolio_retrieval import Case, Catalog, SnapshotError, Target, score
+
+
+def test_exact_chunk_target_requires_source_and_distinguishes_discovery_rank_from_top_eight() -> (
+    None
+):
+    target = Target(id="quoted-line", source="release", chunk_id=UUID(int=9))
+    case = Case(
+        id="D08",
+        kind="discovery",
+        question="Find the result",
+        expected="The release",
+        discovery_scope="Keyword",
+        context_targets=(target,),
+    )
+    selected = tuple(
+        RecordedPassage(
+            chunk_id=UUID(int=rank),
+            source="release" if rank != 10 else "other",
+            page=2,
+            text="The result",
+        )
+        for rank in range(1, 11)
+    )
+    row = RecordedSelection(
+        case=case.id,
+        question=case.question,
+        archive_mode="keyword",
+        stage="archive_results",
+        selected=selected,
+    )
+    result = score_selection(case, row)
+    assert result["evidence_marker_ranks"] == {"quoted-line": [9]}
+    assert result["evidence_in_top_8"] == {"quoted-line": False}
+    wrong_source = case.model_copy(
+        update={"context_targets": (target.model_copy(update={"source": "other"}),)}
+    )
+    assert score_selection(wrong_source, row)["evidence_marker_ranks"] == {"quoted-line": []}
 
 
 def sample_catalog() -> Catalog:
