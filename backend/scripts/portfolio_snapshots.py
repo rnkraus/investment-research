@@ -109,6 +109,11 @@ class RecordedPassage(ProfileModel):
     text_is_truncated: bool = False
 
 
+class RecordedCandidate(ProfileModel):
+    passage: RecordedPassage
+    ranks: dict[CandidateStage, PositiveRank] = Field(min_length=1)
+
+
 def compatible_passages(left: RecordedPassage, right: RecordedPassage) -> bool:
     """Permit an explicitly clipped archive preview of the same immutable chunk."""
 
@@ -133,6 +138,7 @@ class RecordedSelection(ProfileModel):
     ]
     candidate_pool_sha256: Digest | None = None
     candidate_evidence_ranks: CandidateRanks | None = None
+    candidate_passages: tuple[RecordedCandidate, ...] | None = Field(default=None, max_length=100)
     selected: tuple[RecordedPassage, ...] = Field(max_length=20)
 
     @model_validator(mode="after")
@@ -143,6 +149,13 @@ class RecordedSelection(ProfileModel):
             raise ValueError("only archive results may specify a discovery mode")
         if self.archive_mode is not None and self.candidate_evidence_ranks is not None:
             raise ValueError("only research snapshots record separate candidate ranks")
+        if self.candidate_passages is not None and (
+            self.archive_mode is not None
+            or len({item.passage.chunk_id for item in self.candidate_passages})
+            != len(self.candidate_passages)
+            or any(item.passage.text_is_truncated for item in self.candidate_passages)
+        ):
+            raise ValueError("candidate passages require a research selection and unique chunks")
         if self.archive_mode is None and len(self.selected) > 8:
             raise ValueError("research selection exceeds eight chunks")
         if any(
@@ -182,7 +195,10 @@ class EvaluationSnapshot(ProfileModel):
                 > self.settings.rag.context.character_limit
             ):
                 raise ValueError("saved research context exceeds its recorded limits")
-            for passage in selection.selected:
+            for passage in (
+                *selection.selected,
+                *(item.passage for item in selection.candidate_passages or ()),
+            ):
                 if passage.source not in aliases or not passage.text.strip():
                     raise ValueError("passage has an unknown source or empty text")
                 if passage.chunk_id in chunks and not compatible_passages(
@@ -248,7 +264,11 @@ def selected_rows(
             saved_case.kind != "discovery"
             and snapshot.settings.scope == "catalog_documents"
             and any(
-                passage.source not in saved_case.document_scope for passage in selection.selected
+                passage.source not in saved_case.document_scope
+                for passage in (
+                    *selection.selected,
+                    *(candidate.passage for candidate in selection.candidate_passages or ()),
+                )
             )
         ):
             raise OfflineEvaluationError("saved passage lies outside the declared document scope")

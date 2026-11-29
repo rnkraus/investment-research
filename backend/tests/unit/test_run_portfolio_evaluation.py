@@ -199,8 +199,12 @@ def test_fresh_retrieval_runs_app_search_but_never_generates_an_answer(
     assert json.loads((tmp_path / "results.jsonl").read_text())["manual_answer_review_required"]
 
 
+@pytest.mark.parametrize("include_passages", [False, True])
 def test_collector_ranks_candidates_even_when_outside_final_context(
-    live: ResolvedEvaluationProfile, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    live: ResolvedEvaluationProfile,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    include_passages: bool,
 ) -> None:
     container, prepared = stub_container(live)
     source = prepared.sources[0]
@@ -239,6 +243,13 @@ def test_collector_ranks_candidates_even_when_outside_final_context(
                     fused_rank=9,
                     selection_rank=None,
                 ),
+                SimpleNamespace(
+                    chunk_id=candidate_id,
+                    origin=RetrievalOrigin.DENSE,
+                    rank=4,
+                    fused_rank=9,
+                    selection_rank=None,
+                ),
             )
         ),
     )
@@ -247,11 +258,24 @@ def test_collector_ranks_candidates_even_when_outside_final_context(
     service[(ResearchModel.TERRA, ResearchModel.TERRA)].prepare_generation_input.return_value = (  # type: ignore[attr-defined]
         prepared.model_copy(update={"sources": ()})
     )
-    result = runner.collect(container, live, RunBudget(80_000, 8), tmp_path)
+    result = runner.collect(
+        container, live, RunBudget(80_000, 8), tmp_path, include_passages=include_passages
+    )
     assert result["status"] == "completed"
     record = json.loads((tmp_path / "results.jsonl").read_text())["retrieval_score"]
-    assert record["candidate_evidence_ranks"][target.id] == {"lexical": [12], "rrf": [9]}
+    assert record["candidate_evidence_ranks"][target.id] == {
+        "lexical": [12],
+        "dense": [4],
+        "rrf": [9],
+    }
     assert record["evidence_in_top_8"][target.id] is False
+    recorded = json.loads((tmp_path / "snapshot.json").read_text())["selections"][0]
+    if include_passages:
+        (candidate,) = recorded["candidate_passages"]
+        assert candidate["ranks"] == {"lexical": 12, "dense": 4, "rrf": 9}
+        assert candidate["passage"]["text"] == source.text
+    else:
+        assert recorded["candidate_passages"] is None
     assert context.workspace_id in session.scalars.call_args.args[0].compile().params.values()
 
 

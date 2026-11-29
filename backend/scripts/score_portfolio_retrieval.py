@@ -26,11 +26,14 @@ class Target(CatalogModel):
     pages: tuple[Page | None, ...] = ()
     markers: tuple[ShortText, ...] = ()
     chunk_id: UUID | None = None
+    expected_quote: Annotated[str, Field(min_length=1, max_length=4_000)] | None = None
 
     @model_validator(mode="after")
     def require_passage_locator(self) -> Self:
         if self.chunk_id is None and (not self.pages or not self.markers):
             raise ValueError("evidence requires a chunk ID or a page and text markers")
+        if self.expected_quote is not None and not self.expected_quote.strip():
+            raise ValueError("the expected quote must contain visible text")
         return self
 
 

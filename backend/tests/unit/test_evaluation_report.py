@@ -4,10 +4,13 @@ import hashlib
 import json
 import shutil
 import socket
+from dataclasses import replace
+from html import escape
 from pathlib import Path
 from tomllib import loads
 from typing import Any
 from unittest.mock import Mock
+from uuid import UUID
 
 import dotenv
 import pytest
@@ -15,8 +18,9 @@ import pytest
 from scripts.evaluation_profiles import resolve_profile
 from scripts.evaluation_report import render_comparison, render_run, write_report
 from scripts.evaluation_run_artifacts import load_run
-from scripts.portfolio_snapshots import OfflineEvaluationError, settings_for
+from scripts.portfolio_snapshots import OfflineEvaluationError, RecordedSelection, settings_for
 from scripts.run_portfolio_evaluation import preview
+from scripts.score_portfolio_retrieval import Case, Target
 from tests.unit.test_evaluate_portfolio import saved as saved
 from tests.unit.test_evaluation_profiles import prepared as prepared
 from tests.unit.test_evaluation_profiles import write_toml
@@ -168,6 +172,167 @@ def test_report_shows_candidate_rank_and_top_eight_as_distinct_states(
     assert "Retrieved outside top 8" in rendered
     assert "Keyword #12" in rendered and "Vector #4" in rendered and "RRF #9" in rendered
     assert "Not retrieved in recorded results" in rendered
+
+
+def test_local_detail_report_escapes_questions_and_lists_saved_candidates(
+    bundle: tuple[Path, Path],
+) -> None:
+    root, _ = bundle
+    directory = root / "outputs/run"
+
+    def add_candidates(value: dict[str, Any]) -> None:
+        row = value["selections"][0]
+        selected = row["selected"][0]
+        row["candidate_passages"] = [
+            {"passage": selected, "ranks": {"lexical": 1, "dense": 2, "rrf": 1}},
+            {
+                "passage": selected
+                | {
+                    "chunk_id": "00000000-0000-4000-8000-000000000099",
+                    "text": "<script>retrieved-only passage</script>",
+                },
+                "ranks": {"dense": 12, "rrf": 10},
+            },
+        ]
+
+    mutate(directory / "snapshot.json", add_candidates)
+    run = load_run("outputs/run")
+    detailed = render_run(run, include_passages=True)
+    summary = render_run(run)
+    assert "Questions and evidence" in detailed
+    assert escape(run.definition.cases[0].question) in detailed
+    assert "Recorded source passage" in detailed
+    assert "<summary>Other recorded search hits (1)</summary>" in detailed
+    assert "Keyword #1 · Vector #2 · RRF #1" in detailed
+    assert "Vector #12 · RRF #10" in detailed
+    assert "&lt;script&gt;retrieved-only passage&lt;/script&gt;" in detailed
+    assert "<script>" not in detailed
+    assert "retrieved-only passage" not in summary
+
+
+def test_detail_report_shows_one_expected_quote_with_results_per_search_mode(
+    bundle: tuple[Path, Path],
+) -> None:
+    run = load_run("outputs/run")
+    assert run.scored is not None
+    passage = run.scored.rows[0].selected[0]
+    target = Target(
+        id="expected",
+        source=passage.source,
+        chunk_id=passage.chunk_id,
+        expected_quote="One reviewed quotation",
+    )
+    case = Case(
+        id="D10",
+        kind="discovery",
+        question="Which report?",
+        expected="A reviewed passage",
+        discovery_scope="Whole archive",
+        context_targets=(target,),
+    )
+    modes = run.definition.profile.archive.model_copy(
+        update={"modes": ("keyword", "hybrid", "semantic")}
+    )
+    profile = run.definition.profile.model_copy(update={"archive": modes})
+    first = RecordedSelection(
+        case=case.id,
+        question=case.question,
+        stage="archive_results",
+        archive_mode="keyword",
+        selected=(),
+    )
+    others = tuple(
+        passage.model_copy(update={"chunk_id": UUID(int=index), "text": "Unrelated result"})
+        for index in range(1, 12)
+    )
+    detailed = render_run(
+        replace(
+            run,
+            definition=replace(run.definition, cases=(case,), profile=profile),
+            scored=replace(
+                run.scored,
+                rows=(
+                    first,
+                    first.model_copy(
+                        update={"archive_mode": "hybrid", "selected": (*others, passage)}
+                    ),
+                    first.model_copy(update={"archive_mode": "semantic", "selected": (passage,)}),
+                ),
+            ),
+        ),
+        include_passages=True,
+    )
+    assert detailed.count("One reviewed quotation") == 1
+    outcomes = detailed.split('<ul class="mode-results">', 1)[1].split("</ul>", 1)[0]
+    keyword, semantic, hybrid, preflight, final, _ = outcomes.split("</li>")
+    assert "Keyword" in keyword and "Not retrieved" in keyword
+    assert "Result —" not in keyword
+    assert "Semantic" in semantic and semantic.index("Rank #1") < semantic.index("Top 8")
+    assert "Hybrid" in hybrid and hybrid.index("Rank #12") < hybrid.index("outside top 8")
+    assert "Before context preflight" in preflight and "Not applicable" in preflight
+    assert "Final context" in final and "Not applicable" in final
+
+
+@pytest.mark.parametrize("ranks_recorded", [True, False])
+def test_detail_report_shows_search_stages_for_each_research_target(
+    bundle: tuple[Path, Path], ranks_recorded: bool
+) -> None:
+    run = load_run("outputs/run")
+    assert run.scored is not None
+    first = run.scored.rows[0]
+    passage = first.selected[0]
+    targets = tuple(
+        Target(id=key, source=passage.source, chunk_id=chunk_id, expected_quote=quote)
+        for key, chunk_id, quote in (
+            ("in-context", passage.chunk_id, "First reviewed quotation"),
+            ("outside-context", UUID(int=42), "Second reviewed quotation"),
+        )
+    )
+    case = run.definition.cases[0].model_copy(update={"context_targets": targets})
+    ranks = {
+        "in-context": {"lexical": (2,), "rrf": (1,), "before_preflight": (2,)},
+        "outside-context": {"dense": (12,)},
+    }
+    row = first.model_copy(
+        update={
+            "selected": (passage,),
+            "candidate_evidence_ranks": ranks if ranks_recorded else None,
+        }
+    )
+    detailed = render_run(
+        replace(
+            run,
+            definition=replace(run.definition, cases=(case,)),
+            scored=replace(run.scored, rows=(row,)),
+        ),
+        include_passages=True,
+    )
+    outcomes = []
+    for target in targets:
+        quote = f"<blockquote>{target.expected_quote}</blockquote>"
+        assert detailed.count(quote) == 1
+        after_quote = detailed.split(quote, 1)[1].split("</ul>", 1)[0]
+        outcomes.append(after_quote.split("</li>")[:-1])
+    for keyword, semantic, hybrid, preflight, final in outcomes:
+        assert "Keyword (lexical)" in keyword
+        assert "Semantic (vector)" in semantic
+        assert "Hybrid (RRF)" in hybrid
+        assert "Before context preflight" in preflight
+        assert "Final context" in final
+    first_keyword, first_semantic, first_hybrid, first_preflight, first_final = outcomes[0]
+    second_keyword, second_semantic, second_hybrid, second_preflight, second_final = outcomes[1]
+    assert first_final.index("Rank #1") < first_final.index("Top 8")
+    assert "Outside final context" in second_final
+    if ranks_recorded:
+        assert "Rank #2" in first_keyword
+        assert "Not retrieved" in first_semantic
+        assert "Rank #1" in first_hybrid
+        assert "Rank #2" in first_preflight
+        assert "Not retrieved" in second_keyword and "Not retrieved" in second_hybrid
+        assert "Rank #12" in second_semantic
+        assert "Not retrieved" in second_preflight
+    else:
+        assert all("Rank not recorded" in stage for outcome in outcomes for stage in outcome[:4])
 
 
 @pytest.mark.parametrize(

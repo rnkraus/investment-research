@@ -165,7 +165,10 @@ def test_mixed_catalog_executes_every_case_mode_and_repetition_and_replays(
     container = discovery_container(full)
     research_calls: list[str] = []
 
-    def research(*args: Any) -> tuple[RecordedSelection, dict[str, object]]:
+    def research(
+        *args: Any, include_passages: bool = False
+    ) -> tuple[RecordedSelection, dict[str, object]]:
+        assert not include_passages
         case, repetition = args[3:5]
         research_calls.append(case.id)
         return RecordedSelection(
@@ -263,7 +266,7 @@ def test_mixed_snapshot_retains_archive_preview_and_longer_research_context(
     monkeypatch.setattr(
         runner,
         "collect_case",
-        lambda *args: (row(args[3], "final_generation_context"), {"status": "retrieved"}),
+        lambda *args, **kwargs: (row(args[3], "final_generation_context"), {"status": "retrieved"}),
     )
     result = runner.collect(container, resolved, RunBudget(80_000, 100), tmp_path)
     assert result["status"] == "completed"

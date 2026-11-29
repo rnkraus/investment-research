@@ -18,6 +18,7 @@ from scripts.portfolio_live_runtime import LiveEvaluationError
 from scripts.portfolio_snapshots import (
     CandidateRanks,
     CandidateStage,
+    RecordedCandidate,
     RecordedPassage,
     RecordedSource,
     passage_matches_target,
@@ -31,13 +32,12 @@ _LANES: dict[RetrievalOrigin, CandidateStage] = {
 }
 
 
-def candidate_evidence_ranks(
+def read_ranked_candidates(
     container: ApiContainer,
     context: WorkspaceContext,
     request_id: UUID,
-    case: Case,
     sources: tuple[RecordedSource, ...],
-) -> CandidateRanks | None:
+) -> tuple[RecordedCandidate, ...] | None:
     """Read the bounded result of this request without another search or provider call."""
     with container.session_factory() as session:
         run_row = session.scalars(
@@ -72,15 +72,40 @@ def candidate_evidence_ranks(
     if passages.keys() != ids:
         raise LiveEvaluationError("candidate eligibility changed before evaluation scoring")
 
+    by_chunk: dict[UUID, dict[CandidateStage, int]] = {}
+    for candidate in candidates:
+        ranks = by_chunk.setdefault(candidate.chunk_id, {})
+        ranks[_LANES[candidate.origin]] = candidate.rank
+        if candidate.fused_rank is not None:
+            ranks["rrf"] = candidate.fused_rank
+        if candidate.selection_rank is not None:
+            ranks["before_preflight"] = candidate.selection_rank
+    return tuple(
+        RecordedCandidate(passage=passages[chunk_id], ranks=ranks)
+        for chunk_id, ranks in by_chunk.items()
+    )
+
+
+def score_ranked_candidates(
+    case: Case, candidates: tuple[RecordedCandidate, ...]
+) -> CandidateRanks:
     ranks: CandidateRanks = {}
     for target in case.context_targets:
         matches: dict[CandidateStage, set[int]] = {}
         for candidate in candidates:
-            if passage_matches_target(passages[candidate.chunk_id], target):
-                matches.setdefault(_LANES[candidate.origin], set()).add(candidate.rank)
-                if candidate.fused_rank is not None:
-                    matches.setdefault("rrf", set()).add(candidate.fused_rank)
-                if candidate.selection_rank is not None:
-                    matches.setdefault("before_preflight", set()).add(candidate.selection_rank)
+            if passage_matches_target(candidate.passage, target):
+                for stage, rank in candidate.ranks.items():
+                    matches.setdefault(stage, set()).add(rank)
         ranks[target.id] = {stage: tuple(sorted(values)) for stage, values in matches.items()}
     return ranks
+
+
+def candidate_evidence_ranks(
+    container: ApiContainer,
+    context: WorkspaceContext,
+    request_id: UUID,
+    case: Case,
+    sources: tuple[RecordedSource, ...],
+) -> CandidateRanks | None:
+    candidates = read_ranked_candidates(container, context, request_id, sources)
+    return None if candidates is None else score_ranked_candidates(case, candidates)

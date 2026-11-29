@@ -25,7 +25,11 @@ from scripts.evaluation_profiles import (
     checked_repository_file,
     resolve_profile,
 )
-from scripts.portfolio_candidate_ranks import candidate_evidence_ranks
+from scripts.portfolio_candidate_ranks import (
+    candidate_evidence_ranks,
+    read_ranked_candidates,
+    score_ranked_candidates,
+)
 from scripts.portfolio_discovery import collect_discovery, discovery_commands
 from scripts.portfolio_live_runtime import (
     LiveEvaluationError,
@@ -48,6 +52,8 @@ from scripts.portfolio_snapshots import (
     settings_for,
 )
 from scripts.score_portfolio_retrieval import Case
+
+MAX_RECORDED_CANDIDATE_BYTES = 20 * 1_024 * 1_024
 
 
 def preview(resolved: ResolvedEvaluationProfile) -> dict[str, object]:
@@ -120,6 +126,8 @@ def collect_case(
     sources: tuple[RecordedSource, ...],
     case: Case,
     repetition: int,
+    *,
+    include_passages: bool = False,
 ) -> tuple[RecordedSelection | None, dict[str, object]]:
     profile = resolved.profile
     context = container.identity_context_provider.resolve()
@@ -175,21 +183,32 @@ def collect_case(
     record["elapsed_ms"] = round((monotonic() - started) * 1_000)
     if selected is not None:
         assert prepared_input is not None
+        request_id = prepared_input.research_request_id
+        candidates = None
         try:
-            ranks = candidate_evidence_ranks(
-                container, context, prepared_input.research_request_id, case, sources
-            )
+            if include_passages:
+                candidates = read_ranked_candidates(container, context, request_id, sources)
+                ranks = None if candidates is None else score_ranked_candidates(case, candidates)
+            else:
+                ranks = candidate_evidence_ranks(container, context, request_id, case, sources)
         except LiveEvaluationError, SQLAlchemyError:
             record["candidate_diagnostics"] = "unavailable"
         else:
-            selected = selected.model_copy(update={"candidate_evidence_ranks": ranks})
+            selected = selected.model_copy(
+                update={"candidate_evidence_ranks": ranks, "candidate_passages": candidates}
+            )
         record["retrieval_score"] = score_selection(case, selected)
     record["manual_answer_review_required"] = True
     return selected, record
 
 
 def collect(
-    container: ApiContainer, resolved: ResolvedEvaluationProfile, budget: RunBudget, directory: Path
+    container: ApiContainer,
+    resolved: ResolvedEvaluationProfile,
+    budget: RunBudget,
+    directory: Path,
+    *,
+    include_passages: bool = False,
 ) -> dict[str, object]:
     """Journal each result and retain partial failures; never turn markers into answer verdicts."""
 
@@ -201,6 +220,8 @@ def collect(
     rows: list[RecordedSelection] = []
     observations = 0
     failed_observations = 0
+    candidate_bytes = 0
+    omitted_candidate_pools = 0
     manifest: dict[str, object] = {
         "schema_version": 1,
         "started_at": datetime.now(UTC).isoformat(),
@@ -213,6 +234,7 @@ def collect(
         "status": "incomplete",
         "sources": [source.model_dump(mode="json") for source in sources],
         "source_original_hashes_verified": False,
+        "capture_candidate_passages": include_passages,
         "observations": 0,
         "failed_observations": 0,
     }
@@ -234,8 +256,26 @@ def collect(
                                 container, sources, case, repetition, commands[(case.id, mode)]
                             )
                             if mode is not None
-                            else collect_case(container, resolved, sources, case, repetition)
+                            else collect_case(
+                                container,
+                                resolved,
+                                sources,
+                                case,
+                                repetition,
+                                include_passages=include_passages,
+                            )
                         )
+                        if row is not None and row.candidate_passages is not None:
+                            size = sum(
+                                len(item.model_dump_json(indent=2).encode("utf-8"))
+                                for item in row.candidate_passages
+                            )
+                            if candidate_bytes + size > MAX_RECORDED_CANDIDATE_BYTES:
+                                row = row.model_copy(update={"candidate_passages": None})
+                                record["candidate_passages_omitted"] = "recording_size_limit"
+                                omitted_candidate_pools += 1
+                            else:
+                                candidate_bytes += size
                         record["provider_usage"] = budget.current_usage().model_dump(mode="json")
                         journal.write(json.dumps(record, ensure_ascii=False) + "\n")
                         journal.flush()
@@ -263,6 +303,7 @@ def collect(
             provider_calls=budget.calls,
             reserved_model_cost_micro_usd=budget.reserved_micro_usd,
             provider_usage=budget.usage().model_dump(mode="json"),
+            omitted_candidate_pools=omitted_candidate_pools,
             usage_by_case=[item.model_dump(mode="json") for item in budget.case_usage()],
             finished_at=datetime.now(UTC).isoformat(),
         )
@@ -288,7 +329,9 @@ def collect(
     return manifest
 
 
-def execute(resolved: ResolvedEvaluationProfile, output: str) -> dict[str, object]:
+def execute(
+    resolved: ResolvedEvaluationProfile, output: str, *, include_passages: bool = False
+) -> dict[str, object]:
     validate_live_profile(resolved)
     destination = checked_repository_file(
         output + "/manifest.json", subtree="outputs", suffixes=(".json",)
@@ -319,7 +362,7 @@ def execute(resolved: ResolvedEvaluationProfile, output: str) -> dict[str, objec
     container = None
     try:
         container = build_api_container(settings, options=composition_for(resolved, budget))
-        return collect(container, resolved, budget, destination)
+        return collect(container, resolved, budget, destination, include_passages=include_passages)
     except Exception as error:
         if not (destination / "manifest.json").exists():
             (destination / "manifest.json").write_text(
@@ -346,6 +389,7 @@ def main() -> int:
     parser.add_argument("--case", action="append", default=[])
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-public-synthetic", action="store_true")
+    parser.add_argument("--include-passages", action="store_true")
     parser.add_argument("--output", help="New ignored run directory beneath outputs")
     args = parser.parse_args()
     try:
@@ -358,7 +402,7 @@ def main() -> int:
             raise LiveEvaluationError(
                 "execution requires public/synthetic confirmation and --output"
             )
-        result = execute(resolved, args.output)
+        result = execute(resolved, args.output, include_passages=args.include_passages)
         print(
             json.dumps(
                 {

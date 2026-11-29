@@ -195,12 +195,37 @@ processing version. Page and line targets are preferable for comparisons across 
 Discovery cases can declare targets for passages. Company cards and title-only expectations
 still require manual review.
 
+Use `expected_quote` to save a reviewed quotation for display even when the passage is absent
+from the results. A quotation is display data. The source, page, markers, or chunk UUID still
+determine the match.
+
 The HTML report shows each target's final position and labels it **Top 8**,
 **Retrieved outside top 8**, or **Not retrieved in recorded results**. For new research runs it
 also shows available Keyword, Vector, RRF and preflight ranks. Vector ranks describe canonical
 qualified candidates. A previous selection without candidate ranks is labeled separately when a
 target is missing from its context. The short `evaluation_workflow run` command writes the report
 after the run. Use `evaluation_workflow report` to view the new presentation for an earlier run.
+
+Add `--include-passages` to `evaluation_workflow run` to capture the available research
+candidate texts and generate a detailed local report. Each question shows its expected quotes
+once. Research shows Keyword, Semantic, Hybrid (RRF), Before context preflight, and Final
+context rows for each expected passage and repetition. Archive discovery shows one row per
+search mode and repetition and marks both context stages as **Not applicable**. The rank
+comes first. **Top 8** describes the final context or an archive discovery result list.
+Older recordings label unavailable candidate ranks explicitly.
+Open the passage lists to inspect the final context and other search hits. A candidate that
+appears in both search lanes is displayed once with both ranks. For an existing run, use the
+option with `evaluation_workflow report` to display the passages it already recorded:
+
+```shell
+uv run --locked python -m scripts.evaluation_workflow report \
+  outputs/portfolio-live/example --include-passages
+```
+
+The detailed report contains document text and questions. Keep it under ignored `outputs/`.
+Legacy snapshots can show their final context and marker ranks. Candidate texts are only
+available if they were recorded. Large runs can reach the 20 MiB candidate capture limit.
+Affected observations retain their score and report that candidate texts are unavailable.
 
 Searchable documents define passage scoring. A retained failed processing record does not
 block collection if another searchable document resolves its required title or that title is
@@ -239,8 +264,8 @@ zero run budget. It creates no research request and invokes neither answerer nor
 Each ignored run directory contains `profile.toml`, `catalog.json`, `resolved.json`, a flushed
 `results.jsonl` journal, `manifest.json`, and `snapshot.json` when at least one context was captured.
 The manifest records code/config/catalog identities, current document/version identities,
-timings, failures and conservative provider reservations. The corpus must be fully searchable;
-required titles must identify exactly one current document. Catalog metadata is checked before
+timings, failures and conservative provider reservations. Required titles must identify exactly
+one searchable document. Catalog metadata is checked before
 each case and after the run; changes stop collection. This is not an atomic database snapshot,
 an original-file checksum verification or a vector-index reconciliation. Normal canonical
 eligibility checks still run for every retrieval and citation.
