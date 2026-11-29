@@ -188,7 +188,8 @@ flowchart LR
   Both OR modes preserve explicit full-text syntax through Websearch. Weighted OR also falls
   back to Websearch if the query exceeds its term limit. RRF still combines the keyword
   ranking with the dense ranking.
-  Archive discovery retains `websearch`; evaluation profiles select their own strategy.
+  Archive discovery uses the same strategies in Keyword and Hybrid modes, with Weighted OR
+  preselected. Semantic archive search runs the dense lane alone.
 - Use `pg_trgm` only for explicitly designed phrase, identifier, or fuzzy-match behavior; it does not replace full-text search.
 - Use Pinecone for dense multilingual candidates.
 - Fuse independent rankings with unweighted Reciprocal Rank Fusion (RRF).

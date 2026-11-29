@@ -62,7 +62,10 @@ embedding budget admission as semantic search and creates no research or generat
 Existing backend, PostgreSQL, contract, and browser CI checks cover the additional mode.
 
 `PostgresArchiveSearchReader` returns detached canonical lane candidates with original metadata
-from one read scope. Both lanes attach titles and publication dates in their existing SQL query.
+from one read scope. Keyword and hybrid use the same lexical ranking as RAG and accept
+`lexical_strategy` (`weighted_or`, `plain_or`, or `websearch`). Weighted OR is the archive
+default; semantic mode does not use the setting. Both lanes attach titles and publication
+dates in their result SQL query.
 `SearchArchiveService` owns mode selection, shared RRF, deduplication, and the final result limit.
 All modes use the same candidate-to-preview mapping. Hybrid needs no separate metadata read
 after fusion. Query embeddings and provider calls complete before the database read scope opens.

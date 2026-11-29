@@ -86,6 +86,11 @@ test("archive result groups open originals and apply company filters without ask
   await page.getByText("Search archive", { exact: true }).click();
   const input = page.getByLabel("Ticker, title, or keywords");
   const search = page.getByRole("button", { name: "Find matches" });
+  const strategy = page
+    .locator("form")
+    .filter({ has: search })
+    .getByLabel("Keyword strategy", { exact: true });
+  await expect(strategy).toHaveValue("weighted_or");
   await input.fill('"FY2025 revenue"');
   await search.click();
   const results = page.getByRole("region", { name: "Archive search results" });
@@ -108,6 +113,7 @@ test("archive result groups open originals and apply company filters without ask
     page.getByRole("button", { name: "Clear company filter" }),
   ).toBeVisible();
   await expect.poll(() => catalogCompanyIds.at(-1)).toBe(COMPANY);
+  await strategy.selectOption({ label: "Simple OR" });
   await input.fill('"FY2025 revenue"');
   await search.click();
   await expect(
@@ -120,8 +126,17 @@ test("archive result groups open originals and apply company filters without ask
     results.getByText("FY2025 revenue was $184.2 million."),
   ).toBeVisible();
   expect(searchBodies).toEqual([
-    { query: '"FY2025 revenue"', mode: "keyword" },
-    { company_id: COMPANY, query: '"FY2025 revenue"', mode: "keyword" },
+    {
+      query: '"FY2025 revenue"',
+      mode: "keyword",
+      lexical_strategy: "weighted_or",
+    },
+    {
+      company_id: COMPANY,
+      query: '"FY2025 revenue"',
+      mode: "keyword",
+      lexical_strategy: "plain_or",
+    },
   ]);
   await results.getByRole("link", { name: "Open original" }).click();
   await expect(page).toHaveURL(new RegExp(`${ORIGINAL}\\?page=2$`));
@@ -145,10 +160,14 @@ for (const searchMode of ["semantic", "hybrid"] as const) {
       expect(body.query).toBe(query);
       searchModes.push(body.mode);
       if (body.mode === "keyword") {
+        expect(body.lexical_strategy).toBe("websearch");
         return route.fulfill({
           json: { companies: [], documents: [], items: [], has_more: false },
         });
       }
+      expect(body.lexical_strategy).toBe(
+        searchMode === "hybrid" ? "websearch" : undefined,
+      );
       providerAttempts += 1;
       if (providerAttempts <= 2) {
         return route.fulfill({
@@ -188,10 +207,17 @@ for (const searchMode of ["semantic", "hybrid"] as const) {
       has: page.getByRole("button", { name: "Find matches" }),
     });
     const mode = form.getByLabel("Search mode");
+    const strategy = form.getByLabel("Keyword strategy");
     const submit = page.getByRole("button", { name: "Find matches" });
     await expect(mode).toHaveValue("keyword");
+    await strategy.selectOption({ label: "Websearch" });
     await page.getByLabel("Ticker, title, or keywords").fill(query);
     await mode.selectOption(searchMode);
+    if (searchMode === "semantic") {
+      await expect(strategy).toHaveCount(0);
+    } else {
+      await expect(strategy).toHaveValue("websearch");
+    }
     await expect(page.getByLabel("Describe the passage")).toHaveValue(query);
     await expect(page.getByText(/uses the workspace budget/)).toBeVisible();
     expect(searchModes).toEqual([]);

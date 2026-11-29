@@ -38,15 +38,16 @@ def hit(index: int) -> LexicalSearchHit:
 
 
 @pytest.mark.parametrize(
-    "mode,expected",
+    "mode,strategy,expected",
     [
-        ("keyword", [1, 2]),
-        ("semantic", [2, 3]),
-        ("hybrid", [2, 1, 3]),
+        ("keyword", None, [1, 2]),
+        ("semantic", "plain_or", [2, 3]),
+        ("hybrid", "plain_or", [2, 1, 3]),
     ],
 )
 def test_service_selects_lane_or_shared_rrf_without_database_ranking(
     mode: str,
+    strategy: str | None,
     expected: list[int],
 ) -> None:
     context = FixedLocalIdentityContextProvider().resolve()
@@ -54,6 +55,7 @@ def test_service_selects_lane_or_shared_rrf_without_database_ranking(
         {
             "query": '"capacity expansion"',
             "mode": mode,
+            "lexical_strategy": strategy,
             "company_id": str(UUID(int=500)),
             "source_attribution": "Grid IR",
             "published_from": "2026-01-01",
@@ -105,6 +107,7 @@ def test_service_selects_lane_or_shared_rrf_without_database_ranking(
         assert args["query"] is None and args["metadata_term"] is None
     else:
         assert args["query"].filters == filters
+        assert args["query"].lexical_strategy == (strategy or "weighted_or")
         assert args["metadata_term"] == "capacity expansion"
     if mode == "keyword":
         semantic.retrieve.assert_not_called()

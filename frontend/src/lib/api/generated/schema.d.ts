@@ -590,11 +590,13 @@ export interface components {
         };
         /**
          * ArchiveSearchInput
-         * @description One archive query with optional company and publication filters.
+         * @description One archive query with optional filters and keyword strategy.
          */
         readonly ArchiveSearchInput: {
             /** Company Id */
             readonly company_id?: string | null;
+            /** @description Keyword and hybrid use Weighted OR when omitted. */
+            readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             /**
              * Mode
              * @default keyword

@@ -45,12 +45,11 @@ test("Automatic search and the keyword strategy are independent request choices"
   );
 
   await page.goto("/");
-  const mode = page
-    .getByRole("region", { name: "Ask the archive" })
-    .getByLabel("Search mode", { exact: true });
+  const research = page.getByRole("region", { name: "Ask the archive" });
+  const mode = research.getByLabel("Search mode", { exact: true });
   await expect(mode).toHaveValue("standard");
   await mode.selectOption({ label: "Automatic" });
-  const strategy = page.getByLabel("Keyword strategy", { exact: true });
+  const strategy = research.getByLabel("Keyword strategy", { exact: true });
   await expect(strategy).toHaveValue("weighted_or");
   await expect(strategy.getByRole("option", { name: "Websearch" })).toHaveCount(
     1,

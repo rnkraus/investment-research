@@ -195,6 +195,7 @@ def assert_archive_search_comparison(
                 json={
                     "query": query,
                     "mode": mode,
+                    "lexical_strategy": "websearch" if mode == "keyword" else None,
                     "published_from": publication_day,
                     "published_to": publication_day,
                 },

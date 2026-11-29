@@ -129,6 +129,59 @@ def test_archive_search_returns_scoped_phrase_matches_without_saving_questions(
     assert count == 1  # Only the existing fixture request.
 
 
+def test_archive_keyword_strategy_defaults_to_weighted_or_and_uses_shared_lanes(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    sources = [
+        with_chunk_texts(
+            make_searchable_research_source(
+                label=label,
+                primary_text=texts[0],
+                lexical_config_version=M1_PROCESSING_PROFILE.lexical_config_version,
+            ),
+            texts,
+        )
+        for label, texts in (
+            ("Archive owner", ("Signalforge released a production update.", "Production grew.")),
+            ("Archive foreign", ("Signalforge production bottleneck.", "Production grew.")),
+        )
+    ]
+    for item in sources:
+        persist_research_source(integration_database_engine, item)
+    source = sources[0]
+    application = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    application.dependency_overrides[get_workspace_context] = lambda: source.context
+    query = {"query": "Signalforge production bottleneck"}
+    route = "/api/v1/archive-search"
+    with TestClient(application) as client:
+        default = client.post(route, json=query)
+        weighted = client.post(route, json={**query, "lexical_strategy": "weighted_or"})
+        simple = client.post(route, json={**query, "lexical_strategy": "plain_or"})
+        websearch = client.post(route, json={**query, "lexical_strategy": "websearch"})
+        invalid = client.post(route, json={**query, "lexical_strategy": "random"})
+
+    assert (
+        default.status_code
+        == weighted.status_code
+        == simple.status_code
+        == websearch.status_code
+        == 200
+    )
+    assert invalid.status_code == 422
+    assert default.json() == weighted.json()
+    assert [item["chunk_id"] for item in weighted.json()["items"]] == [
+        str(chunk.id) for chunk in source.chunks
+    ]
+    assert {item["chunk_id"] for item in simple.json()["items"]} == {
+        str(chunk.id) for chunk in source.chunks
+    }
+    assert websearch.json()["items"] == []
+
+
 def test_archive_search_finds_exact_tickers_and_literal_current_titles(
     integration_database_engine: Engine,
     integration_api_settings: ApiSettings,
@@ -270,13 +323,15 @@ def test_semantic_archive_search_returns_canonical_passages_without_chat(
     assert response.status_code == 200
     payload = response.json()
     assert payload["companies"] == payload["documents"] == []
-    assert [item["chunk_id"] for item in payload["items"]] == [
-        str(source.chunks[1].id),
-        str(source.chunks[0].id),
-    ]
-    assert payload["items"][1]["page_number"] == 2
-    assert payload["items"][1]["passage"] == passage
-    assert payload["items"][1]["title"] == source.version.title
+    # In hybrid mode, the lower dense hit also matches "new" in the keyword lane.
+    passage_index = 0 if mode == "hybrid" else 1
+    expected = [str(chunk.id) for chunk in source.chunks]
+    assert [item["chunk_id"] for item in payload["items"]] == (
+        expected if mode == "hybrid" else expected[::-1]
+    )
+    assert payload["items"][passage_index]["page_number"] == 2
+    assert payload["items"][passage_index]["passage"] == passage
+    assert payload["items"][passage_index]["title"] == source.version.title
     assert fakes.embedding.requests[0].inputs[0].text == SEMANTIC_QUERY
     assert len(fakes.embedding.requests) == len(fakes.dense.queries) == 1
     assert fakes.dense.queries[0].filters.published_from == FIXTURE_TIME.date()

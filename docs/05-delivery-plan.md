@@ -434,6 +434,8 @@ company, publication, source attribution, and any explicit document selection.
 and quoted phrases. Company, publication, and source-attribution filters apply. Results link to the original and
 open PDFs at the matched physical page. Discovery uses PostgreSQL without creating research
 requests or calling model providers.
+The Keyword and Hybrid modes share the RAG keyword strategies. Weighted OR is the default,
+with Simple OR and Websearch available per search.
 
 **Archive discovery result groups.** Search displays exact display-ticker matches, title
 matches, and text passages separately. Company results can set the existing company filter.
@@ -456,8 +458,8 @@ budget. The website submits it only after the user starts a search. Integration 
 tests run with synthetic provider responses through the existing CI gates.
 
 **Archive search comparison.** The isolated runtime sends the same keyword and paraphrase to
-both modes, under identical publication bounds. It checks the rank of the same canonical
-fixture passage and reports elapsed request time. The deterministic embedding aliases prove
+Websearch and semantic search under identical publication bounds. It checks the rank of the
+same canonical fixture passage and reports elapsed request time. The deterministic embedding aliases prove
 the end-to-end search contract. Live retrieval quality and provider latency require a
 separate measurement with real provider responses.
 
