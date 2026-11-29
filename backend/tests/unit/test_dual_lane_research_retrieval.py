@@ -1303,7 +1303,8 @@ def test_rrf_pdf_neighbor_adds_missing_sales_within_the_context_budget(
     assert [item.chunk_id for item in result.sources] == [item.chunk_id for item in expected]
 
 
-def test_quarter_followup_respects_manual_company_scope() -> None:
+@pytest.mark.parametrize("request_releases", [False, True])
+def test_quarter_followup_respects_manual_company_scope(request_releases: bool) -> None:
     q2 = make_lexical_hit().model_copy(update={"text": "Operating margin reached 12%."})
     q3 = q2.model_copy(
         update={
@@ -1315,10 +1316,12 @@ def test_quarter_followup_respects_manual_company_scope() -> None:
         }
     )
     company_id = UUID(int=654)
+    transcript_id = UUID(int=657)
     uow = RecordingUnitOfWork(lexical_hits=(q2,))
     uow.lexical_search_mock.quarter_report_titles.return_value = {
         q2.document_id: "Example Q2 2026 earnings release",
         q3.document_id: "Example Q3 2026 earnings release",
+        transcript_id: "Example Q3 2026 earnings call transcript",
     }
     terms = frozenset({"oper", "margin"})
     uow.lexical_search_mock.quarter_passages.return_value = (
@@ -1338,14 +1341,21 @@ def test_quarter_followup_respects_manual_company_scope() -> None:
     result = service.retrieve(
         make_context(),
         ResearchRetrievalInput(
-            question="How did operating margin change from Q2 to Q3 2026?",
+            question=(
+                "How did operating margin change between the Q2 and Q3 releases in 2026?"
+                if request_releases
+                else "How did operating margin change from Q2 to Q3 2026?"
+            ),
             company_id=company_id,
         ),
     )
 
     _, query, qualified, documents = uow.lexical_search_mock.quarter_passages.call_args.args
     assert query.filters.company_id == qualified.filters.company_id == company_id
-    assert documents == frozenset({q2.document_id, q3.document_id})
+    expected_documents = {q2.document_id, q3.document_id}
+    if not request_releases:
+        expected_documents.add(transcript_id)
+    assert documents == frozenset(expected_documents)
     assert [item.chunk_id for item in result.sources] == [q2.chunk_id, q3.chunk_id]
     assert result.candidates[-1].origin is RetrievalOrigin.STRUCTURED
 

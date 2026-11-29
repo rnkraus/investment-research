@@ -38,6 +38,13 @@ _FISCAL_QUARTER = re.compile(r"\bfiscal(?:[ -]+year)?[ -]+q[1-4]\b", re.IGNORECA
 _CALENDAR = re.compile(r"\bcalendar\b", re.IGNORECASE)
 _OUTLOOK = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*)\b", re.IGNORECASE)
 _CAPITAL_SPENDING = re.compile(r"\b(?:capital[\s-]+expenditures?|capex)\b", re.IGNORECASE)
+_RELEASE_LABEL = r"(?:earnings|(?:financial[\s-]+)?results|quarterly|press)[\s-]+release"
+_RELEASE_TITLE = re.compile(rf"\b{_RELEASE_LABEL}\b", re.IGNORECASE)
+_REQUESTED_RELEASES = re.compile(
+    rf"\b(?:{_RELEASE_LABEL}|q[1-4]\b(?:[\s-]+(?:fy\s*)?20\d{{2}})?[\s-]+release)s?\b",
+    re.IGNORECASE,
+)
+_OTHER_REPORT_FORMATS = re.compile(r"\b(?:transcripts?|presentations?|slides?)\b", re.IGNORECASE)
 _MEASURE_LABEL = re.compile(r"\b\d+(?:\.\d+)?\s*[-\u2013]\s*[a-z][a-z-]+\b", re.I)
 _SEQUENTIAL = re.compile(
     r"\b(?:sequential(?:ly)?|(?:prior|previous|preceding) quarter|quarter[- ]over[- ]quarter)\b",
@@ -172,6 +179,24 @@ def report_quarter(title: str) -> ReportingQuarter | None:
     """Derive a period only from a title that identifies one quarter and year."""
     periods = _periods(title)
     return periods[0] if len(periods) == 1 else None
+
+
+def prefer_quarter_releases(
+    question: str,
+    quarters: Sequence[ReportingQuarter],
+    reports: dict[UUID, ReportingQuarter],
+    titles: Mapping[UUID, str],
+) -> dict[UUID, ReportingQuarter]:
+    """Narrow explicit release comparisons only when every quarter has a matching release."""
+    if not _REQUESTED_RELEASES.search(question) or _OTHER_REPORT_FORMATS.search(question):
+        return reports
+    releases = {
+        document_id: period
+        for document_id, period in reports.items()
+        if _RELEASE_TITLE.search(titles[document_id])
+        and not _OTHER_REPORT_FORMATS.search(titles[document_id])
+    }
+    return releases if set(releases.values()) == set(quarters) else reports
 
 
 def _actual_revenue_row(body: str, quarter: ReportingQuarter) -> re.Match[str] | None:

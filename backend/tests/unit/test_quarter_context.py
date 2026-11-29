@@ -15,6 +15,7 @@ from investment_research.modules.search.quarter_context import (
     ReportingQuarter,
     add_quarter_context,
     comparison_quarters,
+    prefer_quarter_releases,
     report_quarter,
     revenue_forecast_actual_passages,
 )
@@ -59,6 +60,33 @@ def test_report_title_preserves_explicit_fiscal_year_and_rejects_a_comparison() 
         3, 2026, None
     )
     assert report_quarter("Example Q2 and Q3 2026 comparison") is None
+
+
+@pytest.mark.parametrize(
+    ("wording", "q3_title", "prefer_releases"),
+    [
+        ("from Q2 to Q3 releases", "Example Q3 2026 earnings release", True),
+        ("from Q2 to Q3", "Example Q3 2026 earnings release", False),
+        ("from the Q2 release to the Q3 transcript", "Example Q3 2026 earnings release", False),
+        ("from Q2 to Q3 releases", "Example Q3 2026 earnings release transcript", False),
+    ],
+)
+def test_release_priority_requires_explicit_wording_and_both_releases(
+    wording: str, q3_title: str, prefer_releases: bool
+) -> None:
+    question = f"How did the 2026 capital expenditure outlook change {wording}?"
+    q2, q3 = comparison_quarters(question)
+    titles = {
+        UUID(int=1): "Example-2026-Q2-Earnings-Release",
+        UUID(int=2): q3_title,
+        UUID(int=3): "Example Q2 2026 call transcript",
+        UUID(int=4): "Example Q3 2026 investor presentation",
+    }
+    reports = {UUID(int=1): q2, UUID(int=2): q3, UUID(int=3): q2, UUID(int=4): q3}
+
+    scoped = prefer_quarter_releases(question, (q2, q3), reports, titles)
+
+    assert scoped == ({UUID(int=1): q2, UUID(int=2): q3} if prefer_releases else reports)
 
 
 def passage(number: int, document: int, text: str, *terms: str) -> QuarterPassage:

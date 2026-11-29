@@ -98,6 +98,7 @@ from investment_research.modules.search.quarter_context import (
     ReportingQuarter,
     add_quarter_context,
     comparison_quarters,
+    prefer_quarter_releases,
     report_quarter,
     revenue_forecast_actual_passages,
     revenue_forecast_actual_request,
@@ -882,6 +883,7 @@ class RetrieveResearchService:
                     if quarter.matches(reported):
                         reports[document_id] = quarter
                         break
+        reports = prefer_quarter_releases(question, quarters, reports, titles)
         if (
             set(reports.values()) != set(quarters)
             or len(reports) > QUARTER_COMPARISON_DOCUMENT_LIMIT
