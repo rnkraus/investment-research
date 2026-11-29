@@ -10,8 +10,10 @@ import {
   type ArchiveSearchMode,
   type ArchiveSearchResult,
   type CompanySummary,
+  type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
+import { KeywordStrategySelect } from "./keyword-strategy-select";
 import { formatPublicationDate } from "./publication-date";
 
 type SearchState =
@@ -41,12 +43,16 @@ export function ArchivePassageSearch({
   filters,
   mode,
   onModeChange,
+  lexicalStrategy,
+  onLexicalStrategyChange,
   disabled,
   onSelectCompany,
 }: {
   readonly filters: ArchiveFilters;
   readonly mode: ArchiveSearchMode;
   readonly onModeChange: (mode: ArchiveSearchMode) => void;
+  readonly lexicalStrategy: LexicalSearchStrategy;
+  readonly onLexicalStrategyChange: (strategy: LexicalSearchStrategy) => void;
   readonly disabled: boolean;
   readonly onSelectCompany: (company: CompanySummary) => void;
 }) {
@@ -70,7 +76,12 @@ export function ArchivePassageSearch({
     setState({ status: "LOADING" });
     try {
       const result = await apiClient.searchArchive(
-        { ...filters, query: term, mode },
+        {
+          ...filters,
+          query: term,
+          mode,
+          lexical_strategy: mode === "semantic" ? undefined : lexicalStrategy,
+        },
         controller.signal,
       );
       if (!controller.signal.aborted)
@@ -117,6 +128,16 @@ export function ArchivePassageSearch({
             <option value="hybrid">Hybrid</option>
           </select>
         </div>
+        {mode !== "semantic" && (
+          <KeywordStrategySelect
+            value={lexicalStrategy}
+            onChange={(strategy) => {
+              onLexicalStrategyChange(strategy);
+              setState(undefined);
+            }}
+            disabled={disabled || loading}
+          />
+        )}
         <p className="text-sm text-slate-600">
           {mode === "hybrid"
             ? "Combine keyword and semantic matches in one ranked list. Submitting sends the query to the configured embedding provider and uses the workspace budget."

@@ -9,6 +9,7 @@ import {
   type DocumentCatalogEntry,
   type DocumentListCursor,
   type DocumentListFilters,
+  type LexicalSearchStrategy,
   type SourceAttributionChoice,
 } from "@/lib/api/client";
 
@@ -21,6 +22,7 @@ import { DocumentCompanyEditor } from "./document-company-editor";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import { DocumentListFilterControls } from "./document-list-filters";
 import { DocumentSourceAttributionEditor } from "./document-source-attribution-editor";
+import { DEFAULT_KEYWORD_STRATEGY } from "./keyword-strategy-select";
 import {
   DOCUMENT_SELECTION_LIMIT,
   EMPTY_DOCUMENT_SELECTION,
@@ -56,6 +58,8 @@ export function ArchiveResearch({
   const [company, setCompany] = useState<CompanySummary | null>(null);
   const [archiveSearchMode, setArchiveSearchMode] =
     useState<ArchiveSearchMode>("keyword");
+  const [archiveKeywordStrategy, setArchiveKeywordStrategy] =
+    useState<LexicalSearchStrategy>(DEFAULT_KEYWORD_STRATEGY);
   const companyId = company?.company_id;
   const [publicationDates, setPublicationDates] = useState<PublicationDates>(
     {},
@@ -596,6 +600,8 @@ export function ArchiveResearch({
               filters={filters}
               mode={archiveSearchMode}
               onModeChange={setArchiveSearchMode}
+              lexicalStrategy={archiveKeywordStrategy}
+              onLexicalStrategyChange={setArchiveKeywordStrategy}
               disabled={isResearching || isDeleting}
               onSelectCompany={selectCompany}
             />

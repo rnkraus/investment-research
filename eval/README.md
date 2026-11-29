@@ -163,8 +163,9 @@ terminal answers are persisted in the local app. Nothing is imported, deleted or
 The collector supports A/U research cases, D archive discovery, and `none`/`luna` research
 reranking. Pinecone reranking, offline profiles and saved-context generation remain unsupported.
 Archive discovery uses the existing keyword/semantic/hybrid service, independently of the answer
-mode; it never generates answers. Its lexical strategy remains `websearch`; a mixed discovery
-profile selecting research `weighted_or` is rejected rather than silently relabeled.
+mode; it never generates answers. The collector explicitly selects `websearch` for keyword
+and hybrid discovery to preserve the existing baseline. A mixed discovery profile selecting
+research `weighted_or` is still rejected.
 
 ### Review retrieval ranks
 

@@ -14,7 +14,10 @@ from investment_research.modules.documents.domain import (
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.search.application import normalize_lexical_query
+from investment_research.modules.search.application import (
+    build_lexical_search_query,
+    normalize_lexical_query,
+)
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     DenseRetrievalProfile,
@@ -22,6 +25,7 @@ from investment_research.modules.search.contracts import (
     ImmutableSearchContract,
     LexicalSearchHit,
     LexicalSearchQuery,
+    LexicalSearchStrategy,
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import ConfigurationVersion, RetrievalFilters
@@ -38,7 +42,7 @@ ARCHIVE_PASSAGE_LIMIT = 4_000
 
 
 class ArchiveSearchInput(ImmutableSearchContract, PublicationDateBounds, SourceAttributionScope):
-    """One archive query with optional company and publication filters."""
+    """One archive query with optional filters and keyword strategy."""
 
     query: Annotated[
         str,
@@ -48,6 +52,9 @@ class ArchiveSearchInput(ImmutableSearchContract, PublicationDateBounds, SourceA
     ]
     company_id: UUID | None = None
     mode: Literal["keyword", "semantic", "hybrid"] = "keyword"
+    lexical_strategy: LexicalSearchStrategy | None = Field(
+        default=None, description="Keyword and hybrid use Weighted OR when omitted."
+    )
 
     @model_validator(mode="after")
     def validate_lexical_query(self) -> Self:
@@ -216,11 +223,12 @@ class SearchArchiveService:
         query = None
         term = None
         if command.mode != "semantic":
-            query = LexicalSearchQuery(
-                normalized_query=normalize_lexical_query(command.query),
+            query = build_lexical_search_query(
+                query_text=command.query,
                 filters=filters,
                 lexical_config_version=self._lexical_config_version,
                 candidate_limit=ARCHIVE_SEARCH_LIMIT + 1,
+                lexical_strategy=command.lexical_strategy or "weighted_or",
             )
             term = command.query
             if term.startswith('"') and term.endswith('"'):

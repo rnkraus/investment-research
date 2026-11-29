@@ -350,7 +350,7 @@
       },
       "ArchiveSearchInput": {
         "additionalProperties": false,
-        "description": "One archive query with optional company and publication filters.",
+        "description": "One archive query with optional filters and keyword strategy.",
         "properties": {
           "company_id": {
             "anyOf": [
@@ -363,6 +363,17 @@
               }
             ],
             "title": "Company Id"
+          },
+          "lexical_strategy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LexicalSearchStrategy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keyword and hybrid use Weighted OR when omitted."
           },
           "mode": {
             "default": "keyword",

@@ -95,22 +95,7 @@ class PostgresLexicalSearch:
     ) -> tuple[LexicalSearchHit, ...]:
         """Return bounded hits after all canonical eligibility predicates pass."""
 
-        strategy = query.lexical_strategy or self._strategy
-        if strategy != "websearch" and _EXPLICIT_WEBSEARCH_SYNTAX.search(query.normalized_query):
-            strategy = "websearch"
-        statement = self.build_statement(context, query, use_disjunction=strategy == "plain_or")
-        if strategy == "weighted_or":
-            terms = tuple(
-                self._session.scalar(
-                    select(
-                        func.tsvector_to_array(func.to_tsvector("english", query.normalized_query))
-                    )
-                )
-                or ()
-            )
-            if 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT:
-                statement = self.build_weighted_or_statement(context, query, terms)
-        rows = self._session.execute(statement).tuples()
+        rows = self._session.execute(self.ranked_statement(context, query)).tuples()
         return tuple(
             LexicalSearchHit(
                 chunk_id=chunk_id,
@@ -133,6 +118,26 @@ class PostgresLexicalSearch:
                 raw_score,
             ) in rows
         )
+
+    def ranked_statement(
+        self, context: WorkspaceContext, query: LexicalSearchQuery
+    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+        """Build the selected lexical ranking for both research and archive discovery."""
+        strategy = query.lexical_strategy or self._strategy
+        if strategy != "websearch" and _EXPLICIT_WEBSEARCH_SYNTAX.search(query.normalized_query):
+            strategy = "websearch"
+        if strategy == "weighted_or":
+            terms = tuple(
+                self._session.scalar(
+                    select(
+                        func.tsvector_to_array(func.to_tsvector("english", query.normalized_query))
+                    )
+                )
+                or ()
+            )
+            if 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT:
+                return self.build_weighted_or_statement(context, query, terms)
+        return self.build_statement(context, query, use_disjunction=strategy == "plain_or")
 
     @staticmethod
     def build_statement(
@@ -651,7 +656,9 @@ class PostgresArchiveSearchReader:
         with self._session_factory() as session:
             lexical = (
                 self._read_candidates(
-                    session, PostgresLexicalSearch.build_statement(context, query), LexicalSearchHit
+                    session,
+                    PostgresLexicalSearch(session).ranked_statement(context, query),
+                    LexicalSearchHit,
                 )
                 if query is not None
                 else ()

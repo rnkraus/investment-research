@@ -62,6 +62,7 @@ def discovery_commands(
             commands[(case.id, mode)] = ArchiveSearchInput(
                 query=case.question,
                 mode=mode,
+                lexical_strategy="websearch" if mode != "semantic" else None,
                 company_id=company_id,
                 published_from=filters.published_from,
                 published_to=filters.published_to,
@@ -85,8 +86,10 @@ def collect_discovery(
         "case": case.id,
         "repetition": repetition,
         "archive_mode": command.mode,
-        "filters": command.model_dump(mode="json", exclude={"query", "mode"}),
-        "archive_lexical_strategy": "websearch",
+        "filters": command.model_dump(mode="json", exclude={"query", "mode", "lexical_strategy"}),
+        "archive_lexical_strategy": (
+            (command.lexical_strategy or "weighted_or") if command.mode != "semantic" else None
+        ),
         "manual_discovery_review_required": True,
     }
     started = monotonic()

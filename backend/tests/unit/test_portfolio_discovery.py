@@ -90,6 +90,9 @@ def test_structured_filters_preserve_every_reviewed_scope(full: ResolvedEvaluati
     commands = discovery_commands(container, container.identity_context_provider.resolve(), full)
     assert len(commands) == 21
     for mode in full.profile.archive.modes:
+        assert commands[("D01", mode)].lexical_strategy == (
+            "websearch" if mode != "semantic" else None
+        )
         assert commands[("D01", mode)].company_id is None
         assert commands[("D02", mode)].company_id == UUID(int=901)
         assert commands[("D03", mode)].company_id == UUID(int=901)

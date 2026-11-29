@@ -12,12 +12,16 @@ import {
   type ResearchModel,
   type DocumentCatalogEntry,
   type ResearchModelOptions,
-  type ResearchRequestInput,
+  type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
 import { formatSourceAttribution } from "./source-attribution";
 
 import { archiveCopy } from "./copy";
+import {
+  DEFAULT_KEYWORD_STRATEGY,
+  KeywordStrategySelect,
+} from "./keyword-strategy-select";
 import { formatPublicationDate } from "./publication-date";
 import { RetrievalContext } from "./retrieval-context";
 import { RejectionDiagnostic } from "./rejection-diagnostic";
@@ -37,14 +41,6 @@ interface ResearchWorkflowProps {
   readonly filters: ArchiveFilters;
   readonly onBusyChange: (busy: boolean) => void;
 }
-
-type LexicalStrategy = NonNullable<ResearchRequestInput["lexical_strategy"]>;
-
-const KEYWORD_STRATEGIES = [
-  { value: "weighted_or", label: archiveCopy.research.weightedOr },
-  { value: "plain_or", label: archiveCopy.research.simpleOr },
-  { value: "websearch", label: archiveCopy.research.websearch },
-] as const satisfies readonly { value: LexicalStrategy; label: string }[];
 
 function safeErrorMessage(error: unknown): string {
   if (error instanceof ApiRequestError) {
@@ -72,7 +68,6 @@ export function ResearchWorkflow({
 }: ResearchWorkflowProps) {
   const questionInputId = useId();
   const searchModeId = useId();
-  const keywordStrategyId = useId();
   const generationModelId = useId();
   const supportModelId = useId();
   const requestController = useRef<AbortController | null>(null);
@@ -80,8 +75,9 @@ export function ResearchWorkflow({
   const [searchMode, setSearchMode] = useState<
     "standard" | "automatic" | "decomposition" | "luna"
   >("standard");
-  const [lexicalStrategy, setLexicalStrategy] =
-    useState<LexicalStrategy>("weighted_or");
+  const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
+    DEFAULT_KEYWORD_STRATEGY,
+  );
   const [session, setSession] = useState<ResearchSession>(
     EMPTY_RESEARCH_SESSION,
   );
@@ -340,30 +336,11 @@ export function ResearchWorkflow({
         ) : null}
         {modelOptions?.provider_enabled ? (
           <div className="mt-4">
-            <label
-              className="block text-sm font-semibold text-slate-800"
-              htmlFor={keywordStrategyId}
-            >
-              {archiveCopy.research.keywordStrategyLabel}
-            </label>
-            <select
-              className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-teal-600 focus:outline-none focus:ring-3 focus:ring-teal-100 sm:w-auto"
-              disabled={isBusy}
-              id={keywordStrategyId}
-              onChange={(event) => {
-                const selected = KEYWORD_STRATEGIES.find(
-                  ({ value }) => value === event.target.value,
-                );
-                if (selected) setLexicalStrategy(selected.value);
-              }}
+            <KeywordStrategySelect
               value={lexicalStrategy}
-            >
-              {KEYWORD_STRATEGIES.map(({ value, label }) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              onChange={setLexicalStrategy}
+              disabled={isBusy}
+            />
           </div>
         ) : null}
         {isLoadingModelOptions ? (
