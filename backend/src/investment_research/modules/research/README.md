@@ -114,7 +114,7 @@ comparison boundary.
 
 ### Live source-ID context expansion
 
-The normal source-ID runtime uses `m1-5-rrf-k60-page-context-v6` with a maximum of eight
+The normal source-ID runtime uses `m1-5-rrf-k60-page-context-v7` with a maximum of eight
 chunks and the configured character ceiling. It ranks complete PDF pages and text documents
 by lexical overlap and allocates up to four slots after the leading RRF selections. A dated
 question with a named metric can add one passage through a local follow-up search. The follow-up
@@ -147,7 +147,10 @@ period. Explicit company and document scope applies to the follow-up. Otherwise,
 resolve unambiguously to reviewed company links. A period must be recognizable from the current
 document title, independently of the publication date. The follow-up can add one quantitative
 passage per quarter and one expressly requested sequential comparison when the passage links the
-change to the selected metric amount. It preserves the leading four selections and the eight-chunk
+change to the selected metric amount. When a question expressly requests releases and each
+requested quarter has an eligible release identified by its title, the follow-up scans those
+releases. It uses the general report scope for mixed source requests or incomplete release
+coverage. It preserves the leading four selections and the eight-chunk
 and character limits. Single-quarter questions, ambiguous quarters, and exact observation dates
 retain their existing paths. This follow-up makes no additional provider calls.
 
@@ -167,7 +170,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v6` for page, company-priority, and Luna context selection. Text-only
+Selection versions end in `v7` for page, company-priority, and Luna context selection. Text-only
 neighbor selection remains `v2`. Canonical validation and persistence continue to accept the
 historical selector versions.
 
