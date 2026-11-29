@@ -442,11 +442,18 @@ def test_build_api_container_wires_m1_query_resources(
     tmp_path: Path,
 ) -> None:
     fakes = install_api_provider_fakes(monkeypatch)
+    retrieval_factory = Mock(wraps=create_research_retrieval_unit_of_work_factory)
+    monkeypatch.setattr(
+        bootstrap_module, "create_research_retrieval_unit_of_work_factory", retrieval_factory
+    )
     settings = make_m1_api_settings(tmp_path / "objects")
     provider_settings = settings.require_query_providers()
     container = build_api_container(settings)
 
     try:
+        retrieval_factory.assert_called_once_with(
+            container.session_factory, lexical_strategy="websearch"
+        )
         dependencies = container.retrieve_research_service._m1_query_retrieval
         assert container.query_embedding_provider is fakes.embedding_provider
         assert container.dense_retriever is fakes.dense_retriever
@@ -643,9 +650,16 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
     fakes = install_api_provider_fakes(monkeypatch, citable_units=True)
     factory = Mock(wraps=create_answer_validation_unit_of_work_factory)
     monkeypatch.setattr(bootstrap_module, "create_answer_validation_unit_of_work_factory", factory)
+    retrieval_factory = Mock(wraps=create_research_retrieval_unit_of_work_factory)
+    monkeypatch.setattr(
+        bootstrap_module, "create_research_retrieval_unit_of_work_factory", retrieval_factory
+    )
     container = build_api_container(make_m1_api_settings(tmp_path / "objects", citable_units=True))
 
     try:
+        retrieval_factory.assert_called_once_with(
+            container.session_factory, lexical_strategy="weighted_or"
+        )
         dependencies = container.retrieve_research_service._m1_query_retrieval
         assert dependencies is not None
         assert dependencies.selection_profile == RrfSelectionProfile()
@@ -1262,7 +1276,7 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
 ) -> None:
     fakes = install_api_provider_fakes(monkeypatch, citable_units=True)
     options = ApiCompositionOptions(
-        lexical_strategy="weighted_or",
+        lexical_strategy="websearch",
         text_neighbors=False,
         page_expansion=False,
         company_priority=False,
@@ -1276,7 +1290,7 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         make_m1_api_settings(tmp_path / "objects", citable_units=True), options=options
     )
     try:
-        factory.assert_called_once_with(container.session_factory, lexical_strategy="weighted_or")
+        factory.assert_called_once_with(container.session_factory, lexical_strategy="websearch")
         service = container.retrieve_research_service
         assert not service._expand_text_neighbors and not service._expand_page_context
         assert service._company_priority is None

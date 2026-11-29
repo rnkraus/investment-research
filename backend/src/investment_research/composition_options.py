@@ -13,7 +13,7 @@ from investment_research.modules.search.ports import DenseRetriever
 
 @dataclass(frozen=True, slots=True)
 class ApiCompositionOptions:
-    lexical_strategy: Literal["websearch", "weighted_or"] = "websearch"
+    lexical_strategy: Literal["websearch", "weighted_or"] | None = None
     text_neighbors: bool = True
     page_expansion: bool = True
     company_priority: bool = True

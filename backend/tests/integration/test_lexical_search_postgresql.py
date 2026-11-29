@@ -254,9 +254,14 @@ def test_weighted_or_returns_scoped_partial_matches_and_rewards_rare_terms(
     )
     with create_session_factory(integration_database_engine)() as session:
         assert PostgresLexicalSearch(session).search(rare.context, query) == ()
-        hits = PostgresLexicalSearch(session, strategy="weighted_or").search(rare.context, query)
+        weighted = PostgresLexicalSearch(session, strategy="weighted_or")
+        hits = weighted.search(rare.context, query)
+        limited_hits = weighted.search(
+            rare.context, query.model_copy(update={"candidate_limit": 1})
+        )
 
     assert [hit.chunk_id for hit in hits] == [chunk.id for chunk in rare.chunks]
+    assert limited_hits == hits[:1]
     # The rare term adds more to the first score than the common term shared by both.
     assert hits[0].raw_score > 2 * hits[1].raw_score
 
