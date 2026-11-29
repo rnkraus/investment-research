@@ -246,7 +246,10 @@ def sources_for(
     )
     titles = [item.title for item in searchable]
     required = {alias for case in resolved.cases for alias in case.document_scope} | {
-        target.source for case in resolved.cases for target in case.context_targets
+        passage.source
+        for case in resolved.cases
+        for target in case.context_targets
+        for passage in target.passages
     }
     if any(titles.count(resolved.catalog.sources[alias]) != 1 for alias in required):
         raise LiveEvaluationError("required catalog titles must resolve to one searchable document")

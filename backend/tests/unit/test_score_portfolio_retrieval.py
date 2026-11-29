@@ -7,7 +7,15 @@ from uuid import UUID
 import pytest
 
 from scripts.portfolio_snapshots import RecordedPassage, RecordedSelection, score_selection
-from scripts.score_portfolio_retrieval import Case, Catalog, SnapshotError, Target, score
+from scripts.score_portfolio_retrieval import (
+    Case,
+    Catalog,
+    EvidencePassage,
+    SnapshotError,
+    Target,
+    score,
+    validate_catalog,
+)
 
 
 def test_exact_chunk_target_requires_source_and_distinguishes_discovery_rank_from_top_eight() -> (
@@ -45,6 +53,52 @@ def test_exact_chunk_target_requires_source_and_distinguishes_discovery_rank_fro
         update={"context_targets": (target.model_copy(update={"source": "other"}),)}
     )
     assert score_selection(wrong_source, row)["evidence_marker_ranks"] == {"quoted-line": []}
+
+
+def test_reviewed_alternative_is_one_target_and_preserves_its_own_markers() -> None:
+    target = Target(
+        id="capacity",
+        source="release",
+        pages=(2,),
+        markers=("40 MW", "pilot"),
+        alternatives=(
+            EvidencePassage(source="transcript", pages=(5,), markers=("40 megawatts", "pilot")),
+        ),
+    )
+    case = Case(
+        id="A01",
+        kind="answer",
+        question="What is the pilot capacity?",
+        expected="40 MW",
+        document_scope=("release", "transcript"),
+        context_targets=(target,),
+    )
+    catalog = Catalog(
+        version=1, cases=(case,), sources={"release": "Release", "transcript": "Transcript"}
+    )
+    validate_catalog(catalog, require_portfolio_cases=False)
+    passages = (
+        ("transcript", 5, "40 MW for the pilot"),
+        ("transcript", 4, "40 megawatts for the pilot"),
+        ("transcript", 5, "40 megawatts for production"),
+        ("transcript", 5, "40 megawatts for the pilot"),
+        ("release", 2, "40 MW for the pilot"),
+    )
+    row = RecordedSelection(
+        case=case.id,
+        question=case.question,
+        stage="final_generation_context",
+        selected=tuple(
+            RecordedPassage(chunk_id=UUID(int=rank), source=source, page=page, text=text)
+            for rank, (source, page, text) in enumerate(passages, 1)
+        ),
+    )
+    assert score_selection(case, row)["evidence_marker_ranks"] == {"capacity": [4, 5]}
+    scoped_case = case.model_copy(update={"document_scope": ("release",)})
+    with pytest.raises(SnapshotError, match="invalid evidence targets"):
+        validate_catalog(
+            catalog.model_copy(update={"cases": (scoped_case,)}), require_portfolio_cases=False
+        )
 
 
 def sample_catalog() -> Catalog:

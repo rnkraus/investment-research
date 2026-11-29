@@ -65,8 +65,9 @@ these files must never authorize product answers or citations.
 ## Scoring and comparison
 
 Marker ranks compare the selected passages with the source and either an exact chunk UUID or
-the reviewed page and normalized text. All markers for a target must occur in the same
-passage. The final rank and the top-eight flag come from the recorded selection order.
+the reviewed page and normalized text. All markers for one locator must occur in the same
+passage. A target may list reviewed alternative locators. A passage matching any one is
+credited to that target. The final rank and the top-eight flag come from the recorded selection order.
 Only answer cases contribute to the all-markers summary. Abstention targets remain context
 diagnostics. Marker coverage does not grade a generated answer. Discovery can score declared
 passage targets. For other discovery expectations, the report lists

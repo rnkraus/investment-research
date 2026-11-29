@@ -20,8 +20,7 @@ class CatalogModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
 
-class Target(CatalogModel):
-    id: ShortText
+class EvidencePassage(CatalogModel):
     source: ShortText
     pages: tuple[Page | None, ...] = ()
     markers: tuple[ShortText, ...] = ()
@@ -35,6 +34,15 @@ class Target(CatalogModel):
         if self.expected_quote is not None and not self.expected_quote.strip():
             raise ValueError("the expected quote must contain visible text")
         return self
+
+
+class Target(EvidencePassage):
+    id: ShortText
+    alternatives: tuple[EvidencePassage, ...] = ()
+
+    @property
+    def passages(self) -> tuple[EvidencePassage, ...]:
+        return (self, *self.alternatives)
 
 
 class Case(CatalogModel):
@@ -78,7 +86,7 @@ def normalized(text: str) -> str:
 
 
 def matches_target(
-    target: Target, page: int | None, normalized_text: str, *, chunk_id: UUID | None = None
+    target: EvidencePassage, page: int | None, normalized_text: str, *, chunk_id: UUID | None = None
 ) -> bool:
     """Match evidence markers in one passage from an already matched source."""
     return (
@@ -120,13 +128,12 @@ def validate_catalog(catalog: Catalog, *, require_portfolio_cases: bool = True) 
         ):
             raise SnapshotError(f"{case.id}: invalid source scope or evidence targets")
         allowed_sources = catalog.sources if case.kind == "discovery" else case.document_scope
+        passages = [passage for target in case.context_targets for passage in target.passages]
         if len({target.id for target in case.context_targets}) != len(case.context_targets) or any(
-            target.source not in allowed_sources for target in case.context_targets
+            passage.source not in allowed_sources for passage in passages
         ):
             raise SnapshotError(f"{case.id}: invalid evidence targets")
-        if any(
-            not normalized(marker) for target in case.context_targets for marker in target.markers
-        ):
+        if any(not normalized(marker) for passage in passages for marker in passage.markers):
             raise SnapshotError(f"{case.id}: evidence markers must contain visible text")
 
 
@@ -134,7 +141,10 @@ def score(catalog: Catalog, snapshot: bytes) -> dict[str, object]:
     validate_catalog(catalog)
     cases = {case.id: case for case in catalog.cases if case.kind != "discovery"}
     if any(
-        target.chunk_id is not None for case in cases.values() for target in case.context_targets
+        passage.chunk_id is not None
+        for case in cases.values()
+        for target in case.context_targets
+        for passage in target.passages
     ):
         raise SnapshotError("map exact chunk targets to a canonical evaluation snapshot")
     observed: set[str] = set()
@@ -169,8 +179,11 @@ def score(catalog: Catalog, snapshot: bytes) -> dict[str, object]:
             target.id: [
                 rank
                 for rank, (candidate, text) in enumerate(selected, start=1)
-                if candidate.title == catalog.sources[target.source]
-                and matches_target(target, candidate.page, text)
+                if any(
+                    candidate.title == catalog.sources[passage.source]
+                    and matches_target(passage, candidate.page, text)
+                    for passage in target.passages
+                )
             ]
             for target in case.context_targets
         }
