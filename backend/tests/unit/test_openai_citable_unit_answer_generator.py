@@ -240,15 +240,12 @@ def test_payload_preserves_context_once_and_omits_canonical_identifiers() -> Non
     data = json.loads(serialized)
     assert set(data) == {"research_request_id", "question", "sources"}
     source = data["sources"][0]
-    assert set(source) == {"units", "trailing_separator"}
+    assert set(source) == {"units", "after"}
     assert (
-        "".join(unit["separator_before"] + unit["text"] for unit in source["units"])
-        + source["trailing_separator"]
+        "".join(unit["before"] + unit["text"] for unit in source["units"]) + source["after"]
     ) == SOURCE_TEXT
-    assert all(
-        set(unit) == {"source_unit_id", "text", "separator_before"} for unit in source["units"]
-    )
-    assert [unit["source_unit_id"] for unit in source["units"]] == [
+    assert all(set(unit) == {"id", "text", "before"} for unit in source["units"])
+    assert [unit["id"] for unit in source["units"]] == [
         f"u{ordinal}" for ordinal, _ in enumerate(generation_input.catalog.units, 1)
     ]
     assert [unit["text"] for unit in source["units"]] == [
@@ -288,14 +285,11 @@ def test_direct_unit_text_retains_every_original_character_without_duplication(t
     for ordinal, (entry, unit) in enumerate(
         zip(offered, generation_input.catalog.units, strict=True), 1
     ):
-        assert entry["source_unit_id"] == f"u{ordinal}"
+        assert entry["id"] == f"u{ordinal}"
         assert entry["text"] == text[unit.key.start_character : unit.key.end_character]
-        assert not entry["separator_before"].strip()
-    assert not source["trailing_separator"].strip()
-    reconstructed = (
-        "".join(entry["separator_before"] + entry["text"] for entry in offered)
-        + source["trailing_separator"]
-    )
+        assert not entry["before"].strip()
+    assert not source["after"].strip()
+    reconstructed = "".join(entry["before"] + entry["text"] for entry in offered) + source["after"]
     assert reconstructed == text
     assert "text" not in source  # No second complete-block copy beside the units.
 
@@ -307,6 +301,33 @@ def test_full_context_direct_text_fits_the_unchanged_reservation(character: str)
     generator.generate(generation_input)
     assert len(client.responses.calls) == 1
     assert len(generation_input.catalog.units) == 30
+
+
+def test_compact_fields_keep_a_large_unit_catalog_within_the_existing_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    generation_input = make_input(text=" ".join(f"Sentence {index}." for index in range(150)))
+    generator, client = make_generator(generation_input)
+    generator.preflight(generation_input)
+
+    verbose = json.loads(generator._serialize_input(generation_input))
+    for source in verbose["sources"]:
+        source["trailing_separator"] = source.pop("after")
+        for unit in source["units"]:
+            unit["source_unit_id"] = unit.pop("id")
+            unit["separator_before"] = unit.pop("before")
+    verbose_input = json.dumps(verbose, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    monkeypatch.setattr(
+        adapter.OpenAICitableUnitAnswerGenerator,
+        "_serialize_input",
+        staticmethod(lambda _: verbose_input),
+    )
+
+    with pytest.raises(CitableUnitLimitError) as failure:
+        generator.preflight(generation_input)
+    assert failure.value.details is not None
+    assert failure.value.details.kind == "input_metadata"
+    assert not client.responses.calls
 
 
 def test_json_escaping_overflow_fails_before_provider_call() -> None:
@@ -330,7 +351,7 @@ def test_short_handles_fit_a_catalog_whose_uuid_transport_exceeds_the_reservatio
     for entry, unit in zip(
         uuid_data["sources"][0]["units"], generation_input.catalog.units, strict=True
     ):
-        entry["source_unit_id"] = str(unit.source_unit_id)
+        entry["id"] = str(unit.source_unit_id)
     uuid_schema = json.loads(json.dumps(schema))
     uuid_schema["$defs"]["SourceUnitId"]["enum"] = [
         str(unit.source_unit_id) for unit in generation_input.catalog.units
@@ -772,9 +793,9 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.generator_version != M1_ANSWER_GENERATOR_VERSION
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
-    assert profile.generator_version == "openai-responses-citable-units-v3"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v12"
-    assert "citable-units-en-v12" in profile.generation_config_version
+    assert profile.generator_version == "openai-responses-citable-units-v4"
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v13"
+    assert "citable-units-en-v13" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
@@ -968,11 +989,10 @@ def test_two_different_source_units_keep_their_own_provenance_and_context() -> N
     assert tuple(reference.exact_text for reference in references) == (STATEMENT, text)
     data = json.loads(cast(str, client.responses.calls[0]["input"]))
     assert [
-        "".join(unit["separator_before"] + unit["text"] for unit in source["units"])
-        + source["trailing_separator"]
+        "".join(unit["before"] + unit["text"] for unit in source["units"]) + source["after"]
         for source in data["sources"]
     ] == [SOURCE_TEXT, text]
     assert [len(source["units"]) for source in data["sources"]] == [2, 1]
-    assert [unit["source_unit_id"] for source in data["sources"] for unit in source["units"]] == [
+    assert [unit["id"] for source in data["sources"] for unit in source["units"]] == [
         f"u{ordinal}" for ordinal, _ in enumerate(catalog.units, 1)
     ]
