@@ -505,7 +505,7 @@ def test_research_route_validates_and_forwards_lexical_strategy(
         == 200
     )
     assert service.calls == [
-        (make_context(), ResearchRetrievalInput(**body, lexical_strategy="plain_or"))
+        (make_context(), ResearchRetrievalInput(question=QUESTION, lexical_strategy="plain_or"))
     ]
 
 
