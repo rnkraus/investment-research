@@ -46,6 +46,8 @@ _INTEGER_ATTRIBUTE_NAMES = frozenset(
     {
         "candidate.count",
         "chunk.count",
+        "company_priority.matched_company_count",
+        "company_priority.preferred_document_count",
         "cost.micro_usd",
         "duration.ms",
         "evidence.statements.checked",
@@ -56,10 +58,14 @@ _INTEGER_ATTRIBUTE_NAMES = frozenset(
         "input.units",
         "output.units",
         "query.decomposition.count",
+        "retrieval.filter.document_count",
     }
 )
+_BOOLEAN_ATTRIBUTE_NAMES = frozenset(
+    {"retrieval.filter.company", "retrieval.filter.published_from", "retrieval.filter.published_to"}
+)
 _TEXT_ATTRIBUTE_NAMES = APPROVED_TRACE_ATTRIBUTE_NAMES - (
-    _UUID_ATTRIBUTE_NAMES | _INTEGER_ATTRIBUTE_NAMES
+    _UUID_ATTRIBUTE_NAMES | _INTEGER_ATTRIBUTE_NAMES | _BOOLEAN_ATTRIBUTE_NAMES
 )
 
 
@@ -83,6 +89,9 @@ def _safe_attribute_value(
         if not 0 <= value <= _MAX_BOUNDED_INTEGER:
             return None
         return value
+
+    if name in _BOOLEAN_ATTRIBUTE_NAMES:
+        return value if isinstance(value, bool) else None
 
     if name in _TEXT_ATTRIBUTE_NAMES:
         if not isinstance(value, str) or _SAFE_TEXT_PATTERN.fullmatch(value) is None:

@@ -32,6 +32,7 @@ from investment_research.modules.research.application import (
     RetrieveResearchService,
 )
 from investment_research.modules.research.company_priority import (
+    CompanyPriorityMatch,
     CompanyPriorityReader,
     company_lookup_terms,
 )
@@ -776,6 +777,14 @@ def test_rrf_retrieval_fuses_qualified_lanes_and_preserves_all_audit_rows(
     assert retrieval_span.parent == spans["research.answer"].context
     assert retrieval_span.attributes == {
         "research.request.id": str(REQUEST_ID),
+        "retrieval.filter.document_count": 0,
+        "retrieval.filter.company": False,
+        "retrieval.filter.attribution": "none",
+        "retrieval.filter.published_from": False,
+        "retrieval.filter.published_to": False,
+        "retrieval.filter.temporal_mode": "CURRENT",
+        "company_priority.reason": "priority_unavailable",
+        "company_priority.preferred_document_count": 0,
         "configuration.version": RRF_CONFIG_VERSION,
         "chunk.count": context_chunk_limit,
     }
@@ -1474,10 +1483,16 @@ def test_company_metric_followup_reserves_actual_evidence(mode: str) -> None:
         ((QuarterPassage(other, frozenset()),), frozenset()),
     ]
     companies = create_autospec(CompanyPriorityReader, instance=True)
-    companies.preferred_documents.side_effect = lambda _context, question, _ids, **_options: {
-        "Alder": frozenset({actual.document_id}),
-        "Beacon": frozenset({actual.document_id if mode == "ambiguous" else other.document_id}),
-    }.get(question, frozenset())
+    companies.resolve.side_effect = lambda _context, question, _ids, **_options: {
+        "Alder": CompanyPriorityMatch(
+            frozenset({actual.document_id}), "preferred_documents_found", 1
+        ),
+        "Beacon": CompanyPriorityMatch(
+            frozenset({actual.document_id if mode == "ambiguous" else other.document_id}),
+            "preferred_documents_found",
+            1,
+        ),
+    }.get(question, CompanyPriorityMatch(frozenset(), "no_company_match", 0))
     embedding, dense = make_provider_mocks()
     service = make_service(
         uow,
@@ -1569,8 +1584,8 @@ def test_company_lookup_terms_use_word_boundaries_and_explicit_tickers() -> None
     assert "AI" not in company_lookup_terms("Which AI services are available?")[1]
 
 
-@pytest.mark.parametrize("manual_filter", [False, True])
-def test_company_priority_preserves_cross_company_evidence(manual_filter: bool) -> None:
+@pytest.mark.parametrize("scope", ["automatic", "explicit", "ambiguous"])
+def test_company_priority_preserves_cross_company_evidence(scope: str) -> None:
     first = make_lexical_hit()
     other = first.model_copy(update={"chunk_id": UUID(int=802)})
     preferred = first.model_copy(update={"chunk_id": UUID(int=803), "document_id": UUID(int=804)})
@@ -1578,7 +1593,18 @@ def test_company_priority_preserves_cross_company_evidence(manual_filter: bool) 
     unit_of_work.lexical_search_mock.search_pages.return_value = ()
     embedding, dense = make_provider_mocks()
     company_priority = create_autospec(CompanyPriorityReader, instance=True)
-    company_priority.preferred_documents.return_value = frozenset({preferred.document_id})
+    match = (
+        CompanyPriorityMatch(frozenset(), "ambiguous_company_mention", 2)
+        if scope == "ambiguous"
+        else CompanyPriorityMatch(
+            frozenset({preferred.document_id}), "preferred_documents_found", 1
+        )
+    )
+    company_priority.resolve.return_value = match
+    provider = TracerProvider()
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = OpenTelemetryOperationTracer(provider.get_tracer("test.retrieval"), provider=provider)
     service = make_service(
         unit_of_work,
         embedding_provider=embedding,
@@ -1586,29 +1612,47 @@ def test_company_priority_preserves_cross_company_evidence(manual_filter: bool) 
         selection_profile=RrfSelectionProfile(context_chunk_limit=2),
         expand_page_context=True,
         company_priority=company_priority,
+        tracer=tracer,
         identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(3))),
     )
-    company_filter = UUID(int=805) if manual_filter else None
+    company_filter = UUID(int=805) if scope == "explicit" else None
 
-    result = service.retrieve(
-        make_context(),
-        ResearchRetrievalInput(
-            question="How does NVIDIA work with partners?", company_id=company_filter
-        ),
-    )
+    try:
+        result = service.retrieve(
+            make_context(),
+            ResearchRetrievalInput(
+                question="How does NVIDIA work with partners?", company_id=company_filter
+            ),
+        )
+        span = next(
+            span for span in exporter.get_finished_spans() if span.name == "research.retrieve"
+        )
+    finally:
+        tracer.close()
 
+    assert span.attributes is not None
     assert result.retrieval_run.filters.company_id == company_filter
     assert [item.fused_rank for item in result.candidates] == [1, 2, 3]
-    if manual_filter:
-        company_priority.preferred_documents.assert_not_called()
-        assert result.retrieval_run.selector_config_version == PAGE_SELECTOR_VERSION
-        assert [item.chunk_id for item in result.sources] == [first.chunk_id, other.chunk_id]
+    assert span.attributes["retrieval.filter.company"] is (scope == "explicit")
+    assert span.attributes["company_priority.preferred_document_count"] == (scope == "automatic")
+    if scope == "explicit":
+        company_priority.resolve.assert_not_called()
+        assert span.attributes["company_priority.reason"] == "explicit_company_filter"
+        assert "company_priority.matched_company_count" not in span.attributes
     else:
-        company_priority.preferred_documents.assert_called_once_with(
+        company_priority.resolve.assert_called_once_with(
             make_context(),
             "How does NVIDIA work with partners?",
             {first.document_id, preferred.document_id},
         )
+        assert span.attributes["company_priority.reason"] == match.reason
+        assert (
+            span.attributes["company_priority.matched_company_count"] == match.matched_company_count
+        )
+    if scope != "automatic":
+        assert result.retrieval_run.selector_config_version == PAGE_SELECTOR_VERSION
+        assert [item.chunk_id for item in result.sources] == [first.chunk_id, other.chunk_id]
+    else:
         assert result.retrieval_run.selector_config_version == COMPANY_PAGE_RRF_SELECTOR_VERSION
         assert [item.chunk_id for item in result.sources] == [preferred.chunk_id, first.chunk_id]
 
