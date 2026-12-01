@@ -79,14 +79,18 @@ def test_explicit_company_short_name_resolves_only_an_unambiguous_workspace_pref
 
     reader = PostgresCompanyPriorityReader(sessionmaker(engine))
     documents = {owner.document.id, foreign.document.id}
-    assert reader.preferred_documents(owner.context, "Alder", documents, explicit_mention=True) == {
-        owner.document.id
-    }
-    assert not reader.preferred_documents(owner.context, "Alder", documents)
+    match = reader.resolve(owner.context, "Alder", documents, explicit_mention=True)
+    assert match.document_ids == {owner.document.id}
+    assert (match.reason, match.matched_company_count) == ("preferred_documents_found", 1)
+    unmatched = reader.resolve(owner.context, "Alder", documents)
+    assert not unmatched.document_ids
+    assert (unmatched.reason, unmatched.matched_company_count) == ("no_company_match", 0)
 
     with Session(engine) as session, session.begin():
         session.add(CompanyRow.from_domain(make_company(owner.context, "Alder Services")))
-    assert not reader.preferred_documents(owner.context, "Alder", documents, explicit_mention=True)
+    ambiguous = reader.resolve(owner.context, "Alder", documents, explicit_mention=True)
+    assert not ambiguous.document_ids
+    assert (ambiguous.reason, ambiguous.matched_company_count) == ("ambiguous_company_mention", 2)
 
 
 def test_document_company_writes_and_permanent_deletion_serialize(

@@ -316,8 +316,16 @@ docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml \
 ```
 
 Run a demo question and open the `research.answer` trace in the LangSmith project. Expand it
-to inspect retrieval, context preparation, generation, and evidence checking. To disable
-the export, rerun the same Compose command without `-f compose.langsmith.yaml`.
+to inspect retrieval, context preparation, generation, and evidence checking. On
+`research.retrieve`, `retrieval.filter.*` shows the explicit document count, which other filter
+types were active, and the temporal mode. Where company priority is evaluated,
+`company_priority.*` shows why it was applied or skipped, the number of preferred candidate
+documents, and the number of company matches when known. A zero explicit document count means
+no document selection was supplied. Filter values such as names, dates, and IDs stay local.
+Use the [evaluation report](../eval/README.md#review-retrieval-ranks) for
+the underlying passages and per-stage ranks.
+
+To disable the export, rerun the same Compose command without `-f compose.langsmith.yaml`.
 
 For a host-run development API, the same opt-in uses
 `INVESTMENT_RESEARCH_LANGSMITH_API_KEY`. Existing `OTEL_EXPORTER_OTLP_*` settings disable this

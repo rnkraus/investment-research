@@ -9,23 +9,26 @@ from investment_research.infrastructure.database.session import SessionFactory
 from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.persistence import DocumentCompanyRow
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.research.company_priority import company_lookup_terms
+from investment_research.modules.research.company_priority import (
+    CompanyPriorityMatch,
+    company_lookup_terms,
+)
 
 
 class PostgresCompanyPriorityReader:
     def __init__(self, session_factory: SessionFactory) -> None:
         self._session_factory = session_factory
 
-    def preferred_documents(
+    def resolve(
         self,
         context: WorkspaceContext,
         question: str,
         document_ids: Set[UUID],
         *,
         explicit_mention: bool = False,
-    ) -> frozenset[UUID]:
+    ) -> CompanyPriorityMatch:
         if not document_ids:
-            return frozenset()
+            return CompanyPriorityMatch(frozenset(), "no_candidate_documents")
         names, tickers = company_lookup_terms(question, explicit_mention=explicit_mention)
         with self._session_factory() as session:
             company_scope = select(
@@ -51,16 +54,20 @@ class PostgresCompanyPriorityReader:
                     .all()
                 )
             if len(matches) > 20:
-                return frozenset()
+                return CompanyPriorityMatch(frozenset(), "match_limit_exceeded")
             ticker_matches = {ticker.casefold() for _, _, ticker in matches if ticker in tickers}
             company_ids = {
                 company_id
                 for company_id, name, ticker in matches
                 if explicit_mention or ticker in tickers or name not in ticker_matches
             }
-            if len(company_ids) != 1:
-                return frozenset()
-            return frozenset(
+            if not company_ids:
+                return CompanyPriorityMatch(frozenset(), "no_company_match", 0)
+            if len(company_ids) > 1:
+                return CompanyPriorityMatch(
+                    frozenset(), "ambiguous_company_mention", len(company_ids)
+                )
+            preferred_documents = frozenset(
                 session.scalars(
                     select(DocumentCompanyRow.document_id).where(
                         DocumentCompanyRow.workspace_id == context.workspace_id,
@@ -69,4 +76,11 @@ class PostgresCompanyPriorityReader:
                         DocumentCompanyRow.review_status == "REVIEWED",
                     )
                 )
+            )
+            return CompanyPriorityMatch(
+                preferred_documents,
+                "preferred_documents_found"
+                if preferred_documents
+                else "no_reviewed_candidate_documents",
+                1,
             )

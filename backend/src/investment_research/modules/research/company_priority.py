@@ -3,7 +3,8 @@
 import re
 import unicodedata
 from collections.abc import Set
-from typing import Protocol
+from dataclasses import dataclass
+from typing import Literal, Protocol
 from uuid import UUID
 
 from investment_research.modules.companies.domain import (
@@ -53,13 +54,27 @@ def company_lookup_terms(
     return names, tickers
 
 
+@dataclass(frozen=True, slots=True)
+class CompanyPriorityMatch:
+    document_ids: frozenset[UUID]
+    reason: Literal[
+        "preferred_documents_found",
+        "no_candidate_documents",
+        "match_limit_exceeded",
+        "no_company_match",
+        "ambiguous_company_mention",
+        "no_reviewed_candidate_documents",
+    ]
+    matched_company_count: int | None = None
+
+
 class CompanyPriorityReader(Protocol):
-    def preferred_documents(
+    def resolve(
         self,
         context: WorkspaceContext,
         question: str,
         document_ids: Set[UUID],
         *,
         explicit_mention: bool = False,
-    ) -> frozenset[UUID]:
-        """Return reviewed documents for an unambiguous company mention."""
+    ) -> CompanyPriorityMatch:
+        """Resolve an unambiguous company mention and report why it can be prioritized."""

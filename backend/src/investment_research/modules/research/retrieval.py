@@ -264,7 +264,21 @@ class RetrieveResearchService:
         retrieval_run_id = self._identifier_factory()
 
         with trace_operation(
-            self._tracer, "research.retrieve", attributes={"research.request.id": str(request.id)}
+            self._tracer,
+            "research.retrieve",
+            attributes={
+                "research.request.id": str(request.id),
+                "retrieval.filter.document_count": len(filters.document_ids),
+                "retrieval.filter.company": filters.company_id is not None,
+                "retrieval.filter.attribution": (
+                    (filters.source_attribution_kind or "any")
+                    if filters.source_attribution is not None
+                    else "none"
+                ),
+                "retrieval.filter.published_from": filters.published_from is not None,
+                "retrieval.filter.published_to": filters.published_to is not None,
+                "retrieval.filter.temporal_mode": request.temporal_mode.value,
+            },
         ) as span:
             if self._m1_query_retrieval is not None:
                 result = self._retrieve_dual_lane(
@@ -484,13 +498,13 @@ class RetrieveResearchService:
                 self._tracer,
                 "pinecone.query",
                 attributes={"configuration.version": dense_query.dense_index_config_version},
-            ) as span:
+            ) as dense_span:
                 provider_hits = self._call_with_retry(
                     lambda: tuple(dependencies.dense_retriever.retrieve(context, dense_query)),
                     dependencies,
                 )
-                if span is not None:
-                    span.set_attribute("candidate.count", len(provider_hits))
+                if dense_span is not None:
+                    dense_span.set_attribute("candidate.count", len(provider_hits))
         except SearchProviderError as error:
             raise ResearchProviderUnavailableError(
                 request.id,
@@ -518,15 +532,15 @@ class RetrieveResearchService:
             if progress is not None:
                 progress(request.id, "SELECTING_PASSAGES")
             try:
-                with trace_operation(self._tracer, "search.rrf") as span:
+                with trace_operation(self._tracer, "search.rrf") as fusion_span:
                     prepared = prepare_rrf_reranking(
                         normalized_query=query.normalized_query,
                         lexical_hits=lexical_snapshot,
                         dense_hits=dense_snapshot,
                         profile=dependencies.selection_profile,
                     )
-                    if span is not None:
-                        span.set_attribute("candidate.count", len(prepared.fused_candidates))
+                    if fusion_span is not None:
+                        fusion_span.set_attribute("candidate.count", len(prepared.fused_candidates))
             except SearchProviderContractError as error:
                 raise ResearchProviderUnavailableError(request.id, retriable=False) from error
             if dependencies.reranking is None:
@@ -633,6 +647,7 @@ class RetrieveResearchService:
                     unit_of_work.lexical_search,
                     lexical_hits,
                     dense_hits,
+                    span=span,
                 )
                 selected_candidates, fused_ranks, selector_version, chunk_limit = current
                 if luna_selection is not None:
@@ -707,6 +722,8 @@ class RetrieveResearchService:
         reader: LexicalSearch,
         lexical_hits: tuple[LexicalSearchHit, ...],
         dense_hits: tuple[QualifiedDenseHit, ...],
+        *,
+        span: OperationSpan | None = None,
     ) -> tuple[tuple[SelectedRetrievalCandidate, ...], dict[UUID, int], str, int]:
         selector_version = profile.selector_config_version
         chunk_limit = profile.context_chunk_limit
@@ -721,15 +738,26 @@ class RetrieveResearchService:
                 else TEXT_NEIGHBOR_SELECTOR_VERSION
             )
         preferred_documents: frozenset[UUID] = frozenset()
-        if (
-            self._company_priority is not None
-            and query.filters.company_id is None
-            and selector_version == PAGE_SELECTOR_VERSION
-        ):
-            preferred_documents = self._company_priority.preferred_documents(
+        if query.filters.company_id is not None:
+            priority_reason = "explicit_company_filter"
+        elif self._company_priority is None or selector_version != PAGE_SELECTOR_VERSION:
+            priority_reason = "priority_unavailable"
+        else:
+            match = self._company_priority.resolve(
                 context,
                 question,
                 {hit.document_id for hit in lexical_hits} | {hit.document_id for hit in dense_hits},
+            )
+            preferred_documents = match.document_ids
+            priority_reason = match.reason
+            if span is not None and match.matched_company_count is not None:
+                span.set_attribute(
+                    "company_priority.matched_company_count", match.matched_company_count
+                )
+        if span is not None:
+            span.set_attribute("company_priority.reason", priority_reason)
+            span.set_attribute(
+                "company_priority.preferred_document_count", len(preferred_documents)
             )
         selected_candidates, fused_ranks = self._select_context(
             lexical_hits=lexical_hits,
@@ -828,9 +856,9 @@ class RetrieveResearchService:
         seen_documents: set[UUID] = set()
         nominees: list[LexicalSearchHit] = []
         for request in requests:
-            company_documents = self._company_priority.preferred_documents(
+            company_documents = self._company_priority.resolve(
                 context, request.company, titles.keys(), explicit_mention=True
-            )
+            ).document_ids
             if not company_documents or seen_documents & company_documents:
                 return None
             seen_documents.update(company_documents)
@@ -871,9 +899,9 @@ class RetrieveResearchService:
         allowed: Set[UUID]
         if query.filters.company_id is None and self._company_priority is not None:
             company_question = re.sub(r"(?<=\w)[\u2019']s\b", "", question, flags=re.IGNORECASE)
-            allowed = self._company_priority.preferred_documents(
+            allowed = self._company_priority.resolve(
                 context, company_question, titles.keys()
-            )
+            ).document_ids
         else:
             allowed = titles.keys()
         reports: dict[UUID, ReportingQuarter] = {}

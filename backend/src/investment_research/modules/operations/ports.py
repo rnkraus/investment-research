@@ -61,6 +61,9 @@ APPROVED_TRACE_ATTRIBUTE_NAMES = frozenset(
         "answer.id",
         "candidate.count",
         "chunk.count",
+        "company_priority.matched_company_count",
+        "company_priority.preferred_document_count",
+        "company_priority.reason",
         "configuration.version",
         "correlation.id",
         "cost.micro_usd",
@@ -89,6 +92,12 @@ APPROVED_TRACE_ATTRIBUTE_NAMES = frozenset(
         "query.decomposition.route",
         "request.id",
         "research.request.id",
+        "retrieval.filter.attribution",
+        "retrieval.filter.company",
+        "retrieval.filter.document_count",
+        "retrieval.filter.published_from",
+        "retrieval.filter.published_to",
+        "retrieval.filter.temporal_mode",
         "workspace.id",
     }
 )

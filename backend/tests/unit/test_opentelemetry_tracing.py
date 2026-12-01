@@ -29,6 +29,7 @@ def test_langsmith_export_sends_only_approved_fields(
     key = "synthetic-export-test-key"
     workspace_id = str(uuid4())
     request_id = str(uuid4())
+    company_id = str(uuid4())
     calls: list[tuple[str, str, dict[str, str], bytes]] = []
     request_thread = current_thread()
 
@@ -55,6 +56,17 @@ def test_langsmith_export_sends_only_approved_fields(
             root.set_attribute("request.id", request_id)
             root.set_attribute("outcome", "accepted")
             with tracer.start_span(
+                "research.retrieve",
+                attributes={
+                    "company.id": company_id,
+                    "retrieval.filter.company": False,
+                    "retrieval.filter.document_count": 0,
+                    "retrieval.filter.published_from": "2026-01-01",
+                },
+            ) as retrieval:
+                retrieval.set_attribute("company_priority.reason", "ambiguous_company_mention")
+                retrieval.set_attribute("company_priority.matched_company_count", 2)
+            with tracer.start_span(
                 "research.generate",
                 attributes={
                     "gen_ai.operation.name": "chat",
@@ -74,7 +86,7 @@ def test_langsmith_export_sends_only_approved_fields(
     assert url == "https://eu.api.smith.langchain.com/otel/v1/traces"
     assert headers["x-api-key"] == key
     assert headers["langsmith-project"] == "investment-research-local"
-    for forbidden in (key, workspace_id, request_id, RAW_MARKER):
+    for forbidden in (key, workspace_id, request_id, company_id, RAW_MARKER, "2026-01-01"):
         assert forbidden.encode() not in body
         assert forbidden not in caplog.text
     if status_code == 401:
@@ -92,10 +104,26 @@ def test_langsmith_export_sends_only_approved_fields(
     }
     [scope_spans] = resource_spans.scope_spans
     spans = {span.name: span for span in scope_spans.spans}
-    assert set(spans) == {"research.answer", "research.generate"}
+    assert set(spans) == {"research.answer", "research.generate", "research.retrieve"}
     assert spans["research.generate"].trace_id == spans["research.answer"].trace_id
     assert spans["research.generate"].parent_span_id == spans["research.answer"].span_id
     assert {attribute.key for attribute in spans["research.answer"].attributes} == {"outcome"}
+    retrieval_attributes = {
+        attribute.key: attribute.value for attribute in spans["research.retrieve"].attributes
+    }
+    assert set(retrieval_attributes) == {
+        "retrieval.filter.company",
+        "retrieval.filter.document_count",
+        "company_priority.reason",
+        "company_priority.matched_company_count",
+    }
+    assert retrieval_attributes["retrieval.filter.company"].WhichOneof("value") == "bool_value"
+    assert retrieval_attributes["retrieval.filter.company"].bool_value is False
+    assert retrieval_attributes["retrieval.filter.document_count"].int_value == 0
+    assert (
+        retrieval_attributes["company_priority.reason"].string_value == "ambiguous_company_mention"
+    )
+    assert retrieval_attributes["company_priority.matched_company_count"].int_value == 2
     attributes = {
         attribute.key: attribute.value for attribute in spans["research.generate"].attributes
     }
