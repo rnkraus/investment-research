@@ -1,4 +1,18 @@
+import type { DocumentCategory } from "@/lib/api/client";
+
 export const archiveCopy = {
+  documentCategory: {
+    label: "Document category",
+    all: "All categories",
+    labels: {
+      earnings_brief: "Earnings brief",
+      transcript: "Transcript",
+    } satisfies Record<DocumentCategory, string>,
+    save: "Save category",
+    saved: "Category saved.",
+    failed:
+      "The document category could not be saved. Try again or refresh the list.",
+  },
   workspaceLabel: "Research workspace",
   localOnly: "Local workspace",
   workspace: {

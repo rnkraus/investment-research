@@ -15,10 +15,12 @@ import {
   ApiRequestError,
   apiClient,
   type DocumentAccepted,
+  type DocumentCategory,
   type ProcessingRunResult,
 } from "@/lib/api/client";
 
 import { archiveCopy, fixtureDefaults } from "./copy";
+import { DocumentCategoryOptions } from "./document-category";
 import { shouldPollProcessing } from "./processing-state";
 import { getLocalPublicationDate } from "./publication-date";
 import { readSourceAttribution } from "./source-attribution";
@@ -96,6 +98,8 @@ export function DocumentWorkflow({
   const [file, setFile] = useState<File>();
   const [text, setText] = useState("");
   const [title, setTitle] = useState<string>(fixtureDefaults.title);
+  const [documentCategory, setDocumentCategory] =
+    useState<DocumentCategory>("earnings_brief");
   const today = useSyncExternalStore(
     subscribeToLocalDate,
     getLocalPublicationDate,
@@ -212,6 +216,7 @@ export function DocumentWorkflow({
             file,
             title,
             language: fixtureDefaults.language,
+            documentType: documentCategory,
             authorName: authorName ?? undefined,
             username: username ?? undefined,
             publishedAt,
@@ -224,6 +229,7 @@ export function DocumentWorkflow({
             title,
             text,
             language: fixtureDefaults.language,
+            document_type: documentCategory,
             author_name: authorName ?? undefined,
             username: username ?? undefined,
             published_at: publishedAt,
@@ -374,6 +380,19 @@ export function DocumentWorkflow({
                 value={title}
               />
             </div>
+
+            <label className="grid gap-2 text-sm font-semibold text-slate-800">
+              {archiveCopy.documentCategory.label}
+              <select
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-normal text-slate-950 shadow-xs focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                value={documentCategory}
+                onChange={(event) =>
+                  setDocumentCategory(event.target.value as DocumentCategory)
+                }
+              >
+                <DocumentCategoryOptions />
+              </select>
+            </label>
 
             <SourceAttributionFields />
 

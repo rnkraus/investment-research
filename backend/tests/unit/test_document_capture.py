@@ -29,7 +29,7 @@ from investment_research.modules.documents.contracts import (
     PastedTextCaptureInput,
     PdfCaptureInput,
 )
-from investment_research.modules.documents.domain import OriginalMediaType
+from investment_research.modules.documents.domain import DocumentCategory, OriginalMediaType
 from investment_research.modules.documents.ports import (
     CaptureCommitUncertainError,
     CaptureUnitOfWork,
@@ -186,6 +186,7 @@ def test_capture_preserves_pdf_and_stages_consistent_canonical_records(tmp_path:
     unit_of_work.document_mock.add_capture.assert_called_once()
     context, document, version, original = unit_of_work.document_mock.add_capture.call_args.args
     assert context == make_context()
+    assert document.document_type == "earnings_brief"
     assert document.current_version_id == version.id == VERSION_ID
     assert version.document_id == document.id == DOCUMENT_ID
     assert original.document_version_id == version.id
@@ -428,13 +429,18 @@ def test_capture_text_normalizes_and_preserves_canonical_utf8_original(tmp_path:
     service = make_service(tmp_path, unit_of_work, processing_dispatcher=dispatcher)
 
     capture_input = make_text_input().model_copy(
-        update={"author_name": "Northstar Research", "username": "NorthstarIR"},
+        update={
+            "author_name": "Northstar Research",
+            "username": "NorthstarIR",
+            "document_type": DocumentCategory.TRANSCRIPT,
+        },
     )
     result = service.capture_text(make_context(), capture_input)
 
     assert result.state is ProcessingState.CAPTURED
-    context, _, version, original = unit_of_work.document_mock.add_capture.call_args.args
+    context, document, version, original = unit_of_work.document_mock.add_capture.call_args.args
     assert context == make_context()
+    assert document.document_type == "transcript"
     assert version.author_name == "Northstar Research"
     assert version.username == "NorthstarIR"
     assert original.media_type is OriginalMediaType.PLAIN_TEXT

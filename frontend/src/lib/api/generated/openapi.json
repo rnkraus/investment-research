@@ -522,6 +522,10 @@
             ],
             "title": "Available At"
           },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentCategory",
+            "default": "earnings_brief"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "description": "English PDF original to preserve and process",
@@ -779,6 +783,13 @@
             "title": "Document Id",
             "type": "string"
           },
+          "document_type": {
+            "maxLength": 64,
+            "minLength": 1,
+            "pattern": "^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
+            "title": "Document Type",
+            "type": "string"
+          },
           "document_version_id": {
             "format": "uuid",
             "title": "Document Version Id",
@@ -842,6 +853,7 @@
           "title",
           "document_id",
           "document_version_id",
+          "document_type",
           "media_type",
           "byte_size",
           "created_at",
@@ -879,6 +891,49 @@
           "items"
         ],
         "title": "DocumentCatalogPage",
+        "type": "object"
+      },
+      "DocumentCategory": {
+        "description": "Categories offered when capturing or editing an archive document.",
+        "enum": [
+          "earnings_brief",
+          "transcript"
+        ],
+        "title": "DocumentCategory",
+        "type": "string"
+      },
+      "DocumentCategoryInput": {
+        "additionalProperties": false,
+        "description": "Owner-supplied classification for an existing document.",
+        "properties": {
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentCategory"
+          }
+        },
+        "required": [
+          "document_type"
+        ],
+        "title": "DocumentCategoryInput",
+        "type": "object"
+      },
+      "DocumentCategoryResult": {
+        "additionalProperties": false,
+        "description": "The saved category of the requested active document.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentCategory"
+          }
+        },
+        "required": [
+          "document_type",
+          "document_id"
+        ],
+        "title": "DocumentCategoryResult",
         "type": "object"
       },
       "DocumentCompanyAssignment": {
@@ -1084,6 +1139,10 @@
             ],
             "default": null,
             "title": "Available At"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentCategory",
+            "default": "earnings_brief"
           },
           "language": {
             "default": "en",
@@ -1495,6 +1554,10 @@
               }
             ],
             "title": "Available At"
+          },
+          "document_type": {
+            "$ref": "#/components/schemas/DocumentCategory",
+            "default": "earnings_brief"
           },
           "language": {
             "const": "en",
@@ -2915,6 +2978,22 @@
           },
           {
             "in": "query",
+            "name": "document_type",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DocumentCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Type"
+            }
+          },
+          {
+            "in": "query",
             "name": "media_type",
             "required": false,
             "schema": {
@@ -3323,6 +3402,90 @@
           }
         },
         "summary": "Capture Pasted Text",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/{document_id}/category": {
+      "put": {
+        "description": "Change the classification of an active document in the current workspace.",
+        "operationId": "replace_document_category_api_v1_documents__document_id__category_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentCategoryInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentCategoryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Replace Document Category",
         "tags": [
           "documents"
         ]

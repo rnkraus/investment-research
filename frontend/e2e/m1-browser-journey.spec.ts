@@ -375,6 +375,7 @@ test.describe("M1 visible browser journey", () => {
         document_version_id: versionId,
         title: `Catalog source ${ordinal}`,
         language: "en",
+        document_type: "earnings_brief",
         media_type: "text/plain",
         byte_size: 32,
         created_at: `2026-10-${String(20 - ordinal).padStart(2, "0")}T12:00:00Z`,

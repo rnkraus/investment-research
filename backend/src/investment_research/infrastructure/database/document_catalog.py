@@ -62,6 +62,7 @@ class PostgresDocumentCatalogReader:
         statement = (
             select(
                 DocumentRow.id.label("document_id"),
+                DocumentRow.document_type,
                 DocumentVersionRow.id.label("document_version_id"),
                 DocumentVersionRow.title,
                 DocumentVersionRow.language,
@@ -107,6 +108,8 @@ class PostgresDocumentCatalogReader:
         )
         if query.company_id is not None:
             statement = statement.where(document_has_company(query.company_id))
+        if query.document_type is not None:
+            statement = statement.where(DocumentRow.document_type == query.document_type)
         if query.media_type is not None:
             statement = statement.where(OriginalArtifactRow.media_type == query.media_type)
         if query.processing_state == "NO_STATUS":

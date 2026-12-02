@@ -26,6 +26,9 @@ from investment_research.infrastructure.database.company_unit_of_work import (
 from investment_research.infrastructure.database.document_catalog import (
     PostgresDocumentCatalogReader,
 )
+from investment_research.infrastructure.database.document_category import (
+    PostgresDocumentCategoryWriter,
+)
 from investment_research.infrastructure.database.document_companies import (
     create_document_company_service,
 )
@@ -159,7 +162,7 @@ from investment_research.modules.documents.deletion import (
 )
 from investment_research.modules.documents.deletion_ports import OriginalPurger
 from investment_research.modules.documents.listing import ListDocumentsService
-from investment_research.modules.documents.ports import ObjectStorage
+from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.evidence.contracts import (
@@ -408,6 +411,7 @@ class ApiContainer:
     processing_dispatcher: ProcessingDispatcher
     capture_document_service: CaptureDocumentService
     open_original_service: OpenOriginalService
+    document_category_writer: DocumentCategoryWriter
     source_attribution_writer: DocumentSourceAttributionWriter
     list_documents_service: ListDocumentsService
     search_archive_service: SearchArchiveService
@@ -1066,6 +1070,7 @@ def build_api_container(
             ),
         ),
         source_attribution_writer=PostgresDocumentSourceAttributionWriter(database.session_factory),
+        document_category_writer=PostgresDocumentCategoryWriter(database.session_factory),
         list_documents_service=ListDocumentsService(
             catalog=PostgresDocumentCatalogReader(database.session_factory),
         ),

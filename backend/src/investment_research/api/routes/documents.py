@@ -14,6 +14,8 @@ from investment_research.api.contracts import (
     DocumentCatalogEntry,
     DocumentCatalogPage,
     DocumentCatalogQuery,
+    DocumentCategoryInput,
+    DocumentCategoryResult,
     DocumentMetadataInput,
     ErrorCode,
     ErrorResponse,
@@ -23,6 +25,7 @@ from investment_research.api.contracts import (
 )
 from investment_research.api.dependencies import (
     CaptureDocumentServiceDependency,
+    DocumentCategoryWriterDependency,
     ListDocumentsServiceDependency,
     OpenOriginalServiceDependency,
     SourceAttributionWriterDependency,
@@ -45,7 +48,11 @@ from investment_research.modules.documents.contracts import (
     SourceAttributionLookup,
     SourceAttributionPage,
 )
-from investment_research.modules.documents.domain import SourceAuthorName, SourceUsername
+from investment_research.modules.documents.domain import (
+    DocumentCategory,
+    SourceAuthorName,
+    SourceUsername,
+)
 from investment_research.modules.documents.ports import (
     CaptureCommitUncertainError,
     ObjectAlreadyExistsError,
@@ -69,6 +76,7 @@ async def document_metadata_from_form(
     available_at: Annotated[AwareDatetime | None, Form()] = None,
     author_name: Annotated[SourceAuthorName | None, Form()] = None,
     username: Annotated[SourceUsername | None, Form()] = None,
+    document_type: Annotated[DocumentCategory, Form()] = DocumentCategory.EARNINGS_BRIEF,
 ) -> DocumentMetadataInput:
     """Assemble validated application-neutral metadata from multipart fields."""
 
@@ -81,6 +89,7 @@ async def document_metadata_from_form(
     return DocumentMetadataInput(
         title=title,
         language=language,
+        document_type=document_type,
         author_name=author_name,
         username=username,
         published_at=published_at,
@@ -122,6 +131,7 @@ def list_documents(
                 page_size=query.page_size,
                 after=cursor,
                 company_id=query.company_id,
+                document_type=query.document_type,
                 published_from=query.published_from,
                 published_to=query.published_to,
                 media_type=query.media_type,
@@ -174,6 +184,31 @@ def find_source_attributions(
         ) from None
     response.headers["cache-control"] = "private, no-store"
     return page
+
+
+@router.put(
+    "/{document_id}/category",
+    responses={code: {"model": ErrorResponse} for code in (404, 413, 422, 500)},
+)
+def replace_document_category(
+    document_id: UUID,
+    payload: DocumentCategoryInput,
+    writer: DocumentCategoryWriterDependency,
+    context: WorkspaceContextDependency,
+) -> DocumentCategoryResult:
+    """Change the classification of an active document in the current workspace."""
+
+    try:
+        updated = writer.replace(context, document_id, payload.document_type)
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="document category could not be saved",
+        ) from None
+    if not updated:
+        raise ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="document is unavailable")
+    return DocumentCategoryResult(document_id=document_id, document_type=payload.document_type)
 
 
 @router.put(
@@ -235,6 +270,7 @@ def capture_document(
             media_type=file.content_type or "",
             title=metadata.title,
             language=metadata.language,
+            document_type=metadata.document_type,
             author_name=metadata.author_name,
             username=metadata.username,
             published_at=metadata.published_at,
@@ -304,6 +340,7 @@ def capture_pasted_text(
             PastedTextCaptureInput(
                 title=payload.title,
                 language=payload.language,
+                document_type=payload.document_type,
                 author_name=payload.author_name,
                 username=payload.username,
                 published_at=payload.published_at,

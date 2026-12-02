@@ -23,7 +23,7 @@ from investment_research.modules.documents.contracts import (
     DocumentListQuery,
     DocumentProcessingSnapshot,
 )
-from investment_research.modules.documents.domain import OriginalMediaType
+from investment_research.modules.documents.domain import DocumentCategory, OriginalMediaType
 from investment_research.modules.documents.listing import ListDocumentsService
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
@@ -40,6 +40,7 @@ def make_entry() -> DocumentListEntry:
         document_id=UUID(int=3),
         document_version_id=UUID(int=4),
         title="Synthetic catalog document",
+        document_type="transcript",
         language="en",
         media_type=OriginalMediaType.PDF,
         byte_size=128,
@@ -90,6 +91,7 @@ def test_document_catalog_composes_safe_status_and_current_original_link(
     response = client.get(
         "/api/v1/documents",
         params={
+            "document_type": "transcript",
             "media_type": "application/pdf",
             "processing_state": "CAPTURED",
             "source_attribution": "  Northstar  ",
@@ -119,6 +121,7 @@ def test_document_catalog_composes_safe_status_and_current_original_link(
     documents.list_documents.assert_called_once_with(
         CONTEXT,
         DocumentListQuery(
+            document_type=DocumentCategory.TRANSCRIPT,
             media_type=OriginalMediaType.PDF,
             processing_state=ProcessingState.CAPTURED,
             source_attribution="Northstar",

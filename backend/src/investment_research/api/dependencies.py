@@ -16,6 +16,7 @@ from investment_research.modules.documents.deletion import (
     SubmitDocumentDeletionService,
 )
 from investment_research.modules.documents.listing import ListDocumentsService
+from investment_research.modules.documents.ports import DocumentCategoryWriter
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -91,6 +92,15 @@ def get_list_documents_service(container: ContainerDependency) -> ListDocumentsS
 ListDocumentsServiceDependency = Annotated[
     ListDocumentsService,
     Depends(get_list_documents_service),
+]
+
+
+def get_document_category_writer(container: ContainerDependency) -> DocumentCategoryWriter:
+    return container.document_category_writer
+
+
+DocumentCategoryWriterDependency = Annotated[
+    DocumentCategoryWriter, Depends(get_document_category_writer)
 ]
 
 

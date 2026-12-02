@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from investment_research.modules.delivery.domain import OutboxEvent
 from investment_research.modules.documents.contracts import (
     CaptureDocumentResult,
-    CaptureMetadata,
+    DocumentCaptureMetadata,
     PastedTextCaptureInput,
     PdfCaptureInput,
 )
@@ -50,7 +50,6 @@ from investment_research.modules.processing.ports import (
 PDF_HEADER_PATTERN: Final = re.compile(rb"%PDF-(?:1\.[0-9]|2\.0)")
 PDF_HEADER_LENGTH: Final = 8
 READ_CHUNK_SIZE: Final = 1024 * 1024
-M0_0_DOCUMENT_TYPE: Final = "earnings_brief"
 LOGGER = getLogger("investment_research.documents.capture")
 
 type Clock = Callable[[], datetime]
@@ -338,7 +337,7 @@ class CaptureDocumentService:
     def _capture_prepared(
         self,
         context: WorkspaceContext,
-        capture_input: CaptureMetadata,
+        capture_input: DocumentCaptureMetadata,
         prepared: PreparedOriginal,
     ) -> CaptureDocumentResult:
         """Store and commit one already validated canonical original."""
@@ -419,7 +418,7 @@ class CaptureDocumentService:
         self,
         *,
         context: WorkspaceContext,
-        capture_input: CaptureMetadata,
+        capture_input: DocumentCaptureMetadata,
         captured_at: datetime,
         document_id: UUID,
         document_version_id: UUID,
@@ -435,7 +434,7 @@ class CaptureDocumentService:
         document = Document(
             id=document_id,
             workspace_id=context.workspace_id,
-            document_type=M0_0_DOCUMENT_TYPE,
+            document_type=capture_input.document_type,
             lifecycle_state=DocumentLifecycleState.ACTIVE,
             current_version_id=document_version_id,
             created_at=captured_at,

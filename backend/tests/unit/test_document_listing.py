@@ -35,6 +35,7 @@ def make_entry(identifier: int) -> DocumentListEntry:
         document_id=UUID(int=identifier),
         document_version_id=UUID(int=identifier + 1000),
         title=f"Synthetic source {identifier}",
+        document_type="earnings_brief",
         language="en",
         media_type=OriginalMediaType.PDF,
         byte_size=128,
@@ -69,6 +70,7 @@ def test_document_list_cursor_normalizes_aware_time_to_utc() -> None:
 
 def test_document_list_entry_excludes_private_artifact_metadata() -> None:
     assert set(make_entry(3).model_dump()) == {
+        "document_type",
         "document_id",
         "document_version_id",
         "title",

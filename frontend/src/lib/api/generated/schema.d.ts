@@ -172,6 +172,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/documents/{document_id}/category": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Replace Document Category
+         * @description Change the classification of an active document in the current workspace.
+         */
+        readonly put: operations["replace_document_category_api_v1_documents__document_id__category_put"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents/{document_id}/companies": {
         readonly parameters: {
             readonly query?: never;
@@ -634,6 +654,8 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            /** @default earnings_brief */
+            readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * File
              * @description English PDF original to preserve and process
@@ -752,6 +774,8 @@ export interface components {
              * Format: uuid
              */
             readonly document_id: string;
+            /** Document Type */
+            readonly document_type: string;
             /**
              * Document Version Id
              * Format: uuid
@@ -781,6 +805,31 @@ export interface components {
             /** Items */
             readonly items: readonly components["schemas"]["DocumentCatalogEntry"][];
             readonly next_cursor?: components["schemas"]["DocumentListCursor"] | null;
+        };
+        /**
+         * DocumentCategory
+         * @description Categories offered when capturing or editing an archive document.
+         * @enum {string}
+         */
+        readonly DocumentCategory: "earnings_brief" | "transcript";
+        /**
+         * DocumentCategoryInput
+         * @description Owner-supplied classification for an existing document.
+         */
+        readonly DocumentCategoryInput: {
+            readonly document_type: components["schemas"]["DocumentCategory"];
+        };
+        /**
+         * DocumentCategoryResult
+         * @description The saved category of the requested active document.
+         */
+        readonly DocumentCategoryResult: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            readonly document_type: components["schemas"]["DocumentCategory"];
         };
         /**
          * DocumentCompanyAssignment
@@ -887,6 +936,8 @@ export interface components {
              * @default null
              */
             readonly available_at: string | null;
+            /** @default earnings_brief */
+            readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * Language
              * @default en
@@ -1057,6 +1108,8 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            /** @default earnings_brief */
+            readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * Language
              * @default en
@@ -1742,6 +1795,7 @@ export interface operations {
                 readonly published_to?: string | null;
                 readonly page_size?: number;
                 readonly company_id?: string | null;
+                readonly document_type?: components["schemas"]["DocumentCategory"] | null;
                 readonly media_type?: components["schemas"]["OriginalMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
                 readonly after_created_at?: string | null;
@@ -1976,6 +2030,68 @@ export interface operations {
             };
             /** @description Conflict */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly replace_document_category_api_v1_documents__document_id__category_put: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly document_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DocumentCategoryInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DocumentCategoryResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

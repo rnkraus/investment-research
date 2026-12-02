@@ -27,6 +27,7 @@ from investment_research.modules.documents.deletion_contracts import (
     DocumentDeletionState,
 )
 from investment_research.modules.documents.domain import (
+    DocumentCategory,
     OriginalMediaType,
     SourceAttributionScope,
     SourceAuthorName,
@@ -99,6 +100,7 @@ class DocumentMetadataInput(StrictContract):
 
     title: TrimmedTitle
     language: LanguageCode = "en"
+    document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
     author_name: SourceAuthorName | None = None
     username: SourceUsername | None = None
     published_at: AwareDatetime | None = None
@@ -133,6 +135,7 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
 
     page_size: int = Field(default=20, ge=1, le=100)
     company_id: UUID | None = None
+    document_type: DocumentCategory | None = None
     media_type: OriginalMediaType | None = None
     processing_state: CatalogProcessingState | None = None
     after_created_at: AwareDatetime | None = None
@@ -145,6 +148,18 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
         if (self.after_created_at is None) != (self.after_document_id is None):
             raise ValueError("both continuation fields must be supplied together")
         return self
+
+
+class DocumentCategoryInput(StrictContract):
+    """Owner-supplied classification for an existing document."""
+
+    document_type: DocumentCategory
+
+
+class DocumentCategoryResult(DocumentCategoryInput):
+    """The saved category of the requested active document."""
+
+    document_id: UUID
 
 
 class DocumentCatalogEntry(DocumentListEntry):

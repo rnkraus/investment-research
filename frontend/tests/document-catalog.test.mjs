@@ -73,6 +73,7 @@ function entry(overrides = {}) {
     document_version_id: VERSION_ID,
     title: "Saved synthetic source",
     language: "en",
+    document_type: "earnings_brief",
     media_type: "application/pdf",
     byte_size: 1024,
     created_at: CREATED_AT,
@@ -116,7 +117,11 @@ test("catalog sends filters with both exact cursor fields, no cache, and cancell
     receivedInit = init;
     return new Response(JSON.stringify(page));
   });
-  const filters = { media_type: "text/plain", processing_state: "NO_STATUS" };
+  const filters = {
+    document_type: "transcript",
+    media_type: "text/plain",
+    processing_state: "NO_STATUS",
+  };
   assert.deepEqual(
     await client.listDocuments(cursor, controller.signal, filters),
     page,
@@ -186,6 +191,7 @@ test("catalog rejects invalid metadata and mismatched status or original routes"
     { document_version_id: "invalid" },
     { title: "" },
     { language: "" },
+    { document_type: "invalid-category!" },
     { byte_size: 0 },
     { byte_size: 1.5 },
     { media_type: "text/html" },
