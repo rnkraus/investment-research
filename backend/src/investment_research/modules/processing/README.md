@@ -31,8 +31,10 @@ flowchart LR
 `StructureBlock` preserves locator kind, order, exact text, and source offsets independently of chunking strategy. A `PDF_PAGE` block requires a physical page number and stores page-relative offsets. A `TEXT_PASSAGE` block has no page number and stores absolute character offsets into the immutable plain-text original. The database enforces these mutually exclusive shapes. `Chunk` is the retrieval unit. The M0.0 subset anchors each chunk to one block; a later reviewed schema may add an ordered association for chunks spanning several blocks without changing block or chunk identity.
 
 The standalone colon-format transcript detector reads blocks from one processing run in
-source order. It uses moderator announcements, opening introductions, participant lists, and repeated labels
-with conversational openings to identify speaker changes. Each change records the exact
+source order. It uses moderator announcements, opening introductions, participant lists, and
+repeated labels with conversational openings to identify speaker changes. Opening conference-call
+introductions confirm full names, treating common titles such as `Dr.` within the list as part of
+the introduction. Each change records the exact
 label range in block-local character offsets. Analyst and ambiguous labels carry no
 speaker name.
 

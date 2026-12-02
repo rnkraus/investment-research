@@ -27,8 +27,10 @@ _QUESTION_INTRO = re.compile(
 _HANDOFF = re.compile(r"\b(?:turn|hand|pass) (?:the call|the conference|it) over to ")
 _CALL_GREETING = re.compile(r"\b(?:welcome to|thank you for joining)\b")
 _CALL_PARTICIPANTS = re.compile(
-    r"\b(?:on (?:today's|the) call with me|with me on (?:today's|the) call) (?:is|are) "
+    r"\b(?:on (?:today's|the) (?:conference )?call with me"
+    r"|(?:with me|participants) on (?:today's|the) (?:conference )?call) (?:is|are) "
 )
+_NAME_TITLE = re.compile(r"\b(?:dr|mr|mrs|ms|prof)\.(?=\s)")
 _SENTENCE_END = re.compile(r"[.!?](?:\s|$)")
 _SPOKEN_OPENING = re.compile(
     r"^(?:thank(?:s| you)|good (?:morning|afternoon|evening)|yeah|yes|hi|hello)\b"
@@ -160,7 +162,8 @@ def find_colon_speaker_changes(
             # Only the opening host can introduce the people already on the call.
             introduction = _CALL_PARTICIPANTS.search(opening)
             if introduction and _CALL_GREETING.search(opening, 0, introduction.start()):
-                participants = _SENTENCE_END.split(opening[introduction.end() :], maxsplit=1)[0]
+                introduced_people = _NAME_TITLE.sub("", opening[introduction.end() :])
+                participants = _SENTENCE_END.split(introduced_people, maxsplit=1)[0]
                 known_names.update(name[0] for name in names.finditer(participants))
                 known_names.add(candidate.key)
             break
