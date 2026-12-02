@@ -159,7 +159,7 @@ def sqlalchemy_citable_source_unit_of_work(
 ) -> Iterator[CitableSourceUnitOfWork]:
     with session_factory() as session:
         yield SqlAlchemyCitableSourceRepositories(
-            sources=PostgresCanonicalEvidenceSourceReader(session)
+            sources=PostgresCanonicalEvidenceSourceReader(session, include_transcript_context=True)
         )
 
 

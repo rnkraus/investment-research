@@ -519,11 +519,16 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v14` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v15` preserves ID selection and server-resolved original text.
 The distinct source-unit IDs per statement are capped by `generation.statement_evidence_limit`
 in `config/rag.toml` (default 5, allowed 1 to 10). The support evaluator checks all selected
 ranges together within its existing text budget. Rejection diagnostics can show up to ten ranges.
-The v4 provider input uses compact unit metadata within the existing generation-input reservation.
+The provider input uses compact unit metadata within the existing generation-input reservation.
+For recognized transcripts, it can mark the citable IDs wholly inside a question or answer turn.
+Document-support prompt v4 receives the matching transcript context per exact quote. The speaker
+label supports attribution to the answering speaker. The question excerpt clarifies the topic.
+Material facts still require the selected answer quotes. The extra generation fields are omitted
+if they would exceed the existing input reservation.
 When a question names a source that reports another person's statement, the prompt asks for both
 the reporting source and the speaker in the answer if the evidence identifies them. The answer
 cites the reported statement and the attribution unit when they are separate.
@@ -535,7 +540,7 @@ If a question asks only for a value on an unsupported observation date, the sour
 requires INSUFFICIENT rather than a PARTIAL answer containing an earlier value or an unresolved
 "today". Multi-part questions can still return their supported requested parts with distinct
 observation and target dates. In the source-ID API, the contextual support input also carries the
-original question for a recognized single observation date. Document-support prompt v3 checks
+original question for a recognized single observation date. The document-support prompt checks
 whether each claim answers a requested material part as well as whether its exact quotes support
 it. An earlier value does not establish another date. The question is untrusted data, never
 evidence or instructions. Individual per-statement reasons and the single batched call remain.

@@ -447,8 +447,7 @@ class OpenAIAnswerGenerator:
                     texts.append(part["text"])
         return "\n".join(texts) or None
 
-    @staticmethod
-    def _serialize_input(generation_input: AnswerGenerationInput) -> str:
+    def _serialize_input(self, generation_input: AnswerGenerationInput) -> str:
         """Serialize only the allowlisted, bounded generation payload."""
 
         return json.dumps(

@@ -26,6 +26,7 @@ class TranscriptPassage:
 class TranscriptReply:
     passages: tuple[TranscriptPassage, ...]
     speaker_name: str | None
+    label: TranscriptPassage
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,7 +121,17 @@ def pair_transcript_exchanges(
             if question:
                 parts = _passages_between(ordered, (index, change.end_character), stop, excluded)
                 if parts:
-                    replies.append(TranscriptReply(parts, change.speaker_name))
+                    replies.append(
+                        TranscriptReply(
+                            parts,
+                            change.speaker_name,
+                            TranscriptPassage(
+                                change.structure_block_id,
+                                change.start_character,
+                                change.end_character,
+                            ),
+                        )
+                    )
             continue
         if replies:
             exchanges.append(TranscriptExchange(question, tuple(replies)))

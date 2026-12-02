@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 from uuid import UUID
@@ -26,6 +27,7 @@ from investment_research.infrastructure.operations.opentelemetry import OpenTele
 from investment_research.infrastructure.search.openai import OpenAIEmbeddingProvider
 from investment_research.infrastructure.search.pinecone import PineconeDenseRetriever
 from investment_research.main import create_app
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.evidence.contracts import (
     ContextualStatementSupportInput,
     StatementSupportBatchResult,
@@ -349,11 +351,102 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
     assert support.model == support_model.value
     assert (
         support.configuration_version
-        == f"{support_config_version(support_model)}-document-attribution-batch-reason-v3"
+        == f"{support_config_version(support_model)}-document-attribution-batch-reason-v4"
     )
     assert embedding.closed and dense.closed
     assert all(provider.closed for provider in generators.values())
     assert all(provider.closed for provider in evaluators.values())
+
+
+def test_transcript_api_supplies_speaker_and_question_without_changing_citations(
+    integration_api_settings: ApiSettings,
+    integration_database_engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    question = "What do customer deployments require?"
+    label = "A - Casey Lin {BIO 123 <GO>}"
+    text = (
+        f"{HEADER}\n\nQuestions And Answers\n"
+        f"Q - Riley Stone {{BIO 456 <GO>}}\n\n{question}\n\n{label}\n\n{QUOTE}"
+    )
+    source = make_searchable_source(label="Synthetic transcript", primary_text=text)
+    source = replace(
+        source,
+        document=source.document.model_copy(update={"document_type": DocumentCategory.TRANSCRIPT}),
+    )
+    persist_research_source(integration_database_engine, source)
+    _, _, generators, evaluators = install_citable_providers(
+        monkeypatch, hits=(DenseRetrievalHit(chunk_id=source.chunks[0].id, raw_score=0.9),)
+    )
+    claim = f"Casey Lin said that {QUOTE[0].lower()}{QUOTE[1:]}"
+
+    def generate(request: CitableAnswerGenerationInput) -> AnswerGenerationResult:
+        alias = next(
+            f"u{index}" for index, unit in enumerate(request.catalog.units, 1) if unit.text == QUOTE
+        )
+        responses = RecordingResponses(
+            payload={
+                "coverage_status": "COMPLETE",
+                "rendered_text": claim,
+                "statements": [{"text": claim, "source_unit_ids": [alias]}],
+                "missing_information": None,
+            }
+        )
+        adapter = OpenAICitableUnitAnswerGenerator(
+            client=cast(OpenAI, RecordingClient(responses)), model=ResearchModel.TERRA.value
+        )
+        result = adapter.generate(request)
+        payload = json.loads(cast(str, responses.calls[0]["input"]))
+        assert payload["sources"][0]["transcript_turns"][-1] == {
+            "first_unit": alias,
+            "last_unit": alias,
+            "role": "answer",
+            "speaker_label": label,
+            "question_excerpt": question,
+        }
+        return result
+
+    def evaluate(requests: ContextualSupportBatch) -> StatementSupportBatchResult:
+        (request,) = requests.values()
+        fields = OpenAIStatementSupportEvaluator._input_fields(request)
+        evidence = cast(list[dict[str, object]], fields["evidence"])
+        assert evidence[0]["exact_text"] == QUOTE
+        assert evidence[0]["transcript_turn"] == {
+            "role": "answer",
+            "speaker_label": label,
+            "question_excerpt": question,
+        }
+        return StatementSupportBatchResult(
+            judgments={
+                0: StatementSupportJudgment(decision=StatementSupportDecision(supported=True))
+            },
+            usage=ProviderUsage(input_units=90, output_units=10),
+        )
+
+    monkeypatch.setattr(generators[ResearchModel.TERRA], "generate", generate)
+    monkeypatch.setattr(evaluators[ResearchModel.TERRA], "evaluate_contextual_batch", evaluate)
+    application = create_app(citable_settings(integration_api_settings, tmp_path / "objects"))
+    application.dependency_overrides[get_workspace_context] = lambda: source.context
+    with TestClient(application) as client:
+        response = client.post(
+            "/api/v1/research-requests",
+            json={
+                "question": question,
+                "generation_model": ResearchModel.TERRA.value,
+                "support_model": ResearchModel.TERRA.value,
+            },
+        )
+        assert response.status_code == 200
+        events = parse_server_sent_events(response.text)
+        assert [event["event_name"] for event in events] == [
+            "answer.statement",
+            "answer.citation",
+            "answer.completed",
+        ]
+        citation = client.get(f"/api/v1/evidence-spans/{events[1]['payload']['evidence_span_id']}")
+        assert citation.status_code == 200
+        assert citation.json()["exact_text"] == QUOTE
 
 
 @pytest.mark.parametrize("unknown_id", [False, True], ids=["unsupported-claim", "unknown-unit"])
