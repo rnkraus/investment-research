@@ -100,11 +100,13 @@ workspace, or citation range; those decisions remain with the surrounding canoni
 The M1.5 support profiles use `ContextualStatementSupportEvaluator`:
 
 - `attribution` pairs each exact citation with a bounded prefix of its own original block.
-- `document_attribution` pairs it with the first block's bounded prefix from the same canonical
-  workspace, document version, and processing run, even when the quote is on another page.
+- `document_attribution` pairs it with bounded opening prefixes from the same canonical workspace,
+  document version, and processing run, even when the quote is on another page. PDF cover context
+  can include up to three page-one blocks within the existing 800-code-point limit.
 
-The prefix is untrusted original text from the same document version. It may identify the
-subject, report, or date. All other factual support must come from exact citations.
+The prefixes are untrusted original text from the same document version. They may identify the
+reporting company, report, or date. All other factual support, including individual speaker
+attribution, must come from exact citations.
 The default M1.5 API submits eligible statements together using `document_attribution`. Each
 statement receives its own judgment and reason. The retained M1 evaluator checks exact quotes
 individually, and the standalone M1.5 evaluator offers individual contextual checks.

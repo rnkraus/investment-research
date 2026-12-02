@@ -19,6 +19,7 @@ from investment_research.modules.evidence.contracts import (
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
     OriginalSupportContext,
+    OriginalSupportRange,
     StatementSupportInput,
     ValidatedEvidenceReference,
 )
@@ -162,6 +163,25 @@ def prepare_document(
         references=(reference,),
         sources={reference.retrieval_candidate_id: source},
     )
+
+
+@pytest.mark.parametrize("invalid", ["duplicate", "overflow", "same_block"])
+def test_document_context_rejects_invalid_additional_ranges(invalid: str) -> None:
+    source, _ = make_document_source_and_reference()
+    context = source.document_attribution_context
+    assert context is not None
+    text = "B" * 800 if invalid == "overflow" else "Additional cover text"
+    extra = OriginalSupportRange(
+        structure_block_id=context.structure_block_id if invalid == "duplicate" else UUID(int=999),
+        start_character=0,
+        end_character=len(text),
+        text=text,
+    )
+    values = context.model_dump() | {"additional_ranges": (extra,)}
+    if invalid == "same_block":
+        values["policy_version"] = M1_5_SUPPORT_CONTEXT_POLICY_VERSION
+    with pytest.raises(ValidationError):
+        OriginalSupportContext.model_validate(values)
 
 
 def test_document_context_can_identify_a_quote_from_a_different_block() -> None:

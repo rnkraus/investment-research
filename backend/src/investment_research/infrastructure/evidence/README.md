@@ -36,10 +36,11 @@ identifiers from another run, and inaccessible workspace data all produce the sa
 The reader returns canonical facts rather than deciding whether they pass current validation rules.
 
 The M1.5 source-ID API and the standalone `document_attribution` profile enable an additional
-first-block read.
-It filters by the same trusted workspace, document version, and processing-run identifiers as the
-candidate, orders by block ordinal, and returns an exact original prefix of at most 800 Unicode
-code points. It never borrows a header from another processing output or searches arbitrary pages.
+bounded opening-block read. It filters by the same trusted workspace, document version, and
+processing-run identifiers as the candidate and orders by block ordinal. For PDFs it can retain
+prefixes from the first three blocks on page one. Other sources and PDFs without a parsed page
+one use the first block only. Joined prefixes, including separators, fit within 800 Unicode code
+points. Each range retains its own original block and offsets through the final validation replay.
 The legacy exact-quote reader skips the additional query. Initial answer validation and final
 persistence use the same context policy, so a changed prefix invalidates the recorded judgment.
 

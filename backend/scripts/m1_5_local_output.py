@@ -105,10 +105,10 @@ class LocalEvaluationOutput:
                     "document_version_id": str(item.reference.document_version_id),
                     "structure_block_id": str(item.reference.structure_block_id),
                     "exact_text": item.reference.exact_text,
-                    "attribution_context": item.attribution_context.text,
-                    "attribution_structure_block_id": str(
-                        item.attribution_context.structure_block_id
-                    ),
+                    "attribution_context": item.attribution_context.support_text,
+                    "attribution_structure_block_ids": [
+                        str(block_id) for block_id in item.attribution_context.structure_block_ids
+                    ],
                     "context_policy_version": item.attribution_context.policy_version,
                 }
                 for item in request.evidence
