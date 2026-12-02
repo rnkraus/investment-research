@@ -206,6 +206,8 @@ test("the workspace starts with research and preserves import drafts and keyboar
   ).toBeChecked();
   await page.getByLabel("Research text").fill("Synthetic source text.");
   await page.getByLabel("Document title").fill("Synthetic draft");
+  const importCategory = page.locator("form").getByLabel("Document category");
+  await importCategory.selectOption("transcript");
   await page.getByLabel("Publication date").fill("2026-10-13");
   await page.getByRole("button", { name: "Close import", exact: true }).click();
   await expect(addSource).toBeFocused();
@@ -220,6 +222,66 @@ test("the workspace starts with research and preserves import drafts and keyboar
     "Synthetic draft",
   );
   await expect(page.getByLabel("Publication date")).toHaveValue("2026-10-13");
+  await expect(importCategory).toHaveValue("transcript");
+});
+
+test("document category edits can be found with the list filter", async ({
+  page,
+  context,
+}) => {
+  const documentId = "10000000-0000-4000-8000-000000000001";
+  const versionId = "10000000-0000-4000-8000-000000000002";
+  const title = "Synthetic earnings call";
+  let documentType = "earnings_brief";
+  await context.route("**/api/v1/documents?*", (route) => {
+    const filter = new URL(route.request().url()).searchParams.get(
+      "document_type",
+    );
+    const entry = {
+      document_id: documentId,
+      document_version_id: versionId,
+      document_type: documentType,
+      title,
+      language: "en",
+      media_type: "text/plain",
+      byte_size: 42,
+      created_at: "2026-12-01T10:00:00Z",
+      captured_at: "2026-12-01T10:00:00Z",
+      processing: null,
+      original_url: `/api/v1/documents/${documentId}/versions/${versionId}/original`,
+    };
+    return route.fulfill({
+      json: {
+        items: filter === null || filter === documentType ? [entry] : [],
+        next_cursor: null,
+      },
+    });
+  });
+  await context.route(`**/api/v1/documents/${documentId}/category`, (route) => {
+    const request = route.request();
+    expect(request.method()).toBe("PUT");
+    documentType = request.postDataJSON().document_type;
+    return route.fulfill({
+      json: { document_id: documentId, document_type: documentType },
+    });
+  });
+
+  await page.goto("/");
+  const filters = page.getByRole("group", { name: "Document list filters" });
+  const filter = filters.getByRole("combobox", { name: "Document category" });
+  const source = page.getByRole("listitem").filter({ hasText: title });
+  await expect(source).toBeVisible();
+  await filter.selectOption("transcript");
+  await expect(source).toHaveCount(0);
+  await filter.selectOption("");
+  await source.getByText("Document details", { exact: true }).click();
+  await source
+    .getByRole("combobox", { name: "Document category" })
+    .selectOption("transcript");
+  await source.getByRole("button", { name: "Save category" }).click();
+  await expect(source.getByRole("status")).toHaveText("Category saved.");
+  await filter.selectOption("transcript");
+  await expect(source.getByText(/Transcript · Published/)).toBeVisible();
 });
 
 test("collapsed model settings preserve independent answer and evidence-check choices", async ({

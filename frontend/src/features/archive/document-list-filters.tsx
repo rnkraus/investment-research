@@ -1,6 +1,7 @@
 import type { DocumentListFilters } from "@/lib/api/client";
 
 import { archiveCopy } from "./copy";
+import { DocumentCategoryOptions } from "./document-category";
 
 const selectClass =
   "rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-normal disabled:opacity-50";
@@ -20,6 +21,23 @@ export function DocumentListFilterControls({
       className="mt-3 space-y-2 text-xs text-slate-700"
     >
       <legend className="sr-only">Document list filters</legend>
+      <label className="grid min-w-0 gap-1 font-semibold">
+        {archiveCopy.documentCategory.label}
+        <select
+          className={selectClass}
+          value={filters.document_type ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...filters,
+              document_type: (event.target.value ||
+                undefined) as DocumentListFilters["document_type"],
+            })
+          }
+        >
+          <option value="">{archiveCopy.documentCategory.all}</option>
+          <DocumentCategoryOptions />
+        </select>
+      </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="grid min-w-0 gap-1 font-semibold">
           Source format
