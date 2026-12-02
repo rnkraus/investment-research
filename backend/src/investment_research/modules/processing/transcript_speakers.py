@@ -10,7 +10,7 @@ from uuid import UUID
 from investment_research.modules.processing.domain import StructureBlock
 
 _LABEL = re.compile(r"^[ \t]*(?P<name>[^,:\r\n]{1,60})(?:,[^:\r\n]{1,60})?:", re.MULTILINE)
-_NAME_PART = re.compile(r"[^\W\d_][^\W\d_.'\u2019\-]*")
+_NAME_PART = re.compile(r"[^\W\d_](?:[^\W\d_]|[.'\u2019-])*")
 _NAME_PARTICLES = frozenset({"da", "de", "del", "di", "la", "van", "von"})
 _ROSTER_HEADING = re.compile(
     r"^[ \t]*(?:(?P<company>corporate participants|company participants)"
@@ -69,7 +69,8 @@ def _normalize(text: str) -> str:
     return " ".join(text.replace("\u2019", "'").casefold().split())
 
 
-def _looks_like_name(label: str) -> bool:
+def looks_like_transcript_name(label: str) -> bool:
+    """Check the shape of a name before looking for evidence of the person's role."""
     parts = label.split()
     return (
         bool(parts)
@@ -121,7 +122,7 @@ def find_colon_speaker_changes(
     for block in ordered:
         for match in _LABEL.finditer(block.text):
             name = match["name"].strip()
-            if name.casefold() == "operator" or _looks_like_name(name):
+            if name.casefold() == "operator" or looks_like_transcript_name(name):
                 candidates.append(
                     _Candidate(block.id, match.start("name"), match.end(), base, name)
                 )

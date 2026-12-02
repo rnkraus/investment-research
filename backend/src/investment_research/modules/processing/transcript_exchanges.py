@@ -1,6 +1,6 @@
 """Pair transcript turns without depending on the format of their speaker labels."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from uuid import UUID
@@ -35,27 +35,47 @@ class TranscriptExchange:
 
 
 def _passages_between(
-    blocks: Sequence[StructureBlock], start: tuple[int, int], stop: tuple[int, int]
+    blocks: Sequence[StructureBlock],
+    start: tuple[int, int],
+    stop: tuple[int, int],
+    excluded: Mapping[UUID, list[TranscriptPassage]],
 ) -> tuple[TranscriptPassage, ...]:
     parts: list[TranscriptPassage] = []
     for index in range(start[0], stop[0] + 1):
         block = blocks[index]
         left = start[1] if index == start[0] else 0
         right = stop[1] if index == stop[0] else len(block.text)
-        text = block.text[left:right]
-        if text.strip():
-            parts.append(
-                TranscriptPassage(
-                    block.id,
-                    left + len(text) - len(text.lstrip()),
-                    left + len(text.rstrip()),
+        for first, last in _visible_ranges(left, right, excluded.get(block.id, ())):
+            text = block.text[first:last]
+            if text.strip():
+                parts.append(
+                    TranscriptPassage(
+                        block.id,
+                        first + len(text) - len(text.lstrip()),
+                        first + len(text.rstrip()),
+                    )
                 )
-            )
     return tuple(parts)
 
 
+def _visible_ranges(
+    left: int, right: int, excluded: Sequence[TranscriptPassage]
+) -> Iterator[tuple[int, int]]:
+    for passage in excluded:
+        if passage.start_character >= right:
+            break
+        if left < passage.start_character:
+            yield left, passage.start_character
+        left = max(left, passage.end_character)
+    if left < right:
+        yield left, right
+
+
 def pair_transcript_exchanges(
-    blocks: Sequence[StructureBlock], changes: Sequence[TranscriptSpeakerChange]
+    blocks: Sequence[StructureBlock],
+    changes: Sequence[TranscriptSpeakerChange],
+    *,
+    excluded_passages: Sequence[TranscriptPassage] = (),
 ) -> tuple[TranscriptExchange, ...]:
     """Pair analyst turns with consecutive speaker turns using ordered label bounds."""
     ordered = order_transcript_blocks(blocks)
@@ -81,6 +101,15 @@ def pair_transcript_exchanges(
         positions.append(position)
         previous_end = (index, change.end_character)
 
+    excluded: dict[UUID, list[TranscriptPassage]] = {}
+    for passage in sorted(excluded_passages, key=lambda span: span.start_character):
+        index = indices.get(passage.structure_block_id)
+        if index is None or not (
+            0 <= passage.start_character < passage.end_character <= len(ordered[index].text)
+        ):
+            raise ValueError("excluded passage must refer to a valid source block range")
+        excluded.setdefault(passage.structure_block_id, []).append(passage)
+
     end_of_text = (len(ordered) - 1, len(ordered[-1].text))
     stops = (*positions[1:], end_of_text)
     exchanges: list[TranscriptExchange] = []
@@ -89,7 +118,7 @@ def pair_transcript_exchanges(
     for change, (index, _), stop in zip(changes, positions, stops, strict=True):
         if change.role == "speaker":
             if question:
-                parts = _passages_between(ordered, (index, change.end_character), stop)
+                parts = _passages_between(ordered, (index, change.end_character), stop, excluded)
                 if parts:
                     replies.append(TranscriptReply(parts, change.speaker_name))
             continue
@@ -98,7 +127,7 @@ def pair_transcript_exchanges(
             replies.clear()
         question = ()
         if change.role == "analyst":
-            question = _passages_between(ordered, (index, change.end_character), stop)
+            question = _passages_between(ordered, (index, change.end_character), stop, excluded)
 
     if replies:
         exchanges.append(TranscriptExchange(question, tuple(replies)))
