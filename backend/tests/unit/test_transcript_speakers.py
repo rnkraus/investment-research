@@ -139,6 +139,31 @@ def test_opening_moderator_and_repeated_labels_do_not_guess_persons() -> None:
     ]
 
 
+def test_conference_call_introduction_confirms_replies_after_titled_name() -> None:
+    transcript = block(
+        0,
+        "SAM: Welcome to the call. Attendees are in listen-only mode.\n"
+        "I will now turn the conference over to Parker Lee.\n"
+        "PARKER LEE: Welcome to our results call. Participants on today's conference call "
+        "are Dr. Casey Lin, our CEO, and Alex Nguyen, our CFO. Jordan Hale sent remarks.\n"
+        "CASEY LIN: We will present our update.\n"
+        "SAM: Our first question comes from Riley Stone.\n"
+        "RILEY STONE: How much capacity will open, and when?\n"
+        "CASEY LIN: We will open 20 MW.\n"
+        "ALEX NGUYEN: The opening is in May.\n"
+        "JORDAN HALE: I have a separate announcement.",
+    )
+
+    (exchange,) = find_colon_transcript_exchanges([transcript])
+
+    assert [reply.speaker_name for reply in exchange.replies] == ["CASEY LIN", "ALEX NGUYEN"]
+    assert [
+        transcript.text[part.start_character : part.end_character]
+        for reply in exchange.replies
+        for part in reply.passages
+    ] == ["We will open 20 MW.", "The opening is in May."]
+
+
 def test_plain_headings_and_non_colon_qa_labels_are_not_speaker_changes() -> None:
     structure = block(0, "Operating Income: $10m\nCapacity: 20 MW\nQ\nTaylor Reed\nA\nCasey Lin")
     assert find_colon_speaker_changes([structure]) == ()
