@@ -43,12 +43,16 @@ The detector uses the same roles and source ranges as the colon detector. It als
 recognized page headers, footers, and dividers as exclusions so passage ranges can continue
 across a page without including those lines.
 
+`transcript_bio.py` recognizes `Q - Name {BIO ...}` and `A - Name {BIO ...}` labels in a
+`Questions And Answers` section. It preserves any speech following the label on the same line.
+The label supplies the answering speaker's name. Unreadable Q/A labels end the preceding turn.
+
 `transcript_exchanges.py` pairs an analyst turn with consecutive confirmed speaker turns.
 It consumes ordered label ranges and roles through the same contract for any transcript
 format. The colon detector includes unconfirmed labels as cutoffs for this path. An operator,
 unknown label, or new analyst turn closes the current exchange. Each question and reply
 contains exact ranges into the source blocks, excluding the label and surrounding whitespace.
-Both detectors and the pairing run as standalone processing helpers.
+The detectors and the pairing run as standalone processing helpers.
 
 ```mermaid
 flowchart TD

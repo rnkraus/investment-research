@@ -7,6 +7,10 @@ import pytest
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
+from investment_research.modules.processing.transcript_bio import (
+    find_bio_speaker_changes,
+    find_bio_transcript_exchanges,
+)
 from investment_research.modules.processing.transcript_exchanges import (
     TranscriptPassage,
     find_colon_transcript_exchanges,
@@ -375,3 +379,70 @@ def test_factset_layout_requires_qa_section_and_structured_labels() -> None:
     heading = block(0, "QUESTION AND ANSWER SECTION")
     changes, _ = detect_factset_transcript_layout([heading, text])
     assert [change.role for change in changes] == ["analyst"]
+
+
+def test_bio_headers_link_speakers_to_inline_and_cross_page_replies() -> None:
+    opening = block(
+        0,
+        "A - Casey Lin {BIO 101 <GO>} Prepared remarks.\n"
+        "Questions And Answers\nOperator\nWe will take the next question.\n"
+        "Q - R.J. Stone {BIO 102 <GO>}\nHow much capacity will open?",
+    )
+    first_reply = block(1, "A - Casey Lin {BIO 101 <GO>} We will open 20 MW.")
+    continuation = block(
+        2,
+        "The opening is in May.\nA - Parker Lee {BIO 103 <GO>}\n"
+        "We secured the financing.\nOperator\nThat concludes the call.",
+    )
+    blocks = [opening, first_reply, continuation]
+
+    changes = find_bio_speaker_changes(blocks)
+    assert [(change.role, change.speaker_name) for change in changes] == [
+        ("operator", None),
+        ("analyst", None),
+        ("speaker", "Casey Lin"),
+        ("speaker", "Parker Lee"),
+        ("operator", None),
+    ]
+    assert first_reply.text[changes[2].start_character : changes[2].end_character] == (
+        "A - Casey Lin {BIO 101 <GO>}"
+    )
+
+    (exchange,) = find_bio_transcript_exchanges(blocks)
+    original = {block.id: block.text for block in blocks}
+    assert [
+        original[part.structure_block_id][part.start_character : part.end_character]
+        for part in exchange.question
+    ] == ["How much capacity will open?"]
+    assert [
+        [
+            original[part.structure_block_id][part.start_character : part.end_character]
+            for part in reply.passages
+        ]
+        for reply in exchange.replies
+    ] == [["We will open 20 MW.", "The opening is in May."], ["We secured the financing."]]
+
+
+def test_bio_damaged_header_stops_attribution() -> None:
+    transcript = block(
+        0,
+        "Questions And Answers\nQ - Riley Stone {BIO 101 <GO>}\nWhat changed?\n"
+        "A - Casey Lin {BIO 102 <GO>}\nThe site opened.\n"
+        "A - Unreadable header {BIO broken}\nThe opening was delayed.",
+    )
+    changes = find_bio_speaker_changes([transcript])
+    assert [change.role for change in changes] == ["analyst", "speaker", "unknown"]
+
+    (exchange,) = find_bio_transcript_exchanges([transcript])
+    (reply,) = exchange.replies
+    (part,) = reply.passages
+    assert transcript.text[part.start_character : part.end_character] == "The site opened."
+
+
+def test_bio_headers_outside_the_qa_section_are_ignored() -> None:
+    text = block(
+        0,
+        "Prepared Remarks\nQ - Riley Stone {BIO 101 <GO>}\nWhat changed?\n"
+        "A - Casey Lin {BIO 102 <GO>}\nThe site opened.",
+    )
+    assert find_bio_speaker_changes([text]) == ()
