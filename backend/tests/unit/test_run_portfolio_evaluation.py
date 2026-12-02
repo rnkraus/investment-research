@@ -129,6 +129,7 @@ def stub_container(live: ResolvedEvaluationProfile) -> tuple[ApiContainer, Answe
     entries = tuple(
         DocumentListEntry(
             title=title,
+            document_type="earnings_brief",
             document_id=UUID(int=index),
             document_version_id=UUID(int=index + 100),
             media_type=OriginalMediaType.PDF,

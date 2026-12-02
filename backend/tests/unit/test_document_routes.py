@@ -225,7 +225,11 @@ def test_capture_route_maps_multipart_input_and_returns_accepted(
     response = client.post(
         "/api/v1/documents",
         data=valid_form_data()
-        | {"author_name": " Northstar Research ", "username": "@NorthstarIR"},
+        | {
+            "author_name": " Northstar Research ",
+            "username": "@NorthstarIR",
+            "document_type": "transcript",
+        },
         files={"file": ("earnings-brief.pdf", PDF_CONTENT, "application/pdf")},
     )
 
@@ -246,6 +250,7 @@ def test_capture_route_maps_multipart_input_and_returns_accepted(
     assert capture_input.title == "Northstar Grid Analytics FY2025 Earnings Brief"
     assert capture_input.author_name == "Northstar Research"
     assert capture_input.username == "@NorthstarIR"
+    assert capture_input.document_type == "transcript"
     assert content == PDF_CONTENT
 
 
@@ -278,6 +283,7 @@ def test_text_capture_route_maps_strict_json_and_returns_accepted(
             "published_at": "2026-07-22T00:00:00Z",
             "available_at": "2026-07-22T00:00:00Z",
             "username": "NorthstarIR",
+            "document_type": "transcript",
             "text": "Capacity rose by 12%.\r\n",
         },
     )
@@ -291,15 +297,20 @@ def test_text_capture_route_maps_strict_json_and_returns_accepted(
     assert isinstance(capture_input, PastedTextCaptureInput)
     assert capture_input.author_name is None
     assert capture_input.username == "NorthstarIR"
+    assert capture_input.document_type == "transcript"
     assert capture_input.text == "Capacity rose by 12%.\r\n"
     assert content is None
 
 
 @pytest.mark.parametrize(
     "metadata",
-    [{"author_name": "Invalid\x00author"}, {"username": "https://x.com/NorthstarIR"}],
+    [
+        {"author_name": "Invalid\x00author"},
+        {"username": "https://x.com/NorthstarIR"},
+        {"document_type": "unknown"},
+    ],
 )
-def test_capture_rejects_invalid_attribution_for_both_formats(
+def test_capture_rejects_invalid_metadata_for_both_formats(
     capture_client: tuple[TestClient, FakeCaptureDocumentService],
     metadata: dict[str, str],
 ) -> None:

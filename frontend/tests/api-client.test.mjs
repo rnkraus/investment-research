@@ -314,6 +314,27 @@ test("source attribution sends an explicit clear and rejects a mismatched versio
   );
 });
 
+test("document category edits validate the returned document and category", async () => {
+  const expected = { document_id: DOCUMENT_ID, document_type: "transcript" };
+  const client = createApiClient(async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${DOCUMENT_ID}/category`);
+    assert.equal(init.method, "PUT");
+    assert.deepEqual(JSON.parse(init.body), { document_type: "transcript" });
+    return jsonResponse(expected);
+  });
+  assert.deepEqual(
+    await client.replaceDocumentCategory(DOCUMENT_ID, "transcript"),
+    expected,
+  );
+  const mismatched = createApiClient(async () =>
+    jsonResponse({ ...expected, document_type: "earnings_brief" }),
+  );
+  await assert.rejects(
+    mismatched.replaceDocumentCategory(DOCUMENT_ID, "transcript"),
+    ApiProtocolError,
+  );
+});
+
 test("captureDocument sends the exact multipart API fields", async () => {
   let capturedPath;
   let capturedInit;
@@ -339,6 +360,7 @@ test("captureDocument sends the exact multipart API fields", async () => {
     file,
     title: "FY2025 earnings",
     language: "en",
+    documentType: "transcript",
     authorName: "Northstar Research",
     username: "@NorthstarIR",
     publishedAt: "2026-02-20T12:00:00Z",
@@ -350,6 +372,7 @@ test("captureDocument sends the exact multipart API fields", async () => {
   assert.equal(capturedInit.body.get("file").name, "earnings.pdf");
   assert.equal(capturedInit.body.get("title"), "FY2025 earnings");
   assert.equal(capturedInit.body.get("language"), "en");
+  assert.equal(capturedInit.body.get("document_type"), "transcript");
   assert.equal(capturedInit.body.get("author_name"), "Northstar Research");
   assert.equal(capturedInit.body.get("username"), "@NorthstarIR");
   assert.equal(capturedInit.body.get("published_at"), "2026-02-20T12:00:00Z");
@@ -378,6 +401,7 @@ test("capturePastedText sends the exact JSON API contract", async () => {
   const result = await client.capturePastedText({
     title: "Research note",
     language: "en",
+    document_type: "transcript",
     published_at: "2026-02-20T12:00:00Z",
     text: "Revenue increased.",
   });
@@ -388,6 +412,7 @@ test("capturePastedText sends the exact JSON API contract", async () => {
   assert.deepEqual(JSON.parse(capturedInit.body), {
     title: "Research note",
     language: "en",
+    document_type: "transcript",
     published_at: "2026-02-20T12:00:00Z",
     text: "Revenue increased.",
   });

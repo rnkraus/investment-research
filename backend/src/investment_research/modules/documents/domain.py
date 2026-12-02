@@ -25,6 +25,15 @@ DocumentType = Annotated[
         pattern=r"^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$",
     ),
 ]
+
+
+class DocumentCategory(StrEnum):
+    """Categories offered when capturing or editing an archive document."""
+
+    EARNINGS_BRIEF = "earnings_brief"
+    TRANSCRIPT = "transcript"
+
+
 DocumentTitle = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=300),

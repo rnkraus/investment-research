@@ -14,6 +14,7 @@ function document(
     document_version_id: VERSION,
     title,
     language: "en",
+    document_type: "earnings_brief",
     media_type: "text/plain",
     byte_size: 42,
     created_at: "2026-10-12T12:00:00Z",

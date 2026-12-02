@@ -14,7 +14,9 @@ from pydantic import (
 )
 
 from investment_research.modules.documents.domain import (
+    DocumentCategory,
     DocumentTitle,
+    DocumentType,
     LanguageCode,
     OriginalMediaType,
     SourceAttributionKind,
@@ -65,7 +67,13 @@ class CaptureMetadata(ImmutableContract):
         return None if value is None else value.astimezone(UTC)
 
 
-class PdfCaptureInput(CaptureMetadata):
+class DocumentCaptureMetadata(CaptureMetadata):
+    """Capture fields that also apply to the logical document."""
+
+    document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
+
+
+class PdfCaptureInput(DocumentCaptureMetadata):
     """Validated PDF metadata supplied with one untrusted binary stream."""
 
     kind: Literal["PDF"] = "PDF"
@@ -73,7 +81,7 @@ class PdfCaptureInput(CaptureMetadata):
     media_type: SubmittedMediaType
 
 
-class PastedTextCaptureInput(CaptureMetadata):
+class PastedTextCaptureInput(DocumentCaptureMetadata):
     """Validated English pasted text before canonical newline normalization."""
 
     kind: Literal["PASTED_TEXT"] = "PASTED_TEXT"
@@ -114,6 +122,7 @@ class DocumentListQuery(ImmutableContract, PublicationDateBounds, SourceAttribut
     page_size: int = Field(default=20, ge=1, le=100, strict=True)
     after: DocumentListCursor | None = None
     company_id: UUID | None = None
+    document_type: DocumentCategory | None = None
     media_type: OriginalMediaType | None = None
     processing_state: CatalogProcessingState | None = None
 
@@ -153,6 +162,7 @@ class DocumentListEntry(CaptureMetadata):
 
     document_id: UUID
     document_version_id: UUID
+    document_type: DocumentType
     media_type: OriginalMediaType
     byte_size: int = Field(gt=0)
     created_at: AwareDatetime

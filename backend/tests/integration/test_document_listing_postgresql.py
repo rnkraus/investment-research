@@ -130,6 +130,57 @@ def make_service(engine: Engine) -> ListDocumentsService:
     )
 
 
+def test_document_category_edit_and_list_filter_are_workspace_scoped(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    factory = create_session_factory(integration_database_engine)
+    with transactional_session(factory) as session:
+        owner = add_workspace(session)
+        foreign = add_workspace(session)
+        document = add_document(session, owner, media_type=OriginalMediaType.PLAIN_TEXT)
+        add_document(session, owner, created_at=CREATED_AT + timedelta(days=1))
+        foreign_document = add_document(session, foreign)
+        pending = add_document(session, owner)
+        session.flush()
+        session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == pending.id)
+            .values(lifecycle_state=DocumentLifecycleState.PURGE_PENDING)
+        )
+
+    application = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    application.dependency_overrides[get_workspace_context] = lambda: owner
+    category = {"document_type": "transcript"}
+    with TestClient(application) as client:
+        path = f"/api/v1/documents/{document.id}/category"
+        for unavailable_id in (foreign_document.id, pending.id, uuid4()):
+            response = client.put(f"/api/v1/documents/{unavailable_id}/category", json=category)
+            assert response.status_code == 404
+        assert client.put(path, json={"document_type": "unknown"}).status_code == 422
+        for _ in range(2):
+            response = client.put(path, json=category)
+            assert response.status_code == 200
+            assert response.json() == {"document_id": str(document.id), **category}
+
+        result = client.get(
+            "/api/v1/documents",
+            params={**category, "media_type": "text/plain", "page_size": 1},
+        )
+        assert result.status_code == 200
+        assert result.json()["next_cursor"] is None
+        (entry,) = result.json()["items"]
+        assert entry["document_id"] == str(document.id)
+        assert entry["document_version_id"] == str(document.current_version_id)
+        assert entry["document_type"] == "transcript"
+
+        assert client.put(path, json={"document_type": "earnings_brief"}).status_code == 200
+        assert client.get("/api/v1/documents", params=category).json()["items"] == []
+
+
 def test_document_list_hides_foreign_sources_and_preserves_unknown_publication_time(
     integration_database_engine: Engine,
 ) -> None:

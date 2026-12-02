@@ -15,6 +15,7 @@ from investment_research.modules.documents.contracts import (
 )
 from investment_research.modules.documents.domain import (
     Document,
+    DocumentCategory,
     DocumentVersion,
     OriginalArtifact,
     Sha256Hex,
@@ -100,6 +101,15 @@ class DocumentCatalogReader(Protocol):
         self, context: WorkspaceContext, query: SourceAttributionLookup
     ) -> SourceAttributionPage:
         """Return distinct effective author names and handles from current sources."""
+
+
+class DocumentCategoryWriter(Protocol):
+    """Update the category of one active document inside its workspace."""
+
+    def replace(
+        self, context: WorkspaceContext, document_id: UUID, category: DocumentCategory
+    ) -> bool:
+        """Return whether the scoped active document accepted the category."""
 
 
 class DocumentRepository(Protocol):

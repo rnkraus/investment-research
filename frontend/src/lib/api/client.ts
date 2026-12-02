@@ -14,6 +14,9 @@ const COMPANY_PAGE_SIZE = 20;
 export type DocumentAccepted = components["schemas"]["DocumentAccepted"];
 export type DocumentCatalogEntry =
   components["schemas"]["DocumentCatalogEntry"];
+export type DocumentCategory = components["schemas"]["DocumentCategory"];
+export type DocumentCategoryResult =
+  components["schemas"]["DocumentCategoryResult"];
 export type DocumentSourceAttribution =
   components["schemas"]["DocumentSourceAttribution"];
 export type ReplaceDocumentSourceAttribution =
@@ -50,7 +53,7 @@ export type ArchiveFilters = Pick<
 >;
 export type DocumentListFilters = Pick<
   NonNullable<paths["/api/v1/documents"]["get"]["parameters"]["query"]>,
-  "media_type" | "processing_state"
+  "document_type" | "media_type" | "processing_state"
 >;
 export type ResearchModel = components["schemas"]["ResearchModel"];
 export type ResearchModelOptions =
@@ -77,6 +80,7 @@ export interface CaptureDocumentInput {
   readonly file: File;
   readonly title: string;
   readonly language?: string;
+  readonly documentType?: DocumentCategory;
   readonly authorName?: string;
   readonly username?: string;
   readonly publishedAt?: string;
@@ -455,6 +459,9 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     isNonEmptyString(value.title) &&
     Array.from(value.title).length <= 300 &&
     isNonEmptyString(value.language) &&
+    typeof value.document_type === "string" &&
+    value.document_type.length <= 64 &&
+    /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(value.document_type) &&
     ["application/pdf", "text/plain"].includes(String(value.media_type)) &&
     Number.isSafeInteger(value.byte_size) &&
     Number(value.byte_size) > 0 &&
@@ -986,6 +993,28 @@ export function createApiClient(
       return company;
     },
 
+    async replaceDocumentCategory(
+      documentId: string,
+      category: DocumentCategory,
+    ): Promise<DocumentCategoryResult> {
+      if (!isUuid(documentId)) {
+        throw new ApiProtocolError("The document identifier is invalid.");
+      }
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/documents/${documentId}/category`,
+        (value): value is DocumentCategoryResult =>
+          isRecord(value) &&
+          value.document_id === documentId.toLowerCase() &&
+          value.document_type === category,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ document_type: category }),
+        },
+      );
+    },
+
     async replaceDocumentSourceAttribution(
       documentId: string,
       command: ReplaceDocumentSourceAttribution,
@@ -1180,6 +1209,7 @@ export function createApiClient(
         "company_id",
         "published_from",
         "published_to",
+        "document_type",
         "media_type",
         "processing_state",
         "source_attribution",
@@ -1217,6 +1247,9 @@ export function createApiClient(
       body.set("file", input.file);
       body.set("title", input.title);
       body.set("language", input.language ?? "en");
+      if (input.documentType !== undefined) {
+        body.set("document_type", input.documentType);
+      }
       if (input.authorName) {
         body.set("author_name", input.authorName);
       }
