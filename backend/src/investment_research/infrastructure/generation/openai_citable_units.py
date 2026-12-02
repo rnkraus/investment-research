@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal
 from uuid import UUID
 
@@ -26,8 +27,9 @@ from investment_research.modules.research.citable_unit_contracts import (
 )
 from investment_research.modules.research.citable_units import resolve_citable_unit_ids
 from investment_research.modules.research.contracts import (
+    M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
     M1_GENERATED_STATEMENT_LIMIT,
-    M1_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationInput,
     AnswerGenerationProfile,
     ResearchModel,
@@ -38,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v13"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v14"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -68,7 +70,8 @@ Do not use general knowledge or infer unsupported facts. Each source contains or
 id and unchanged original text. A unit's before and a source's after preserve whitespace.
 Only cite unit IDs, such as u1 and u2. They are valid only in this request.
 Copy the supplied handle exactly; never invent a handle or reuse one from another request.
-Read surrounding context; cite one or two distinct source_unit_ids supporting each statement.
+Read surrounding context. Cite 1 to {statement_evidence_limit} distinct source_unit_ids
+per statement.
 Select only needed units. Cite title/date units only for necessary subject, report, or time
 attribution, never as a substitute for factual evidence.
 Return the IDs only: do not copy evidence text, calculate offsets, or invent identifiers.
@@ -87,7 +90,7 @@ Write one independently verifiable factual claim per statement. Split distinct c
 activities, or plans; omit unsupported details, even if typical of the company or industry.
 Do not add facts in rendered_text. Prioritize within eight statements rather than bundle claims.
 Retain uncertainty, conditions, and time scope.
-If a claim needs more than two units, split it into independently supported statements or omit it.
+If a claim exceeds that evidence limit, split it into independently supported statements or omit it.
 Return at most eight statements. Choose coverage_status for the question as a whole:
 COMPLETE when the sources support every material part of the answer.
 PARTIAL when at least one material part is supported but another remains unanswered.
@@ -157,7 +160,7 @@ class _CitableStatement(BaseModel):
         description="Self-contained factual claim, checked independently of other statements"
     )
     source_unit_ids: tuple[_SourceUnitAlias, ...] = Field(
-        min_length=1, max_length=M1_STATEMENT_EVIDENCE_LIMIT
+        min_length=1, max_length=M1_5_STATEMENT_EVIDENCE_LIMIT
     )
 
 
@@ -178,7 +181,11 @@ class _CitableAnswer(BaseModel):
     )
 
 
-def citable_answer_schema(catalog: CitableUnitCatalog) -> type[_CitableAnswer]:
+def citable_answer_schema(
+    catalog: CitableUnitCatalog,
+    *,
+    statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+) -> type[_CitableAnswer]:
     """Define the current ID enum once; Python resolution independently checks membership."""
 
     if not catalog.units:
@@ -206,20 +213,27 @@ def citable_answer_schema(catalog: CitableUnitCatalog) -> type[_CitableAnswer]:
             # Definitions exist only after Pydantic completes root-schema generation.
             definitions = schema["$defs"]
             definitions["SourceUnitId"] = {"type": "string", "enum": allowed_ids}
-            definitions["_CitableStatement"]["properties"]["source_unit_ids"]["items"] = {
-                "$ref": ref_template.format(model="SourceUnitId")
-            }
+            source_ids = definitions["_CitableStatement"]["properties"]["source_unit_ids"]
+            source_ids["items"] = {"$ref": ref_template.format(model="SourceUnitId")}
+            source_ids["maxItems"] = statement_evidence_limit
             return schema
 
     return CatalogAnswer
 
 
-def citable_answer_profile(model: ResearchModel) -> AnswerGenerationProfile:
+def citable_answer_profile(
+    model: ResearchModel,
+    *,
+    statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v14"
+    if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
+        configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(
         generator_version=M1_5_CITABLE_ANSWER_GENERATOR_VERSION,
-        generation_config_version=f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v13",
+        generation_config_version=configuration_version,
         prompt_version=M1_5_CITABLE_ANSWER_PROMPT_VERSION,
     )
 
@@ -237,20 +251,34 @@ def _require_citable_input(generation_input: AnswerGenerationInput) -> CitableAn
         ) from None
 
 
+@dataclass(frozen=True, slots=True)
 class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
     """Reuse bounded M1 transport, but select and resolve request-scoped source-unit IDs."""
 
-    __slots__ = ()
     instructions: ClassVar[str] = _CITABLE_ANSWER_INSTRUCTIONS
+    statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT
+
+    def __post_init__(self) -> None:
+        OpenAIAnswerGenerator.__post_init__(self)
+        if (
+            type(self.statement_evidence_limit) is not int
+            or not 1 <= self.statement_evidence_limit <= M1_5_STATEMENT_EVIDENCE_LIMIT
+        ):
+            raise ValueError("statement evidence limit must be an integer between 1 and 10")
 
     def _request_instructions(self, generation_input: AnswerGenerationInput) -> str:
+        instructions = self.instructions.format(
+            statement_evidence_limit=self.statement_evidence_limit
+        )
         if requested_observation_date(generation_input.question) is None:
-            return self.instructions
-        return self.instructions + _OBSERVATION_DATE_INSTRUCTIONS
+            return instructions
+        return instructions + _OBSERVATION_DATE_INSTRUCTIONS
 
     def _proposal_schema(self, generation_input: AnswerGenerationInput) -> type[BaseModel]:
         scoped = _require_citable_input(generation_input)
-        schema = citable_answer_schema(scoped.catalog)
+        schema = citable_answer_schema(
+            scoped.catalog, statement_evidence_limit=self.statement_evidence_limit
+        )
         serialized = self._serialize_input(scoped)
         # One token per UTF-8 byte is a conservative input ceiling, as in M1 accounting.
         overhead = (
@@ -326,6 +354,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                         context=scoped.context,
                         research_request_id=scoped.research_request_id,
                         catalog=scoped.catalog,
+                        statement_evidence_limit=self.statement_evidence_limit,
                         source_unit_ids=tuple(
                             aliases[alias] for alias in statement.source_unit_ids
                         ),
@@ -359,6 +388,7 @@ def create_openai_citable_unit_answer_generator(
     operation_timeout_seconds: float = OPENAI_ANSWER_TIMEOUT_SECONDS,
     max_output_tokens: int = OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
     input_overhead_limit: int = OPENAI_ANSWER_ACCOUNTING_INPUT_OVERHEAD_UNITS,
+    statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
     local_validation_output: Callable[[str], None] | None = None,
     local_proposal_output: Callable[[str], None] | None = None,
 ) -> OpenAICitableUnitAnswerGenerator:
@@ -372,6 +402,7 @@ def create_openai_citable_unit_answer_generator(
         operation_timeout_seconds=operation_timeout_seconds,
         max_output_tokens=max_output_tokens,
         input_overhead_limit=input_overhead_limit,
+        statement_evidence_limit=statement_evidence_limit,
         local_validation_output=local_validation_output,
         local_proposal_output=local_proposal_output,
     )

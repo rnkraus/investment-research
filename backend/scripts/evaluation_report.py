@@ -154,6 +154,11 @@ def metadata(run: SavedRun, heading: str) -> str:
             f"{settings.rag.retrieval.dense_candidate_limit}"
         ),
         "Generation input overhead limit": settings.rag.generation.input_overhead_limit,
+        "Evidence limit per statement": (
+            settings.rag.generation.statement_evidence_limit
+            if "statement_evidence_limit" in settings.rag.generation.model_fields_set
+            else "Not recorded"
+        ),
         "Context limits": (
             f"{settings.rag.context.chunk_limit} chunks / "
             f"{settings.rag.context.character_limit} characters"

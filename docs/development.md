@@ -536,6 +536,10 @@ The regular worker, parser, and migration containers do not need it. Missing or 
 configuration remains a startup error rather than silently selecting defaults. Compose policy
 tests accept omitted false-valued JSON fields but still reject enabled host-path creation.
 
+Set `[generation].statement_evidence_limit` in `config/rag.toml` to tune M1.5 citation selection.
+It accepts integers from 1 to 10 and defaults to 5. Restart the API after editing the value.
+The provider schema, prompt, and server-side source-unit resolver use the same setting.
+
 The M0/M1 runtime journeys validate the additive `research.context` event separately from the
 accepted answer sequence. They require scoped, schema-valid context before accepted answers,
 reject duplicate or late context and mismatched request IDs, and retain unexpected events so the

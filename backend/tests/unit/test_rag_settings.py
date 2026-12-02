@@ -17,10 +17,11 @@ chunk_limit = 16
 character_limit = 12000
 [generation]
 input_overhead_limit = 18000
+statement_evidence_limit = 10
 """
 
 
-def test_loads_all_five_tuning_values(tmp_path: Path) -> None:
+def test_loads_local_tuning_values(tmp_path: Path) -> None:
     path = tmp_path / "rag.toml"
     path.write_text(TOML, encoding="utf-8")
     settings = load_rag_settings(path)
@@ -29,6 +30,7 @@ def test_loads_all_five_tuning_values(tmp_path: Path) -> None:
     assert settings.context.chunk_limit == 16
     assert settings.context.character_limit == 12_000
     assert settings.generation.input_overhead_limit == 18_000
+    assert settings.generation.statement_evidence_limit == 10
 
 
 def test_programmatic_settings_keep_frozen_defaults() -> None:
@@ -38,6 +40,7 @@ def test_programmatic_settings_keep_frozen_defaults() -> None:
     assert settings.context.chunk_limit == 8
     assert settings.context.character_limit == 24_000
     assert settings.generation.input_overhead_limit == 16_000
+    assert settings.generation.statement_evidence_limit == 5
 
 
 def test_repository_config_has_a_valid_live_overhead() -> None:
@@ -63,7 +66,10 @@ def test_repository_config_has_a_valid_live_overhead() -> None:
         ("input_overhead_limit = 18000", 'input_overhead_limit = "18000"'),
         ("input_overhead_limit = 18000", "input_overhead_limit = 18000.0"),
         ("input_overhead_limit = 18000", "input_overhead_units = 18000"),
-        ("[generation]\ninput_overhead_limit = 18000", ""),
+        ("statement_evidence_limit = 10", "statement_evidence_limit = 0"),
+        ("statement_evidence_limit = 10", "statement_evidence_limit = 11"),
+        ("statement_evidence_limit = 10", "statement_evidence_limit = true"),
+        ("[generation]\ninput_overhead_limit = 18000\nstatement_evidence_limit = 10", ""),
         ("chunk_limit = 16", "chunks = 16"),
         ("[context]", "[contex]"),
         ("character_limit = 12000", 'character_limit = 12000\napi_key = "private-test-marker"'),

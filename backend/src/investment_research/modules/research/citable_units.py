@@ -19,7 +19,8 @@ from investment_research.modules.research.citable_unit_contracts import (
     CitableUnitSource,
 )
 from investment_research.modules.research.contracts import (
-    M1_STATEMENT_EVIDENCE_LIMIT,
+    M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
     UnvalidatedEvidenceReference,
 )
 from investment_research.modules.search.contracts import (
@@ -187,6 +188,7 @@ def resolve_citable_unit_ids(
     research_request_id: UUID,
     catalog: CitableUnitCatalog,
     source_unit_ids: tuple[UUID, ...],
+    statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
 ) -> tuple[UnvalidatedEvidenceReference, ...]:
     """Resolve one statement's supplied IDs without fuzzy matching or evidence authorization."""
 
@@ -195,8 +197,10 @@ def resolve_citable_unit_ids(
         or catalog.research_request_id != research_request_id
     ):
         raise CitableUnitError("source-unit catalog does not belong to the current request scope")
-    if not 1 <= len(source_unit_ids) <= M1_STATEMENT_EVIDENCE_LIMIT:
-        raise CitableUnitError("a statement must select one or two source units")
+    if not 1 <= len(source_unit_ids) <= statement_evidence_limit <= M1_5_STATEMENT_EVIDENCE_LIMIT:
+        raise CitableUnitError(
+            f"a statement must select between 1 and {statement_evidence_limit} source units"
+        )
     if len(source_unit_ids) != len(set(source_unit_ids)):
         raise CitableUnitError("a statement must select distinct source units")
     by_id = {unit.source_unit_id: unit for unit in catalog.units}

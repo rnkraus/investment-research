@@ -264,7 +264,8 @@ at different offsets gets distinct IDs; the same block found by both lanes is of
 the first candidate's provenance. Unknown future partial/multi-block mappings are not assumed to
 start at zero.
 
-`resolve_citable_unit_ids` accepts one or two distinct IDs for the current workspace/request and
+`resolve_citable_unit_ids` accepts distinct IDs for the current workspace/request up to the
+configured per-statement limit (default five, maximum ten) and
 returns the existing `UnvalidatedEvidenceReference` values. Text and offsets come from the
 server-owned catalog, not a model-authored quote. Selection order is preserved and separated
 units are not expanded into an implied combined quote. The catalog validates exact slices,

@@ -18,6 +18,7 @@ ROOT = profiles.REPOSITORY_ROOT
 TEMPLATE = (ROOT / "eval/profiles/standard.example.toml").read_text()
 CATALOG = (ROOT / "eval/portfolio-cases-v1.json").read_bytes()
 RAG = (ROOT / "config/rag.toml").read_bytes()
+EVIDENCE_LIMIT = loads(RAG.decode())["generation"].get("statement_evidence_limit", 5)
 
 
 def write_toml(path: Path, values: dict[str, Any]) -> None:
@@ -71,7 +72,7 @@ def test_preview_inherits_shared_settings_and_uses_no_environment_network_or_wri
     assert result["effective_rag_settings"] == {
         "retrieval": {"lexical_candidate_limit": 20, "dense_candidate_limit": 20},
         "context": {"chunk_limit": 8, "character_limit": 24_000},
-        "generation": {"input_overhead_limit": 18_000},
+        "generation": {"input_overhead_limit": 18_000, "statement_evidence_limit": EVIDENCE_LIMIT},
     }
     assert planner.build_preview(path) == result
     assert len(result["profile_sha256"]) == 64  # type: ignore[arg-type]
@@ -157,7 +158,7 @@ def test_explicit_rag_overrides_do_not_modify_the_shared_config(
     assert result["effective_rag_settings"] == {
         "retrieval": {"lexical_candidate_limit": 10, "dense_candidate_limit": 20},
         "context": {"chunk_limit": 4, "character_limit": 8_000},
-        "generation": {"input_overhead_limit": 16_000},
+        "generation": {"input_overhead_limit": 16_000, "statement_evidence_limit": EVIDENCE_LIMIT},
     }
     assert shared_path.read_bytes() == before
 

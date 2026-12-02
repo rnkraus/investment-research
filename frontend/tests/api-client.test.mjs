@@ -145,6 +145,12 @@ function rejectionClient(event) {
 
 test("streamResearch accepts bounded rejection diagnostics and ordinary failures", async () => {
   const event = rejectionEvent();
+  const statement = event.diagnostic.statements[0];
+  statement.evidence = Array.from({ length: 10 }, (_, index) => ({
+    retrieval_candidate_id: STATEMENT_ID,
+    start_character: index * 5,
+    end_character: (index + 1) * 5,
+  }));
   assert.deepEqual(await collectResearch(rejectionClient(event)), [event]);
   delete event.diagnostic;
   assert.deepEqual(await collectResearch(rejectionClient(event)), [event]);
@@ -167,7 +173,7 @@ test("streamResearch rejects malformed or misplaced rejection diagnostics", asyn
     { ...diagnostic, statements: [{ ...statement, text: "x".repeat(10_001) }] },
     {
       ...diagnostic,
-      statements: [{ ...statement, evidence: Array(3).fill(range) }],
+      statements: [{ ...statement, evidence: Array(11).fill(range) }],
     },
     {
       ...diagnostic,

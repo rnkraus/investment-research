@@ -14,3 +14,4 @@ character_limit = 24000 # 1..24000: combined Unicode code points, not tokens
 # Conservative UTF-8-byte allowance for prompt, schema, and serialized metadata, not tokens.
 # Used by both source-unit preflight and answer cost reservation; monthly budgets stay unchanged.
 input_overhead_limit = 18000 # 16000..18000; question and source text are reserved separately
+statement_evidence_limit = 5 # 1..10: maximum distinct source-unit IDs per M1.5 statement

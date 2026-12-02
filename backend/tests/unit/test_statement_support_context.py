@@ -455,7 +455,7 @@ def test_typed_pair_rejects_cross_document_context_and_unsupported_policy() -> N
         OriginalSupportContext.model_validate(context_data | {"policy_version": "unapproved-v2"})
 
 
-@pytest.mark.parametrize("change", ["empty", "three", "duplicate", "blank_statement", "extra"])
+@pytest.mark.parametrize("change", ["empty", "eleven", "duplicate", "blank_statement", "extra"])
 def test_typed_input_enforces_limits_and_rejects_unknown_fields(change: str) -> None:
     source, reference = make_source_and_reference()
     request = prepare(source, reference)
@@ -464,8 +464,8 @@ def test_typed_input_enforces_limits_and_rejects_unknown_fields(change: str) -> 
     match change:
         case "empty":
             data["evidence"] = ()
-        case "three":
-            data["evidence"] = request.evidence * 3
+        case "eleven":
+            data["evidence"] = request.evidence * 11
         case "duplicate":
             data["evidence"] = request.evidence * 2
         case "blank_statement":

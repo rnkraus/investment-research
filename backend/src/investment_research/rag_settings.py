@@ -5,6 +5,10 @@ from tomllib import TOMLDecodeError, loads
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from investment_research.modules.research.contracts import (
+    M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
+)
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
     M1_CONTEXT_CHUNK_LIMIT,
@@ -37,12 +41,15 @@ class ContextTuning(StrictRagSettings):
 
 
 class GenerationTuning(StrictRagSettings):
-    """Share the conservative metadata ceiling between preflight and cost reservation."""
+    """Bound source-unit generation and share its metadata ceiling with cost reservation."""
 
     input_overhead_limit: int = Field(
         default=DEFAULT_GENERATION_INPUT_OVERHEAD_LIMIT,
         ge=DEFAULT_GENERATION_INPUT_OVERHEAD_LIMIT,
         le=MAX_GENERATION_INPUT_OVERHEAD_LIMIT,
+    )
+    statement_evidence_limit: int = Field(
+        default=M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT, ge=1, le=M1_5_STATEMENT_EVIDENCE_LIMIT
     )
 
 

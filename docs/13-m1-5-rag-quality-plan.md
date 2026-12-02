@@ -26,7 +26,8 @@ evaluation commands use their own profiles.
 
 **Current source-unit rule:** Preparation uses `m1-5-citable-units-en-v3`, which
 retains the v2 PDF-heading behavior and protects `U.S.`/`U.K.` continuations from false sentence
-boundaries. Live answer configuration identifiers end in `low-citable-units-en-v13` and include
+boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v14`.
+Non-default evidence limits append `-evidence-N`. Both profiles include
 the date-precision, reporting-source, and mechanism guidance described in [M1 contracts](11-m1-contracts.md).
 See the [abbreviation amendment](#country-abbreviation-amendment-2026-10-13).
 
@@ -404,10 +405,11 @@ exactly. The shorter field names conserve space under the existing generation-in
 Do not additionally serialize the full block, send character offsets, duplicate
 unit text, or discard surrounding visible content. Canonical ranges remain server-owned;
 separators are not additional citable units. Quote-like instructions inside a source remain
-untrusted data. The model selects one or two distinct supplied
+untrusted data. The current model contract accepts distinct supplied
 `source_unit_ids` per statement; it returns neither `exact_text` nor offsets nor a
 retrieval-candidate ID for this profile. Keep the existing 8-statement limit, four coverage states,
-and `missing_information` rules. A claim requiring more than two units must be decomposed into
+and `missing_information` rules. The configured evidence limit per statement defaults to five
+and can be set from one to ten. A claim exceeding the configured limit must be decomposed into
 independently supported statements or safely omitted, not bypass the evidence limit.
 
 **Input presentation revision (2026-10-07):** The previous v1 adapter serialized the original block
