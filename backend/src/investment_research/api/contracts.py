@@ -35,6 +35,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.research.contracts import (
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationSource,
     QueryDecompositionSelection,
     ResearchModel,
@@ -400,7 +401,7 @@ class RejectedStatementDiagnostic(StrictContract):
 
     ordinal: int = Field(ge=0, le=7)
     text: Annotated[str, StringConstraints(min_length=1, max_length=10_000)]
-    evidence: tuple[RejectedEvidenceRange, ...] = Field(max_length=2)
+    evidence: tuple[RejectedEvidenceRange, ...] = Field(max_length=M1_5_STATEMENT_EVIDENCE_LIMIT)
 
 
 class RejectedFindingDiagnostic(StrictContract):

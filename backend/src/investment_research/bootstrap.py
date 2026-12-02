@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
+from functools import partial
 
 from celery import Celery  # type: ignore[import-untyped]
 from sqlalchemy import Engine
@@ -553,8 +554,12 @@ def build_api_container(
     validation_profile = M0_0_EVIDENCE_VALIDATION_PROFILE
     lexical_candidate_limit = 10
     citable_units_enabled = settings.research_profile == "m1-5-citable-units"
+    statement_evidence_limit = settings.rag.generation.statement_evidence_limit
     answer_factory = (
-        create_openai_citable_unit_answer_generator
+        partial(
+            create_openai_citable_unit_answer_generator,
+            statement_evidence_limit=statement_evidence_limit,
+        )
         if citable_units_enabled
         else create_openai_answer_generator
     )
@@ -776,7 +781,9 @@ def build_api_container(
         answer_generator = answer_generator_provider
         support_evaluator = statement_support_provider
         generation_profile = (
-            citable_answer_profile(ResearchModel.TERRA)
+            citable_answer_profile(
+                ResearchModel.TERRA, statement_evidence_limit=statement_evidence_limit
+            )
             if citable_units_enabled
             else M1_GENERATION_PROFILE
         )
@@ -956,7 +963,9 @@ def build_api_container(
                     batch_contextual_support=citable_units_enabled,
                     answer_generator=generators[answer_model],
                     support_evaluator=evaluators[support_model],
-                    generation_profile=citable_answer_profile(answer_model)
+                    generation_profile=citable_answer_profile(
+                        answer_model, statement_evidence_limit=statement_evidence_limit
+                    )
                     if citable_units_enabled
                     else AnswerGenerationProfile(
                         generator_version=M1_ANSWER_GENERATOR_VERSION,

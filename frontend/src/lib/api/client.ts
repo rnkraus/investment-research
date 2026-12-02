@@ -610,7 +610,7 @@ function isRejectionDiagnostic(
       item.text.trim().length === 0 ||
       Array.from(item.text).length > 10_000 ||
       !Array.isArray(item.evidence) ||
-      item.evidence.length > 2
+      item.evidence.length > 10
     )
       return false;
     return item.evidence.every(

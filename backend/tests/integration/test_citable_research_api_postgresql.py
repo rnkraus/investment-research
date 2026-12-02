@@ -58,7 +58,17 @@ from tests.unit.test_openai_citable_unit_answer_generator import RecordingClient
 
 HEADER = "Northstar Grid Analytics — FY2026 synthetic report"
 QUOTE = "Customer deployments require high-voltage transformers."
-TEXT = f"{HEADER}\n\n{QUOTE} {QUOTE}"
+CONDITION = "Deployments are subject to available capacity."
+PERIOD = "This requirement applies in fiscal 2026."
+EVIDENCE_UNITS = (
+    HEADER,
+    CONDITION,
+    PERIOD,
+    *(f"Deployment condition {index} applies." for index in range(1, 6)),
+    QUOTE,
+    QUOTE,
+)
+TEXT = f"{HEADER}\n\n{' '.join(EVIDENCE_UNITS[1:])}"
 QUESTION = "What do customer deployments require?"
 SECOND_CLAIM = "Customer deployments require a dedicated fiber ring."
 REJECTION_REASONS = ("The source omits the claimed detail.", "The quote does not mention fiber.")
@@ -80,23 +90,20 @@ class SelectingGenerator:
 
     def generate(self, request: CitableAnswerGenerationInput) -> AnswerGenerationResult:
         self.requests.append(request)
-        matches = [unit for unit in request.catalog.units if unit.text == QUOTE]
-        assert len(matches) == 2
-        selected_id = (
-            "u999" if self.unknown_id else f"u{request.catalog.units.index(matches[-1]) + 1}"
-        )
+        assert tuple(unit.text for unit in request.catalog.units) == EVIDENCE_UNITS
+        selected_ids = ["u999"] if self.unknown_id else [f"u{i}" for i in range(1, 11)]
         payload: dict[str, object] = {
             "coverage_status": "COMPLETE",
             "rendered_text": QUOTE,
             "statements": [
-                {"text": statement, "source_unit_ids": [selected_id]}
+                {"text": statement, "source_unit_ids": selected_ids}
                 for statement in ((QUOTE, SECOND_CLAIM) if self.multiple_statements else (QUOTE,))
             ],
             "missing_information": None,
         }
         client = RecordingClient(RecordingResponses(payload=payload))
         adapter = OpenAICitableUnitAnswerGenerator(
-            client=cast(OpenAI, client), model=self.model.value
+            client=cast(OpenAI, client), model=self.model.value, statement_evidence_limit=10
         )
         client.responses.overrides["model"] = self.model.value
         try:
@@ -131,13 +138,13 @@ class ContextualSupport:
         self.requests.append(requests)
         for ordinal, request in requests.items():
             assert request.statement == (QUOTE, SECOND_CLAIM)[ordinal]
-            (evidence,) = request.evidence
-            assert evidence.reference.exact_text == QUOTE
-            assert evidence.attribution_context.text == HEADER
-            assert (
-                evidence.attribution_context.document_version_id
-                == evidence.reference.document_version_id
-            )
+            assert tuple(item.reference.exact_text for item in request.evidence) == EVIDENCE_UNITS
+            for evidence in request.evidence:
+                assert evidence.attribution_context.text == HEADER
+                assert (
+                    evidence.attribution_context.document_version_id
+                    == evidence.reference.document_version_id
+                )
         return StatementSupportBatchResult(
             judgments={
                 ordinal: StatementSupportJudgment(
@@ -181,6 +188,7 @@ def install_citable_providers(
         )
 
     def answer_factory(**kwargs: object) -> OpenAICitableUnitAnswerGenerator:
+        assert kwargs["statement_evidence_limit"] == 10
         return cast(
             OpenAICitableUnitAnswerGenerator, generators[ResearchModel(str(kwargs["model"]))]
         )
@@ -207,6 +215,7 @@ def install_citable_providers(
 def citable_settings(settings: ApiSettings, root: Path) -> ApiSettings:
     values = make_m1_api_settings(settings, root).model_dump()
     values["research_profile"] = "m1-5-citable-units"
+    values["rag"]["generation"]["statement_evidence_limit"] = 10
     return ApiSettings.model_validate(values)
 
 
@@ -266,10 +275,11 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
         assert str(foreign.document.id) not in context_frames[0]
         assert [event["event_name"] for event in events] == [
             "answer.statement",
-            "answer.citation",
+            *["answer.citation"] * 10,
             "answer.completed",
         ]
-        citation = events[1]["payload"]
+        assert len({event["payload"]["evidence_span_id"] for event in events[1:-1]}) == 10
+        citation = events[-2]["payload"]
         evidence_response = client.get(f"/api/v1/evidence-spans/{citation['evidence_span_id']}")
         assert evidence_response.status_code == 200
         payload = evidence_response.json()
@@ -327,7 +337,9 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
     assert generation.model == generation_model.value
     assert (
         generation.configuration_version
-        == citable_answer_profile(generation_model).generation_config_version
+        == citable_answer_profile(
+            generation_model, statement_evidence_limit=10
+        ).generation_config_version
     )
     support = next(
         operation
@@ -380,6 +392,7 @@ def test_citable_api_does_not_publish_invalid_or_unsupported_proposals(
             QUOTE,
             SECOND_CLAIM,
         ]
+        assert [len(statement["evidence"]) for statement in diagnostic["statements"]] == [10, 10]
         assert {
             finding["statement_ordinal"]: finding["support_reason"]
             for finding in diagnostic["findings"]

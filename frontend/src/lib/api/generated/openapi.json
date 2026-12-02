@@ -1710,7 +1710,7 @@
             "items": {
               "$ref": "#/components/schemas/RejectedEvidenceRange"
             },
-            "maxItems": 2,
+            "maxItems": 10,
             "title": "Evidence",
             "type": "array"
           },

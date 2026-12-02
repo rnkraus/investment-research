@@ -612,7 +612,7 @@ def test_build_api_container_applies_local_rag_tuning(
     values["rag"] = {
         "retrieval": {"lexical_candidate_limit": 12, "dense_candidate_limit": 16},
         "context": {"chunk_limit": 16, "character_limit": 12_000},
-        "generation": {"input_overhead_limit": 18_000},
+        "generation": {"input_overhead_limit": 18_000, "statement_evidence_limit": 10},
     }
     container = build_api_container(ApiSettings.model_validate(values))
     try:
@@ -626,9 +626,17 @@ def test_build_api_container_applies_local_rag_tuning(
         assert fakes.answer_factory.call_count == 2
         for call in fakes.answer_factory.call_args_list:
             assert call.kwargs["input_overhead_limit"] == 18_000
+            if citable_units:
+                assert call.kwargs["statement_evidence_limit"] == 10
+            else:
+                assert "statement_evidence_limit" not in call.kwargs
         services = container.answer_research_request_service.model_services
         assert services is not None and len(services) == 4
         for answer_service in services.values():
+            if citable_units:
+                assert answer_service._generation_profile.generation_config_version.endswith(
+                    "-evidence-10"
+                )
             accounting = answer_service._generation_accounting
             assert accounting is not None
             assert accounting.input_overhead_units == 18_000

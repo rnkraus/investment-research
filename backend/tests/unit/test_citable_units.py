@@ -529,11 +529,11 @@ def test_resolution_rejects_wrong_request_even_with_known_ids() -> None:
         )
 
 
-@pytest.mark.parametrize("count", [0, 3])
+@pytest.mark.parametrize("count", [0, 6])
 def test_resolution_preserves_statement_evidence_limit(count: int) -> None:
-    catalog = make_catalog(make_source("One. Two. Three."))
+    catalog = make_catalog(make_source("One. Two. Three. Four. Five. Six."))
 
-    with pytest.raises(CitableUnitError, match="one or two"):
+    with pytest.raises(CitableUnitError, match="between 1 and 5"):
         resolve_citable_unit_ids(
             context=CONTEXT,
             research_request_id=REQUEST_ID,

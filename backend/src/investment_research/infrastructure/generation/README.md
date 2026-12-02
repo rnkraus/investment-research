@@ -108,7 +108,8 @@ separators and unit texts reproduces the complete block without a second full-te
 separators are not citable units. This removes the need for the model to associate offsets with
 passages, but does not prove that its selected passage supports its claim. The strict provider
 schema defines the current request's short handles once in a shared `SourceUnitId` enum. Each
-statement selects one or two IDs, never quote text, offsets, or candidate identifiers. Server-side membership
+statement selects up to the configured evidence limit, never quote text, offsets, or candidate identifiers.
+The limit defaults to five and can range from one to ten. Server-side membership
 and duplicate checks remain independent of schema compliance. Handles are assigned in catalog
 order and mapped back to the existing request-scoped UUIDs before exact-range resolution. The same
 handle may mean a different unit in another request; no shared alias state or global lookup exists.

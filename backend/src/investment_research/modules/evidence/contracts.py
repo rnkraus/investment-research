@@ -21,7 +21,10 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState
-from investment_research.modules.research.contracts import M1_STATEMENT_EVIDENCE_LIMIT
+from investment_research.modules.research.contracts import (
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
+    M1_STATEMENT_EVIDENCE_LIMIT,
+)
 from investment_research.modules.research.domain import CoverageStatus, QuestionText, StatementText
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
 from investment_research.modules.search.domain import (
@@ -334,7 +337,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
     statement: StatementText
     observation_question: QuestionText | None = Field(default=None, repr=False)
     evidence: tuple[ContextualStatementEvidence, ...] = Field(
-        min_length=1, max_length=M1_STATEMENT_EVIDENCE_LIMIT
+        min_length=1, max_length=M1_5_STATEMENT_EVIDENCE_LIMIT
     )
 
     @model_validator(mode="after")
@@ -376,7 +379,9 @@ class ValidatedStatementProposal(ImmutableEvidenceContract):
 
     ordinal: int = Field(ge=0)
     text: StatementText
-    evidence: tuple[ValidatedEvidenceReference, ...] = Field(min_length=1, max_length=10)
+    evidence: tuple[ValidatedEvidenceReference, ...] = Field(
+        min_length=1, max_length=M1_5_STATEMENT_EVIDENCE_LIMIT
+    )
 
     @field_validator("evidence")
     @classmethod

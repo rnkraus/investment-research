@@ -105,7 +105,10 @@ def build_preview(path: Path = DEFAULT_PROFILE) -> dict[str, object]:
                 "before collecting live results.",
             )
         )
-    answer_profile = citable_answer_profile(ResearchModel(profile.models.answer))
+    answer_profile = citable_answer_profile(
+        ResearchModel(profile.models.answer),
+        statement_evidence_limit=resolved.rag.generation.statement_evidence_limit,
+    )
     fixed_settings = {
         "embedding_model": OPENAI_EMBEDDING_MODEL,
         "embedding_dimensions": M1_EMBEDDING_DIMENSIONS,

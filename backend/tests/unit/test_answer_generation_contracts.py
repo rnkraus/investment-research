@@ -7,8 +7,8 @@ from pydantic import ValidationError
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.research.contracts import (
+    M1_5_STATEMENT_EVIDENCE_LIMIT,
     M1_GENERATED_STATEMENT_LIMIT,
-    M1_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationInput,
     AnswerGenerationSource,
     UnvalidatedEvidenceReference,
@@ -69,7 +69,7 @@ def test_generation_contracts_accept_the_exact_m1_limits() -> None:
         coverage_status=CoverageStatus.COMPLETE,
         rendered_text="Bounded answer.",
         statements=tuple(
-            make_statement(index, evidence_count=M1_STATEMENT_EVIDENCE_LIMIT)
+            make_statement(index, evidence_count=M1_5_STATEMENT_EVIDENCE_LIMIT)
             for index in range(M1_GENERATED_STATEMENT_LIMIT)
         ),
     )
@@ -108,5 +108,5 @@ def test_generated_answer_rejects_too_many_statements() -> None:
 
 
 def test_generated_statement_rejects_too_many_evidence_references() -> None:
-    with pytest.raises(ValidationError, match="at most 2 items"):
-        make_statement(1, evidence_count=M1_STATEMENT_EVIDENCE_LIMIT + 1)
+    with pytest.raises(ValidationError, match="at most 10 items"):
+        make_statement(1, evidence_count=M1_5_STATEMENT_EVIDENCE_LIMIT + 1)

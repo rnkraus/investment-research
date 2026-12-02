@@ -211,13 +211,26 @@ def test_repeated_wording_resolves_the_selected_occurrence_and_usage() -> None:
     assert result.usage == ProviderUsage(input_units=120, output_units=30)
 
 
-def test_two_adjacent_units_remain_separate_exact_unicode_ranges() -> None:
-    generation_input = make_input(text="Café 😀 is ready. Next archi-\ntecture stays unchanged.")
-    ids = tuple(f"u{ordinal}" for ordinal, _ in enumerate(generation_input.catalog.units, 1))
-    generator, _ = make_generator(generation_input, payload=make_payload(generation_input, ids=ids))
+@pytest.mark.parametrize("limit", [1, 5, 10])
+def test_configured_units_remain_separate_exact_unicode_ranges(limit: int) -> None:
+    generation_input = make_input(
+        text="Café 😀 is ready. Next archi-\ntecture stays unchanged. One. Two. Three. "
+        "Four. Five. Six. Seven. Eight."
+    )
+    ids = tuple(f"u{ordinal}" for ordinal in range(1, limit + 1))
+    generator, client = make_generator(
+        generation_input, payload=make_payload(generation_input, ids=ids)
+    )
+    generator = replace(generator, statement_evidence_limit=limit)
     references = generator.generate(generation_input).answer.statements[0].evidence
-    assert len(references) == 2
-    for reference, unit in zip(references, generation_input.catalog.units, strict=True):
+    assert len(references) == limit
+    call = client.responses.calls[0]
+    assert f"Cite 1 to {limit} distinct source_unit_ids" in cast(str, call["instructions"])
+    schema = cast(type[BaseModel], call["text_format"]).model_json_schema()
+    assert (
+        schema["$defs"]["_CitableStatement"]["properties"]["source_unit_ids"]["maxItems"] == limit
+    )
+    for reference, unit in zip(references, generation_input.catalog.units[:limit], strict=True):
         assert reference.start_character == unit.key.start_character
         assert reference.end_character == unit.key.end_character
         assert reference.exact_text == unit.text
@@ -228,7 +241,7 @@ def test_payload_preserves_context_once_and_omits_canonical_identifiers() -> Non
     generator, client = make_generator(generation_input)
     generator.generate(generation_input)
     call = client.responses.calls[0]
-    assert call["instructions"] == generator.instructions
+    assert call["instructions"] == generator._request_instructions(generation_input)
     assert call["reasoning"] == {"effort": "low"}
     assert call["timeout"] == 60.0
     assert call["max_output_tokens"] == 2000
@@ -360,7 +373,7 @@ def test_short_handles_fit_a_catalog_whose_uuid_transport_exceeds_the_reservatio
         uuid_data, ensure_ascii=False, separators=(",", ":"), sort_keys=True
     )
     fixed_overhead = (
-        len(generator.instructions.encode("utf-8"))
+        len(generator._request_instructions(generation_input).encode("utf-8"))
         + 1024
         - len(generation_input.question.encode("utf-8"))
         - sum(len(source.text.encode("utf-8")) for source in generation_input.sources)
@@ -601,13 +614,14 @@ def test_model_cannot_return_quote_offsets_or_candidate_ids(field_name: str, val
     assert captured.value.detail == "provider_schema_validation"
 
 
-@pytest.mark.parametrize("count", [0, 3])
-def test_model_must_select_one_or_two_units(count: int) -> None:
-    generation_input = make_input(text="A. B. C.")
+@pytest.mark.parametrize(("limit", "count"), [(5, 0), (1, 2), (5, 6), (10, 11)])
+def test_model_must_respect_the_configured_evidence_limit(limit: int, count: int) -> None:
+    generation_input = make_input(text="A. B. C. D. E. F. G. H. I. J. K.")
     ids = tuple(f"u{ordinal}" for ordinal, _ in enumerate(generation_input.catalog.units, 1))[
         :count
     ]
     generator, _ = make_generator(generation_input, payload=make_payload(generation_input, ids=ids))
+    generator = replace(generator, statement_evidence_limit=limit)
     with pytest.raises(OpenAIAnswerProviderContractError):
         generator.generate(generation_input)
 
@@ -794,8 +808,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v13"
-    assert "citable-units-en-v13" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v14"
+    assert "citable-units-en-v14" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
@@ -870,7 +884,7 @@ def test_metadata_reservation_boundary_is_enforced_before_a_call(
     generator, client = make_generator(generation_input)
     schema = adapter.citable_answer_schema(generation_input.catalog)
     maximum_input = (
-        len(generator.instructions.encode("utf-8"))
+        len(generator._request_instructions(generation_input).encode("utf-8"))
         + len(generator._serialize_input(generation_input).encode("utf-8"))
         + len(json.dumps(schema.model_json_schema()).encode("utf-8"))
         + 1024
