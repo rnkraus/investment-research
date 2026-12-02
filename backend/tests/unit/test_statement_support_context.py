@@ -29,6 +29,7 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
@@ -196,6 +197,30 @@ def test_document_context_can_identify_a_quote_from_a_different_block() -> None:
     assert item.attribution_context.processing_run_id == source.processing_run_id
     assert reference.exact_text == QUOTE
     assert "Northstar" not in source.structure_block_text
+
+
+def test_document_context_does_not_attribute_a_quote_crossing_transcript_turns() -> None:
+    source, reference = make_document_source_and_reference()
+    answer = TranscriptSourceContext(
+        start_character=reference.start_character,
+        end_character=reference.end_character,
+        role="answer",
+        speaker_label="Casey Lin:",
+        question_excerpt="What is the main constraint?",
+    )
+    matching = prepare_document(
+        source.model_copy(update={"transcript_contexts": (answer,)}), reference
+    )
+    assert matching is not None
+    assert matching.evidence[0].transcript_context == answer
+
+    shorter = answer.model_copy(update={"end_character": reference.end_character - 1})
+    crossing = prepare_document(
+        source.model_copy(update={"transcript_contexts": (shorter,)}), reference
+    )
+    assert crossing is not None
+    assert crossing.evidence[0].transcript_context is None
+    assert crossing not in {matching: True}
 
 
 @pytest.mark.parametrize("question", [" ", "x" * 4_001])

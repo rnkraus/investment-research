@@ -28,6 +28,7 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
+from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
     CitableUnitError,
@@ -808,8 +809,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v14"
-    assert "citable-units-en-v14" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v15"
+    assert "citable-units-en-v15" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
@@ -875,6 +876,42 @@ def test_both_approved_models_use_the_same_id_contract(model: ResearchModel) -> 
     client.responses.overrides["model"] = model.value
     assert generator.generate(generation_input).answer.coverage_status is CoverageStatus.COMPLETE
     assert client.responses.calls[0]["model"] == model.value
+
+
+def test_transcript_annotations_are_optional_under_the_input_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    plain = make_input()
+    (source,) = plain.catalog.sources
+    annotation = TranscriptSourceContext(
+        start_character=0,
+        end_character=len(source.block.text),
+        role="answer",
+        speaker_label="Casey Lin:",
+        question_excerpt="What is the pilot budget?",
+    )
+    scoped = CitableAnswerGenerationInput.from_catalog(
+        context=plain.context,
+        question=plain.question,
+        catalog=plain.catalog.model_copy(
+            update={"sources": (source.model_copy(update={"transcript_contexts": (annotation,)}),)}
+        ),
+    )
+    generator, _ = make_generator(scoped)
+    annotated = json.loads(generator._serialize_input(scoped))
+    assert annotated["sources"][0]["transcript_turns"][0]["speaker_label"] == "Casey Lin:"
+
+    plain_payload = generator._serialize_input(plain)
+    schema = adapter.citable_answer_schema(scoped.catalog)
+    overhead_with_no_annotations = generator._input_overhead(scoped, schema, plain_payload)
+    monkeypatch.setattr(
+        adapter.OpenAICitableUnitAnswerGenerator,
+        "instructions",
+        generator.instructions
+        + "x" * (generator.input_overhead_limit - overhead_with_no_annotations),
+    )
+    assert generator._serialize_input(scoped) == plain_payload
+    generator.preflight(scoped)
 
 
 def test_metadata_reservation_boundary_is_enforced_before_a_call(

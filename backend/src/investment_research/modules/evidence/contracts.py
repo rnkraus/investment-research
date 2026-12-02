@@ -21,6 +21,7 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     M1_STATEMENT_EVIDENCE_LIMIT,
@@ -214,6 +215,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     processing_dense_index_config_version: ConfigurationVersion
     processing_run_id: UUID | None = None
     document_attribution_context: OriginalSupportContext | None = None
+    transcript_contexts: tuple[TranscriptSourceContext, ...] = ()
     document_id: UUID
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
@@ -259,6 +261,10 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
             self.structure_block_text
         ):
             raise ValueError("structure block source range must match its text length")
+        if any(
+            turn.end_character > len(self.structure_block_text) for turn in self.transcript_contexts
+        ):
+            raise ValueError("transcript context must be within its original block")
         if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
             if self.page_number is None:
                 raise ValueError("PDF_PAGE evidence source requires page_number")
@@ -341,6 +347,7 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
 
     reference: ValidatedEvidenceReference
     attribution_context: OriginalSupportContext
+    transcript_context: TranscriptSourceContext | None = None
 
     @model_validator(mode="after")
     def require_same_original_source(self) -> Self:
@@ -357,6 +364,13 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             reference.structure_block_id != context.structure_block_id
         ):
             raise ValueError("same-block support context must belong to the cited original block")
+        if self.transcript_context is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or not self.transcript_context.contains(
+                reference.start_character, reference.end_character
+            )
+        ):
+            raise ValueError("transcript context must contain the complete cited excerpt")
         return self
 
 
@@ -385,7 +399,13 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
             raise ValueError("contextual support input must use one context policy")
         if (
             sum(
-                len(item.reference.exact_text) + len(item.attribution_context.support_text)
+                len(item.reference.exact_text)
+                + len(item.attribution_context.support_text)
+                + (
+                    item.transcript_context.context_character_count
+                    if item.transcript_context is not None
+                    else 0
+                )
                 for item in self.evidence
             )
             > M1_CONTEXT_CHARACTER_LIMIT

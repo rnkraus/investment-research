@@ -50,11 +50,11 @@ M1_STATEMENT_SUPPORT_PROMPT_VERSION = "m1-statement-support-prompt-v1"
 LOCAL_STATEMENT_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-support-reason-prompt-v1"
 M1_5_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-attribution-support-prompt-v1"
 M1_5_LOCAL_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-attribution-support-reason-v1"
-M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v3"
+M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v4"
 M1_5_LOCAL_DOCUMENT_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = (
-    "m1-5-local-document-attribution-support-reason-v3"
+    "m1-5-local-document-attribution-support-reason-v4"
 )
-M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v3"
+M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v4"
 
 _TRANSIENT_STATUS_CODES = frozenset({408, 409, 429})
 _STATEMENT_SUPPORT_CRITERIA = """\
@@ -116,6 +116,10 @@ Quotes from different blocks with the same document_id AND document_version_id m
 identify that report and support its claims. Never transfer attribution across document versions
 or different documents. A later section's explicit different attribution or an ambiguous
 multi-report document overrides a general header: return false if the relationship is unclear.
+When transcript_turn is present, its role applies only to the paired exact_text. A question
+is context, not factual evidence. Use speaker_label only for the explicit attribution of its
+paired answer passage. A name alone does not establish a job title. question_excerpt may clarify
+the topic or referent of the answer but cannot prove any fact, number, or forecast.
 Every other material fact and qualification must be supported by the exact_text quotes together.
 Context cannot supply missing quantities, operational facts, plans, causes, or conclusions.
 In particular, one sufficient resource does not by itself prove it is not the main constraint;
@@ -542,6 +546,16 @@ class OpenAIStatementSupportEvaluator:
                         "structure_block_id": str(item.reference.structure_block_id),
                         "exact_text": item.reference.exact_text,
                         "attribution_context": item.attribution_context.support_text,
+                        **(
+                            {
+                                "transcript_turn": item.transcript_context.model_dump(
+                                    include={"role", "speaker_label", "question_excerpt"},
+                                    exclude_none=True,
+                                )
+                            }
+                            if item.transcript_context is not None
+                            else {}
+                        ),
                         **(
                             {
                                 "attribution_structure_block_ids": [

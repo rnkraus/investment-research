@@ -52,7 +52,10 @@ It consumes ordered label ranges and roles through the same contract for any tra
 format. The colon detector includes unconfirmed labels as cutoffs for this path. An operator,
 unknown label, or new analyst turn closes the current exchange. Each question and reply
 contains exact ranges into the source blocks, excluding the label and surrounding whitespace.
-The detectors and the pairing run as standalone processing helpers.
+`transcript_context.py` projects recognized exchanges onto the canonical source blocks consulted
+by the source-ID research profile. It uses the first supported layout with complete exchanges.
+The projection retains answer labels and bounded question excerpts separately from the citable
+answer text. Derived context is computed on read for eligible transcript documents.
 
 ```mermaid
 flowchart TD

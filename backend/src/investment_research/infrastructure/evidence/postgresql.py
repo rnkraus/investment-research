@@ -6,7 +6,7 @@ from sqlalchemy import and_, cast, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentSourceAttributionRow,
@@ -33,6 +33,11 @@ from investment_research.modules.processing.persistence import (
     ChunkSetRow,
     ProcessingRunRow,
     StructureBlockRow,
+)
+from investment_research.modules.processing.transcript_context import (
+    TRANSCRIPT_CONTEXT_BLOCK_LIMIT,
+    TranscriptSourceContext,
+    build_transcript_source_context,
 )
 from investment_research.modules.research.domain import AnswerState, StatementSupportStatus
 from investment_research.modules.research.persistence import AnswerRow, AnswerStatementRow
@@ -141,9 +146,40 @@ class PostgresCanonicalEvidenceSpanReader:
 class PostgresCanonicalEvidenceSourceReader:
     """Reload one selected candidate and every canonical eligibility dependency."""
 
-    def __init__(self, session: Session, *, include_document_attribution: bool = False) -> None:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        include_document_attribution: bool = False,
+        include_transcript_context: bool = False,
+    ) -> None:
         self._session = session
         self._include_document_attribution = include_document_attribution
+        self._include_transcript_context = (
+            include_transcript_context or include_document_attribution
+        )
+        self._transcripts: dict[
+            tuple[UUID, UUID, UUID], dict[UUID, tuple[TranscriptSourceContext, ...]]
+        ] = {}
+
+    def _transcript_context(self, block: StructureBlockRow) -> tuple[TranscriptSourceContext, ...]:
+        """Parse one version and processing run at most once in this canonical read scope."""
+        key = (block.workspace_id, block.document_version_id, block.processing_run_id)
+        if key not in self._transcripts:
+            rows = self._session.scalars(
+                select(StructureBlockRow)
+                .where(
+                    StructureBlockRow.workspace_id == block.workspace_id,
+                    StructureBlockRow.document_version_id == block.document_version_id,
+                    StructureBlockRow.processing_run_id == block.processing_run_id,
+                )
+                .order_by(StructureBlockRow.ordinal)
+                .limit(TRANSCRIPT_CONTEXT_BLOCK_LIMIT + 1)
+            ).all()
+            self._transcripts[key] = build_transcript_source_context(
+                [StructureBlock.model_validate(row, from_attributes=True) for row in rows]
+            )
+        return self._transcripts[key].get(block.id, ())
 
     def _document_attribution_context(
         self,
@@ -327,6 +363,12 @@ class PostgresCanonicalEvidenceSourceReader:
             chunk_set_lexical_config_version=chunk_set.lexical_config_version,
             processing_state=processing_run.state,
             processing_run_id=processing_run.id,
+            transcript_contexts=(
+                self._transcript_context(structure_block)
+                if self._include_transcript_context
+                and document.document_type == DocumentCategory.TRANSCRIPT
+                else ()
+            ),
             document_attribution_context=(
                 self._document_attribution_context(
                     context,

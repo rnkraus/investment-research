@@ -85,7 +85,13 @@ class CitableGenerationInputBuilder:
                 ):
                     raise CitableUnitError("selected source has no matching canonical block")
                 try:
-                    sources.append(CitableUnitSource(source=selected, block=block))
+                    sources.append(
+                        CitableUnitSource(
+                            source=selected,
+                            block=block,
+                            transcript_contexts=canonical.transcript_contexts,
+                        )
+                    )
                 except ValidationError:
                     raise CitableUnitError("selected source has an invalid block mapping") from None
         catalog = build_citable_unit_catalog(

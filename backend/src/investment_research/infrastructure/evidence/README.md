@@ -44,6 +44,13 @@ points. Each range retains its own original block and offsets through the final 
 The legacy exact-quote reader skips the additional query. Initial answer validation and final
 persistence use the same context policy, so a changed prefix invalidates the recorded judgment.
 
+For documents categorized as transcripts, source-ID generation and contextual validation use the
+same reader to obtain speaker turns from up to 512 canonical blocks and 250,000 characters in the
+selected processing run. The reader parses each version and run once per read scope. An answer
+quote receives speaker and question context only when its whole range belongs to that answer
+turn. A question turn provides topic context. Exact answer quotes remain the factual evidence.
+Validation includes the turn context in its replay identity.
+
 This cross-module physical read belongs in infrastructure because it must join mappings owned by
 Search, Processing, and Documents. Business modules continue to avoid importing another module's
 `persistence.py`.

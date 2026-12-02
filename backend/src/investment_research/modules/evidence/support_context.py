@@ -103,8 +103,18 @@ def build_document_contextual_support_input(
             or attribution.document_version_id != source.document_version_id
         ):
             return None
+        transcript = next(
+            (
+                turn
+                for turn in source.transcript_contexts
+                if turn.contains(reference.start_character, reference.end_character)
+            ),
+            None,
+        )
         evidence.append(
-            ContextualStatementEvidence(reference=reference, attribution_context=attribution)
+            ContextualStatementEvidence(
+                reference=reference, attribution_context=attribution, transcript_context=transcript
+            )
         )
     return ContextualStatementSupportInput(statement=statement, evidence=tuple(evidence))
 
