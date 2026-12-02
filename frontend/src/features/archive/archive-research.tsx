@@ -7,6 +7,7 @@ import {
   type ArchiveSearchMode,
   type CompanySummary,
   type DocumentCatalogEntry,
+  type DocumentCategory,
   type DocumentListCursor,
   type DocumentListFilters,
   type LexicalSearchStrategy,
@@ -18,6 +19,7 @@ import { formatSourceAttribution } from "./source-attribution";
 
 import { archiveCopy } from "./copy";
 import { CompanyFilter } from "./company-filter";
+import { DocumentCategoryEditor } from "./document-category";
 import { DocumentCompanyEditor } from "./document-company-editor";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import { DocumentListFilterControls } from "./document-list-filters";
@@ -83,7 +85,9 @@ export function ArchiveResearch({
     [filters, listFilters],
   );
   const hasListFilter =
-    listFilters.media_type != null || listFilters.processing_state != null;
+    listFilters.document_type != null ||
+    listFilters.media_type != null ||
+    listFilters.processing_state != null;
   const [companyDocumentId, setCompanyDocumentId] = useState<string | null>(
     null,
   );
@@ -283,6 +287,15 @@ export function ArchiveResearch({
                     );
                     const selectable = isDocumentSelectable(document);
                     const attribution = formatSourceAttribution(document);
+                    const categoryLabels = archiveCopy.documentCategory.labels;
+                    const categoryLabel = Object.hasOwn(
+                      categoryLabels,
+                      document.document_type,
+                    )
+                      ? categoryLabels[
+                          document.document_type as DocumentCategory
+                        ]
+                      : document.document_type;
                     const editingCompanies =
                       companyDocumentId === document.document_id;
                     const companyPanelId = `${documentListId}-companies-${document.document_id}`;
@@ -329,7 +342,7 @@ export function ArchiveResearch({
                             </p>
                           )}
                           <p className="mt-2 text-xs text-slate-600">
-                            {archiveCopy.catalog.published}:{" "}
+                            {categoryLabel} · {archiveCopy.catalog.published}:{" "}
                             {displayDate(document.published_at)}
                           </p>
                           <p
@@ -380,6 +393,22 @@ export function ArchiveResearch({
                                 </div>
                               ))}
                             </dl>
+                            <DocumentCategoryEditor
+                              document={document}
+                              onSaved={({ document_id, document_type }) => {
+                                if (listFilters.document_type != null) {
+                                  setRefreshCount((current) => current + 1);
+                                  return;
+                                }
+                                setDocuments((current) =>
+                                  current.map((entry) =>
+                                    entry.document_id === document_id
+                                      ? { ...entry, document_type }
+                                      : entry,
+                                  ),
+                                );
+                              }}
+                            />
                           </details>
                           <DocumentSourceAttributionEditor
                             key={document.document_version_id}

@@ -477,6 +477,11 @@ Ticker results with this filter require an assigned current document that matche
 Research stores the filter with the retrieval run and reapplies it when validating evidence.
 Claim support continues to come from the original source text.
 
+**Document category.** PDF and text imports can be classified as `Transcript` in addition to the
+existing `Earnings brief` default. Owners can edit the category of an active document in its
+details. The catalog filter combines with source format and processing status before pagination.
+Category edits update the logical document and retain its original, current version, and index.
+
 ### Build
 
 - Document list, detail, version, processing-status, and original-document views.
