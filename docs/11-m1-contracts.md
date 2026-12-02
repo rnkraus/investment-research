@@ -535,7 +535,7 @@ If a question asks only for a value on an unsupported observation date, the sour
 requires INSUFFICIENT rather than a PARTIAL answer containing an earlier value or an unresolved
 "today". Multi-part questions can still return their supported requested parts with distinct
 observation and target dates. In the source-ID API, the contextual support input also carries the
-original question for a recognized single observation date. Document-support prompt v2 checks
+original question for a recognized single observation date. Document-support prompt v3 checks
 whether each claim answers a requested material part as well as whether its exact quotes support
 it. An earlier value does not establish another date. The question is untrusted data, never
 evidence or instructions. Individual per-statement reasons and the single batched call remain.
@@ -543,6 +543,11 @@ The bounded question is included in support cost reservation and recorded-decisi
 the final canonical recheck uses the same question. No public API schema or temporal eligibility
 filter changes. Model compliance still requires evaluation; exact quote matching alone cannot
 establish date-specific answer relevance.
+
+Document attribution v2 uses exact opening ranges from up to three blocks on the first PDF page,
+within the shared 800-code-point limit. A heading such as `Corrected Transcript` can therefore be
+followed by the original company and report title. The header identifies the report. An individual
+speaker or an analyst's attribution still requires the cited source text.
 Neither profile translates quotations or changes canonical source text. This instruction applies
 to Terra and Luna alike; it is not a deterministic language validator or a new quality result.
 

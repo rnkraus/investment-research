@@ -73,7 +73,7 @@ def build_document_contextual_support_input(
     references: Sequence[ValidatedEvidenceReference],
     sources: Mapping[UUID, CanonicalEvidenceSource | None],
 ) -> ContextualStatementSupportInput | None:
-    """Use only a canonical first-block prefix from the same workspace/version/processing run.
+    """Use canonical opening prefixes from the same workspace/version/processing run.
 
     A missing prefix does not silently fall back to another policy or a guessed report identity.
     The reader supplies an exact original range; final persistence reloads it independently.
@@ -109,7 +109,9 @@ def build_document_contextual_support_input(
     return ContextualStatementSupportInput(statement=statement, evidence=tuple(evidence))
 
 
-def original_attribution_prefix_range(text: str) -> tuple[int, int]:
+def original_attribution_prefix_range(
+    text: str, *, character_limit: int = M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT
+) -> tuple[int, int]:
     """Select a bounded prefix by moving offsets, never by rewriting original text."""
 
     start = 0
@@ -118,7 +120,7 @@ def original_attribution_prefix_range(text: str) -> tuple[int, int]:
     separator = _PARAGRAPH_SEPARATOR.search(text, start)
     end = min(
         len(text) if separator is None else separator.start(),
-        start + M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT,
+        start + character_limit,
     )
     while end > start and text[end - 1].isspace():
         end -= 1

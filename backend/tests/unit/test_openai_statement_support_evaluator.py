@@ -4,6 +4,7 @@ import json
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import cast
+from uuid import UUID
 
 import pytest
 from billiard.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyped]
@@ -28,6 +29,7 @@ from investment_research.infrastructure.evidence.openai import (
 )
 from investment_research.modules.evidence.contracts import (
     ContextualStatementSupportInput,
+    OriginalSupportRange,
     StatementSupportDecision,
     StatementSupportResult,
 )
@@ -315,7 +317,27 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
             response=StubParsedResponse(output_parsed=StatementSupportDecision(supported=supported))
         )
     )
-    request = prepare_document(*make_document_source_and_reference())
+    source, reference = make_document_source_and_reference()
+    attribution = source.document_attribution_context
+    assert attribution is not None
+    cover_title = attribution.text
+    attribution = attribution.model_copy(
+        update={
+            "text": "Corrected Transcript",
+            "end_character": len("Corrected Transcript"),
+            "additional_ranges": (
+                OriginalSupportRange(
+                    structure_block_id=UUID(int=9001),
+                    start_character=0,
+                    end_character=len(cover_title),
+                    text=cover_title,
+                ),
+            ),
+        }
+    )
+    request = prepare_document(
+        source.model_copy(update={"document_attribution_context": attribution}), reference
+    )
     assert request is not None
     result = OpenAIStatementSupportEvaluator(
         client=cast(OpenAI, client),
@@ -335,8 +357,11 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
                 "document_version_id": str(item.reference.document_version_id),
                 "structure_block_id": str(item.reference.structure_block_id),
                 "exact_text": item.reference.exact_text,
-                "attribution_context": item.attribution_context.text,
-                "attribution_structure_block_id": str(item.attribution_context.structure_block_id),
+                "attribution_context": f"Corrected Transcript\n\n{cover_title}",
+                "attribution_structure_block_ids": [
+                    str(attribution.structure_block_id),
+                    str(UUID(int=9001)),
+                ],
                 "attribution_scope": "same_document_version",
             }
         ],
@@ -348,6 +373,7 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
     assert call["instructions"] == openai_module._document_attribution_instructions(
         explanations=False
     )
+    assert "make an analyst's words the company's own" in call["instructions"]
     assert len(cast(str, call["input"]).encode("utf-8")) <= len(
         request.model_dump_json().encode("utf-8")
     )

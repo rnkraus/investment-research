@@ -310,7 +310,7 @@ def build_services(
         ),
         validation_profile=EvidenceValidationProfile(
             validation_config_version=(
-                f"m1-5-document-attribution-validation-v1-{support_model.value}"
+                f"m1-5-document-attribution-validation-v2-{support_model.value}"
                 if document_attribution
                 else f"m1-5-attribution-validation-v1-{support_model.value}"
                 if attribution
@@ -334,7 +334,7 @@ def build_services(
             provider="openai",
             model=support_model.value,
             configuration_version=(
-                f"{support_config_version(support_model)}-document-attribution-v1"
+                f"{support_config_version(support_model)}-document-attribution-v2"
                 if document_attribution
                 else f"{support_config_version(support_model)}-attribution-v1"
                 if attribution

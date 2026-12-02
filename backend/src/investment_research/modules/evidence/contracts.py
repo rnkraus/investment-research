@@ -130,22 +130,16 @@ class ResolvedEvidenceSpan(ImmutableEvidenceContract):
 
 
 M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT = 800
+PDF_ATTRIBUTION_BLOCK_LIMIT = 3
 M1_5_SUPPORT_CONTEXT_POLICY_VERSION: Final = "m1-5-same-block-attribution-v1"
-M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-prefix-attribution-v1"
+M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-prefix-attribution-v2"
 
 
-class OriginalSupportContext(ImmutableEvidenceContract):
-    """An exact bounded original prefix; never an extracted or trusted factual assertion."""
+class OriginalSupportRange(ImmutableEvidenceContract):
+    """One visible, bounded exact prefix anchored in an original block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
-    policy_version: Literal[
-        "m1-5-same-block-attribution-v1", "m1-5-document-prefix-attribution-v1"
-    ] = M1_5_SUPPORT_CONTEXT_POLICY_VERSION
-    workspace_id: UUID | None = None
-    processing_run_id: UUID | None = None
-    document_id: UUID
-    document_version_id: UUID
     structure_block_id: UUID
     start_character: int = Field(ge=0)
     end_character: int = Field(gt=0)
@@ -153,14 +147,51 @@ class OriginalSupportContext(ImmutableEvidenceContract):
 
     @model_validator(mode="after")
     def require_exact_visible_range(self) -> Self:
-        """Keep unchanged ranges and require scoped processing identity for document context."""
+        """Keep unchanged, visible original text with length-matching offsets."""
 
         if self.end_character - self.start_character != len(self.text) or not self.text.strip():
             raise ValueError("support context must contain visible text matching its range")
+        return self
+
+
+class OriginalSupportContext(OriginalSupportRange):
+    """Scoped original prefixes for attribution under one context policy."""
+
+    policy_version: Literal[
+        "m1-5-same-block-attribution-v1", "m1-5-document-prefix-attribution-v2"
+    ] = M1_5_SUPPORT_CONTEXT_POLICY_VERSION
+    workspace_id: UUID | None = None
+    processing_run_id: UUID | None = None
+    document_id: UUID
+    document_version_id: UUID
+    additional_ranges: tuple[OriginalSupportRange, ...] = Field(
+        default=(), max_length=PDF_ATTRIBUTION_BLOCK_LIMIT - 1
+    )
+
+    @property
+    def support_text(self) -> str:
+        return "\n\n".join((self.text, *(item.text for item in self.additional_ranges)))
+
+    @property
+    def structure_block_ids(self) -> tuple[UUID, ...]:
+        return (
+            self.structure_block_id,
+            *(item.structure_block_id for item in self.additional_ranges),
+        )
+
+    @model_validator(mode="after")
+    def require_scoped_bounded_context(self) -> Self:
         if self.policy_version == M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION and (
             self.workspace_id is None or self.processing_run_id is None
         ):
             raise ValueError("document attribution requires workspace and processing identity")
+        if self.additional_ranges:
+            if self.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION:
+                raise ValueError("same-block attribution accepts only one range")
+            if len(set(self.structure_block_ids)) != len(self.structure_block_ids):
+                raise ValueError("document attribution ranges require distinct original blocks")
+            if len(self.support_text) > M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT:
+                raise ValueError("document attribution exceeds the context character limit")
         return self
 
 
@@ -354,7 +385,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
             raise ValueError("contextual support input must use one context policy")
         if (
             sum(
-                len(item.reference.exact_text) + len(item.attribution_context.text)
+                len(item.reference.exact_text) + len(item.attribution_context.support_text)
                 for item in self.evidence
             )
             > M1_CONTEXT_CHARACTER_LIMIT

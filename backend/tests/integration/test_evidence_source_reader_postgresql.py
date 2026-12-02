@@ -102,20 +102,46 @@ def test_reader_rechecks_current_attribution_before_using_a_candidate(
 
 
 @pytest.mark.parametrize(
-    "header", ["Northstar Grid Analytics\nCapacity Update\nPublished July 22, 2026", "🌱" * 801]
+    ("header", "additional_headers"),
+    [
+        ("Northstar Grid Analytics\nCapacity Update\nPublished July 22, 2026", ()),
+        (
+            "Corrected Transcript",
+            (
+                "Transcript service",
+                "Northstar Grid Analytics Earnings Call",
+                "Other company mentioned in a note",
+            ),
+        ),
+        ("🌱" * 801, ("Excluded by the character limit",)),
+    ],
+    ids=["single-cover-block", "split-cover", "character-limit"],
 )
-def test_document_context_reads_exact_first_prefix_from_only_the_candidate_processing_run(
+def test_document_context_reads_bounded_cover_only_from_the_candidate_processing_run(
     integration_database_engine: Engine,
     header: str,
+    additional_headers: tuple[str, ...],
 ) -> None:
     source = make_research_source(label="Document Attribution")
     first_text = f" \n{header}\n\nOriginal body."
     first = source.blocks[0].model_copy(
         update={"text": first_text, "end_character": len(first_text)}
     )
+    additional = tuple(
+        first.model_copy(
+            update={
+                "id": uuid4(),
+                "ordinal": ordinal,
+                "text": text,
+                "end_character": len(text),
+            }
+        )
+        for ordinal, text in enumerate(additional_headers, 1)
+    )
+    quote_block = source.blocks[1].model_copy(update={"ordinal": len(additional) + 1})
     source = replace(
         source,
-        blocks=(first, source.blocks[1]),
+        blocks=(first, *additional, quote_block),
         chunks=(
             source.chunks[0].model_copy(update={"text": first_text}),
             source.chunks[1],
@@ -158,7 +184,22 @@ def test_document_context_reads_exact_first_prefix_from_only_the_candidate_proce
     assert attribution.structure_block_id == first.id != result.structure_block_id
     assert attribution.text == header[:800]
     assert first.text[attribution.start_character : attribution.end_character] == attribution.text
-    assert result.structure_block_text == source.blocks[1].text
+    expected_additional = additional[:2] if len(header) < 800 else ()
+    assert attribution.structure_block_ids == (
+        first.id,
+        *(block.id for block in expected_additional),
+    )
+    assert attribution.support_text == "\n\n".join(
+        (header[:800], *(block.text for block in expected_additional))
+    )
+    for selected_range, block in zip(
+        attribution.additional_ranges, expected_additional, strict=True
+    ):
+        assert (
+            block.text[selected_range.start_character : selected_range.end_character]
+            == selected_range.text
+        )
+    assert result.structure_block_text == quote_block.text
 
 
 @pytest.mark.parametrize("document_attribution", [False, True])

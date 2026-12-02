@@ -300,9 +300,9 @@ def test_contextual_support_local_output_keeps_quote_and_attribution_separate(
     BudgetedSupportEvaluator(delegate, calls, local).evaluate_contextual(request)
     output = json.loads(capsys.readouterr().out)
     assert output["support_policy"] == support_policy
-    assert output["evidence"][0]["attribution_structure_block_id"] == str(
-        request.evidence[0].attribution_context.structure_block_id
-    )
+    assert output["evidence"][0]["attribution_structure_block_ids"] == [
+        str(request.evidence[0].attribution_context.structure_block_id)
+    ]
     assert output["evidence"][0]["exact_text"] == request.evidence[0].reference.exact_text
     assert (
         output["evidence"][0]["attribution_context"] == request.evidence[0].attribution_context.text

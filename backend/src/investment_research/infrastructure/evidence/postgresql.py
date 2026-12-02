@@ -6,6 +6,7 @@ from sqlalchemy import and_, cast, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentSourceAttributionRow,
@@ -16,9 +17,12 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.evidence.contracts import (
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
+    M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT,
+    PDF_ATTRIBUTION_BLOCK_LIMIT,
     CanonicalEvidenceSource,
     CanonicalEvidenceSpanSource,
     OriginalSupportContext,
+    OriginalSupportRange,
 )
 from investment_research.modules.evidence.persistence import EvidenceSpanRow, StatementEvidenceRow
 from investment_research.modules.evidence.support_context import original_attribution_prefix_range
@@ -147,10 +151,11 @@ class PostgresCanonicalEvidenceSourceReader:
         document_id: UUID,
         document_version_id: UUID,
         processing_run_id: UUID,
+        source_locator_kind: SourceLocatorKind,
     ) -> OriginalSupportContext | None:
-        """Read only the first block from the candidate's own canonical processing output."""
+        """Read bounded opening ranges from the candidate's own processing output."""
 
-        row = self._session.scalar(
+        blocks = self._session.scalars(
             select(StructureBlockRow)
             .where(
                 StructureBlockRow.workspace_id == context.workspace_id,
@@ -158,12 +163,30 @@ class PostgresCanonicalEvidenceSourceReader:
                 StructureBlockRow.processing_run_id == processing_run_id,
             )
             .order_by(StructureBlockRow.ordinal)
-            .limit(1)
-        )
-        if row is None:
-            return None
-        start, end = original_attribution_prefix_range(row.text)
-        if end <= start:
+            .limit(
+                PDF_ATTRIBUTION_BLOCK_LIMIT
+                if source_locator_kind is SourceLocatorKind.PDF_PAGE
+                else 1
+            )
+        ).all()
+        ranges: list[OriginalSupportRange] = []
+        remaining = M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT
+        for block in blocks:
+            if remaining <= 0 or (ranges and block.page_number != 1):
+                break
+            start, end = original_attribution_prefix_range(block.text, character_limit=remaining)
+            if end <= start:
+                break
+            ranges.append(
+                OriginalSupportRange(
+                    structure_block_id=block.id,
+                    start_character=start,
+                    end_character=end,
+                    text=block.text[start:end],
+                )
+            )
+            remaining -= end - start + 2  # Separate the original prefixes with a blank line.
+        if not ranges:
             return None
         return OriginalSupportContext(
             policy_version=M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
@@ -171,10 +194,11 @@ class PostgresCanonicalEvidenceSourceReader:
             processing_run_id=processing_run_id,
             document_id=document_id,
             document_version_id=document_version_id,
-            structure_block_id=row.id,
-            start_character=start,
-            end_character=end,
-            text=row.text[start:end],
+            structure_block_id=ranges[0].structure_block_id,
+            start_character=ranges[0].start_character,
+            end_character=ranges[0].end_character,
+            text=ranges[0].text,
+            additional_ranges=tuple(ranges[1:]),
         )
 
     def get_structure_block(
@@ -309,6 +333,7 @@ class PostgresCanonicalEvidenceSourceReader:
                     document.id,
                     document_version.id,
                     processing_run.id,
+                    structure_block.source_locator_kind,
                 )
                 if self._include_document_attribution
                 else None
