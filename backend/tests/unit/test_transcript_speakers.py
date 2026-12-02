@@ -12,6 +12,10 @@ from investment_research.modules.processing.transcript_exchanges import (
     find_colon_transcript_exchanges,
     pair_transcript_exchanges,
 )
+from investment_research.modules.processing.transcript_qa import (
+    detect_factset_transcript_layout,
+    find_factset_transcript_exchanges,
+)
 from investment_research.modules.processing.transcript_speakers import (
     TranscriptSpeakerChange,
     find_colon_speaker_changes,
@@ -272,3 +276,102 @@ def test_pairing_rejects_missing_blocks_and_invalid_boundaries() -> None:
         pair_transcript_exchanges([opening], [question, reply])
     with pytest.raises(ValueError, match="ordered and non-overlapping"):
         pair_transcript_exchanges([opening], [question, question])
+
+
+_DIVIDER = "." * 24
+
+
+def test_factset_layout_uses_common_roles_and_excludes_page_furniture() -> None:
+    opening = block(0, "QUESTION AND ANSWER SECTION")
+    first_page = block(
+        1,
+        "Operator: Our next question.\n"
+        f" {_DIVIDER}\n  R.J. Stone\nAnalyst, Example Research  Q \n"
+        "When does the first site open?\n"
+        f"{_DIVIDER}\nCasey Lin\nChief Executive Officer, Example Corp. A\n"
+        "We have opened the first building.",
+    )
+    header = block(2, "Example Corp.\nEarnings Call\nCorrected Transcript\n9-May-2026")
+    footer = block(3, "1-877-FACTSET www.callstreet.com\n3\nCopyright Example")
+    next_page = block(
+        4,
+        "The second building opens in May.\n"
+        f" {_DIVIDER}\nParker Lee\nChief Financial Officer, Example Corp. A\n"
+        "We have secured the financing.",
+    )
+    blocks = [opening, first_page, header, footer, next_page]
+    changes, _ = detect_factset_transcript_layout(blocks)
+
+    assert [(change.role, change.speaker_name) for change in changes] == [
+        ("operator", None),
+        ("analyst", None),
+        ("speaker", "Casey Lin"),
+        ("speaker", "Parker Lee"),
+    ]
+    assert first_page.text[changes[1].start_character : changes[1].end_character] == (
+        "R.J. Stone\nAnalyst, Example Research  Q"
+    )
+
+    (exchange,) = find_factset_transcript_exchanges(blocks)
+    original = {block.id: block.text for block in blocks}
+    assert [
+        original[part.structure_block_id][part.start_character : part.end_character]
+        for part in exchange.question
+    ] == ["When does the first site open?"]
+    assert [
+        [
+            original[part.structure_block_id][part.start_character : part.end_character]
+            for part in reply.passages
+        ]
+        for reply in exchange.replies
+    ] == [
+        ["We have opened the first building.", "The second building opens in May."],
+        ["We have secured the financing."],
+    ]
+
+
+@pytest.mark.parametrize("divider", ["", f"\n{_DIVIDER}"])
+def test_factset_can_start_answer_with_the_first_speaker_header_on_new_page(divider: str) -> None:
+    blocks = [
+        block(0, "QUESTION AND ANSWER SECTION"),
+        block(
+            1,
+            f"{_DIVIDER}\nRiley Stone\nAnalyst, Example Research Q\nWhat changed?{divider}",
+        ),
+        block(2, "1-877-FACTSET www.callstreet.com\n3\nCopyright Example"),
+        block(3, "Casey M. Lin\nChief Executive Officer, Example Corp. A\nThe site opened."),
+    ]
+
+    (exchange,) = find_factset_transcript_exchanges(blocks)
+    (reply,) = exchange.replies
+    assert reply.speaker_name == "Casey M. Lin"
+    (passage,) = reply.passages
+    assert blocks[3].text[passage.start_character : passage.end_character] == "The site opened."
+
+
+def test_factset_unreadable_label_breaks_attribution() -> None:
+    transcript = block(
+        1,
+        f"{_DIVIDER}\nRiley Stone\nAnalyst, Example Research Q\n"
+        "What changed?\n"
+        f"{_DIVIDER}\nUnnamed transition.\n"
+        f"{_DIVIDER}\nCasey Lin\nChief Executive Officer, Example Corp. A\n"
+        "We have secured the financing.",
+    )
+    assert (
+        find_factset_transcript_exchanges([block(0, "QUESTION AND ANSWER SECTION"), transcript])
+        == ()
+    )
+
+
+def test_factset_layout_requires_qa_section_and_structured_labels() -> None:
+    other_section = block(0, "MANAGEMENT DISCUSSION SECTION")
+    text = block(
+        1,
+        f"{_DIVIDER}\nRiley Stone\nAnalyst, Example Research Q\n"
+        "We report Q\nOur next category is A.",
+    )
+    assert detect_factset_transcript_layout([other_section, text]) == ((), ())
+    heading = block(0, "QUESTION AND ANSWER SECTION")
+    changes, _ = detect_factset_transcript_layout([heading, text])
+    assert [change.role for change in changes] == ["analyst"]

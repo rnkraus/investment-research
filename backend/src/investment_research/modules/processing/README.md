@@ -34,17 +34,21 @@ The standalone colon-format transcript detector reads blocks from one processing
 source order. It uses moderator announcements, opening introductions, participant lists, and
 repeated labels with conversational openings to identify speaker changes. Opening conference-call
 introductions confirm full names, treating common titles such as `Dr.` within the list as part of
-the introduction. Each change records the exact
-label range in block-local character offsets. Analyst and ambiguous labels carry no
-speaker name.
+the introduction. Each change records the exact label range in block-local character offsets.
+Analyst and ambiguous labels carry no speaker name.
+
+`transcript_qa.py` detects FactSet-style speaker headers after the question-and-answer
+heading. It reads a name and a role line ending in `Q` or `A` after a divider or page furniture.
+The detector uses the same roles and source ranges as the colon detector. It also reports
+recognized page headers, footers, and dividers as exclusions so passage ranges can continue
+across a page without including those lines.
 
 `transcript_exchanges.py` pairs an analyst turn with consecutive confirmed speaker turns.
 It consumes ordered label ranges and roles through the same contract for any transcript
 format. The colon detector includes unconfirmed labels as cutoffs for this path. An operator,
 unknown label, or new analyst turn closes the current exchange. Each question and reply
 contains exact ranges into the source blocks, excluding the label and surrounding whitespace.
-The pairing is a standalone processing helper. A Q/A-format detector and runtime integration
-are separate work.
+Both detectors and the pairing run as standalone processing helpers.
 
 ```mermaid
 flowchart TD
