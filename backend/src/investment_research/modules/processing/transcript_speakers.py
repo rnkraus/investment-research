@@ -99,16 +99,20 @@ def _roster_names(text: str, candidates: set[str]) -> tuple[set[str], set[str]]:
     return company_names, analyst_names
 
 
-def find_colon_speaker_changes(
-    blocks: Sequence[StructureBlock],
-) -> tuple[TranscriptSpeakerChange, ...]:
-    """Recognize grounded speaker labels in one ordered document-version and processing scope."""
-
+def order_transcript_blocks(blocks: Sequence[StructureBlock]) -> list[StructureBlock]:
+    """Validate the source scope and return blocks in original order."""
     scope = {(b.workspace_id, b.document_version_id, b.processing_run_id) for b in blocks}
     if len(scope) > 1 or len({block.ordinal for block in blocks}) != len(blocks):
         raise ValueError("transcript blocks must share one processing scope and unique ordinals")
+    return sorted(blocks, key=lambda block: block.ordinal)
 
-    ordered = sorted(blocks, key=lambda block: block.ordinal)
+
+def find_colon_speaker_changes(
+    blocks: Sequence[StructureBlock], *, include_unconfirmed: bool = False
+) -> tuple[TranscriptSpeakerChange, ...]:
+    """Recognize colon labels. Include unconfirmed labels as cutoffs when pairing turns."""
+
+    ordered = order_transcript_blocks(blocks)
     text = "\n".join(block.text for block in ordered)
     candidates: list[_Candidate] = []
     base = 0
@@ -174,7 +178,7 @@ def find_colon_speaker_changes(
             role = "analyst"
         elif candidate.key in known_names:
             role = "speaker"
-        elif candidate.key in repeated_speakers:
+        elif include_unconfirmed or candidate.key in repeated_speakers:
             role = "unknown"
         else:
             continue

@@ -7,7 +7,15 @@ import pytest
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
-from investment_research.modules.processing.transcript_speakers import find_colon_speaker_changes
+from investment_research.modules.processing.transcript_exchanges import (
+    TranscriptPassage,
+    find_colon_transcript_exchanges,
+    pair_transcript_exchanges,
+)
+from investment_research.modules.processing.transcript_speakers import (
+    TranscriptSpeakerChange,
+    find_colon_speaker_changes,
+)
 
 
 def block(ordinal: int, text: str, *, run: int = 3) -> StructureBlock:
@@ -142,3 +150,100 @@ def test_blocks_must_share_a_processing_scope_and_have_unique_ordinals() -> None
         find_colon_speaker_changes([first, block(1, "Operator: Goodbye.", run=4)])
     with pytest.raises(ValueError, match="processing scope and unique ordinals"):
         find_colon_speaker_changes([first, block(0, "Operator: Goodbye.")])
+
+
+def test_colon_exchange_keeps_exact_question_and_multiple_replies_across_blocks() -> None:
+    opening = block(
+        0,
+        "Corporate Participants\nCasey Lin — CEO\nParker Lee — CFO\nPrepared Remarks\n"
+        "Casey Lin: We will present our results.\n"
+        "Operator: Our next question comes from Riley Stone.",
+    )
+    question = block(1, "Riley Stone, Example Research: How much capacity will open?")
+    answers = block(
+        2, "And when?  \nCasey Lin: We will open 20 MW.\nParker Lee: The opening is in May."
+    )
+
+    (exchange,) = find_colon_transcript_exchanges([answers, opening, question])
+
+    assert exchange.question == (
+        TranscriptPassage(question.id, question.text.index("How"), len(question.text)),
+        TranscriptPassage(answers.id, 0, len("And when?")),
+    )
+    assert [reply.speaker_name for reply in exchange.replies] == ["Casey Lin", "Parker Lee"]
+    assert [
+        answers.text[part.start_character : part.end_character]
+        for reply in exchange.replies
+        for part in reply.passages
+    ] == ["We will open 20 MW.", "The opening is in May."]
+    assert all(
+        part.structure_block_id == answers.id
+        for reply in exchange.replies
+        for part in reply.passages
+    )
+
+
+@pytest.mark.parametrize("cutoff", ["Operator", "OHN"])
+def test_colon_exchange_does_not_link_across_moderation_or_ambiguous_label(cutoff: str) -> None:
+    transcript = block(
+        0,
+        "Corporate Participants\nCasey Lin — CEO\nPrepared Remarks\n"
+        "Operator: Our next question comes from Riley Stone.\n"
+        "Riley Stone: When does the first site open?\n"
+        f"{cutoff}: We will come back to this.\n"
+        "Casey Lin: The second site opens in May.",
+    )
+    assert find_colon_transcript_exchanges([transcript]) == ()
+
+
+def test_unconfirmed_label_cuts_off_reply_text() -> None:
+    transcript = block(
+        0,
+        "Corporate Participants\nCasey Lin — CEO\nPrepared Remarks\n"
+        "Operator: Our next question comes from Riley Stone.\n"
+        "Riley Stone: When does the first site open?\n"
+        "Casey Lin: It opens in April.\n"
+        "OHN: Less certain claims from another speaker.",
+    )
+
+    (exchange,) = find_colon_transcript_exchanges([transcript])
+    (reply,) = exchange.replies
+    (passage,) = reply.passages
+    assert transcript.text[passage.start_character : passage.end_character] == "It opens in April."
+
+
+def test_pairing_accepts_qa_boundaries_and_anonymous_replies() -> None:
+    transcript = block(
+        0, "Q\nWhen is the launch?\nA\nIt starts in June.\nQ\nHow much does it cost?"
+    )
+    answer_start = transcript.text.index("\nA\n") + 1
+    followup_start = transcript.text.rindex("\nQ\n") + 1
+    labels = [
+        TranscriptSpeakerChange(transcript.id, 0, 1, "analyst", None),
+        TranscriptSpeakerChange(transcript.id, answer_start, answer_start + 1, "speaker", None),
+        TranscriptSpeakerChange(transcript.id, followup_start, followup_start + 1, "analyst", None),
+    ]
+
+    (exchange,) = pair_transcript_exchanges([transcript], labels)
+
+    (question,) = exchange.question
+    (reply,) = exchange.replies
+    (answer,) = reply.passages
+    assert (
+        transcript.text[question.start_character : question.end_character] == "When is the launch?"
+    )
+    assert transcript.text[answer.start_character : answer.end_character] == "It starts in June."
+    assert reply.speaker_name is None
+
+
+def test_pairing_rejects_missing_blocks_and_invalid_boundaries() -> None:
+    opening = block(0, "Q\nCan you discuss capacity?")
+    discussion = block(2, "A\nWe have 20 MW.")
+    question = TranscriptSpeakerChange(opening.id, 0, 1, "analyst", None)
+    reply = TranscriptSpeakerChange(discussion.id, 0, 1, "speaker", None)
+    with pytest.raises(ValueError, match="contiguous source order"):
+        pair_transcript_exchanges([opening, discussion], [question, reply])
+    with pytest.raises(ValueError, match="valid source block range"):
+        pair_transcript_exchanges([opening], [question, reply])
+    with pytest.raises(ValueError, match="ordered and non-overlapping"):
+        pair_transcript_exchanges([opening], [question, question])
