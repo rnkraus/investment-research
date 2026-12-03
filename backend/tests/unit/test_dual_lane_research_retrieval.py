@@ -1370,7 +1370,10 @@ def test_quarter_followup_respects_manual_company_scope(request_releases: bool) 
 
 
 @pytest.mark.parametrize("scenario", ["manual", "missing_call", "short_name", "ambiguous_company"])
-def test_single_quarter_quantity_followup_requires_eligible_requested_calls(scenario: str) -> None:
+@pytest.mark.parametrize("descriptive", [False, True])
+def test_single_quarter_followup_requires_eligible_requested_calls(
+    scenario: str, descriptive: bool
+) -> None:
     initial = make_lexical_hit()
     call = initial.model_copy(
         update={
@@ -1378,7 +1381,11 @@ def test_single_quarter_quantity_followup_requires_eligible_requested_calls(scen
             "document_id": UUID(int=659),
             "document_version_id": UUID(int=660),
             "structure_block_id": UUID(int=661),
-            "text": "We added 1 GW of capacity this quarter.",
+            "text": (
+                "Older systems remain useful for inference capacity."
+                if descriptive
+                else "We added 1 GW of capacity this quarter."
+            ),
         }
     )
     titles = {
@@ -1389,7 +1396,7 @@ def test_single_quarter_quantity_followup_requires_eligible_requested_calls(scen
         titles[call.document_id] = "Cedar FY2026 Q3 Corrected Earnings Call Transcript"
     uow = RecordingUnitOfWork(lexical_hits=(initial,))
     uow.lexical_search_mock.quarter_report_titles.return_value = titles
-    terms = frozenset({"capac", "add"})
+    terms = frozenset({"older", "system"} if descriptive else {"capac", "add"})
     uow.lexical_search_mock.quarter_passages.return_value = ((QuarterPassage(call, terms),), terms)
     priority = create_autospec(CompanyPriorityReader, instance=True)
     unresolved = CompanyPriorityMatch(
@@ -1416,7 +1423,11 @@ def test_single_quarter_quantity_followup_requires_eligible_requested_calls(scen
     result = service.retrieve(
         make_context(),
         ResearchRetrievalInput(
-            question="How much capacity did Cedar's team add in its FY2026 Q3 call?",
+            question=(
+                "How did Cedar's team describe its older systems in the FY2026 Q3 call?"
+                if descriptive
+                else "How much capacity did Cedar's team add in its FY2026 Q3 call?"
+            ),
             company_id=company_id,
         ),
     )

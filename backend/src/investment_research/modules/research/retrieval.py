@@ -100,7 +100,7 @@ from investment_research.modules.search.quarter_context import (
     comparison_quarters,
     prefer_quarter_releases,
     report_quarter,
-    requested_quantity_quarter,
+    requested_single_quarter,
     restrict_requested_quarter_call,
     revenue_forecast_actual_passages,
     revenue_forecast_actual_request,
@@ -896,9 +896,9 @@ class RetrieveResearchService:
         selected: tuple[SelectedRetrievalCandidate, ...],
     ) -> tuple[SelectedRetrievalCandidate, ...]:
         quarters = comparison_quarters(question)
-        single_quarter = requested_quantity_quarter(question) if not quarters else None
+        single_quarter = requested_single_quarter(question) if not quarters else None
         if single_quarter is not None:
-            quarters = (single_quarter,)
+            quarters = (single_quarter.quarter,)
         if not quarters or (query.filters.company_id is None and self._company_priority is None):
             return selected
         titles = reader.quarter_report_titles(context, query, index)
@@ -943,6 +943,7 @@ class RetrieveResearchService:
             passages,
             terms,
             selected,
+            require_quantity=single_quarter is None or single_quarter.require_quantity,
             **bounds,
         )
         nominees = revenue_forecast_actual_passages(question, quarters, reports, passages)
