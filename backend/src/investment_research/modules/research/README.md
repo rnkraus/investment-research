@@ -114,7 +114,7 @@ comparison boundary.
 
 ### Live source-ID context expansion
 
-The normal source-ID runtime uses `m1-5-rrf-k60-page-context-v7` with a maximum of eight
+The normal source-ID runtime uses page-context selection with a maximum of eight
 chunks and the configured character ceiling. It ranks complete PDF pages and text documents
 by lexical overlap and allocates up to four slots after the leading RRF selections. A dated
 question with a named metric can add one passage through a local follow-up search. The follow-up
@@ -197,7 +197,16 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v13` for page and company-priority context selection, and `v14` for
+An explicit quarterly release, call or results video can scope a local follow-up to the
+named source period. Forecast questions retain the forecast period in the passage query.
+For example, a Q3 outlook in a named Q2 release scopes the report lookup to Q2 and searches
+its passages for the Q3 outlook. A comparison of two explicitly named calls requires a
+qualifying passage for each source period. For a sequential outlook that opens on a PDF
+page, the selector can use a qualifying continuation on the next page of the same version.
+The usual hybrid retrieval and eligibility filters still apply. The selected passages take
+priority within the existing chunk and character limits, with no additional provider calls.
+
+Selection versions end in `v14` for page and company-priority context selection, and `v15` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 

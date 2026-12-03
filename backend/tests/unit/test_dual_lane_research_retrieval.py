@@ -1452,6 +1452,60 @@ def test_single_quarter_followup_requires_eligible_requested_calls(
         assert [item.chunk_id for item in result.sources] == [initial.chunk_id]
 
 
+def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_search() -> None:
+    initial = make_lexical_hit().model_copy(
+        update={"text": "The Q2 presentation summarized operating expenses."}
+    )
+    release = initial.model_copy(
+        update={
+            "chunk_id": UUID(int=667),
+            "document_id": UUID(int=668),
+            "document_version_id": UUID(int=669),
+            "text": "Q3 FY2027 outlook. GAAP operating expenses are expected to be $120 million.",
+        }
+    )
+    unit_of_work = RecordingUnitOfWork(lexical_hits=(initial,))
+    unit_of_work.lexical_search_mock.quarter_report_titles.return_value = {
+        initial.document_id: "Cedar FY2027 Q2 Earnings Presentation",
+        release.document_id: "Cedar FY2027 Q2 Earnings Release",
+    }
+    terms = frozenset({"oper", "expens"})
+    unit_of_work.lexical_search_mock.quarter_passages.return_value = (
+        (QuarterPassage(release, terms),),
+        terms,
+    )
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        unit_of_work,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        identifiers=(REQUEST_ID, RUN_ID, UUID(int=670), UUID(int=671)),
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+    )
+    company_id = UUID(int=672)
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What operating expenses did Cedar forecast for Q3 FY2027 in its Q2 release?",
+            company_id=company_id,
+        ),
+    )
+
+    _, query, qualified, documents = (
+        unit_of_work.lexical_search_mock.quarter_passages.call_args.args
+    )
+    assert documents == frozenset({release.document_id})
+    assert "q3 fy2027" in query.normalized_query and "q2 release" not in query.normalized_query
+    assert query.filters == qualified.filters == result.retrieval_run.filters
+    assert query.filters.company_id == company_id and not query.filters.document_ids
+    assert [item.chunk_id for item in result.sources] == [release.chunk_id, initial.chunk_id]
+    assert any(
+        hit.chunk_id == release.chunk_id and hit.origin is RetrievalOrigin.STRUCTURED
+        for hit in result.candidates
+    )
+
+
 def test_quarter_followup_reserves_forecast_and_reported_revenue_at_the_context_limit() -> None:
     outlook = make_lexical_hit().model_copy(
         update={"text": "Full-year 2027 revenue guidance is $6.1 billion to $6.3 billion."}

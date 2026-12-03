@@ -1,0 +1,127 @@
+"""Exercise source-period resolution and bounded follow-up selection."""
+
+from uuid import UUID
+
+import pytest
+
+from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.search.contracts import LexicalSearchHit
+from investment_research.modules.search.quarter_context import QuarterPassage, ReportingQuarter
+from investment_research.modules.search.report_source_context import (
+    report_source_passages,
+    requested_report_period,
+    requested_report_source,
+)
+
+
+@pytest.mark.parametrize(
+    ("question", "title", "expected"),
+    [
+        (
+            "What operating expenses did Cedar forecast for Q3 FY2027 in its Q2 release?",
+            "Cedar FY2027 Q2 Earnings Release",
+            ReportingQuarter(2, 2027, True),
+        ),
+        (
+            "What operating expenses did Cedar forecast for Q3 FY2027 in its Q2 release?",
+            "Cedar FY2027 Q2 Earnings Presentation",
+            None,
+        ),
+        (
+            "How did Cedar expect its segments to move sequentially in Q4 2026, "
+            "based on the Q3 call?",
+            "Cedar_Q3_2026_Earnings_Call",
+            ReportingQuarter(3, 2026, None),
+        ),
+        (
+            "In the Q3 2026 results video, what share of Cedar's business came from Asia?",
+            "cedar_transcript_q3_2026_financial_results",
+            ReportingQuarter(3, 2026, None),
+        ),
+        (
+            "What throughput did Cedar report in the Q1 2026 results video?",
+            "Cedar Transcript video Q1 2026",
+            ReportingQuarter(1, 2026, None),
+        ),
+        (
+            "How did Cedar update its FY2028 revenue growth expectation between its Q2 "
+            "and Q3 FY2027 earnings calls?",
+            "CEDR-3Q27-Earnings-Transcript",
+            ReportingQuarter(3, 2027, True),
+        ),
+    ],
+)
+def test_source_period_and_format_are_resolved_separately(
+    question: str, title: str, expected: ReportingQuarter | None
+) -> None:
+    request = requested_report_source(question)
+    assert request is not None
+    assert requested_report_period(title, request) == expected
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How much capacity did Cedar add in its Q3 2026 call?",
+        "What was Cedar's Q3 2026 revenue?",
+        "How much power did Cedar report as of June 30, 2026 in its Q3 2026 results video?",
+        "What next-year expenses did Cedar forecast for Q1 FY2027 in its Q4 release?",
+    ],
+)
+def test_other_requests_keep_their_existing_retrieval_route(question: str) -> None:
+    assert requested_report_source(question) is None
+
+
+def _passage(number: int, document: int, page: int, body: str, *terms: str) -> QuarterPassage:
+    return QuarterPassage(
+        hit=LexicalSearchHit(
+            chunk_id=UUID(int=number),
+            document_id=UUID(int=document),
+            document_version_id=UUID(int=100 + document),
+            structure_block_id=UUID(int=200 + number),
+            source_locator_kind=SourceLocatorKind.PDF_PAGE,
+            page_number=page,
+            text=body,
+            raw_score=1.0,
+        ),
+        lexemes=frozenset(terms),
+    )
+
+
+@pytest.mark.parametrize("already_on_page", [False, True])
+def test_sequential_forecast_uses_immediate_continuation_in_the_same_report(
+    already_on_page: bool,
+) -> None:
+    request = requested_report_source(
+        "How did Cedar expect its segments to move sequentially in Q4 2026, based on the Q3 call?"
+    )
+    assert request is not None
+    body = "Sequentially, sales increased 3%. Now turning to our fourth quarter 2026 outlook."
+    body += " Sequentially, we expect 25% growth." if already_on_page else " We expect $4 billion."
+    anchor = _passage(1, 1, 6, body, "segment")
+    continuation = _passage(
+        2, 1, 7, "Sequentially, we expect the server segment to rise 25%.", "segment"
+    )
+    unrelated = _passage(
+        3, 2, 7, "Sequentially, we expect the server segment to rise 15%.", "segment", "server"
+    )
+    reports = {anchor.hit.document_id: request.quarters[0]}
+    selected = report_source_passages(
+        request, reports, (anchor, continuation, unrelated), frozenset({"segment", "server"})
+    )
+    assert selected == (anchor.hit if already_on_page else continuation.hit,)
+
+
+def test_two_reporting_calls_each_supply_a_fiscal_year_forecast() -> None:
+    request = requested_report_source(
+        "How did Cedar update its FY2028 revenue growth expectation between its Q2 "
+        "and Q3 FY2027 earnings calls?"
+    )
+    assert request is not None
+    q2 = _passage(1, 1, 2, "We expect FY2028 revenue growth of 35%.", "revenu", "growth")
+    q3 = _passage(2, 2, 2, "We expect fiscal 2028 revenue growth of 40%.", "revenu", "growth")
+    wrong_year = _passage(3, 2, 3, "We expect FY2029 revenue growth of 55%.", "revenu", "growth")
+    reports = dict(zip((q2.hit.document_id, q3.hit.document_id), request.quarters, strict=True))
+    terms = frozenset({"revenu", "growth"})
+    assert report_source_passages(request, reports, (q2, wrong_year), terms) == ()
+    assert report_source_passages(request, reports, (q2, q3, wrong_year), terms) == (q2.hit, q3.hit)

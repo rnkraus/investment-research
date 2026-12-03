@@ -19,7 +19,7 @@ from investment_research.modules.search.observation_dates import (
     requested_observation_date,
 )
 
-PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v13"
+PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v14"
 PAGE_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-k60-page-context-v1",
@@ -34,6 +34,7 @@ PAGE_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-k60-page-context-v10",
         "m1-5-rrf-k60-page-context-v11",
         "m1-5-rrf-k60-page-context-v12",
+        "m1-5-rrf-k60-page-context-v13",
         PAGE_SELECTOR_VERSION,
     }
 )
@@ -220,6 +221,40 @@ def add_observation_context(
             if sum(len(item.text) for item in prefix) + len(hit.text) <= character_limit:
                 return _fit((*prefix, _structured(hit)), chunk_limit, character_limit)
     return selected
+
+
+def reserve_context_passages(
+    nominees: Sequence[LexicalSearchHit],
+    selected: tuple[SelectedRetrievalCandidate, ...],
+    *,
+    chunk_limit: int,
+    character_limit: int,
+) -> tuple[SelectedRetrievalCandidate, ...]:
+    """Reserve bounded evidence while retaining recorded provenance for existing chunks."""
+    if not 0 < len(nominees) <= min(chunk_limit, STRUCTURED_CONTEXT_LIMIT):
+        return selected
+    ids = {hit.chunk_id for hit in nominees}
+    if len(ids) != len(nominees) or sum(len(hit.text) for hit in nominees) > character_limit:
+        return selected
+    by_chunk = {hit.chunk_id: hit for hit in selected}
+    promoted = tuple(
+        by_chunk[hit.chunk_id] if hit.chunk_id in by_chunk else _structured(hit) for hit in nominees
+    )
+    remaining = tuple(hit for hit in selected if hit.chunk_id not in ids)
+    result: list[SelectedRetrievalCandidate] = []
+    structured = characters = 0
+    for hit in (*promoted, *remaining):
+        if len(result) == chunk_limit:
+            break
+        if characters + len(hit.text) > character_limit:
+            continue
+        if hit.origin is RetrievalOrigin.STRUCTURED:
+            if structured == STRUCTURED_CONTEXT_LIMIT:
+                continue
+            structured += 1
+        characters += len(hit.text)
+        result.append(hit.model_copy(update={"selection_rank": len(result) + 1}))
+    return tuple(result)
 
 
 def _structured(hit: LexicalSearchHit) -> SelectedRetrievalCandidate:

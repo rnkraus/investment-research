@@ -476,7 +476,11 @@ class PostgresLexicalSearch:
         statement = (
             self._searchable_chunks(context, query, index)
             .with_only_columns(DocumentVersionRow.document_id, DocumentVersionRow.title)
-            .where(DocumentVersionRow.title.bool_op("~*")(_QUARTER_TITLE_PATTERN))
+            .where(
+                func.replace(DocumentVersionRow.title, "_", " ").bool_op("~*")(
+                    _QUARTER_TITLE_PATTERN
+                )
+            )
             .distinct()
             .limit(QUARTER_REPORT_LIMIT + 1)
         )
