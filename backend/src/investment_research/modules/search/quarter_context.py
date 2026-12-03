@@ -110,6 +110,17 @@ _EPS_AMOUNT = re.compile(
     r"\d+(?:\.\d+)?\s*%\s+to\s+)?\$\s*\d+(?:\.\d+)?"
 )
 _REPORTED_CLAUSE_BOUNDARY = re.compile(r"(?<!u\.s\.)(?<=[.!?])\s+|[;\u2022\uf0b7]")
+_NET_SALES = r"\bnet sales\b"
+_GROSS_MARGIN = r"\bgross margin\b"
+_ADJUSTED_METRIC = r"\b(?:adjusted|non\s*[-\u2013]?\s*gaap)\b"
+_NET_SALES_AMOUNT = re.compile(
+    rf"{_NET_SALES}\s+(?:(?:of|was|were|reached|totaled)\s+)?{_AMOUNT_PATTERN}"
+)
+_GROSS_MARGIN_PERCENT = re.compile(
+    rf"(?:(?P<adjusted>{_ADJUSTED_METRIC})\s+)?(?:\bgaap\s+)?{_GROSS_MARGIN}"
+    r"\s+(?:(?:of|was|were|reached)\s+)?\d+(?:\.\d+)?\s*%"
+)
+_MARGIN_ADJUSTMENT_SUFFIX = re.compile(rf"\s*(?:\(\s*|on\s+(?:an?\s+)?){_ADJUSTED_METRIC}")
 _QUERY_NOISE = frozenset(
     {
         "chang",
@@ -372,6 +383,49 @@ def _requested_metric_evidence(question: str) -> Callable[[str], bool] | None:
     return None
 
 
+def _reported_sales_and_margin_passages(
+    question: str,
+    quarters: Sequence[ReportingQuarter],
+    reports: Mapping[UUID, ReportingQuarter],
+    ranked: Sequence[QuarterPassage],
+) -> tuple[LexicalSearchHit, ...]:
+    """Find both reported quantities for each requested quarter in existing rank order."""
+    if not (
+        len(quarters) == 2
+        and re.search(r"\breported\b", question)
+        and re.search(_NET_SALES, question)
+        and re.search(_GROSS_MARGIN, question)
+        and not (
+            re.search(_ADJUSTED_METRIC, question)
+            or _OUTLOOK.search(question)
+            or _FORECAST_REQUEST.search(question)
+            or _SEQUENTIAL.search(question)
+        )
+    ):
+        return ()
+
+    sales: dict[ReportingQuarter, LexicalSearchHit] = {}
+    margins: dict[ReportingQuarter, LexicalSearchHit] = {}
+    for item in ranked:
+        hit = item.hit
+        quarter = reports.get(hit.document_id)
+        if quarter is None or quarter not in quarters or (quarter in sales and quarter in margins):
+            continue
+        clauses = tuple(_reported_clauses(_normalized(hit.text)))
+        if quarter not in sales and any(_NET_SALES_AMOUNT.search(clause) for clause in clauses):
+            sales[quarter] = hit
+        if quarter not in margins and any(
+            not match["adjusted"] and not _MARGIN_ADJUSTMENT_SUFFIX.match(clause, match.end())
+            for clause in clauses
+            for match in _GROSS_MARGIN_PERCENT.finditer(clause)
+        ):
+            margins[quarter] = hit
+
+    if not all(quarter in sales and quarter in margins for quarter in quarters):
+        return ()
+    return tuple(hit for quarter in quarters for hit in (sales[quarter], margins[quarter]))
+
+
 def add_quarter_context(
     question: str,
     quarters: Sequence[ReportingQuarter],
@@ -383,7 +437,7 @@ def add_quarter_context(
     chunk_limit: int,
     character_limit: int,
 ) -> tuple[SelectedRetrievalCandidate, ...]:
-    """Nominate one numeric passage per quarter and one requested sequential comparison."""
+    """Add bounded numeric evidence for explicitly requested quarter comparisons."""
     if not passages:
         return selected
     query_terms = frozenset(
@@ -438,6 +492,25 @@ def add_quarter_context(
                 additions.append(hit)
                 break
 
+    requested = _reported_sales_and_margin_passages(normalized_question, quarters, reports, ranked)
+    bounds = {"chunk_limit": chunk_limit, "character_limit": character_limit}
+    if requested:
+        fitted = _fit_quarter_passages(requested, selected, reports, by_id, score, **bounds)
+        if {hit.chunk_id for hit in requested} <= {hit.chunk_id for hit in fitted}:
+            return fitted
+    return _fit_quarter_passages(additions, selected, reports, by_id, score, **bounds)
+
+
+def _fit_quarter_passages(
+    additions: Sequence[LexicalSearchHit],
+    selected: tuple[SelectedRetrievalCandidate, ...],
+    reports: Mapping[UUID, ReportingQuarter],
+    by_id: Mapping[UUID, QuarterPassage],
+    score: Callable[[str, frozenset[str]], float],
+    *,
+    chunk_limit: int,
+    character_limit: int,
+) -> tuple[SelectedRetrievalCandidate, ...]:
     result = list(selected)
     protected = {hit.chunk_id for hit in additions} | {
         hit.chunk_id for hit in selected[:_PROTECTED_SELECTIONS]
