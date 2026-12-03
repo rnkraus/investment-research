@@ -38,7 +38,10 @@ from investment_research.modules.research.query_planning import (
     search_lexical_queries,
 )
 from investment_research.modules.research.reranking import AccountedRerankingService
-from investment_research.modules.search.application import build_lexical_search_query
+from investment_research.modules.search.application import (
+    build_lexical_search_query,
+    normalize_lexical_query,
+)
 from investment_research.modules.search.company_metric_context import (
     best_company_metric_passage,
     company_metric_comparison,
@@ -84,6 +87,7 @@ from investment_research.modules.search.page_context import (
     add_page_context,
     add_pdf_neighbor,
     observation_metric,
+    reserve_context_passages,
 )
 from investment_research.modules.search.ports import (
     DenseRetriever,
@@ -108,6 +112,11 @@ from investment_research.modules.search.quarter_context import (
 from investment_research.modules.search.query_embedding import AccountedQueryEmbedding
 from investment_research.modules.search.query_embedding import (
     QueryEmbeddingAccountingProfile as QueryEmbeddingAccountingProfile,
+)
+from investment_research.modules.search.report_source_context import (
+    report_source_passages,
+    requested_report_period,
+    requested_report_source,
 )
 from investment_research.modules.search.reranking import prepare_rrf_reranking
 from investment_research.modules.search.reranking_contracts import (
@@ -899,15 +908,22 @@ class RetrieveResearchService:
         single_quarter = requested_single_quarter(question) if not quarters else None
         if single_quarter is not None:
             quarters = (single_quarter.quarter,)
-        if not quarters or (query.filters.company_id is None and self._company_priority is None):
+        source_request = requested_report_source(question)
+        if (not quarters and source_request is None) or (
+            query.filters.company_id is None and self._company_priority is None
+        ):
             return selected
         titles = reader.quarter_report_titles(context, query, index)
         allowed: Set[UUID]
         if query.filters.company_id is None and self._company_priority is not None:
             company_question = re.sub(r"(?<=\w)[\u2019']s\b", "", question, flags=re.IGNORECASE)
             match = self._company_priority.resolve(context, company_question, titles.keys())
-            if single_quarter is not None and match.reason == "no_company_match":
+            if (
+                single_quarter is not None or source_request is not None
+            ) and match.reason == "no_company_match":
                 mentions = set(re.findall(r"\b([A-Z][A-Za-z0-9.-]+)[\u2019']s\b", question))
+                if source_request is not None:
+                    mentions.update(re.findall(r"\b(?:did|does) ([A-Z][A-Za-z0-9.-]+)\b", question))
                 if len(mentions) == 1:
                     match = self._company_priority.resolve(
                         context, next(iter(mentions)), titles.keys(), explicit_mention=True
@@ -915,6 +931,30 @@ class RetrieveResearchService:
             allowed = match.document_ids
         else:
             allowed = titles.keys()
+        bounds = {
+            "chunk_limit": profile.context_chunk_limit,
+            "character_limit": profile.context_character_limit,
+        }
+        if source_request is not None:
+            source_reports = {
+                doc_id: period
+                for doc_id in allowed
+                if (period := requested_report_period(titles[doc_id], source_request)) is not None
+            }
+            if set(source_reports.values()) == set(source_request.quarters):
+                content_query = query.model_copy(
+                    update={
+                        "normalized_query": normalize_lexical_query(source_request.content_query)
+                    }
+                )
+                passages, terms = reader.quarter_passages(
+                    context, content_query, index, frozenset(source_reports)
+                )
+                nominees = report_source_passages(source_request, source_reports, passages, terms)
+                if nominees:
+                    return reserve_context_passages(nominees, selected, **bounds)
+        if not quarters:
+            return selected
         reports: dict[UUID, ReportingQuarter] = {}
         for document_id in allowed:
             reported = report_quarter(titles[document_id])
@@ -932,10 +972,6 @@ class RetrieveResearchService:
         ):
             return selected
         passages, terms = reader.quarter_passages(context, query, index, frozenset(reports))
-        bounds = {
-            "chunk_limit": profile.context_chunk_limit,
-            "character_limit": profile.context_character_limit,
-        }
         expanded = add_quarter_context(
             question,
             quarters,

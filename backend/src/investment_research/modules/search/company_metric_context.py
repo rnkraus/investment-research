@@ -4,15 +4,12 @@ import re
 import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from itertools import chain
-from uuid import UUID
 
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
 )
-from investment_research.modules.search.domain import RetrievalOrigin
-from investment_research.modules.search.page_context import STRUCTURED_CONTEXT_LIMIT
+from investment_research.modules.search.page_context import reserve_context_passages
 from investment_research.modules.search.quarter_context import (
     QuarterPassage,
     ReportingQuarter,
@@ -119,32 +116,8 @@ def reserve_company_metric_passages(
     character_limit: int,
 ) -> tuple[SelectedRetrievalCandidate, ...]:
     """Keep the pair first, reusing existing lane provenance for selected chunks."""
-    if len(nominees) != 2 or nominees[0].chunk_id == nominees[1].chunk_id:
+    if len(nominees) != 2:
         return selected
-    if chunk_limit < 2 or sum(len(hit.text) for hit in nominees) > character_limit:
-        return selected
-    by_chunk = {hit.chunk_id: hit for hit in selected}
-    promoted = (
-        by_chunk[hit.chunk_id]
-        if hit.chunk_id in by_chunk
-        else SelectedRetrievalCandidate(
-            **hit.model_dump(), origin=RetrievalOrigin.STRUCTURED, rank=1, selection_rank=1
-        )
-        for hit in nominees
+    return reserve_context_passages(
+        nominees, selected, chunk_limit=chunk_limit, character_limit=character_limit
     )
-    result: list[SelectedRetrievalCandidate] = []
-    seen: set[UUID] = set()
-    characters = structured = 0
-    for hit in chain(promoted, selected):
-        if len(result) == chunk_limit:
-            break
-        if hit.chunk_id in seen or characters + len(hit.text) > character_limit:
-            continue
-        if hit.origin is RetrievalOrigin.STRUCTURED:
-            if structured >= STRUCTURED_CONTEXT_LIMIT:
-                continue
-            structured += 1
-        seen.add(hit.chunk_id)
-        characters += len(hit.text)
-        result.append(hit.model_copy(update={"selection_rank": len(result) + 1}))
-    return tuple(result)
