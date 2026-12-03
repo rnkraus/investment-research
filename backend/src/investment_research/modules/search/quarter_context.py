@@ -134,6 +134,15 @@ _GROSS_MARGIN_PERCENT = re.compile(
     r"\s+(?:(?:of|was|were|reached)\s+)?\d+(?:\.\d+)?\s*%"
 )
 _MARGIN_ADJUSTMENT_SUFFIX = re.compile(rf"\s*(?:\(\s*|on\s+(?:an?\s+)?){_ADJUSTED_METRIC}")
+_PROFITABILITY = r"\bprofitability\b"
+_CAUSE_QUESTION = re.compile(r"\b(?:what (?:drove|caused|explains?)|why did)\b")
+_LEVEL_QUESTION = re.compile(r"\bwhat (?:level|rate|percentage)\b")
+_PROFITABILITY_WITH_CAUSE = re.compile(
+    rf"{_PROFITABILITY}\s+(?:(?:of|was|reached|stood at)\s+|"
+    r"(?:improved|increased|decreased|fell|rose|declined)"
+    r"(?:\s+(?:sequentially|year[- ]over[- ]year))?\s+to\s+)?"
+    r"\d+(?:\.\d+)?\s*%\s*,?\s*(?:driven by|due to|because of|reflecting)\s+\w"
+)
 _QUERY_NOISE = frozenset(
     {
         "chang",
@@ -421,7 +430,21 @@ def _has_reported_and_adjusted_eps(body: str) -> bool:
     return values == {False, True}
 
 
-def _requested_metric_evidence(question: str) -> Callable[[str], bool] | None:
+def _has_profitability_with_cause(body: str) -> bool:
+    return any(_PROFITABILITY_WITH_CAUSE.search(clause) for clause in _reported_clauses(body))
+
+
+def _requested_metric_evidence(
+    question: str, *, single_quarter: bool
+) -> Callable[[str], bool] | None:
+    if (
+        single_quarter
+        and re.search(_PROFITABILITY, question)
+        and _CAUSE_QUESTION.search(question)
+        and _LEVEL_QUESTION.search(question)
+        and not (_OUTLOOK.search(question) or _FORECAST_REQUEST.search(question))
+    ):
+        return _has_profitability_with_cause
     if _EPS_PAIR_REQUEST.search(question):
         return _has_reported_and_adjusted_eps
     if (
@@ -499,7 +522,9 @@ def add_quarter_context(
     normalized_question = _normalized(question)
     measure_labels = set(_MEASURE_LABEL.findall(normalized_question))
     asks_capital_outlook = bool(_OUTLOOK.search(question) and _CAPITAL_SPENDING.search(question))
-    requested_evidence = _requested_metric_evidence(normalized_question)
+    requested_evidence = _requested_metric_evidence(
+        normalized_question, single_quarter=len(quarters) == 1
+    )
 
     def score(text: str, lexemes: frozenset[str]) -> float:
         normalized = _normalized(text)
