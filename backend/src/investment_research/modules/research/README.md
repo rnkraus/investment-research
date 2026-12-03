@@ -155,6 +155,12 @@ coverage. It preserves the leading four selections and the eight-chunk
 and character limits. Single-quarter questions, ambiguous quarters, and exact observation dates
 retain their existing paths. This follow-up makes no additional provider calls.
 
+For an explicit request for U.S.-dollar revenue and annual growth, passages with both the
+requested currency amount and the year-over-year percentage take priority within each quarter.
+For explicitly requested reported and adjusted diluted EPS, passages with both absolute values
+take priority. Numeric footnotes immediately after an EPS label are allowed, and forecast clauses
+do not qualify for either preference. Keyword ranking breaks ties and remains the fallback.
+
 For explicit requests for an annual revenue outlook and actual revenue in a separate reporting
 quarter, the same report scan looks for a guidance range in the first report and a revenue row
 with the requested quarter header and monetary scale in the second. When both passages qualify
@@ -171,7 +177,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v8` for page and company-priority context selection, and `v9` for
+Selection versions end in `v9` for page and company-priority context selection, and `v10` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 

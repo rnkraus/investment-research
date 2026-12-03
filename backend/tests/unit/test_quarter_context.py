@@ -195,3 +195,65 @@ def test_sequential_followup_links_the_comparison_to_the_retrieved_metric() -> N
     assert [item.chunk_id for item in result[:4]] == [item.chunk_id for item in baseline[:4]]
     assert [item.selection_rank for item in result] == list(range(1, 9))
     assert sequential.hit.chunk_id in {item.chunk_id for item in result}
+
+
+@pytest.mark.parametrize(
+    ("metric", "actual_text", "competing_text", "prefer_actual"),
+    [
+        (
+            "U.S.-dollar revenue and annual growth",
+            "In U.S. dollars, revenue was $7.4 billion, which increased 19% year-over-year.",
+            "Revenue was NT$245 billion, up 19% year-over-year. U.S. dollars are shown separately.",
+            True,
+        ),
+        (
+            "U.S.-dollar revenue and annual growth",
+            "In U.S. dollars, revenue was $7.4 billion, which increased 19% year-over-year.",
+            "In U.S. dollars, revenue was $7.4 billion, up 19% from the previous quarter.",
+            True,
+        ),
+        (
+            "reported and adjusted diluted EPS",
+            "Diluted EPS grew 28% to $1.20 and adjusted diluted EPS (1) grew 30% to $1.35.",
+            "Expects diluted EPS of $2.00 and adjusted diluted EPS of $2.15.",
+            True,
+        ),
+        (
+            "reported and adjusted diluted EPS",
+            "Diluted EPS grew 28% to $1.20 and adjusted diluted EPS [1] grew 30% to $1.35.",
+            "Non-GAAP diluted EPS was $1.35. Adjusted diluted EPS was $1.35.",
+            True,
+        ),
+        (
+            "adjusted diluted EPS",
+            "Diluted EPS was $1.20 and adjusted diluted EPS was $1.35.",
+            "Adjusted diluted EPS was $1.35.",
+            False,
+        ),
+    ],
+)
+def test_quarter_ranking_prefers_explicitly_requested_reported_quantities(
+    metric: str,
+    actual_text: str,
+    competing_text: str,
+    prefer_actual: bool,
+) -> None:
+    question = f"What was the {metric} in Q2 and Q3 2026?"
+    q2, q3 = comparison_quarters(question)
+    lexical_terms = frozenset({"compar", "metric", "revenu", "dilut", "eps", "rise", "annual"})
+    actual = passage(50, 1, actual_text, "metric")
+    competitor = passage(51, 1, competing_text, *lexical_terms)
+
+    result = add_quarter_context(
+        question,
+        (q2, q3),
+        {UUID(int=1): q2, UUID(int=2): q3},
+        (actual, competitor),
+        lexical_terms,
+        (),
+        chunk_limit=8,
+        character_limit=24_000,
+    )
+
+    expected = actual if prefer_actual else competitor
+    assert [item.chunk_id for item in result] == [expected.hit.chunk_id]
