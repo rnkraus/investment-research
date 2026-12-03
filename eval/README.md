@@ -333,6 +333,9 @@ offline workflow, not a fresh quality measurement or a rerun of the earlier live
 
 ## Recorded evaluations
 
+- [Retrieval progress on a second set of 100 questions](second-whole-archive-retrieval-100.md)
+  records the improvement from 82 to 90 fully evidenced questions with reviewed equivalents
+  in a single standard run after adding source-period follow-up and context reservation.
 - [Whole-archive retrieval progress across 100 cases](whole-archive-retrieval-100.md) records
   the SQL speedups, scoped retrieval changes, and final standard-plus-Luna evidence coverage.
 - [Lexical retrieval comparison across 44 cases](lexical-strategy-comparison.md) compares
