@@ -125,3 +125,52 @@ def test_two_reporting_calls_each_supply_a_fiscal_year_forecast() -> None:
     terms = frozenset({"revenu", "growth"})
     assert report_source_passages(request, reports, (q2, wrong_year), terms) == ()
     assert report_source_passages(request, reports, (q2, q3, wrong_year), terms) == (q2.hit, q3.hit)
+
+
+@pytest.mark.parametrize("basis_order", ["GAAP and adjusted", "Adjusted and GAAP"])
+def test_paired_forecast_requires_both_amounts_for_the_requested_metric(basis_order: str) -> None:
+    request = requested_report_source(
+        f"What {basis_order} operating expense levels did Cedar forecast for Q3 FY2027 "
+        "in its Q2 release?"
+    )
+    assert request is not None
+    header = _passage(
+        1,
+        1,
+        9,
+        "Previous non-GAAP tax rate was 10%. Outlook for Q3 FY2027. "
+        "GAAP and adjusted expense reconciliations (in millions).",
+        "gaap",
+        "adjust",
+        "expens",
+        "q3",
+        "fy2027",
+    )
+    one_amount = _passage(
+        2,
+        1,
+        3,
+        "Q3 FY2027 outlook. GAAP operating expenses: $200 million. "
+        "Non-GAAP research expenses: $120 million.",
+        "gaap",
+        "oper",
+        "expens",
+        "q3",
+        "fy2027",
+    )
+    costs = _passage(
+        3,
+        1,
+        1,
+        "Q3 FY2027 outlook. GAAP operating expenses are expected to be approximately $200 million. "
+        "Non-GAAP operating expenses are expected to be approximately $160 million.",
+        "oper",
+        "expens",
+        "q3",
+    )
+    reports = {costs.hit.document_id: request.quarters[0]}
+    terms = frozenset({"gaap", "adjust", "oper", "expens", "q3", "fy2027"})
+    assert report_source_passages(request, reports, (header, one_amount), terms) == ()
+    assert report_source_passages(request, reports, (header, one_amount, costs), terms) == (
+        costs.hit,
+    )

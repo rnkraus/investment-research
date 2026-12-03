@@ -35,6 +35,13 @@ _REPORT_FORMAT = {
 }
 _COMPACT_REPORT_PERIOD = re.compile(r"\b[1-4]q(?:20)?\d{2}\b")
 _FORECAST = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*|project\w*)\b", re.I)
+_ADJUSTED_BASIS = r"(?:adjusted|non\s*[-\u2013]?\s*gaap)"
+_PAIRED_BASIS_QUESTION = re.compile(
+    rf"\b(?:gaap and {_ADJUSTED_BASIS}|{_ADJUSTED_BASIS} and gaap)\s+"
+    r"(?P<metric>[a-z]+(?:[ -][a-z]+){0,4}?)(?:\s+(?:levels?|amounts?|values?))?\s+"
+    r"(?:did|does|will)\b",
+    re.I,
+)
 _FISCAL_YEAR = re.compile(r"\b(?:fy\s*|fiscal\s+(?:year\s+)?)(20\d{2})\b", re.I)
 _SEQUENTIAL = re.compile(r"\b(?:sequential\w*|quarter[- ]over[- ]quarter)\b", re.I)
 _OUTLOOK_INTRO = re.compile(
@@ -140,6 +147,7 @@ def report_source_passages(
     terms = query_lexemes - _QUERY_NOISE
     if not terms:
         return ()
+    paired_amounts = _paired_forecast_amounts(request.content_query)
     nominees: list[LexicalSearchHit] = []
     for quarter in request.quarters:
         scoped = [p for p in passages if reports.get(p.hit.document_id) == quarter]
@@ -151,6 +159,9 @@ def report_source_passages(
                 if p.lexemes & terms
                 and contains_reported_quantity(p.hit.text)
                 and _has_forecast_evidence(request, p.hit.text)
+                and (
+                    paired_amounts is None or _has_both_forecast_amounts(paired_amounts, p.hit.text)
+                )
             ),
             key=lambda p: (
                 _forecast_intro(request, p.hit.text) is None,
@@ -164,6 +175,27 @@ def report_source_passages(
             return ()
         nominees.append(_forecast_continuation(request, best, scoped, terms).hit)
     return tuple(nominees)
+
+
+def _paired_forecast_amounts(question: str) -> re.Pattern[str] | None:
+    """Tie both accounting bases to the requested metric and nearby currency amounts."""
+    request = _PAIRED_BASIS_QUESTION.search(question)
+    if request is None:
+        return None
+    words = request["metric"].split()
+    last = words.pop()
+    metric = r"\s+".join([*map(re.escape, words), rf"{re.escape(last.removesuffix('s'))}s?"])
+    return re.compile(
+        rf"\b(?P<basis>{_ADJUSTED_BASIS}|gaap)\s+{metric}\b"
+        r"\s*(?:(?:is|are)\s+(?:expected|forecast|projected)\s+to\s+(?:be|reach)\s+|:\s*)?"
+        r"(?:approximately\s+|about\s+|~\s*)?[$€£]\s*\d",
+        re.I,
+    )
+
+
+def _has_both_forecast_amounts(pattern: re.Pattern[str], body: str) -> bool:
+    bases = {match["basis"].lower() == "gaap" for match in pattern.finditer(body)}
+    return len(bases) == 2
 
 
 def _quarter_label(quarter: ReportingQuarter) -> str:

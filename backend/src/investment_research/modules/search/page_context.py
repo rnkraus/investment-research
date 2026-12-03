@@ -19,7 +19,7 @@ from investment_research.modules.search.observation_dates import (
     requested_observation_date,
 )
 
-PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v14"
+PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v15"
 PAGE_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-k60-page-context-v1",
@@ -35,6 +35,7 @@ PAGE_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-k60-page-context-v11",
         "m1-5-rrf-k60-page-context-v12",
         "m1-5-rrf-k60-page-context-v13",
+        "m1-5-rrf-k60-page-context-v14",
         PAGE_SELECTOR_VERSION,
     }
 )
