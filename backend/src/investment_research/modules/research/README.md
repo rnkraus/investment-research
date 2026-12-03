@@ -143,7 +143,8 @@ contains the only occurrence of a question phrase is protected from replacement 
 
 When the question identifies exactly two reporting quarters and the scoped archive has eligible
 reports for both, a local lexical follow-up looks for evidence of the requested metric in each
-period. Explicit company and document scope applies to the follow-up. Otherwise, the company must
+period. Spelled-out ordinals may share a quarter label, as in “first and third quarters of 2026.”
+Explicit company and document scope applies to the follow-up. Otherwise, the company must
 resolve unambiguously to reviewed company links. A period must be recognizable from the current
 document title, independently of the publication date. The follow-up can add one quantitative
 passage per quarter and one expressly requested sequential comparison when the passage links the
@@ -170,7 +171,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v7` for page and company-priority context selection, and `v8` for
+Selection versions end in `v8` for page and company-priority context selection, and `v9` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
