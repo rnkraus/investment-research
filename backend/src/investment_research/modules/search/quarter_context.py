@@ -122,6 +122,7 @@ _EPS_AMOUNT = re.compile(
     r"(?:grew|rose|fell|increased|decreased|declined)\s+(?:by\s+)?"
     r"\d+(?:\.\d+)?\s*%\s+to\s+)?\$\s*\d+(?:\.\d+)?"
 )
+_EPS_ADJUSTED_BASIS = re.compile(r"\b(?:non\s*-?\s*gaap|adjusted)\s*(?:\(\*+\))?\s+basis\b")
 _REPORTED_CLAUSE_BOUNDARY = re.compile(r"(?<!u\.s\.)(?<=[.!?])\s+|[;\u2022\uf0b7]")
 _NET_SALES = r"\bnet sales\b"
 _GROSS_MARGIN = r"\bgross margin\b"
@@ -420,14 +421,22 @@ def _has_us_revenue_growth(body: str) -> bool:
     return any(_US_REVENUE_GROWTH.search(clause) for clause in _reported_clauses(body))
 
 
-def _has_reported_and_adjusted_eps(body: str) -> bool:
+def _has_reported_and_adjusted_eps(body: str, *, allow_basis_clause: bool = False) -> bool:
     values = {
         label["adjusted"] is not None
+        or (allow_basis_clause and _EPS_ADJUSTED_BASIS.search(clause, 0, label.start()) is not None)
         for clause in _reported_clauses(body)
         for label in _EPS_LABEL.finditer(clause)
         if _EPS_AMOUNT.match(clause, label.end())
     }
     return values == {False, True}
+
+
+def requested_paired_eps_evidence(question: str) -> Callable[[str], bool] | None:
+    """Recognize separately labelled EPS values, including an explicit adjusted basis clause."""
+    if not _EPS_PAIR_REQUEST.search(question):
+        return None
+    return lambda body: _has_reported_and_adjusted_eps(body, allow_basis_clause=True)
 
 
 def _has_profitability_with_cause(body: str) -> bool:

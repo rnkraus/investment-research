@@ -113,6 +113,10 @@ from investment_research.modules.search.query_embedding import AccountedQueryEmb
 from investment_research.modules.search.query_embedding import (
     QueryEmbeddingAccountingProfile as QueryEmbeddingAccountingProfile,
 )
+from investment_research.modules.search.ranked_report_evidence import (
+    ranked_report_passage,
+    requested_ranked_report,
+)
 from investment_research.modules.search.report_source_context import (
     report_source_passages,
     requested_report_period,
@@ -135,6 +139,7 @@ type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
 type Sleeper = Callable[[float], None]
 type CanonicalRetrievalHit = LexicalSearchHit | QualifiedDenseHit
+_COMPANY_POSSESSIVE = re.compile(r"(?<=\w)[\u2019']s\b", re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -843,9 +848,71 @@ class RetrieveResearchService:
                     selected_candidates,
                 )
             )
+            selected_candidates = self._reserve_ranked_report_evidence(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+                (*lexical_hits, *dense_hits),
+                fused_ranks,
+                preferred_documents,
+            )
         if preferred_documents:
             selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
         return selected_candidates, fused_ranks, selector_version, chunk_limit
+
+    def _reserve_ranked_report_evidence(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        profile: M1SelectionProfile | RrfSelectionProfile,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        hits: tuple[CanonicalRetrievalHit, ...],
+        fused_ranks: dict[UUID, int],
+        preferred_documents: frozenset[UUID],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        if not (request := requested_ranked_report(question)):
+            return selected
+        documents = (
+            {hit.document_id for hit in hits}
+            if query.filters.company_id is not None
+            else preferred_documents
+        )
+        if not documents and self._company_priority is not None:
+            company_question = _COMPANY_POSSESSIVE.sub("", question)
+            if company_question != question:
+                documents = self._company_priority.resolve(
+                    context, company_question, {hit.document_id for hit in hits}
+                ).document_ids
+        if not documents:
+            return selected
+        filters = query.filters.model_copy(update={"document_ids": tuple(sorted(documents))})
+        titles = reader.quarter_report_titles(
+            context,
+            query.model_copy(update={"filters": filters}),
+            index.model_copy(update={"filters": filters}),
+        )
+        hit = ranked_report_passage(
+            request,
+            {doc: title for doc, title in titles.items() if doc in documents},
+            hits,
+            fused_ranks,
+            selected,
+        )
+        if hit is None:
+            return selected
+        return reserve_context_passages(
+            (hit,),
+            selected,
+            chunk_limit=profile.context_chunk_limit,
+            character_limit=profile.context_character_limit,
+        )
 
     def _expand_company_metrics(
         self,
@@ -916,7 +983,7 @@ class RetrieveResearchService:
         titles = reader.quarter_report_titles(context, query, index)
         allowed: Set[UUID]
         if query.filters.company_id is None and self._company_priority is not None:
-            company_question = re.sub(r"(?<=\w)[\u2019']s\b", "", question, flags=re.IGNORECASE)
+            company_question = _COMPANY_POSSESSIVE.sub("", question)
             match = self._company_priority.resolve(context, company_question, titles.keys())
             if (
                 single_quarter is not None or source_request is not None

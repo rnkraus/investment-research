@@ -1506,6 +1506,66 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
     )
 
 
+@pytest.mark.parametrize("manual_company", [False, True])
+def test_ranked_report_evidence_can_enter_context_from_rrf_rank_nine(manual_company: bool) -> None:
+    base = make_lexical_hit()
+    initial = tuple(
+        base.model_copy(update={"chunk_id": UUID(int=700 + i), "text": f"Unrelated passage {i}."})
+        for i in range(8)
+    )
+    evidence = base.model_copy(
+        update={
+            "chunk_id": UUID(int=708),
+            "document_id": UUID(int=709),
+            "document_version_id": UUID(int=710),
+            "text": "M25X should reach full capacity by end-2026.",
+        }
+    )
+    unit_of_work = RecordingUnitOfWork(lexical_hits=(*initial, evidence))
+    unit_of_work.lexical_search_mock.quarter_report_titles.return_value = {
+        base.document_id: "Cedar FY2026 Q1 Earnings Release",
+        evidence.document_id: "Cedar FY2026 Q2 Earnings Presentation",
+    }
+    priority = create_autospec(CompanyPriorityReader, instance=True)
+    priority.resolve.side_effect = [
+        CompanyPriorityMatch(frozenset(), "no_company_match", 0),
+        CompanyPriorityMatch(frozenset({evidence.document_id}), "preferred_documents_found", 1),
+    ]
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        unit_of_work,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=720 + i) for i in range(10))),
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_priority=priority,
+    )
+    company = UUID(int=739) if manual_company else None
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="When does Cedar's M25X reach full capacity in its Q2 2026 presentation?",
+            company_id=company,
+        ),
+    )
+
+    assert result.retrieval_run.filters.company_id == company
+    assert result.retrieval_run.filters.document_ids == ()
+    if manual_company:
+        priority.resolve.assert_not_called()
+    else:
+        normalized_question = priority.resolve.call_args.args[1]
+        assert "Cedar's" not in normalized_question and "Cedar" in normalized_question
+    assert result.sources[0].chunk_id == evidence.chunk_id
+    assert len(result.sources) == 8
+    records = [item for item in result.candidates if item.chunk_id == evidence.chunk_id]
+    assert [(item.origin, item.fused_rank, item.selection_rank) for item in records] == [
+        (RetrievalOrigin.LEXICAL, 9, None),
+        (RetrievalOrigin.STRUCTURED, None, 1),
+    ]
+
+
 def test_quarter_followup_reserves_forecast_and_reported_revenue_at_the_context_limit() -> None:
     outlook = make_lexical_hit().model_copy(
         update={"text": "Full-year 2027 revenue guidance is $6.1 billion to $6.3 billion."}
