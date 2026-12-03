@@ -208,7 +208,15 @@ page, the selector can use a qualifying continuation on the next page of the sam
 The usual hybrid retrieval and eligibility filters still apply. The selected passages take
 priority within the existing chunk and character limits, with no additional provider calls.
 
-Selection versions end in `v15` for page and company-priority context selection, and `v16` for
+For a supported single-quarter question, the selector can reserve one qualifying passage
+from the first 20 fused hits if the context lacks one. It verifies the requested company and
+reported quarter, and requires evidence for the requested measure or dated capacity milestone.
+When the initial company lookup misses a possessive name, the follow-up can retry with the
+possessive ending removed against the same candidate documents.
+An explicit presentation request requires a presentation title. An existing complete match
+stays in place. The original RRF ranks and both context limits continue to apply.
+
+Selection versions end in `v16` for page and company-priority context selection, and `v17` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
