@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -88,6 +88,28 @@ _REVENUE_TABLE_ROW = re.compile(
     rf"{_TABLE_CURRENCY_PAIR}\s*(?:(?:total|net)\s+)?revenue\b"
     rf"|(?<![a-z])(?:(?:total|net)\s+)?revenue\s+{_TABLE_CURRENCY_PAIR}"
 )
+_US_DOLLAR = r"(?:\bu\.?\s*s\.?[\s-]*dollars?\b|\busd\b|\bus\$)"
+_REVENUE = re.compile(r"\brevenue\b")
+_YEAR_OVER_YEAR = r"\b(?:year[- ]over[- ]year|yoy|from (?:a year earlier|the prior year))\b"
+_ANNUAL_GROWTH_REQUEST = re.compile(rf"\bannual growth\b|{_YEAR_OVER_YEAR}")
+_US_REVENUE_GROWTH = re.compile(
+    rf"{_US_DOLLAR}.{{0,70}}?\brevenue\b\s+(?:(?:was|were|of|reached|totaled|stood at)\s+)?"
+    r"(?:\bus\$|(?<!\w)\$)"
+    r"\s*\d[\d.,]*\s*(?:million|billion)\b\s*,?\s*(?:which\s+)?"
+    r"(?:up|down|increased|decreased|grew|rose|fell|declined)\s+(?:by\s+)?"
+    rf"\d+(?:\.\d+)?\s*%\s*{_YEAR_OVER_YEAR}"
+)
+_DILUTED_EPS = r"\bdiluted\s+(?:eps|earnings\s+per\s+share)\b"
+_EPS_PAIR_REQUEST = re.compile(
+    rf"\b(?:reported and adjusted|adjusted and reported)\s+{_DILUTED_EPS}"
+)
+_EPS_LABEL = re.compile(rf"(?P<adjusted>\b(?:adjusted|non[- ]gaap)\s+)?{_DILUTED_EPS}")
+_EPS_AMOUNT = re.compile(
+    r"\s*(?:(?:\(\d+\)|\[\d+\])\s*)?(?:(?:was|were|of|at)\s+|"
+    r"(?:grew|rose|fell|increased|decreased|declined)\s+(?:by\s+)?"
+    r"\d+(?:\.\d+)?\s*%\s+to\s+)?\$\s*\d+(?:\.\d+)?"
+)
+_REPORTED_CLAUSE_BOUNDARY = re.compile(r"(?<!u\.s\.)(?<=[.!?])\s+|[;\u2022\uf0b7]")
 _QUERY_NOISE = frozenset(
     {
         "chang",
@@ -316,6 +338,40 @@ def _metric_amounts(question: str, hits: Sequence[SelectedRetrievalCandidate]) -
     return amounts
 
 
+def _reported_clauses(body: str) -> Iterator[str]:
+    return (
+        clause
+        for clause in _REPORTED_CLAUSE_BOUNDARY.split(body)
+        if not (_OUTLOOK.search(clause) or _FORECAST_REQUEST.search(clause))
+    )
+
+
+def _has_us_revenue_growth(body: str) -> bool:
+    return any(_US_REVENUE_GROWTH.search(clause) for clause in _reported_clauses(body))
+
+
+def _has_reported_and_adjusted_eps(body: str) -> bool:
+    values = {
+        label["adjusted"] is not None
+        for clause in _reported_clauses(body)
+        for label in _EPS_LABEL.finditer(clause)
+        if _EPS_AMOUNT.match(clause, label.end())
+    }
+    return values == {False, True}
+
+
+def _requested_metric_evidence(question: str) -> Callable[[str], bool] | None:
+    if _EPS_PAIR_REQUEST.search(question):
+        return _has_reported_and_adjusted_eps
+    if (
+        re.search(_US_DOLLAR, question)
+        and _REVENUE.search(question)
+        and _ANNUAL_GROWTH_REQUEST.search(question)
+    ):
+        return _has_us_revenue_growth
+    return None
+
+
 def add_quarter_context(
     question: str,
     quarters: Sequence[ReportingQuarter],
@@ -335,8 +391,10 @@ def add_quarter_context(
     )
     weights = term_weights(query_terms, (item.lexemes for item in passages))
     phrases = content_phrases(question)
-    measure_labels = set(_MEASURE_LABEL.findall(_normalized(question)))
+    normalized_question = _normalized(question)
+    measure_labels = set(_MEASURE_LABEL.findall(normalized_question))
     asks_capital_outlook = bool(_OUTLOOK.search(question) and _CAPITAL_SPENDING.search(question))
+    requested_evidence = _requested_metric_evidence(normalized_question)
 
     def score(text: str, lexemes: frozenset[str]) -> float:
         normalized = _normalized(text)
@@ -354,6 +412,7 @@ def add_quarter_context(
     ranked = sorted(
         (item for item in passages if contains_reported_quantity(item.hit.text)),
         key=lambda item: (
+            not (requested_evidence is not None and requested_evidence(_normalized(item.hit.text))),
             -score(item.hit.text, item.lexemes),
             len(item.hit.text),
             item.hit.chunk_id,
