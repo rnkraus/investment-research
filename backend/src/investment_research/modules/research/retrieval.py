@@ -100,6 +100,8 @@ from investment_research.modules.search.quarter_context import (
     comparison_quarters,
     prefer_quarter_releases,
     report_quarter,
+    requested_quantity_quarter,
+    restrict_requested_quarter_call,
     revenue_forecast_actual_passages,
     revenue_forecast_actual_request,
 )
@@ -894,15 +896,23 @@ class RetrieveResearchService:
         selected: tuple[SelectedRetrievalCandidate, ...],
     ) -> tuple[SelectedRetrievalCandidate, ...]:
         quarters = comparison_quarters(question)
+        single_quarter = requested_quantity_quarter(question) if not quarters else None
+        if single_quarter is not None:
+            quarters = (single_quarter,)
         if not quarters or (query.filters.company_id is None and self._company_priority is None):
             return selected
         titles = reader.quarter_report_titles(context, query, index)
         allowed: Set[UUID]
         if query.filters.company_id is None and self._company_priority is not None:
             company_question = re.sub(r"(?<=\w)[\u2019']s\b", "", question, flags=re.IGNORECASE)
-            allowed = self._company_priority.resolve(
-                context, company_question, titles.keys()
-            ).document_ids
+            match = self._company_priority.resolve(context, company_question, titles.keys())
+            if single_quarter is not None and match.reason == "no_company_match":
+                mentions = set(re.findall(r"\b([A-Z][A-Za-z0-9.-]+)[\u2019']s\b", question))
+                if len(mentions) == 1:
+                    match = self._company_priority.resolve(
+                        context, next(iter(mentions)), titles.keys(), explicit_mention=True
+                    )
+            allowed = match.document_ids
         else:
             allowed = titles.keys()
         reports: dict[UUID, ReportingQuarter] = {}
@@ -914,6 +924,8 @@ class RetrieveResearchService:
                         reports[document_id] = quarter
                         break
         reports = prefer_quarter_releases(question, quarters, reports, titles)
+        if single_quarter is not None:
+            reports = restrict_requested_quarter_call(question, reports, titles)
         if (
             set(reports.values()) != set(quarters)
             or len(reports) > QUARTER_COMPARISON_DOCUMENT_LIMIT

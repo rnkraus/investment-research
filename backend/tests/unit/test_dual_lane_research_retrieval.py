@@ -1369,6 +1369,78 @@ def test_quarter_followup_respects_manual_company_scope(request_releases: bool) 
     assert result.candidates[-1].origin is RetrievalOrigin.STRUCTURED
 
 
+@pytest.mark.parametrize("scenario", ["manual", "missing_call", "short_name", "ambiguous_company"])
+def test_single_quarter_quantity_followup_requires_eligible_requested_calls(scenario: str) -> None:
+    initial = make_lexical_hit()
+    call = initial.model_copy(
+        update={
+            "chunk_id": UUID(int=658),
+            "document_id": UUID(int=659),
+            "document_version_id": UUID(int=660),
+            "structure_block_id": UUID(int=661),
+            "text": "We added 1 GW of capacity this quarter.",
+        }
+    )
+    titles = {
+        initial.document_id: "Cedar FY2026 Q3 Earnings Release",
+        UUID(int=662): "Cedar FY2026 Q4 Earnings Call Transcript",
+    }
+    if scenario != "missing_call":
+        titles[call.document_id] = "Cedar FY2026 Q3 Corrected Earnings Call Transcript"
+    uow = RecordingUnitOfWork(lexical_hits=(initial,))
+    uow.lexical_search_mock.quarter_report_titles.return_value = titles
+    terms = frozenset({"capac", "add"})
+    uow.lexical_search_mock.quarter_passages.return_value = ((QuarterPassage(call, terms),), terms)
+    priority = create_autospec(CompanyPriorityReader, instance=True)
+    unresolved = CompanyPriorityMatch(
+        frozenset(),
+        "ambiguous_company_mention" if scenario == "ambiguous_company" else "no_company_match",
+    )
+    priority.resolve.side_effect = lambda *args, **kwargs: (
+        CompanyPriorityMatch(frozenset(titles), "preferred_documents_found", 1)
+        if kwargs.get("explicit_mention")
+        else unresolved
+    )
+    company_id = UUID(int=663) if scenario in {"manual", "missing_call"} else None
+    embedder, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedder,
+        dense_retriever=dense,
+        identifiers=(REQUEST_ID, RUN_ID, UUID(int=664), UUID(int=665)),
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_priority=priority,
+    )
+
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="How much capacity did Cedar's team add in its FY2026 Q3 call?",
+            company_id=company_id,
+        ),
+    )
+
+    if company_id is not None:
+        priority.resolve.assert_not_called()
+    if scenario == "short_name":
+        priority.resolve.assert_called_with(
+            make_context(), "Cedar", titles.keys(), explicit_mention=True
+        )
+    if scenario == "ambiguous_company":
+        assert not any(
+            call.kwargs.get("explicit_mention") for call in priority.resolve.call_args_list
+        )
+    if scenario in {"manual", "short_name"}:
+        _, query, qualified, documents = uow.lexical_search_mock.quarter_passages.call_args.args
+        assert query.filters.company_id == qualified.filters.company_id == company_id
+        assert documents == frozenset({call.document_id})
+        assert [item.chunk_id for item in result.sources] == [initial.chunk_id, call.chunk_id]
+    else:
+        uow.lexical_search_mock.quarter_passages.assert_not_called()
+        assert [item.chunk_id for item in result.sources] == [initial.chunk_id]
+
+
 def test_quarter_followup_reserves_forecast_and_reported_revenue_at_the_context_limit() -> None:
     outlook = make_lexical_hit().model_copy(
         update={"text": "Full-year 2027 revenue guidance is $6.1 billion to $6.3 billion."}
