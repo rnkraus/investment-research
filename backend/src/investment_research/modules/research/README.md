@@ -146,7 +146,7 @@ reports for both, a local lexical follow-up looks for evidence of the requested 
 period. Spelled-out ordinals may share a quarter label, as in “first and third quarters of 2026.”
 Explicit company and document scope applies to the follow-up. Otherwise, the company must
 resolve unambiguously to reviewed company links. A period must be recognizable from the current
-document title, independently of the publication date. The follow-up can add one quantitative
+document title, independently of the publication date. By default, the follow-up can add one quantitative
 passage per quarter and one expressly requested sequential comparison when the passage links the
 change to the selected metric amount. When a question expressly requests releases and each
 requested quarter has an eligible release identified by its title, the follow-up scans those
@@ -160,6 +160,13 @@ requested currency amount and the year-over-year percentage take priority within
 For explicitly requested reported and adjusted diluted EPS, passages with both absolute values
 take priority. Numeric footnotes immediately after an EPS label are allowed, and forecast clauses
 do not qualify for either preference. Keyword ranking breaks ties and remains the fallback.
+
+For an explicit comparison of reported net sales and gross margin, the follow-up reserves a
+passage for each metric in each requested quarter. Net sales must be paired with a scaled
+currency amount, and gross margin with a percentage. Forecasts and adjusted or non-GAAP margins
+do not qualify. The metric passages are applied together only when all fit within the existing
+context limits while preserving the first four selections. Otherwise, ordinary quarter ranking
+applies.
 
 For explicit requests for an annual revenue outlook and actual revenue in a separate reporting
 quarter, the same report scan looks for a guidance range in the first report and a revenue row
@@ -177,7 +184,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v9` for page and company-priority context selection, and `v10` for
+Selection versions end in `v10` for page and company-priority context selection, and `v11` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 

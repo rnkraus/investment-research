@@ -257,3 +257,61 @@ def test_quarter_ranking_prefers_explicitly_requested_reported_quantities(
 
     expected = actual if prefer_actual else competitor
     assert [item.chunk_id for item in result] == [expected.hit.chunk_id]
+
+
+@pytest.mark.parametrize("scenario", ["fits", "missing_margin", "character_limit"])
+def test_reported_sales_and_margin_reserve_complete_coverage_across_quarters(
+    scenario: str,
+) -> None:
+    question = "Compare reported net sales and gross margin for Q2 and Q3 2026."
+    q2, q3 = comparison_quarters(question)
+    lexical_terms = frozenset({"net", "sale", "gross", "margin"})
+    actuals = (
+        passage(61, 1, "Net sales of $240 million.", "sale"),
+        passage(62, 1, "Gross margin of 12.1%.", "margin"),
+        passage(63, 2, "Net sales were $300 million.", "sale"),
+        passage(64, 2, "Gross margin was 13.2%.", "margin"),
+    )
+    competitors = (
+        passage(65, 1, "Expects net sales of $400 million.", *lexical_terms),
+        passage(66, 2, "Non-GAAP gross margin was 19.8%.", *lexical_terms),
+        passage(67, 1, "Gross margin was 20.0% on an adjusted basis.", *lexical_terms),
+    )
+    baseline = tuple(
+        SelectedRetrievalCandidate(
+            **item.hit.model_dump(), origin=RetrievalOrigin.LEXICAL, rank=rank, selection_rank=rank
+        )
+        for rank, item in enumerate(
+            (passage(70 + n, 4, f"Industry update {n}.") for n in range(8)), 1
+        )
+    )
+    character_limit = 24_000
+    available: tuple[QuarterPassage, ...] = actuals
+    if scenario == "missing_margin":
+        available = actuals[:-1]
+    elif scenario == "character_limit":
+        character_limit = (
+            sum(len(item.text) for item in baseline[:4])
+            + sum(len(item.hit.text) for item in actuals)
+            - 1
+        )
+
+    result = add_quarter_context(
+        question,
+        (q2, q3),
+        {UUID(int=1): q2, UUID(int=2): q3},
+        (*competitors, *available),
+        lexical_terms,
+        baseline,
+        chunk_limit=8,
+        character_limit=character_limit,
+    )
+
+    assert result[:4] == baseline[:4]
+    assert len(result) <= 8
+    assert sum(len(item.text) for item in result) <= character_limit
+    added = {item.chunk_id for item in result if item.origin is RetrievalOrigin.STRUCTURED}
+    if scenario == "fits":
+        assert added == {item.hit.chunk_id for item in actuals}
+    else:
+        assert added.isdisjoint(item.hit.chunk_id for item in actuals)
