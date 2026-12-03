@@ -3,7 +3,8 @@
 import re
 from calendar import month_abbr, month_name
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from datetime import date
 from uuid import UUID
 
@@ -18,6 +19,7 @@ from sqlalchemy import (
     literal,
     or_,
     select,
+    text,
     true,
     tuple_,
 )
@@ -79,6 +81,23 @@ TICKER_ADAPTER = TypeAdapter(CompanyTicker)
 WEIGHTED_OR_TERM_LIMIT = 16
 _EXPLICIT_WEBSEARCH_SYNTAX = re.compile(r'"|(?:^|\s)-|\bor\b')
 _QUARTER_TITLE_PATTERN = r"\m(q[1-4]|[1-4]q[0-9]*|(first|second|third|fourth)[ -]quarter)\M"
+_ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
+
+
+@contextmanager
+def _weighted_or_query_scope(
+    session: Session,
+    statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+) -> Iterator[None]:
+    """Keep the measured join order local to an unfiltered Weighted OR select."""
+    if not statement.get_execution_options().get(_ORDER_WEIGHTED_OR_JOINS):
+        yield
+        return
+    with session.begin_nested() as scope:
+        session.execute(text("SET LOCAL join_collapse_limit = 1"))
+        yield
+        # Rolling back the read-only savepoint restores the caller's prior planner setting.
+        scope.rollback()
 
 
 class PostgresLexicalSearch:
@@ -95,7 +114,9 @@ class PostgresLexicalSearch:
     ) -> tuple[LexicalSearchHit, ...]:
         """Return bounded hits after all canonical eligibility predicates pass."""
 
-        rows = self._session.execute(self.ranked_statement(context, query)).tuples()
+        statement = self.ranked_statement(context, query)
+        with _weighted_or_query_scope(self._session, statement):
+            rows = self._session.execute(statement).tuples().all()
         return tuple(
             LexicalSearchHit(
                 chunk_id=chunk_id,
@@ -217,10 +238,13 @@ class PostgresLexicalSearch:
             .limit(query.candidate_limit)
             .subquery()
         )
-        return (
+        statement = (
             eligible.join_from(ChunkRow, ranked, ranked.c.chunk_id == ChunkRow.id)
             .add_columns(ranked.c.raw_score)
             .order_by(ranked.c.raw_score.desc(), ChunkRow.id.asc())
+        )
+        return statement.execution_options(
+            order_weighted_or_joins=query.filters == RetrievalFilters()
         )
 
     @staticmethod
@@ -391,22 +415,15 @@ class PostgresLexicalSearch:
             return ()
         anchor = aliased(ChunkRow)
         anchor_block = aliased(StructureBlockRow)
-        statement = (
-            self._searchable_chunks(context, query, index)
-            .join_from(
-                ChunkRow,
-                anchor,
-                and_(
-                    anchor.workspace_id == ChunkRow.workspace_id,
-                    anchor.document_version_id == ChunkRow.document_version_id,
-                    anchor.chunk_set_id == ChunkRow.chunk_set_id,
-                    anchor.processing_run_id == ChunkRow.processing_run_id,
-                    anchor.id.in_(anchors),
-                    ChunkRow.ordinal.in_((anchor.ordinal - 1, anchor.ordinal + 1)),
-                ),
+        # Bound the lookup by anchor and ordinal before joining the eligibility tables.
+        neighbor_keys = (
+            select(
+                anchor.id.label("anchor_id"),
+                ChunkRow.id.label("chunk_id"),
+                anchor_block.page_number.label("page_number"),
             )
-            .join_from(
-                anchor,
+            .select_from(anchor)
+            .join(
                 anchor_block,
                 and_(
                     anchor_block.workspace_id == anchor.workspace_id,
@@ -416,12 +433,32 @@ class PostgresLexicalSearch:
                     anchor_block.text == anchor.text,
                 ),
             )
+            .join(
+                ChunkRow,
+                and_(
+                    ChunkRow.workspace_id == anchor.workspace_id,
+                    ChunkRow.chunk_set_id == anchor.chunk_set_id,
+                    ChunkRow.ordinal.in_((anchor.ordinal - 1, anchor.ordinal + 1)),
+                    ChunkRow.document_version_id == anchor.document_version_id,
+                    ChunkRow.processing_run_id == anchor.processing_run_id,
+                ),
+            )
+            .where(
+                anchor.workspace_id == context.workspace_id,
+                anchor.id.in_(anchors),
+                anchor_block.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+            )
+            .cte("pdf_neighbor_keys")
+            .prefix_with("MATERIALIZED")
+        )
+        statement = (
+            self._searchable_chunks(context, query, index)
+            .join_from(ChunkRow, neighbor_keys, ChunkRow.id == neighbor_keys.c.chunk_id)
             .where(
                 StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
-                anchor_block.source_locator_kind == SourceLocatorKind.PDF_PAGE,
-                StructureBlockRow.page_number == anchor_block.page_number,
+                StructureBlockRow.page_number == neighbor_keys.c.page_number,
             )
-            .add_columns(anchor.id)
+            .add_columns(neighbor_keys.c.anchor_id)
         )
         return tuple(
             PdfNeighbor(
@@ -714,6 +751,8 @@ class PostgresArchiveSearchReader:
                 OriginalArtifactRow.document_version_id == DocumentVersionRow.id,
             ),
         )
+        with _weighted_or_query_scope(session, statement):
+            rows = session.execute(statement_with_metadata).tuples().all()
         return tuple(
             ArchiveSearchCandidate(
                 hit=hit_type(
@@ -740,7 +779,7 @@ class PostgresArchiveSearchReader:
                 score,
                 title,
                 published_at,
-            ) in session.execute(statement_with_metadata).tuples()
+            ) in rows
         )
 
     @staticmethod

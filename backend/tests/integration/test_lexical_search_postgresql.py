@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, event, select, text
 
 from investment_research.infrastructure.database.session import (
     create_session_factory,
@@ -102,7 +102,8 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
 ) -> None:
     source = make_research_source(label="PDF neighbors")
     sales, margin = source.blocks
-    next_page = margin.model_copy(update={"id": uuid4(), "ordinal": 2})
+    outlook = sales.model_copy(update={"id": uuid4(), "ordinal": 2})
+    next_page = margin.model_copy(update={"id": uuid4(), "ordinal": 3})
     source = replace(
         source,
         processing_run=source.processing_run.model_copy(
@@ -112,11 +113,19 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
                 "dense_index_config_version": M1_PROCESSING_PROFILE.dense_index_config_version,
             }
         ),
-        blocks=(sales, margin.model_copy(update={"page_number": sales.page_number}), next_page),
+        blocks=(
+            sales,
+            margin.model_copy(update={"page_number": sales.page_number}),
+            outlook,
+            next_page,
+        ),
         chunks=(
             *source.chunks,
+            source.chunks[0].model_copy(
+                update={"id": uuid4(), "ordinal": 2, "structure_block_id": outlook.id}
+            ),
             source.chunks[1].model_copy(
-                update={"id": uuid4(), "ordinal": 2, "structure_block_id": next_page.id}
+                update={"id": uuid4(), "ordinal": 3, "structure_block_id": next_page.id}
             ),
         ),
     )
@@ -129,7 +138,8 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
         embedding_config_version=source.processing_run.embedding_config_version,
         dense_index_config_version=source.processing_run.dense_index_config_version,
     )
-    anchors = (source.chunks[1].id,)
+    first, middle, last, _ = (chunk.id for chunk in source.chunks)
+    anchors = (first, middle, last)
     outside_scope = RetrievalFilters(document_ids=(uuid4(),))
     session_factory = create_session_factory(integration_database_engine)
     with session_factory() as session:
@@ -142,9 +152,16 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
             anchors,
         )
 
-    assert [(item.anchor_id, item.hit.chunk_id, item.hit.page_number) for item in neighbors] == [
-        (anchors[0], source.chunks[0].id, sales.page_number)
-    ]
+    assert sorted(
+        (item.anchor_id, item.hit.chunk_id, item.hit.page_number) for item in neighbors
+    ) == sorted(
+        [
+            (first, middle, sales.page_number),
+            (middle, first, sales.page_number),
+            (middle, last, sales.page_number),
+            (last, middle, sales.page_number),
+        ]
+    )
     assert excluded == ()
 
 
@@ -291,6 +308,57 @@ def test_or_strategies_preserve_explicit_phrase_and_exclusion(
                 source.context, query.model_copy(update={"lexical_strategy": strategy})
             )
             assert [hit.chunk_id for hit in hits] == [source.chunks[0].id]
+
+
+def test_unfiltered_weighted_or_applies_and_restores_the_local_join_order(
+    integration_database_engine: Engine,
+) -> None:
+    source = with_chunk_texts(
+        make_research_source(label="Unfiltered Weighted OR"),
+        ("Signalforge accelerator capacity doubled.", "Accelerator orders rose."),
+    )
+    persist_research_source(integration_database_engine, source)
+    query = make_query(source, "Signalforge accelerator milestones")
+    issued: list[str] = []
+
+    def record_statement(
+        connection: object,
+        cursor: object,
+        statement: str,
+        parameters: object,
+        execution_context: object,
+        executemany: bool,
+    ) -> None:
+        if statement.startswith(("SET LOCAL join_collapse_limit", "WITH scoped_lexeme_matches")):
+            issued.append(statement.splitlines()[0])
+
+    with create_session_factory(integration_database_engine)() as session:
+        reader = PostgresLexicalSearch(session, strategy="weighted_or")
+        connection = session.connection()
+        session.execute(text("SET LOCAL join_collapse_limit = 5"))
+        ordinary_plan = (
+            session.execute(reader.ranked_statement(source.context, query)).tuples().all()
+        )
+        event.listen(connection, "before_cursor_execute", record_statement)
+        try:
+            hits = reader.search(source.context, query)
+            assert len(ordinary_plan) == len(hits) == 2
+            assert [(hit.chunk_id, hit.raw_score) for hit in hits] == [
+                (row[0], float(row[7])) for row in ordinary_plan
+            ]
+            assert issued[0] == "SET LOCAL join_collapse_limit = 1"
+            assert issued[1].startswith("WITH scoped_lexeme_matches")
+            assert session.execute(text("SHOW join_collapse_limit")).scalar_one() == "5"
+
+            issued.clear()
+            filtered = query.model_copy(
+                update={"filters": RetrievalFilters(document_ids=(source.document.id,))}
+            )
+            assert reader.search(source.context, filtered) == hits
+            assert len(issued) == 1
+            assert issued[0].startswith("WITH scoped_lexeme_matches")
+        finally:
+            event.remove(connection, "before_cursor_execute", record_statement)
 
 
 def test_pasted_text_hit_preserves_text_passage_locator(

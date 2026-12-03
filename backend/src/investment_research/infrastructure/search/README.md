@@ -58,9 +58,23 @@ and document. Before ranking, it requires:
 - optional requested-document, public-availability, and archive-capture filters;
 - a positive match against PostgreSQL's English full-text query.
 
-Only eligible rows are ranked with `ts_rank_cd`. Results use descending score and ascending
+The Websearch strategy ranks eligible rows with `ts_rank_cd`. Weighted OR ranks eligible
+chunks using the rarity of the matching query terms. For unfiltered Weighted OR, research
+and archive search keep the written join order for the ranking statement. A read-only
+savepoint limits `join_collapse_limit = 1` to that statement and restores the caller's setting.
+Explicitly filtered queries retain their existing PostgreSQL plan.
+
+Results use descending score and ascending
 `chunk_id` as the final deterministic tie-breaker, then apply the validated candidate limit. The
 adapter returns immutable `LexicalSearchHit` values and never commits a transaction.
+
+## PDF neighbor lookup
+
+The PDF neighbor lookup starts from the selected anchor IDs and looks up the preceding and
+following ordinals using the existing workspace, chunk set, and ordinal index. PostgreSQL
+materializes the resulting anchor and neighbor IDs before the canonical eligibility joins.
+The neighbor must be on the anchor's physical page and pass the same searchability, version,
+configuration, and scope checks as other context candidates.
 
 ## OpenAI embedding adapter
 
