@@ -297,6 +297,46 @@ def test_quarter_ranking_prefers_explicitly_requested_reported_quantities(
     assert [item.chunk_id for item in result] == [expected.hit.chunk_id]
 
 
+@pytest.mark.parametrize(
+    ("ask_for_cause", "competing_text"),
+    [
+        (True, "Profitability was 19%. Revenue rose 20% due to stronger demand."),
+        (True, "Guidance assumes profitability of 19% due to lower costs."),
+        (True, "Profitability rose 4% driven by lower costs."),
+        (False, "Profitability was 19%. Revenue rose 20% due to stronger demand."),
+    ],
+)
+def test_single_quarter_prefers_a_linked_profitability_level_and_cause(
+    ask_for_cause: bool, competing_text: str
+) -> None:
+    question = (
+        "What drove the improvement in profitability in Q4 FY2026, and what level did it reach?"
+        if ask_for_cause
+        else "What level did profitability reach in Q4 FY2026?"
+    )
+    quarter = report_quarter("Cedar Q4 FY2026 earnings release")
+    assert quarter is not None
+    terms = frozenset({"profit", "caus", "level", "driver", "group"})
+    actual = passage(
+        55, 1, "Group profitability improved sequentially to 15.1% driven by product mix.", "profit"
+    )
+    competitor = passage(56, 1, competing_text, *terms)
+
+    result = add_quarter_context(
+        question,
+        (quarter,),
+        {UUID(int=1): quarter},
+        (competitor, actual),
+        terms,
+        (),
+        chunk_limit=8,
+        character_limit=24_000,
+    )
+
+    expected = actual if ask_for_cause else competitor
+    assert [item.chunk_id for item in result] == [expected.hit.chunk_id]
+
+
 @pytest.mark.parametrize("scenario", ["fits", "missing_margin", "character_limit"])
 def test_reported_sales_and_margin_reserve_complete_coverage_across_quarters(
     scenario: str,

@@ -164,6 +164,10 @@ or characterized a topic in a specific quarter's call can retrieve a passage wit
 Requests that also ask for a quantity still require numeric evidence. The follow-up retains
 the existing source eligibility and context limits.
 
+When a single-quarter question asks both what drove profitability and what level it reached,
+the follow-up prefers a reported passage that connects the profitability percentage directly
+to its stated driver. If no such passage matches, ordinary ranking applies.
+
 For an explicit request for U.S.-dollar revenue and annual growth, passages with both the
 requested currency amount and the year-over-year percentage take priority within each quarter.
 For explicitly requested reported and adjusted diluted EPS, passages with both absolute values
@@ -193,7 +197,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v12` for page and company-priority context selection, and `v13` for
+Selection versions end in `v13` for page and company-priority context selection, and `v14` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
