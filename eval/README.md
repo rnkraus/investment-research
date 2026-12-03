@@ -333,6 +333,8 @@ offline workflow, not a fresh quality measurement or a rerun of the earlier live
 
 ## Recorded evaluations
 
+- [Whole-archive retrieval progress across 100 cases](whole-archive-retrieval-100.md) records
+  the SQL speedups, scoped retrieval changes, and final standard-plus-Luna evidence coverage.
 - [Lexical retrieval comparison across 44 cases](lexical-strategy-comparison.md) compares
   Weighted OR, Simple OR, and Websearch in archive Keyword search and fixed-vector RAG replay.
 - [Quarter comparison follow-up](quarter-comparison-follow-up.md) records the improvement
