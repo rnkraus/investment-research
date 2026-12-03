@@ -170,9 +170,14 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v7` for page, company-priority, and Luna context selection. Text-only
-neighbor selection remains `v2`. Canonical validation and persistence continue to accept the
-historical selector versions.
+Selection versions end in `v7` for page and company-priority context selection, and `v8` for
+Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
+continue to accept the historical selector versions.
+
+The optional Luna reranker starts with the standard context and adds the top 20 fused
+candidates, up to 24 unique chunks. If the serialized request exceeds 52,000 UTF-8 bytes, it
+removes the lowest-ranked extra candidates until the request fits. The entire standard context
+stays available for ranking. If the request still cannot fit, the standard context is used.
 
 An explicit observation date in the question is preserved in lexical query refinements and
 required for added neighbor text. The v9 answer prompt applies date-precision guidance to

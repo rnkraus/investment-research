@@ -592,6 +592,7 @@ class RetrieveResearchService:
                 request.id,
                 request.question,
                 ranked_pool,
+                protected_chunk_ids=frozenset(item.chunk_id for item in selected),
                 chunk_limit=limit,
                 character_limit=profile.context_character_limit,
             )
