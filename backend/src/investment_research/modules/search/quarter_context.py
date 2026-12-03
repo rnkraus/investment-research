@@ -1,4 +1,4 @@
-"""Fill missing evidence for explicitly requested comparisons of two reporting quarters."""
+"""Fill missing evidence for explicitly requested reporting quarters."""
 
 import re
 import unicodedata
@@ -51,6 +51,15 @@ _REQUESTED_RELEASES = re.compile(
     re.IGNORECASE,
 )
 _OTHER_REPORT_FORMATS = re.compile(r"\b(?:transcripts?|presentations?|slides?)\b", re.IGNORECASE)
+_QUANTITY_QUESTION = re.compile(
+    r"\b(?:how (?:much|many)|what (?:level|amount|rates?|percentage)|growth rates?)\b",
+    re.IGNORECASE,
+)
+_REQUESTED_CALL = re.compile(
+    r"\b(?:earnings[\s-]+call|q[1-4](?:\s+(?:fy\s*)?20\d{2})?\s+call|transcripts?)\b",
+    re.IGNORECASE,
+)
+_CALL_TITLE = re.compile(r"\b(?:earnings[\s-]+call|transcripts?)\b", re.IGNORECASE)
 _MEASURE_LABEL = re.compile(r"\b\d+(?:\.\d+)?\s*[-\u2013]\s*[a-z][a-z-]+\b", re.I)
 _SEQUENTIAL = re.compile(
     r"\b(?:sequential(?:ly)?|(?:prior|previous|preceding) quarter|quarter[- ]over[- ]quarter)\b",
@@ -227,6 +236,28 @@ def report_quarter(title: str) -> ReportingQuarter | None:
     return periods[0] if len(periods) == 1 else None
 
 
+def requested_quantity_quarter(question: str) -> ReportingQuarter | None:
+    """Find a single reporting quarter in an explicit request for a quantity."""
+    if not _QUANTITY_QUESTION.search(question) or requested_observation_date(question) is not None:
+        return None
+    return report_quarter(question)
+
+
+def restrict_requested_quarter_call(
+    question: str,
+    reports: dict[UUID, ReportingQuarter],
+    titles: Mapping[UUID, str],
+) -> dict[UUID, ReportingQuarter]:
+    """Keep title-identified calls and transcripts when the question requests one."""
+    if not _REQUESTED_CALL.search(question):
+        return reports
+    return {
+        document_id: period
+        for document_id, period in reports.items()
+        if _CALL_TITLE.search(titles[document_id])
+    }
+
+
 def prefer_quarter_releases(
     question: str,
     quarters: Sequence[ReportingQuarter],
@@ -320,6 +351,8 @@ def revenue_forecast_actual_passages(
 def _sequential_quarter(
     question: str, quarters: Sequence[ReportingQuarter]
 ) -> ReportingQuarter | None:
+    if len(quarters) != 2:
+        return None
     cue = _SEQUENTIAL.search(question)
     if cue is None:
         return None

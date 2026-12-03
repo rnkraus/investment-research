@@ -17,6 +17,7 @@ from investment_research.modules.search.quarter_context import (
     comparison_quarters,
     prefer_quarter_releases,
     report_quarter,
+    requested_quantity_quarter,
     revenue_forecast_actual_passages,
 )
 
@@ -72,6 +73,24 @@ def test_report_title_preserves_explicit_fiscal_year_and_rejects_a_comparison() 
     )
     assert report_quarter("Example Q2 and Q3 2026 comparison") is None
     assert report_quarter("Example: First and third quarters of 2026") is None
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("How much capacity did Cedar add in its FY2026 Q3 call?", ReportingQuarter(3, 2026, True)),
+        ("What were the growth rates in Q3 2026?", ReportingQuarter(3, 2026, None)),
+        ("What level did profitability reach in Q4 FY2026?", ReportingQuarter(4, 2026, True)),
+        ("How did Cedar describe its products in Q3 2026?", None),
+        ("How much capacity did Cedar add in Q3?", None),
+        ("How much capacity did Cedar add in Q2 and Q3 2026?", None),
+        ("How much capacity was recorded as of February 13, 2026, during Q1 2026?", None),
+    ],
+)
+def test_quantity_followup_requires_one_explicit_reporting_period(
+    question: str, expected: ReportingQuarter | None
+) -> None:
+    assert requested_quantity_quarter(question) == expected
 
 
 @pytest.mark.parametrize(
