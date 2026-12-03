@@ -59,6 +59,10 @@ _REQUESTED_CALL = re.compile(
     r"\b(?:earnings[\s-]+call|q[1-4](?:\s+(?:fy\s*)?20\d{2})?\s+call|transcripts?)\b",
     re.IGNORECASE,
 )
+_TRANSCRIPT_DESCRIPTION = re.compile(
+    r"^\s*how did\b[^?]*\b(?:describe|discuss|explain|characterize)\b",
+    re.IGNORECASE,
+)
 _CALL_TITLE = re.compile(r"\b(?:earnings[\s-]+call|transcripts?)\b", re.IGNORECASE)
 _MEASURE_LABEL = re.compile(r"\b\d+(?:\.\d+)?\s*[-\u2013]\s*[a-z][a-z-]+\b", re.I)
 _SEQUENTIAL = re.compile(
@@ -165,6 +169,14 @@ class ReportingQuarter:
 
 
 @dataclass(frozen=True, slots=True)
+class SingleQuarterRequest:
+    """A quantity or transcript description requested from one reporting quarter."""
+
+    quarter: ReportingQuarter
+    require_quantity: bool
+
+
+@dataclass(frozen=True, slots=True)
 class QuarterPassage:
     """An eligible original passage with PostgreSQL's English search lexemes."""
 
@@ -236,11 +248,16 @@ def report_quarter(title: str) -> ReportingQuarter | None:
     return periods[0] if len(periods) == 1 else None
 
 
-def requested_quantity_quarter(question: str) -> ReportingQuarter | None:
-    """Find a single reporting quarter in an explicit request for a quantity."""
-    if not _QUANTITY_QUESTION.search(question) or requested_observation_date(question) is not None:
+def requested_single_quarter(question: str) -> SingleQuarterRequest | None:
+    """Recognize a bounded quantitative or descriptive follow-up for one quarter."""
+    quantitative = bool(_QUANTITY_QUESTION.search(question))
+    descriptive = bool(
+        _REQUESTED_CALL.search(question) and _TRANSCRIPT_DESCRIPTION.search(question)
+    )
+    if not (quantitative or descriptive) or requested_observation_date(question) is not None:
         return None
-    return report_quarter(question)
+    quarter = report_quarter(question)
+    return SingleQuarterRequest(quarter, require_quantity=quantitative) if quarter else None
 
 
 def restrict_requested_quarter_call(
@@ -469,8 +486,9 @@ def add_quarter_context(
     *,
     chunk_limit: int,
     character_limit: int,
+    require_quantity: bool = True,
 ) -> tuple[SelectedRetrievalCandidate, ...]:
-    """Add bounded numeric evidence for explicitly requested quarter comparisons."""
+    """Add bounded evidence for recognized requests about reporting quarters."""
     if not passages:
         return selected
     query_terms = frozenset(
@@ -497,7 +515,11 @@ def add_quarter_context(
 
     by_id = {item.hit.chunk_id: item for item in passages}
     ranked = sorted(
-        (item for item in passages if contains_reported_quantity(item.hit.text)),
+        (
+            item
+            for item in passages
+            if not require_quantity or contains_reported_quantity(item.hit.text)
+        ),
         key=lambda item: (
             not (requested_evidence is not None and requested_evidence(_normalized(item.hit.text))),
             -score(item.hit.text, item.lexemes),

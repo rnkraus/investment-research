@@ -159,7 +159,10 @@ A numeric question with one explicit reporting quarter can use the same follow-u
 passage. An explicit company filter or a uniquely resolved company is required. After a name
 lookup with no match, a single possessive company name can be tried as an explicit mention.
 An expressly requested earnings call limits the follow-up to title-identified calls or transcripts
-for that quarter. Other source eligibility and context limits still apply.
+for that quarter. A descriptive question about how a company described, discussed, explained,
+or characterized a topic in a specific quarter's call can retrieve a passage without a number.
+Requests that also ask for a quantity still require numeric evidence. The follow-up retains
+the existing source eligibility and context limits.
 
 For an explicit request for U.S.-dollar revenue and annual growth, passages with both the
 requested currency amount and the year-over-year percentage take priority within each quarter.
@@ -190,7 +193,7 @@ local forecast cues. Both passages must fit before either is promoted. Manual co
 take precedence. This path reuses the eight-chunk and character limits and makes no additional
 provider calls.
 
-Selection versions end in `v11` for page and company-priority context selection, and `v12` for
+Selection versions end in `v12` for page and company-priority context selection, and `v13` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
