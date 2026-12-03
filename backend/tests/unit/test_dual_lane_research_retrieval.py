@@ -1657,13 +1657,31 @@ def test_company_priority_preserves_cross_company_evidence(scope: str) -> None:
         assert [item.chunk_id for item in result.sources] == [preferred.chunk_id, first.chunk_id]
 
 
-@pytest.mark.parametrize("ranking", [(2, 3), (2, 2), None])
+@pytest.mark.parametrize(
+    ("ranking", "input_limit", "expected_pool_size"),
+    [
+        ((2, 3), None, 3),
+        ((2, 2), None, 3),
+        (None, None, 0),
+        ((2, 1), 512, 2),
+        ((2, 1), 64, 0),
+    ],
+)
 def test_luna_selects_from_rrf_and_page_hits_with_baseline_fallback(
     ranking: tuple[int, int] | None,
+    input_limit: int | None,
+    expected_pool_size: int,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     first = make_lexical_hit()
     second = first.model_copy(update={"chunk_id": UUID(int=850)})
     page = first.model_copy(update={"chunk_id": UUID(int=851), "page_number": 9})
+    if input_limit is not None:
+        monkeypatch.setattr(
+            "investment_research.modules.research.luna_reranking.LUNA_RERANK_MAX_INPUT_BYTES",
+            input_limit,
+        )
+        second = second.model_copy(update={"text": "é" * 300})
     uow = RecordingUnitOfWork(lexical_hits=(first, second))
     uow.lexical_search_mock.search_pages.return_value = (page,)
     embedding, dense = make_provider_mocks()
@@ -1700,11 +1718,14 @@ def test_luna_selects_from_rrf_and_page_hits_with_baseline_fallback(
     if ranking == (2, 3):
         assert result.retrieval_run.selector_config_version == LUNA_RERANK_SELECTOR_VERSION
         assert [source.chunk_id for source in result.sources] == [second.chunk_id, page.chunk_id]
+    elif expected_pool_size == 2:
+        assert result.retrieval_run.selector_config_version == LUNA_RERANK_SELECTOR_VERSION
+        assert [source.chunk_id for source in result.sources] == [page.chunk_id, first.chunk_id]
     else:
         assert result.retrieval_run.selector_config_version == PAGE_SELECTOR_VERSION
         assert [source.chunk_id for source in result.sources] == [first.chunk_id, page.chunk_id]
-    if ranking is None:
+    if expected_pool_size == 0:
         provider.assert_not_called()
     else:
         provider.assert_called_once()
-        assert provider.call_args.args[1:] == (3, 2)
+        assert provider.call_args.args[1:] == (expected_pool_size, 2)
