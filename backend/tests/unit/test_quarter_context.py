@@ -36,6 +36,17 @@ from investment_research.modules.search.quarter_context import (
             "Compare Q2 with Q3 in calendar 2026.",
             (ReportingQuarter(2, 2026, False), ReportingQuarter(3, 2026, False)),
         ),
+        (
+            "What were revenue and annual growth in the first and third quarters of 2026?",
+            (ReportingQuarter(1, 2026, None), ReportingQuarter(3, 2026, None)),
+        ),
+        (
+            "Compare adjusted diluted EPS in the second and third quarters of FY2026.",
+            (ReportingQuarter(2, 2026, True), ReportingQuarter(3, 2026, True)),
+        ),
+        ("Compare revenue in the first, second, and third quarters of 2026.", ()),
+        ("Compare revenue in the first and third quarters.", ()),
+        ("What changed in the first and third months of 2026?", ()),
         ("What was revenue in Q2 and Q3?", ()),
         ("What was revenue in Q3 2026?", ()),
         ("Compare Q1, Q2 and Q3 2026.", ()),
@@ -60,6 +71,7 @@ def test_report_title_preserves_explicit_fiscal_year_and_rejects_a_comparison() 
         3, 2026, None
     )
     assert report_quarter("Example Q2 and Q3 2026 comparison") is None
+    assert report_quarter("Example: First and third quarters of 2026") is None
 
 
 @pytest.mark.parametrize(

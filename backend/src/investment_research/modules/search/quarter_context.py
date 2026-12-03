@@ -30,8 +30,14 @@ _QUARTER = re.compile(
     r"(?P<trailing>[1-4])q(?P<compact>20\d{2}|\d{2})?\b)",
     re.IGNORECASE,
 )
-_WORD_QUARTER = re.compile(r"\b(first|second|third|fourth)[ -]quarter\b", re.IGNORECASE)
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+_ORDINAL_WORD = rf"\b(?:{'|'.join(_ORDINALS)})\b"
+_WORD_QUARTER = re.compile(rf"({_ORDINAL_WORD})[ -]quarter\b", re.IGNORECASE)
+_WORD_QUARTER_LIST = re.compile(
+    rf"({_ORDINAL_WORD}(?:(?:\s*,\s*(?:and\s+)?|\s+and\s+){_ORDINAL_WORD})+)"
+    r"\s+quarters\b",
+    re.IGNORECASE,
+)
 _YEAR = re.compile(r"(?<!\d)(20\d{2})(?!\d)")
 _FISCAL_YEAR = re.compile(r"\b(?:fy[\s-]*|fiscal(?:[\s-]+year)?[\s-]+)(20\d{2}|\d{2})\b", re.I)
 _FISCAL_QUARTER = re.compile(r"\bfiscal(?:[ -]+year)?[ -]+q[1-4]\b", re.IGNORECASE)
@@ -134,6 +140,13 @@ def _year(value: str) -> int:
 
 
 def _periods(text: str) -> tuple[ReportingQuarter, ...]:
+    text = _WORD_QUARTER_LIST.sub(
+        lambda match: " and ".join(
+            f"Q{_ORDINALS[ordinal.lower()]}"
+            for ordinal in re.findall(_ORDINAL_WORD, match[1], re.IGNORECASE)
+        ),
+        text,
+    )
     text = _WORD_QUARTER.sub(lambda match: f"Q{_ORDINALS[match[1].lower()]}", text)
     fiscal_years = {_year(match[1]) for match in _FISCAL_YEAR.finditer(text)}
     years = {_year(match[1]) for match in _YEAR.finditer(text)} | fiscal_years
