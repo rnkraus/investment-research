@@ -27,6 +27,7 @@ from investment_research.infrastructure.evidence.openai import (
     OpenAIStatementSupportEvaluator,
     create_openai_statement_support_evaluator,
 )
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
     ContextualStatementSupportInput,
     OriginalSupportRange,
@@ -249,6 +250,21 @@ def test_document_support_batch_matches_judgments_to_original_ordinals(
     assert "Never borrow facts" in cast(str, call["instructions"])
     assert call["model"] == model
     assert call["max_output_tokens"] == 2 * OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS
+
+
+def test_table_scale_is_serialized_with_its_unchanged_quote() -> None:
+    quote = "Research expenses  12,500   9,000"
+    source, reference = make_document_source_and_reference(
+        kind=SourceLocatorKind.PDF_PAGE, quote=quote
+    )
+    request = prepare_document(
+        source.model_copy(update={"table_unit_header": "(in thousands)"}), reference
+    )
+    assert request is not None
+    payload = OpenAIStatementSupportEvaluator._input_fields(request)
+    (evidence,) = cast(list[dict[str, object]], payload["evidence"])
+    assert evidence["exact_text"] == quote
+    assert evidence["table_unit_header"] == "(in thousands)"
 
 
 def contextual_input() -> ContextualStatementSupportInput:

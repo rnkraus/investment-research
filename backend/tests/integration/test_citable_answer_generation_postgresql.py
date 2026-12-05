@@ -1,5 +1,6 @@
 """Canonical source-ID answers with PostgreSQL and a simulated, zero-spend SDK."""
 
+import json
 from collections.abc import Sequence
 from dataclasses import replace
 from uuid import uuid4
@@ -15,6 +16,9 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_answer_validation_unit_of_work_factory,
     create_citable_source_unit_of_work_factory,
     create_evidence_read_unit_of_work_factory,
+)
+from investment_research.infrastructure.evidence.postgresql import (
+    PostgresCanonicalEvidenceSourceReader,
 )
 from investment_research.infrastructure.generation.openai_citable_units import (
     citable_answer_profile,
@@ -110,6 +114,52 @@ def persist_selection(engine: Engine, source: ResearchSource) -> ResearchRetriev
             )
         ),
     )
+
+
+@pytest.mark.parametrize("same_page", [True, False])
+def test_table_unit_header_stays_on_its_own_pdf_page(
+    integration_database_engine: Engine, same_page: bool
+) -> None:
+    engine = integration_database_engine
+    source = make_research_source(label="Synthetic financial table")
+    texts = ("FINANCIAL RESULTS\n(in thousands, except per share amounts)", "R&D  12,500    9,000")
+    blocks = tuple(
+        block.model_copy(
+            update={
+                "text": text,
+                "page_number": 1 if same_page else block.page_number,
+                "start_character": offset,
+                "end_character": offset + len(text),
+            }
+        )
+        for block, text, offset in zip(source.blocks, texts, (0, 100), strict=True)
+    )
+    source = replace(
+        source,
+        blocks=blocks,
+        chunks=tuple(
+            chunk.model_copy(update={"text": text})
+            for chunk, text in zip(source.chunks, texts, strict=True)
+        ),
+    )
+    persist_research_source(engine, source)
+    selection = persist_selection(engine, source)
+    sessions = create_session_factory(engine)
+    request = CitableGenerationInputBuilder(
+        create_citable_source_unit_of_work_factory(sessions)
+    ).build(source.context, selection)
+    generator, _ = make_generator(request)
+    _, row = json.loads(generator._serialize_input(request))["sources"]
+    expected = "(in thousands, except per share amounts)" if same_page else None
+    assert row.get("table_unit_header") == expected
+    assert row["units"][0]["text"] == texts[1]
+    with sessions() as session:
+        canonical = PostgresCanonicalEvidenceSourceReader(
+            session, include_document_attribution=True
+        ).get_source(
+            source.context, selection.retrieval_run.id, selection.sources[1].retrieval_candidate_id
+        )
+    assert canonical is not None and canonical.table_unit_header == expected
 
 
 class Support:

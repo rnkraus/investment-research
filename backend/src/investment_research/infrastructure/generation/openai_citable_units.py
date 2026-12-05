@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v15"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v16"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -88,6 +88,9 @@ Each statement is checked independently, without preceding statements or rendere
 Write self-contained statements: name the subject, metric, period, and units where needed and
 supported. Do not rely on pronouns referring to other statements, invent identities, or transfer
 another source's subject or report attribution.
+For table figures, use the row's unit or its source's table_unit_header. Honor stated exceptions
+such as per-share data. State the scale or convert the amount exactly. If scale or unit is unclear,
+withhold the amount. Cite the row. A table header alone supplies no amount.
 If the question names a source reporting someone else's words, name the reporting source and
 the original speaker in the statement and rendered_text when supported. Use wording such as
 "According to [source], [speaker] said ...". Cite the quote and, if separate, the unit identifying
@@ -236,7 +239,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v15"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v16"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(
@@ -351,6 +354,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                 )
                 previous_end = unit.key.end_character
             source: dict[str, object] = {"units": units, "after": item.block.text[previous_end:]}
+            if item.table_unit_header is not None:
+                source["table_unit_header"] = item.table_unit_header
             turns = []
             for turn in item.transcript_contexts:
                 handles = [

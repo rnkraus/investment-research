@@ -26,7 +26,7 @@ evaluation commands use their own profiles.
 
 **Current source-unit rule:** Preparation uses `m1-5-citable-units-en-v3`, which
 retains the v2 PDF-heading behavior and protects `U.S.`/`U.K.` continuations from false sentence
-boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v15`.
+boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v16`.
 Non-default evidence limits append `-evidence-N`. Both profiles include
 the date-precision, reporting-source, and mechanism guidance described in [M1 contracts](11-m1-contracts.md).
 See the [abbreviation amendment](#country-abbreviation-amendment-2026-10-13).
@@ -1968,7 +1968,7 @@ batch fails closed. The website receives each rejected statement's reason throug
 diagnostic contract.
 
 The API accounts for one support operation with the combined usage and records the
-`-document-attribution-batch-reason-v4` configuration suffix. Before persistence, it reloads
+`-document-attribution-batch-reason-v5` configuration suffix. Before persistence, it reloads
 canonical evidence and reuses each result only when its statement ordinal and prepared input
 still match. The legacy M1 path and standalone evaluation profiles retain their individual
 checks. Measure live latency and judgment quality separately from offline contract tests.
@@ -1987,7 +1987,7 @@ with prefixes from the first three original blocks of PDF page one, in reading o
 combined limit remains 800 Unicode code points including separators. Document-support prompt v4
 distinguishes the reporting company from individual speakers and adds original speaker labels and
 question context only for matching source ranges. Runtime validation uses
-`m1-5-document-attribution-batch-validation-v4-<model>`. See the
+`m1-5-document-attribution-batch-validation-v5-<model>`. See the
 [evidence reader contract](../backend/src/investment_research/infrastructure/evidence/README.md).
 
 **Live benchmark (2026-11-15).** The owner ran the comparison with `gpt-5.6-luna`. Both variants
