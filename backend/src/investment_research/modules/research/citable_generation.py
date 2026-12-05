@@ -90,6 +90,7 @@ class CitableGenerationInputBuilder:
                             source=selected,
                             block=block,
                             transcript_contexts=canonical.transcript_contexts,
+                            table_unit_header=canonical.table_unit_header,
                         )
                     )
                 except ValidationError:

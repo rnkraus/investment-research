@@ -50,11 +50,11 @@ M1_STATEMENT_SUPPORT_PROMPT_VERSION = "m1-statement-support-prompt-v1"
 LOCAL_STATEMENT_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-support-reason-prompt-v1"
 M1_5_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-attribution-support-prompt-v1"
 M1_5_LOCAL_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-attribution-support-reason-v1"
-M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v4"
+M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v5"
 M1_5_LOCAL_DOCUMENT_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = (
-    "m1-5-local-document-attribution-support-reason-v4"
+    "m1-5-local-document-attribution-support-reason-v5"
 )
-M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v4"
+M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v5"
 
 _TRANSIENT_STATUS_CODES = frozenset({408, 409, 429})
 _STATEMENT_SUPPORT_CRITERIA = """\
@@ -120,6 +120,10 @@ When transcript_turn is present, its role applies only to the paired exact_text.
 is context, not factual evidence. Use speaker_label only for the explicit attribution of its
 paired answer passage. A name alone does not establish a job title. question_excerpt may clarify
 the topic or referent of the answer but cannot prove any fact, number, or forecast.
+Use table_unit_header only to interpret the unit and scale of numeric table rows in its own
+exact_text. Honor exceptions such as per-share data. Verify the amount after applying the scale.
+Reject an amount that ignores a declared scale, a wrong conversion, or an amount whose scale
+is missing or ambiguous. A header proves no value and never applies to another quote.
 Every other material fact and qualification must be supported by the exact_text quotes together.
 Context cannot supply missing quantities, operational facts, plans, causes, or conclusions.
 In particular, one sufficient resource does not by itself prove it is not the main constraint;
@@ -546,6 +550,11 @@ class OpenAIStatementSupportEvaluator:
                         "structure_block_id": str(item.reference.structure_block_id),
                         "exact_text": item.reference.exact_text,
                         "attribution_context": item.attribution_context.support_text,
+                        **(
+                            {"table_unit_header": item.table_unit_header}
+                            if item.table_unit_header is not None
+                            else {}
+                        ),
                         **(
                             {
                                 "transcript_turn": item.transcript_context.model_dump(

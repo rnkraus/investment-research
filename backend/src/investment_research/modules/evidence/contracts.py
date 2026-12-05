@@ -21,6 +21,7 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
     M1_5_STATEMENT_EVIDENCE_LIMIT,
@@ -216,6 +217,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     processing_run_id: UUID | None = None
     document_attribution_context: OriginalSupportContext | None = None
     transcript_contexts: tuple[TranscriptSourceContext, ...] = ()
+    table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     document_id: UUID
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
@@ -348,6 +350,7 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     reference: ValidatedEvidenceReference
     attribution_context: OriginalSupportContext
     transcript_context: TranscriptSourceContext | None = None
+    table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def require_same_original_source(self) -> Self:
@@ -371,6 +374,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             )
         ):
             raise ValueError("transcript context must contain the complete cited excerpt")
+        if self.table_unit_header is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+        ):
+            raise ValueError("table unit context requires a cited PDF page")
         return self
 
 
@@ -401,6 +409,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
             sum(
                 len(item.reference.exact_text)
                 + len(item.attribution_context.support_text)
+                + len(item.table_unit_header or "")
                 + (
                     item.transcript_context.context_character_count
                     if item.transcript_context is not None

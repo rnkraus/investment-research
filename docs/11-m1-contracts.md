@@ -519,16 +519,22 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v15` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v16` preserves ID selection and server-resolved original text.
 The distinct source-unit IDs per statement are capped by `generation.statement_evidence_limit`
 in `config/rag.toml` (default 5, allowed 1 to 10). The support evaluator checks all selected
 ranges together within its existing text budget. Rejection diagnostics can show up to ten ranges.
 The provider input uses compact unit metadata within the existing generation-input reservation.
 For recognized transcripts, it can mark the citable IDs wholly inside a question or answer turn.
-Document-support prompt v4 receives the matching transcript context per exact quote. The speaker
+Document-support prompt v5 receives the matching transcript context per exact quote. The speaker
 label supports attribution to the answering speaker. The question excerpt clarifies the topic.
 Material facts still require the selected answer quotes. The extra generation fields are omitted
 if they would exceed the existing input reservation.
+For a selected PDF block with numeric table rows, both model roles receive the exact opening
+unit declaration when the same physical page has one unambiguous supported scale. The lookup is
+bounded to 32 blocks and 12,000 characters in the same workspace, version, and processing run.
+Only the selected row supplies amounts. The header supplies scale and stated exceptions, such as
+per-share data. The support prompt rejects missing scales and incorrect conversions. The header
+counts toward existing input limits. Original spans and their locations remain unchanged.
 When a question names a source that reports another person's statement, the prompt asks for both
 the reporting source and the speaker in the answer if the evidence identifies them. The answer
 cites the reported statement and the attribution unit when they are separate.

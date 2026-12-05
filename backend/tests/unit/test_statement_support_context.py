@@ -127,10 +127,12 @@ def prepare(
 def make_document_source_and_reference(
     *,
     index: int = 1,
+    kind: SourceLocatorKind = SourceLocatorKind.TEXT_PASSAGE,
+    quote: str = QUOTE,
 ) -> tuple[CanonicalEvidenceSource, ValidatedEvidenceReference]:
     """Place the original header and factual quote in different canonical blocks."""
 
-    source, reference = make_source_and_reference(QUOTE, index=index)
+    source, reference = make_source_and_reference(quote, index=index, kind=kind, quote=quote)
     processing_id = UUID(int=100 + index)
     attribution = OriginalSupportContext(
         policy_version=M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
@@ -197,6 +199,20 @@ def test_document_context_can_identify_a_quote_from_a_different_block() -> None:
     assert item.attribution_context.processing_run_id == source.processing_run_id
     assert reference.exact_text == QUOTE
     assert "Northstar" not in source.structure_block_text
+
+
+@pytest.mark.parametrize("quote", ["Expenses  12,500   9,000", QUOTE])
+def test_document_context_supplies_scale_only_to_a_pdf_table_quote(quote: str) -> None:
+    source, reference = make_document_source_and_reference(
+        kind=SourceLocatorKind.PDF_PAGE, quote=quote
+    )
+    contextual = prepare_document(
+        source.model_copy(update={"table_unit_header": "(in thousands)"}), reference
+    )
+    assert contextual is not None
+    (evidence,) = contextual.evidence
+    assert evidence.reference is reference
+    assert evidence.table_unit_header == (None if quote == QUOTE else "(in thousands)")
 
 
 def test_document_context_does_not_attribute_a_quote_crossing_transcript_turns() -> None:

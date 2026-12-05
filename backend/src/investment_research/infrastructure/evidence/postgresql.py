@@ -28,6 +28,11 @@ from investment_research.modules.evidence.persistence import EvidenceSpanRow, St
 from investment_research.modules.evidence.support_context import original_attribution_prefix_range
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.pdf_table_units import (
+    PDF_TABLE_PAGE_BLOCK_LIMIT,
+    has_table_number_rows,
+    pdf_page_table_unit_header,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -152,15 +157,43 @@ class PostgresCanonicalEvidenceSourceReader:
         *,
         include_document_attribution: bool = False,
         include_transcript_context: bool = False,
+        include_pdf_table_units: bool = False,
     ) -> None:
         self._session = session
         self._include_document_attribution = include_document_attribution
         self._include_transcript_context = (
             include_transcript_context or include_document_attribution
         )
+        self._include_pdf_table_units = include_pdf_table_units or include_document_attribution
+        self._table_unit_headers: dict[tuple[UUID, UUID, UUID, int], str | None] = {}
         self._transcripts: dict[
             tuple[UUID, UUID, UUID], dict[UUID, tuple[TranscriptSourceContext, ...]]
         ] = {}
+
+    def _pdf_table_unit_header(self, block: StructureBlockRow) -> str | None:
+        page = block.page_number
+        if (
+            block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            or page is None
+            or not has_table_number_rows(block.text)
+        ):
+            return None
+        key = (block.workspace_id, block.document_version_id, block.processing_run_id, page)
+        if key not in self._table_unit_headers:
+            texts = self._session.scalars(
+                select(StructureBlockRow.text)
+                .where(
+                    StructureBlockRow.workspace_id == block.workspace_id,
+                    StructureBlockRow.document_version_id == block.document_version_id,
+                    StructureBlockRow.processing_run_id == block.processing_run_id,
+                    StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                    StructureBlockRow.page_number == page,
+                )
+                .order_by(StructureBlockRow.ordinal)
+                .limit(PDF_TABLE_PAGE_BLOCK_LIMIT + 1)
+            ).all()
+            self._table_unit_headers[key] = pdf_page_table_unit_header(texts)
+        return self._table_unit_headers[key]
 
     def _transcript_context(self, block: StructureBlockRow) -> tuple[TranscriptSourceContext, ...]:
         """Parse one version and processing run at most once in this canonical read scope."""
@@ -363,6 +396,11 @@ class PostgresCanonicalEvidenceSourceReader:
             chunk_set_lexical_config_version=chunk_set.lexical_config_version,
             processing_state=processing_run.state,
             processing_run_id=processing_run.id,
+            table_unit_header=(
+                self._pdf_table_unit_header(structure_block)
+                if self._include_pdf_table_units
+                else None
+            ),
             transcript_contexts=(
                 self._transcript_context(structure_block)
                 if self._include_transcript_context

@@ -827,7 +827,7 @@ def build_api_container(
         validation_profile = (
             EvidenceValidationProfile(
                 validation_config_version=(
-                    f"m1-5-document-attribution-batch-validation-v4-{ResearchModel.TERRA.value}"
+                    f"m1-5-document-attribution-batch-validation-v5-{ResearchModel.TERRA.value}"
                 )
             )
             if citable_units_enabled
@@ -978,7 +978,7 @@ def build_api_container(
                     ),
                     validation_profile=EvidenceValidationProfile(
                         validation_config_version=(
-                            f"m1-5-document-attribution-batch-validation-v4-{support_model.value}"
+                            f"m1-5-document-attribution-batch-validation-v5-{support_model.value}"
                             if citable_units_enabled
                             else M1_EVIDENCE_VALIDATION_PROFILE.validation_config_version
                             if support_model is ResearchModel.TERRA

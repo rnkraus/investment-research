@@ -17,6 +17,7 @@ from investment_research.modules.evidence.contracts import (
     ValidatedEvidenceReference,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.pdf_table_units import has_table_number_rows
 
 _PARAGRAPH_SEPARATOR = re.compile(r"\n[ \t]*\n")
 
@@ -113,7 +114,14 @@ def build_document_contextual_support_input(
         )
         evidence.append(
             ContextualStatementEvidence(
-                reference=reference, attribution_context=attribution, transcript_context=transcript
+                reference=reference,
+                attribution_context=attribution,
+                transcript_context=transcript,
+                table_unit_header=(
+                    source.table_unit_header
+                    if source.table_unit_header and has_table_number_rows(reference.exact_text)
+                    else None
+                ),
             )
         )
     return ContextualStatementSupportInput(statement=statement, evidence=tuple(evidence))

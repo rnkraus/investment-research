@@ -6,8 +6,10 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
@@ -97,6 +99,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     source: CanonicalCandidateSource = Field(repr=False)
     block: StructureBlock = Field(repr=False)
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
+    table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def require_exact_block_mapping(self) -> Self:
@@ -109,6 +112,10 @@ class CitableUnitSource(ImmutableCitableUnitContract):
             or self.source.page_number != self.block.page_number
             or self.source.text != self.block.text
             or any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts)
+            or (
+                self.table_unit_header is not None
+                and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            )
         ):
             raise ValueError("selected source does not match its complete canonical block")
         return self
