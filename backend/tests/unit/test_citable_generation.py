@@ -20,6 +20,7 @@ from investment_research.modules.research.citable_unit_contracts import (
     CitableUnitError,
     CitableUnitLimitError,
 )
+from investment_research.modules.research.company_priority import CompanyPriorityMatch
 from investment_research.modules.research.domain import AnswerState
 from investment_research.modules.search.domain import RetrievalFilters
 from tests.unit.test_validated_answer_generation import (
@@ -94,6 +95,52 @@ def test_catalog_is_detached_and_preserves_selected_canonical_text() -> None:
     assert request.sources[0].text == make_retrieval_result().sources[0].text
     assert request.catalog.units
     assert request.catalog.sources[0].block == scope.block
+
+
+@pytest.mark.parametrize(
+    ("title", "company_matches", "named_owner", "expected"),
+    [
+        ("Cedar Q3 2026 Earnings Release", 1, False, True),
+        ("Cedar Q3 2026 Earnings Presentation", 1, False, False),
+        ("Cedar Q2 2026 Earnings Release", 1, False, False),
+        ("Cedar Q3 2026 Earnings Presentation", 2, False, True),
+        ("Cedar Q3 2026 Earnings Release", 1, True, True),
+    ],
+)
+def test_only_the_requested_report_is_citable_for_a_uniquely_resolved_company(
+    title: str, company_matches: int, named_owner: bool, expected: bool
+) -> None:
+    scope = make_scope()
+    assert scope.canonical is not None
+    scope.canonical = scope.canonical.model_copy(update={"document_title": title})
+    question = (
+        "According to Cedar's Q3 2026 earnings release, what did it say about Birch?"
+        if named_owner
+        else "What interim dividend did Cedar announce in its Q3 2026 earnings release?"
+    )
+    result = make_retrieval_result()
+    result = result.model_copy(
+        update={
+            "request": result.request.model_copy(update={"question": question}),
+            "retrieval_run": result.retrieval_run.model_copy(update={"query_text": question}),
+        }
+    )
+    reader = Mock()
+    reader.resolve.return_value = CompanyPriorityMatch(
+        frozenset({scope.canonical.document_id} if company_matches == 1 else ()),
+        "preferred_documents_found" if company_matches == 1 else "ambiguous_company_mention",
+        company_matches,
+    )
+    request = CitableGenerationInputBuilder(scope.open, company_reader=reader).build(
+        make_context(), result
+    )
+    assert bool(request.catalog.units) is expected
+    if named_owner:
+        reader.resolve.assert_called_once_with(
+            make_context(), "Cedar", frozenset({scope.canonical.document_id}), explicit_mention=True
+        )
+    if expected:
+        assert request.catalog.sources[0].report_title == (title if company_matches == 1 else None)
 
 
 @pytest.mark.parametrize(

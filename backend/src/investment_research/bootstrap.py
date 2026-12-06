@@ -880,6 +880,7 @@ def build_api_container(
         and isinstance(m1_query_retrieval.selection_profile, RrfSelectionProfile)
         else "websearch"
     )
+    company_reader = PostgresCompanyPriorityReader(database.session_factory)
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
             database.session_factory, lexical_strategy=lexical_strategy
@@ -891,11 +892,7 @@ def build_api_container(
         m1_query_retrieval=m1_query_retrieval,
         query_planner=query_planner,
         luna_reranker=luna_reranker,
-        company_priority=(
-            PostgresCompanyPriorityReader(database.session_factory)
-            if options.company_priority
-            else None
-        ),
+        company_priority=company_reader if options.company_priority else None,
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
         expand_page_context=citable_units_enabled and options.page_expansion,
         tracer=operation_tracer,
@@ -906,7 +903,8 @@ def build_api_container(
     )
     generation_input_builder = (
         CitableGenerationInputBuilder(
-            create_citable_source_unit_of_work_factory(database.session_factory)
+            create_citable_source_unit_of_work_factory(database.session_factory),
+            company_reader=company_reader,
         )
         if citable_units_enabled
         else None

@@ -9,9 +9,38 @@ from investment_research.modules.search.contracts import LexicalSearchHit
 from investment_research.modules.search.quarter_context import QuarterPassage, ReportingQuarter
 from investment_research.modules.search.report_source_context import (
     report_source_passages,
+    requested_citation_report,
     requested_report_period,
     requested_report_source,
 )
+
+
+def test_dated_release_request_restricts_citations_without_changing_forecast_search() -> None:
+    question = "What interim dividend did Cedar announce in its Q3 2026 earnings release?"
+    report = requested_citation_report(question)
+    assert report is not None
+    assert requested_report_period("Cedar-2026-Q3-Earnings-Release", report) == report.quarters[0]
+    assert requested_report_period("Cedar-2026-Q3-Earnings-Presentation", report) is None
+    assert requested_report_period("Cedar-2026-Q2-Earnings-Release", report) is None
+    assert requested_report_source(question) is None
+
+
+def test_explicit_report_owner_is_separate_from_other_companies_in_the_question() -> None:
+    question = "According to Cedar's Q3 2026 earnings release, what did it say about Birch?"
+    report = requested_citation_report(question)
+    assert report is not None and report.issuer == "Cedar"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What dividend did Cedar announce in its Q3 earnings release?",
+        "What was Cedar's Q3 2026 dividend?",
+        "How did Cedar's outlook change from its Q2 2026 presentation to its Q3 release?",
+    ],
+)
+def test_undated_and_multiple_sources_keep_the_ordinary_citation_catalog(question: str) -> None:
+    assert requested_citation_report(question) is None
 
 
 @pytest.mark.parametrize(
