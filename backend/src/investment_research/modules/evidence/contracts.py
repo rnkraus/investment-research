@@ -222,6 +222,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
     document_version_id: UUID
+    document_title: DocumentTitle | None = None
     version_published_at: AwareDatetime | None = None
     version_available_at: AwareDatetime | None
     version_captured_at: AwareDatetime

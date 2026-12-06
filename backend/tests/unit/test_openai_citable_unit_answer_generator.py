@@ -809,8 +809,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v16"
-    assert "citable-units-en-v16" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v17"
+    assert "citable-units-en-v17" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
@@ -876,6 +876,25 @@ def test_both_approved_models_use_the_same_id_contract(model: ResearchModel) -> 
     client.responses.overrides["model"] = model.value
     assert generator.generate(generation_input).answer.coverage_status is CoverageStatus.COMPLETE
     assert client.responses.calls[0]["model"] == model.value
+
+
+def test_requested_report_title_is_serialized_with_its_own_units() -> None:
+    plain = make_input()
+    (source,) = plain.catalog.sources
+    title = "Cedar Q3 2026 Earnings Release"
+    scoped = CitableAnswerGenerationInput.from_catalog(
+        context=plain.context,
+        question=plain.question,
+        catalog=plain.catalog.model_copy(
+            update={"sources": (source.model_copy(update={"report_title": title}),)}
+        ),
+    )
+    generator, _ = make_generator(scoped)
+    (annotated,) = json.loads(generator._serialize_input(scoped))["sources"]
+    assert annotated["report_title"] == title
+    assert (
+        annotated["units"] == json.loads(generator._serialize_input(plain))["sources"][0]["units"]
+    )
 
 
 def test_transcript_annotations_are_optional_under_the_input_reservation(

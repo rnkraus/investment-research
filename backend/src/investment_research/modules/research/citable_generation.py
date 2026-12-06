@@ -18,7 +18,12 @@ from investment_research.modules.research.citable_unit_contracts import (
     CitableUnitSource,
 )
 from investment_research.modules.research.citable_units import build_citable_unit_catalog
+from investment_research.modules.research.company_priority import CompanyPriorityReader
 from investment_research.modules.research.contracts import ResearchRetrievalResult
+from investment_research.modules.search.report_source_context import (
+    requested_citation_report,
+    requested_report_period,
+)
 
 
 class CitableSourceReader(CanonicalEvidenceSourceReader, Protocol):
@@ -44,6 +49,7 @@ class CitableGenerationInputBuilder:
     """Detach eligible blocks before catalog preparation or any model call."""
 
     unit_of_work_factory: CitableSourceUnitOfWorkFactory
+    company_reader: CompanyPriorityReader | None = None
 
     def build(
         self, context: WorkspaceContext, retrieval_result: ResearchRetrievalResult
@@ -54,6 +60,12 @@ class CitableGenerationInputBuilder:
             or retrieval_result.retrieval_run.research_request_id != retrieval_result.request.id
         ):
             raise CitableUnitError("source-unit preparation scope is invalid")
+        requested_report = requested_citation_report(retrieval_result.request.question)
+        company_documents = (
+            self._report_company_documents(context, retrieval_result, requested_report.issuer)
+            if requested_report is not None
+            else None
+        )
         sources: list[CitableUnitSource] = []
         with self.unit_of_work_factory() as unit_of_work:
             for selected in retrieval_result.sources:
@@ -75,6 +87,16 @@ class CitableGenerationInputBuilder:
                     or canonical.chunk_text != selected.text
                 ):
                     raise CitableUnitError("selected source does not match canonical state")
+                report_title = None
+                if requested_report is not None and company_documents is not None:
+                    if (
+                        canonical.document_id not in company_documents
+                        or canonical.document_title is None
+                        or requested_report_period(canonical.document_title, requested_report)
+                        is None
+                    ):
+                        continue
+                    report_title = canonical.document_title
                 block = unit_of_work.sources.get_structure_block(
                     context, selected.structure_block_id
                 )
@@ -91,6 +113,7 @@ class CitableGenerationInputBuilder:
                             block=block,
                             transcript_contexts=canonical.transcript_contexts,
                             table_unit_header=canonical.table_unit_header,
+                            report_title=report_title,
                         )
                     )
                 except ValidationError:
@@ -103,3 +126,26 @@ class CitableGenerationInputBuilder:
         return CitableAnswerGenerationInput.from_catalog(
             context=context, question=retrieval_result.request.question, catalog=catalog
         )
+
+    def _report_company_documents(
+        self,
+        context: WorkspaceContext,
+        retrieval_result: ResearchRetrievalResult,
+        issuer: str | None,
+    ) -> frozenset[UUID] | None:
+        """Use the explicit company filter or a uniquely resolved reviewed company."""
+
+        documents = frozenset(source.document_id for source in retrieval_result.sources)
+        if issuer is None and retrieval_result.retrieval_run.filters.company_id is not None:
+            return documents
+        if self.company_reader is None:
+            return None
+        if issuer is not None:
+            match = self.company_reader.resolve(context, issuer, documents, explicit_mention=True)
+            return match.document_ids if match.matched_company_count == 1 else None
+        question = retrieval_result.request.question
+        match = self.company_reader.resolve(context, question, documents)
+        without_possessives = question.replace("\u2019s ", " ").replace("'s ", " ")
+        if match.reason == "no_company_match" and without_possessives != question:
+            match = self.company_reader.resolve(context, without_possessives, documents)
+        return match.document_ids if match.matched_company_count == 1 else None

@@ -25,6 +25,17 @@ _REPORT_REFERENCE = re.compile(
     r"(?P<format>(?:earnings |results |financial results )?(?:release|call|video))s?\b",
     re.IGNORECASE,
 )
+_CITATION_REPORT_REFERENCE = re.compile(
+    r"\b(?:in|from|based on|according to)\s+(?:the|its|(?P<issuer>[\w.-]+)['\u2019]s)\s+"
+    r"(?P<period>q[1-4]\s+(?:fy\s*)?20\d{2})\s+"
+    r"(?:earnings |results |financial results |press )?"
+    r"(?P<format>release|call|video|presentation)\b",
+    re.IGNORECASE,
+)
+_REPORT_MENTION = re.compile(
+    r"\b(?:releases?|calls?(?:\s+transcripts?)?|videos?|presentations?|transcripts?)\b",
+    re.IGNORECASE,
+)
 _REPORT_FORMAT = {
     "release": re.compile(r"\b(?:release|financial results)\b"),
     "call": re.compile(r"\b(?:earnings call|transcript)\b"),
@@ -32,6 +43,7 @@ _REPORT_FORMAT = {
         r"\b(?:(?:results|transcript) video|transcript.*financial results"
         r"|financial results.*transcript)\b"
     ),
+    "presentation": re.compile(r"\bpresentation\b"),
 }
 _COMPACT_REPORT_PERIOD = re.compile(r"\b[1-4]q(?:20)?\d{2}\b")
 _FORECAST = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*|project\w*)\b", re.I)
@@ -71,6 +83,21 @@ class ReportSourceRequest:
     content_query: str
     forecast_quarter: ReportingQuarter | None
     forecast_fiscal_year: str | None
+    issuer: str | None = None
+
+
+def requested_citation_report(question: str) -> ReportSourceRequest | None:
+    """Recognize a single explicitly cited, dated quarterly source."""
+
+    reference = _CITATION_REPORT_REFERENCE.search(question)
+    if reference is None or sum(1 for _ in _REPORT_MENTION.finditer(question)) != 1:
+        return None
+    quarter = report_quarter(reference["period"])
+    if quarter is None:
+        return None
+    return ReportSourceRequest(
+        (quarter,), reference["format"].lower(), question, None, None, issuer=reference["issuer"]
+    )
 
 
 def requested_report_source(question: str) -> ReportSourceRequest | None:
