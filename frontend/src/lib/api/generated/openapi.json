@@ -1964,7 +1964,8 @@
         "description": "Allowlisted models for answer generation and statement support.",
         "enum": [
           "gpt-5.6-terra",
-          "gpt-5.6-luna"
+          "gpt-5.6-luna",
+          "gpt-6.2-sol"
         ],
         "title": "ResearchModel",
         "type": "string"
@@ -2212,7 +2213,7 @@
           },
           "generation_model": {
             "$ref": "#/components/schemas/ResearchModel",
-            "default": "gpt-5.6-terra"
+            "default": "gpt-6.2-sol"
           },
           "lexical_strategy": {
             "anyOf": [
@@ -2247,7 +2248,7 @@
           },
           "support_model": {
             "$ref": "#/components/schemas/ResearchModel",
-            "default": "gpt-5.6-terra"
+            "default": "gpt-6.2-sol"
           }
         },
         "required": [

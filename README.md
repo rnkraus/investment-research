@@ -80,8 +80,8 @@ gaps from general model knowledge.
 ### Choose models independently
 
 Select the answer model and the statement-support model separately, with live progress and safe
-failure messages. Generated prose is instructed to remain English; quotations retain their
-original text.
+failure messages. Both default to GPT-6.2 Sol with low reasoning. Generated prose is instructed to
+remain English, and quotations retain their original text.
 
 ### Remove saved documents
 

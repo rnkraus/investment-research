@@ -48,6 +48,10 @@ class ResearchModel(StrEnum):
 
     TERRA = "gpt-5.6-terra"
     LUNA = "gpt-5.6-luna"
+    SOL = "gpt-6.2-sol"
+
+
+DEFAULT_RESEARCH_MODEL = ResearchModel.SOL
 
 
 class QueryDecompositionMode(StrEnum):
@@ -113,8 +117,8 @@ class ResearchRetrievalInput(
     company_id: UUID | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: AwareDatetime | None = None
-    generation_model: ResearchModel = ResearchModel.TERRA
-    support_model: ResearchModel = ResearchModel.TERRA
+    generation_model: ResearchModel = DEFAULT_RESEARCH_MODEL
+    support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     lexical_strategy: LexicalSearchStrategy | None = None
 

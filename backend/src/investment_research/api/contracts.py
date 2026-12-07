@@ -36,6 +36,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.research.contracts import (
+    DEFAULT_RESEARCH_MODEL,
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationSource,
     QueryDecompositionSelection,
@@ -239,8 +240,8 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
 
     question: Question
     context: ResearchRequestContext = Field(default_factory=ResearchRequestContext)
-    generation_model: ResearchModel = ResearchModel.TERRA
-    support_model: ResearchModel = ResearchModel.TERRA
+    generation_model: ResearchModel = DEFAULT_RESEARCH_MODEL
+    support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     lexical_strategy: LexicalSearchStrategy | None = None
 

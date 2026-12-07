@@ -99,11 +99,11 @@ query_decomposition_mode = "off"
 strategy = "none"
 
 [models]
-# Answer model. Allowed: "gpt-5.6-terra" or "gpt-5.6-luna".
+# Answer model. Allowed: "gpt-6.2-sol", "gpt-5.6-terra", or "gpt-5.6-luna".
 # Makes new answer calls only in rag_live. Does not change embeddings or replay old answers.
 answer = "gpt-5.6-terra"
 
-# Independent evidence-check model. Allowed: "gpt-5.6-terra" or "gpt-5.6-luna".
+# Independent evidence-check model. Allowed: "gpt-6.2-sol", "gpt-5.6-terra", or "gpt-5.6-luna".
 # Checks cited claims in rag_live; an abstention can require no check.
 # Offline replay cannot rejudge an old answer with another model.
 evidence_check = "gpt-5.6-terra"

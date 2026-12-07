@@ -52,7 +52,7 @@ the same port, while deterministic tests and server-side evidence validation rem
 ## M1 OpenAI adapter
 
 `OpenAIAnswerGenerator` makes one foreground, retry-free Responses API call with
-the selected `gpt-5.6-terra` or `gpt-5.6-luna` model, low reasoning, `store=false`, no tools,
+the selected `gpt-6.2-sol`, `gpt-5.6-terra`, or `gpt-5.6-luna` model, low reasoning, `store=false`, no tools,
 strict structured output, a 60-second
 operation timeout, and at most 2,000 output tokens. Its application contract admits no more than
 eight selected sources, 24,000 combined source characters, eight statements, and two evidence
