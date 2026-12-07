@@ -43,6 +43,7 @@ from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationResult,
+    ResearchModel,
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
     UnvalidatedGeneratedStatement,
@@ -418,18 +419,20 @@ def assert_accounted_query_generation_and_support(
         for operation in operations
         if operation.operation is ProviderOperationKind.ANSWER_GENERATION
     )
+    assert generation.model == ResearchModel.SOL.value
     assert generation.input_units == 120
     assert generation.output_units == 30
-    assert generation.actual_cost_micro_usd == 600
+    assert generation.actual_cost_micro_usd == 540
     assert len(generation.trace_id) == 32
     support = next(
         operation
         for operation in operations
         if operation.operation is ProviderOperationKind.STATEMENT_SUPPORT
     )
+    assert support.model == ResearchModel.SOL.value
     assert support.input_units == 90
     assert support.output_units == 10
-    assert support.actual_cost_micro_usd == 300
+    assert support.actual_cost_micro_usd == 280
     assert len(support.trace_id) == 32
 
 
