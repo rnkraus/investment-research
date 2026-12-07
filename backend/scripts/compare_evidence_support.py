@@ -272,7 +272,7 @@ def compare(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=tuple(ResearchModel), default=ResearchModel.LUNA)
+    parser.add_argument("--model", choices=tuple(ResearchModel), default=ResearchModel.LUNA_6)
     parser.add_argument("--execute", action="store_true")
     parser.add_argument("--confirm-public-synthetic", action="store_true")
     parser.add_argument("--max-spend-usd", type=_budget_argument)

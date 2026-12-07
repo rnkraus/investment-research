@@ -8,8 +8,8 @@ test.beforeEach(async ({ context }) => {
     route.fulfill({
       json: {
         provider_enabled: true,
-        generation_models: ["gpt-5.6-terra", "gpt-5.6-luna"],
-        support_models: ["gpt-5.6-terra", "gpt-5.6-luna"],
+        generation_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
+        support_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
       },
     }),
   );
@@ -296,12 +296,12 @@ test("collapsed model settings preserve independent answer and evidence-check ch
   await summary.click();
   await page
     .getByLabel("Answer model", { exact: true })
-    .selectOption("gpt-5.6-luna");
+    .selectOption("gpt-6-luna");
   await page
     .getByLabel("Evidence-check model", { exact: true })
     .selectOption("gpt-5.6-terra");
   await summary.click();
-  await expect(summary).toContainText("GPT-5.6 Luna / GPT-5.6 Terra");
+  await expect(summary).toContainText("GPT-6 Luna / GPT-5.6 Terra");
   await page
     .getByRole("button", { name: "Hide documents", exact: true })
     .click();
@@ -313,7 +313,7 @@ test("collapsed model settings preserve independent answer and evidence-check ch
   ).toBeVisible();
   await summary.click();
   await expect(page.getByLabel("Answer model", { exact: true })).toHaveValue(
-    "gpt-5.6-luna",
+    "gpt-6-luna",
   );
   await expect(
     page.getByLabel("Evidence-check model", { exact: true }),

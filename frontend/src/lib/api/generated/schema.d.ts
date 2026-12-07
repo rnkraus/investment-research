@@ -1296,7 +1296,7 @@ export interface components {
          * @description Allowlisted models for answer generation and statement support.
          * @enum {string}
          */
-        readonly ResearchModel: "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-6.2-sol";
+        readonly ResearchModel: "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-6.2-sol" | "gpt-6-luna";
         /**
          * ResearchModelOptions
          * @description Models genuinely available in the active API runtime.

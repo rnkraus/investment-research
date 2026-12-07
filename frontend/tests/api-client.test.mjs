@@ -484,8 +484,8 @@ test("research model options accept only the active runtime's allowlisted models
     provider_enabled: true,
     query_decomposition_enabled: true,
     automatic_query_decomposition_enabled: true,
-    generation_models: ["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.2-sol"],
-    support_models: ["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.2-sol"],
+    generation_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
+    support_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
   };
   let requestedPath;
   const client = createApiClient(async (path) => {
@@ -809,7 +809,7 @@ test("streamResearch sends independently selected answer and support models", as
   for await (const event of client.streamResearch({
     question: "What changed?",
     decompose_query: true,
-    generation_model: "gpt-5.6-luna",
+    generation_model: "gpt-6-luna",
     support_model: "gpt-5.6-terra",
     context: { document_ids: [DOCUMENT_ID], temporal_mode: "CURRENT" },
   })) {
@@ -820,7 +820,7 @@ test("streamResearch sends independently selected answer and support models", as
   assert.deepEqual(requestBody, {
     question: "What changed?",
     decompose_query: true,
-    generation_model: "gpt-5.6-luna",
+    generation_model: "gpt-6-luna",
     support_model: "gpt-5.6-terra",
     context: { document_ids: [DOCUMENT_ID], temporal_mode: "CURRENT" },
   });

@@ -20,7 +20,7 @@ from scripts.score_portfolio_retrieval import Case, Catalog, validate_catalog
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROFILE = REPOSITORY_ROOT / "eval/profiles/standard.example.toml"
-ModelName = Literal["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.2-sol"]
+ModelName = Literal["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6-luna", "gpt-6.2-sol"]
 CaseId = Annotated[str, Field(pattern=r"^[DAU][0-9]{2}$")]
 
 

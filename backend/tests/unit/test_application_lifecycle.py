@@ -240,6 +240,8 @@ class ApiProviderFakes:
     support_evaluator: Mock
     luna_answer_generator: Mock
     luna_support_evaluator: Mock
+    legacy_luna_answer_generator: Mock
+    legacy_luna_support_evaluator: Mock
     sol_answer_generator: Mock
     sol_support_evaluator: Mock
     embedding_factory: Mock
@@ -263,15 +265,27 @@ def install_api_provider_fakes(
     support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     luna_answer_generator = create_autospec(generator_type, instance=True)
     luna_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
+    legacy_luna_answer_generator = create_autospec(generator_type, instance=True)
+    legacy_luna_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     sol_answer_generator = create_autospec(generator_type, instance=True)
     sol_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     embedding_factory = Mock(return_value=embedding_provider)
     dense_factory = Mock(return_value=dense_retriever)
     answer_factory = Mock(
-        side_effect=(answer_generator, luna_answer_generator, sol_answer_generator)
+        side_effect=(
+            answer_generator,
+            legacy_luna_answer_generator,
+            sol_answer_generator,
+            luna_answer_generator,
+        )
     )
     support_factory = Mock(
-        side_effect=(support_evaluator, luna_support_evaluator, sol_support_evaluator)
+        side_effect=(
+            support_evaluator,
+            legacy_luna_support_evaluator,
+            sol_support_evaluator,
+            luna_support_evaluator,
+        )
     )
     monkeypatch.setattr(
         bootstrap_module,
@@ -311,6 +325,8 @@ def install_api_provider_fakes(
         support_evaluator=support_evaluator,
         luna_answer_generator=luna_answer_generator,
         luna_support_evaluator=luna_support_evaluator,
+        legacy_luna_answer_generator=legacy_luna_answer_generator,
+        legacy_luna_support_evaluator=legacy_luna_support_evaluator,
         sol_answer_generator=sol_answer_generator,
         sol_support_evaluator=sol_support_evaluator,
         embedding_factory=embedding_factory,
@@ -585,7 +601,8 @@ def test_build_api_container_wires_m1_query_resources(
                 service._answer_generator
                 is {
                     ResearchModel.TERRA: fakes.answer_generator,
-                    ResearchModel.LUNA: fakes.luna_answer_generator,
+                    ResearchModel.LUNA: fakes.legacy_luna_answer_generator,
+                    ResearchModel.LUNA_6: fakes.luna_answer_generator,
                     ResearchModel.SOL: fakes.sol_answer_generator,
                 }[answer_model]
             )
@@ -593,7 +610,8 @@ def test_build_api_container_wires_m1_query_resources(
                 service._support_evaluator
                 is {
                     ResearchModel.TERRA: fakes.support_evaluator,
-                    ResearchModel.LUNA: fakes.luna_support_evaluator,
+                    ResearchModel.LUNA: fakes.legacy_luna_support_evaluator,
+                    ResearchModel.LUNA_6: fakes.luna_support_evaluator,
                     ResearchModel.SOL: fakes.sol_support_evaluator,
                 }[support_model]
             )
@@ -615,6 +633,8 @@ def test_build_api_container_wires_m1_query_resources(
     fakes.answer_generator.close.assert_called_once_with()
     fakes.luna_support_evaluator.close.assert_called_once_with()
     fakes.luna_answer_generator.close.assert_called_once_with()
+    fakes.legacy_luna_support_evaluator.close.assert_called_once_with()
+    fakes.legacy_luna_answer_generator.close.assert_called_once_with()
     fakes.sol_support_evaluator.close.assert_called_once_with()
     fakes.sol_answer_generator.close.assert_called_once_with()
     fakes.dense_retriever.close.assert_called_once_with()
@@ -721,7 +741,8 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
                 service._answer_generator
                 is {
                     ResearchModel.TERRA: fakes.answer_generator,
-                    ResearchModel.LUNA: fakes.luna_answer_generator,
+                    ResearchModel.LUNA: fakes.legacy_luna_answer_generator,
+                    ResearchModel.LUNA_6: fakes.luna_answer_generator,
                     ResearchModel.SOL: fakes.sol_answer_generator,
                 }[answer_model]
             )
@@ -729,7 +750,8 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
                 service._support_evaluator
                 is {
                     ResearchModel.TERRA: fakes.support_evaluator,
-                    ResearchModel.LUNA: fakes.luna_support_evaluator,
+                    ResearchModel.LUNA: fakes.legacy_luna_support_evaluator,
+                    ResearchModel.LUNA_6: fakes.luna_support_evaluator,
                     ResearchModel.SOL: fakes.sol_support_evaluator,
                 }[support_model]
             )
@@ -756,8 +778,10 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
     for provider in (
         fakes.answer_generator,
         fakes.luna_answer_generator,
+        fakes.legacy_luna_answer_generator,
         fakes.support_evaluator,
         fakes.luna_support_evaluator,
+        fakes.legacy_luna_support_evaluator,
         fakes.sol_answer_generator,
         fakes.sol_support_evaluator,
         fakes.embedding_provider,
@@ -796,12 +820,7 @@ def test_build_api_container_wires_opt_in_local_model_failure_output(
             if line.startswith('{"event": "local.model_failure_output"')
         ]
         assert {(item["role"], item["model"]) for item in payloads} == {
-            ("answer", OPENAI_ANSWER_MODEL),
-            ("answer", ResearchModel.LUNA),
-            ("statement_support", OPENAI_STATEMENT_SUPPORT_MODEL),
-            ("statement_support", ResearchModel.LUNA),
-            ("answer", ResearchModel.SOL),
-            ("statement_support", ResearchModel.SOL),
+            (role, model) for role in ("answer", "statement_support") for model in ResearchModel
         }
         assert all(item["output_text"] == '{"synthetic":"model output"}' for item in payloads)
         assert all(item["truncated"] is False for item in payloads)
@@ -1351,6 +1370,10 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         assert services is not None and len(services) == len(ResearchModel) ** 2
         assert all(item._provider_operation_executor is executor for item in services.values())
         assert service._query_planner is not None and service._query_planner.executor is executor
-        assert service._luna_reranker is not None and service._luna_reranker.executor is executor
+        reranker = service._luna_reranker
+        assert reranker is not None and reranker.executor is executor
+        assert reranker.model == ResearchModel.LUNA_6
+        assert reranker.cost_policy.input_micro_usd_per_million_units == 100_000
+        assert reranker.cost_policy.output_micro_usd_per_million_units == 500_000
     finally:
         container.close()
