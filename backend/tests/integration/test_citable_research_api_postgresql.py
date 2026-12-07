@@ -492,8 +492,12 @@ def test_citable_api_does_not_publish_invalid_or_unsupported_proposals(
             if finding["rule"] == "STATEMENT_SUPPORT"
         } == dict(enumerate(REJECTION_REASONS))
     assert "synthetic-generation-key" not in response.text
-    assert len(generators[ResearchModel.TERRA].requests) == 1
-    assert len(evaluators[ResearchModel.TERRA].requests) == (0 if unknown_id else 1)
+    assert {model: len(generator.requests) for model, generator in generators.items()} == {
+        model: int(model is ResearchModel.SOL) for model in ResearchModel
+    }
+    assert {model: len(evaluator.requests) for model, evaluator in evaluators.items()} == {
+        model: int(not unknown_id and model is ResearchModel.SOL) for model in ResearchModel
+    }
     support_spans = [
         span for span in exporter.get_finished_spans() if span.name == "evidence.evaluate_support"
     ]
