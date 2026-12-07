@@ -316,7 +316,7 @@ def build_services(
                 if attribution
                 else "m1-evidence-validation-v1"
                 if support_model is ResearchModel.TERRA
-                else "m1-evidence-validation-v1-luna-support"
+                else f"m1-evidence-validation-v1-{support_model.name.lower()}-support"
             )
         ),
         insufficient_message=(

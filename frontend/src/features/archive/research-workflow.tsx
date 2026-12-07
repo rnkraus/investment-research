@@ -54,10 +54,15 @@ function safeErrorMessage(error: unknown): string {
   return archiveCopy.errors.unexpected;
 }
 
+const DEFAULT_RESEARCH_MODEL: ResearchModel = "gpt-6.2-sol";
+const MODEL_LABELS: Record<ResearchModel, string> = {
+  "gpt-5.6-terra": archiveCopy.research.terraModel,
+  "gpt-5.6-luna": archiveCopy.research.lunaModel,
+  "gpt-6.2-sol": archiveCopy.research.solModel,
+};
+
 function modelLabel(model: ResearchModel): string {
-  return model === "gpt-5.6-terra"
-    ? archiveCopy.research.terraModel
-    : archiveCopy.research.lunaModel;
+  return MODEL_LABELS[model];
 }
 
 export function ResearchWorkflow({
@@ -84,10 +89,12 @@ export function ResearchWorkflow({
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [modelOptions, setModelOptions] = useState<ResearchModelOptions>();
-  const [generationModel, setGenerationModel] =
-    useState<ResearchModel>("gpt-5.6-terra");
-  const [supportModel, setSupportModel] =
-    useState<ResearchModel>("gpt-5.6-terra");
+  const [generationModel, setGenerationModel] = useState<ResearchModel>(
+    DEFAULT_RESEARCH_MODEL,
+  );
+  const [supportModel, setSupportModel] = useState<ResearchModel>(
+    DEFAULT_RESEARCH_MODEL,
+  );
   const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(true);
   const [modelOptionsFailed, setModelOptionsFailed] = useState(false);
   const [modelOptionsRequestId, setModelOptionsRequestId] = useState(0);
@@ -104,12 +111,12 @@ export function ResearchWorkflow({
         setGenerationModel((current) =>
           options.generation_models.includes(current)
             ? current
-            : (options.generation_models[0] ?? "gpt-5.6-terra"),
+            : (options.generation_models[0] ?? DEFAULT_RESEARCH_MODEL),
         );
         setSupportModel((current) =>
           options.support_models.includes(current)
             ? current
-            : (options.support_models[0] ?? "gpt-5.6-terra"),
+            : (options.support_models[0] ?? DEFAULT_RESEARCH_MODEL),
         );
         setIsLoadingModelOptions(false);
       })
@@ -171,10 +178,10 @@ export function ResearchWorkflow({
             searchMode === "luna",
           generation_model: modelOptions.provider_enabled
             ? generationModel
-            : "gpt-5.6-terra",
+            : DEFAULT_RESEARCH_MODEL,
           support_model: modelOptions.provider_enabled
             ? supportModel
-            : "gpt-5.6-terra",
+            : DEFAULT_RESEARCH_MODEL,
           context: {
             ...filters,
             document_ids: documentIds,

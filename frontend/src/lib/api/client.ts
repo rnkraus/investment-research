@@ -164,6 +164,7 @@ const RESEARCH_EVENTS = new Set([
 const RESEARCH_MODELS = new Set<ResearchModel>([
   "gpt-5.6-terra",
   "gpt-5.6-luna",
+  "gpt-6.2-sol",
 ]);
 
 function isRecord(value: unknown): value is JsonRecord {

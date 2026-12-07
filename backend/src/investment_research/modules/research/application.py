@@ -27,6 +27,7 @@ from investment_research.modules.research.answer_validation import (
 )
 from investment_research.modules.research.citable_unit_contracts import CitableUnitLimitError
 from investment_research.modules.research.contracts import (
+    DEFAULT_RESEARCH_MODEL,
     AnswerGenerationInput,
     ResearchModel,
     ResearchProgressStage,
@@ -123,7 +124,10 @@ class AnswerResearchRequestService:
 
         selected_models = (retrieval_input.generation_model, retrieval_input.support_model)
         if self.model_services is None:
-            if selected_models != (ResearchModel.TERRA, ResearchModel.TERRA):
+            if selected_models not in (
+                (DEFAULT_RESEARCH_MODEL, DEFAULT_RESEARCH_MODEL),
+                (ResearchModel.TERRA, ResearchModel.TERRA),
+            ):
                 raise ValueError("selected research models are unavailable in this runtime")
             generation_service = self.generation_service
         else:

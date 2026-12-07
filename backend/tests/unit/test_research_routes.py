@@ -439,7 +439,12 @@ def test_research_route_streams_only_validated_statement_and_citation(
     assert service.calls == [
         (
             make_context(),
-            ResearchRetrievalInput(question=QUESTION, document_ids=(DOCUMENT_ID,)),
+            ResearchRetrievalInput(
+                question=QUESTION,
+                document_ids=(DOCUMENT_ID,),
+                generation_model=ResearchModel.SOL,
+                support_model=ResearchModel.SOL,
+            ),
         )
     ]
 

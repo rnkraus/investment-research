@@ -1296,7 +1296,7 @@ export interface components {
          * @description Allowlisted models for answer generation and statement support.
          * @enum {string}
          */
-        readonly ResearchModel: "gpt-5.6-terra" | "gpt-5.6-luna";
+        readonly ResearchModel: "gpt-5.6-terra" | "gpt-5.6-luna" | "gpt-6.2-sol";
         /**
          * ResearchModelOptions
          * @description Models genuinely available in the active API runtime.
@@ -1405,7 +1405,7 @@ export interface components {
              * @default false
              */
             readonly decompose_query: boolean;
-            /** @default gpt-5.6-terra */
+            /** @default gpt-6.2-sol */
             readonly generation_model: components["schemas"]["ResearchModel"];
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
@@ -1416,7 +1416,7 @@ export interface components {
              * @default false
              */
             readonly rerank_with_luna: boolean;
-            /** @default gpt-5.6-terra */
+            /** @default gpt-6.2-sol */
             readonly support_model: components["schemas"]["ResearchModel"];
         };
         readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchFailedEvent"];

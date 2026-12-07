@@ -37,7 +37,6 @@ from investment_research.infrastructure.generation.openai import (
     OPENAI_ANSWER_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
     OPENAI_ANSWER_MODEL,
-    OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_ANSWER_TIMEOUT_SECONDS,
     OpenAIAnswerGenerator,
 )
@@ -241,6 +240,8 @@ class ApiProviderFakes:
     support_evaluator: Mock
     luna_answer_generator: Mock
     luna_support_evaluator: Mock
+    sol_answer_generator: Mock
+    sol_support_evaluator: Mock
     embedding_factory: Mock
     dense_factory: Mock
     answer_factory: Mock
@@ -262,10 +263,16 @@ def install_api_provider_fakes(
     support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     luna_answer_generator = create_autospec(generator_type, instance=True)
     luna_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
+    sol_answer_generator = create_autospec(generator_type, instance=True)
+    sol_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     embedding_factory = Mock(return_value=embedding_provider)
     dense_factory = Mock(return_value=dense_retriever)
-    answer_factory = Mock(side_effect=(answer_generator, luna_answer_generator))
-    support_factory = Mock(side_effect=(support_evaluator, luna_support_evaluator))
+    answer_factory = Mock(
+        side_effect=(answer_generator, luna_answer_generator, sol_answer_generator)
+    )
+    support_factory = Mock(
+        side_effect=(support_evaluator, luna_support_evaluator, sol_support_evaluator)
+    )
     monkeypatch.setattr(
         bootstrap_module,
         "create_openai_embedding_provider",
@@ -304,6 +311,8 @@ def install_api_provider_fakes(
         support_evaluator=support_evaluator,
         luna_answer_generator=luna_answer_generator,
         luna_support_evaluator=luna_support_evaluator,
+        sol_answer_generator=sol_answer_generator,
+        sol_support_evaluator=sol_support_evaluator,
         embedding_factory=embedding_factory,
         dense_factory=dense_factory,
         answer_factory=answer_factory,
@@ -461,6 +470,8 @@ def test_build_api_container_wires_m1_query_resources(
         assert container.statement_support_provider is fakes.support_evaluator
         assert container.luna_answer_generator_provider is fakes.luna_answer_generator
         assert container.luna_statement_support_provider is fakes.luna_support_evaluator
+        assert container.sol_answer_generator_provider is fakes.sol_answer_generator
+        assert container.sol_statement_support_provider is fakes.sol_support_evaluator
         assert container.answer_research_request_service.tracer is container.operation_tracer
         assert container.provider_operation_executor is not None
         assert (
@@ -470,7 +481,7 @@ def test_build_api_container_wires_m1_query_resources(
         generation_accounting = container.generate_validated_answer_service._generation_accounting
         assert generation_accounting is not None
         assert generation_accounting.provider == "openai"
-        assert generation_accounting.model == OPENAI_ANSWER_MODEL
+        assert generation_accounting.model == ResearchModel.SOL
         assert (
             generation_accounting.input_overhead_units
             == OPENAI_ANSWER_ACCOUNTING_INPUT_OVERHEAD_UNITS
@@ -482,14 +493,15 @@ def test_build_api_container_wires_m1_query_resources(
         )
         assert (
             generation_accounting.cost_policy.output_micro_usd_per_million_units
-            == OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS
+            == RESEARCH_MODEL_PRICES[ResearchModel.SOL].output_micro_usd_per_million_tokens
         )
         assert (
-            container.generate_validated_answer_service._answer_generator is fakes.answer_generator
+            container.generate_validated_answer_service._answer_generator
+            is fakes.sol_answer_generator
         )
         assert (
             container.generate_validated_answer_service._support_evaluator
-            is fakes.support_evaluator
+            is fakes.sol_support_evaluator
         )
         assert dependencies is not None
         assert isinstance(dependencies.selection_profile, M1SelectionProfile)
@@ -527,7 +539,7 @@ def test_build_api_container_wires_m1_query_resources(
             index_host=provider_settings.pinecone.index_host,
             operation_timeout_seconds=provider_settings.pinecone.operation_timeout_seconds,
         )
-        assert fakes.answer_factory.call_count == 2
+        assert fakes.answer_factory.call_count == len(ResearchModel)
         fakes.answer_factory.assert_any_call(
             api_key="synthetic-generation-key",
             model=OPENAI_ANSWER_MODEL,
@@ -544,7 +556,7 @@ def test_build_api_container_wires_m1_query_resources(
             input_overhead_limit=OPENAI_ANSWER_ACCOUNTING_INPUT_OVERHEAD_UNITS,
             local_validation_output=None,
         )
-        assert fakes.support_factory.call_count == 2
+        assert fakes.support_factory.call_count == len(ResearchModel)
         fakes.support_factory.assert_any_call(
             api_key="synthetic-generation-key",
             model=OPENAI_STATEMENT_SUPPORT_MODEL,
@@ -567,17 +579,23 @@ def test_build_api_container_wires_m1_query_resources(
         )
         services = container.answer_research_request_service.model_services
         assert services is not None
-        assert len(services) == 4
+        assert len(services) == len(ResearchModel) ** 2
         for (answer_model, support_model), service in services.items():
-            assert service._answer_generator is (
-                fakes.answer_generator
-                if answer_model is ResearchModel.TERRA
-                else fakes.luna_answer_generator
+            assert (
+                service._answer_generator
+                is {
+                    ResearchModel.TERRA: fakes.answer_generator,
+                    ResearchModel.LUNA: fakes.luna_answer_generator,
+                    ResearchModel.SOL: fakes.sol_answer_generator,
+                }[answer_model]
             )
-            assert service._support_evaluator is (
-                fakes.support_evaluator
-                if support_model is ResearchModel.TERRA
-                else fakes.luna_support_evaluator
+            assert (
+                service._support_evaluator
+                is {
+                    ResearchModel.TERRA: fakes.support_evaluator,
+                    ResearchModel.LUNA: fakes.luna_support_evaluator,
+                    ResearchModel.SOL: fakes.sol_support_evaluator,
+                }[support_model]
             )
             assert service._generation_accounting is not None
             assert service._generation_accounting.model == answer_model
@@ -597,6 +615,8 @@ def test_build_api_container_wires_m1_query_resources(
     fakes.answer_generator.close.assert_called_once_with()
     fakes.luna_support_evaluator.close.assert_called_once_with()
     fakes.luna_answer_generator.close.assert_called_once_with()
+    fakes.sol_support_evaluator.close.assert_called_once_with()
+    fakes.sol_answer_generator.close.assert_called_once_with()
     fakes.dense_retriever.close.assert_called_once_with()
     fakes.embedding_provider.close.assert_called_once_with()
 
@@ -623,7 +643,7 @@ def test_build_api_container_applies_local_rag_tuning(
         assert dependencies.dense_profile.candidate_limit == 16
         assert dependencies.selection_profile.context_chunk_limit == 16
         assert dependencies.selection_profile.context_character_limit == 12_000
-        assert fakes.answer_factory.call_count == 2
+        assert fakes.answer_factory.call_count == len(ResearchModel)
         for call in fakes.answer_factory.call_args_list:
             assert call.kwargs["input_overhead_limit"] == 18_000
             if citable_units:
@@ -631,7 +651,15 @@ def test_build_api_container_applies_local_rag_tuning(
             else:
                 assert "statement_evidence_limit" not in call.kwargs
         services = container.answer_research_request_service.model_services
-        assert services is not None and len(services) == 4
+        assert services is not None and len(services) == len(ResearchModel) ** 2
+        assert (
+            container.generate_validated_answer_service
+            is services[ResearchModel.SOL, ResearchModel.SOL]
+        )
+        assert (
+            container.answer_research_request_service.generation_service
+            is container.generate_validated_answer_service
+        )
         for answer_service in services.values():
             if citable_units:
                 assert answer_service._generation_profile.generation_config_version.endswith(
@@ -680,7 +708,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             container.session_factory, include_document_attribution=True
         )
         services = container.answer_research_request_service.model_services
-        assert services is not None and len(services) == 4
+        assert services is not None and len(services) == len(ResearchModel) ** 2
         for (answer_model, support_model), service in services.items():
             assert isinstance(service._generation_input_builder, CitableGenerationInputBuilder)
             assert service._support_context_builder is build_document_contextual_support_input
@@ -689,15 +717,21 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert service._validation_profile.validation_config_version == (
                 f"m1-5-document-attribution-batch-validation-v5-{support_model.value}"
             )
-            assert service._answer_generator is (
-                fakes.answer_generator
-                if answer_model is ResearchModel.TERRA
-                else fakes.luna_answer_generator
+            assert (
+                service._answer_generator
+                is {
+                    ResearchModel.TERRA: fakes.answer_generator,
+                    ResearchModel.LUNA: fakes.luna_answer_generator,
+                    ResearchModel.SOL: fakes.sol_answer_generator,
+                }[answer_model]
             )
-            assert service._support_evaluator is (
-                fakes.support_evaluator
-                if support_model is ResearchModel.TERRA
-                else fakes.luna_support_evaluator
+            assert (
+                service._support_evaluator
+                is {
+                    ResearchModel.TERRA: fakes.support_evaluator,
+                    ResearchModel.LUNA: fakes.luna_support_evaluator,
+                    ResearchModel.SOL: fakes.sol_support_evaluator,
+                }[support_model]
             )
             assert service._provider_operation_executor is container.provider_operation_executor
             accounting = service._generation_accounting
@@ -724,6 +758,8 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         fakes.luna_answer_generator,
         fakes.support_evaluator,
         fakes.luna_support_evaluator,
+        fakes.sol_answer_generator,
+        fakes.sol_support_evaluator,
         fakes.embedding_provider,
         fakes.dense_retriever,
     ):
@@ -764,6 +800,8 @@ def test_build_api_container_wires_opt_in_local_model_failure_output(
             ("answer", ResearchModel.LUNA),
             ("statement_support", OPENAI_STATEMENT_SUPPORT_MODEL),
             ("statement_support", ResearchModel.LUNA),
+            ("answer", ResearchModel.SOL),
+            ("statement_support", ResearchModel.SOL),
         }
         assert all(item["output_text"] == '{"synthetic":"model output"}' for item in payloads)
         assert all(item["truncated"] is False for item in payloads)
@@ -1310,7 +1348,7 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         assert executor.observe_completion == options.observe_provider_completion
         assert dependencies.provider_operation_executor is executor
         services = container.answer_research_request_service.model_services
-        assert services is not None and len(services) == 4
+        assert services is not None and len(services) == len(ResearchModel) ** 2
         assert all(item._provider_operation_executor is executor for item in services.values())
         assert service._query_planner is not None and service._query_planner.executor is executor
         assert service._luna_reranker is not None and service._luna_reranker.executor is executor

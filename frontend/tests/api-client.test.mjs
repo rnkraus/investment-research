@@ -484,8 +484,8 @@ test("research model options accept only the active runtime's allowlisted models
     provider_enabled: true,
     query_decomposition_enabled: true,
     automatic_query_decomposition_enabled: true,
-    generation_models: ["gpt-5.6-terra", "gpt-5.6-luna"],
-    support_models: ["gpt-5.6-terra", "gpt-5.6-luna"],
+    generation_models: ["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.2-sol"],
+    support_models: ["gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.2-sol"],
   };
   let requestedPath;
   const client = createApiClient(async (path) => {

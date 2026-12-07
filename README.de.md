@@ -86,8 +86,8 @@ statt Lücken still mit Modellwissen zu füllen.
 ### Modelle getrennt auswählen
 
 Antwortmodell und Modell zur Aussagenprüfung unabhängig wählen, mit laufender Fortschrittsanzeige
-und sicheren Fehlermeldungen. Die Prompts verlangen englische Antworttexte; Zitate bleiben im
-Original unverändert.
+und sicheren Fehlermeldungen. Beide Rollen verwenden standardmäßig GPT-6.2 Sol auf `low`.
+Die Prompts verlangen englische Antworttexte. Zitate bleiben im Original unverändert.
 
 ### Dokumente entfernen
 

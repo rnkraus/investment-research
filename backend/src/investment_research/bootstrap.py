@@ -207,6 +207,7 @@ from investment_research.modules.research.application import (
 )
 from investment_research.modules.research.citable_generation import CitableGenerationInputBuilder
 from investment_research.modules.research.contracts import (
+    DEFAULT_RESEARCH_MODEL,
     AnswerGenerationProfile,
     ResearchModel,
     UnvalidatedGeneratedAnswer,
@@ -405,6 +406,8 @@ class ApiContainer:
     statement_support_provider: OpenAIStatementSupportEvaluator | None
     luna_answer_generator_provider: RuntimeAnswerGenerator | None
     luna_statement_support_provider: OpenAIStatementSupportEvaluator | None
+    sol_answer_generator_provider: RuntimeAnswerGenerator | None
+    sol_statement_support_provider: OpenAIStatementSupportEvaluator | None
     acceptance_dense_index: DeterministicSqliteDenseIndex | None
     operation_tracer: OpenTelemetryOperationTracer
     provider_operation_executor: ExecuteProviderOperationService | None
@@ -439,6 +442,8 @@ class ApiContainer:
                 self.statement_support_provider,
                 self.luna_answer_generator_provider,
                 self.luna_statement_support_provider,
+                self.sol_answer_generator_provider,
+                self.sol_statement_support_provider,
                 self.acceptance_dense_index,
             ):
                 if resource is not None:
@@ -536,7 +541,8 @@ def build_api_container(
     answer_generator_provider: RuntimeAnswerGenerator | None = None
     statement_support_provider: OpenAIStatementSupportEvaluator | None = None
     luna_answer_generator_provider: RuntimeAnswerGenerator | None = None
-    luna_statement_support_provider: OpenAIStatementSupportEvaluator | None = None
+    generators: dict[ResearchModel, RuntimeAnswerGenerator] = {}
+    evaluators: dict[ResearchModel, OpenAIStatementSupportEvaluator] = {}
     acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
     provider_operation_executor: ExecuteProviderOperationService | None = None
     m1_query_retrieval: M1QueryRetrievalDependencies | None = None
@@ -682,58 +688,33 @@ def build_api_container(
                 index_host=provider_settings.pinecone.index_host,
                 operation_timeout_seconds=(provider_settings.pinecone.operation_timeout_seconds),
             )
-            answer_generator_provider = answer_factory(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=OPENAI_ANSWER_MODEL,
-                operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-                input_overhead_limit=settings.rag.generation.input_overhead_limit,
-                local_validation_output=(
-                    _local_model_failure_sink("answer", OPENAI_ANSWER_MODEL)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-            )
-            statement_support_provider = create_openai_statement_support_evaluator(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=OPENAI_STATEMENT_SUPPORT_MODEL,
-                operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-                local_validation_output=(
-                    _local_model_failure_sink("statement_support", OPENAI_STATEMENT_SUPPORT_MODEL)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-                include_attribution_context=citable_units_enabled,
-                include_document_attribution_context=citable_units_enabled,
-                include_decision_reason=citable_units_enabled,
-            )
-            luna_answer_generator_provider = answer_factory(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=ResearchModel.LUNA,
-                operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-                input_overhead_limit=settings.rag.generation.input_overhead_limit,
-                local_validation_output=(
-                    _local_model_failure_sink("answer", ResearchModel.LUNA)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-            )
-            luna_statement_support_provider = create_openai_statement_support_evaluator(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=ResearchModel.LUNA,
-                operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-                local_validation_output=(
-                    _local_model_failure_sink("statement_support", ResearchModel.LUNA)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-                include_attribution_context=citable_units_enabled,
-                include_document_attribution_context=citable_units_enabled,
-                include_decision_reason=citable_units_enabled,
-            )
+            for model in ResearchModel:
+                generators[model] = answer_factory(
+                    api_key=generation_settings.api_key.get_secret_value(),
+                    model=model,
+                    operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
+                    max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
+                    input_overhead_limit=settings.rag.generation.input_overhead_limit,
+                    local_validation_output=(
+                        _local_model_failure_sink("answer", model)
+                        if settings.local_model_failure_output
+                        else None
+                    ),
+                )
+                evaluators[model] = create_openai_statement_support_evaluator(
+                    api_key=generation_settings.api_key.get_secret_value(),
+                    model=model,
+                    operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
+                    max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
+                    local_validation_output=(
+                        _local_model_failure_sink("statement_support", model)
+                        if settings.local_model_failure_output
+                        else None
+                    ),
+                    include_attribution_context=citable_units_enabled,
+                    include_document_attribution_context=citable_units_enabled,
+                    include_decision_reason=citable_units_enabled,
+                )
         except Exception:
             with ExitStack() as stack:
                 stack.callback(database.engine.dispose)
@@ -742,14 +723,15 @@ def build_api_container(
                 for resource in (
                     query_embedding_provider,
                     dense_retriever,
-                    answer_generator_provider,
-                    statement_support_provider,
-                    luna_answer_generator_provider,
-                    luna_statement_support_provider,
+                    *generators.values(),
+                    *evaluators.values(),
                 ):
                     if resource is not None:
                         stack.callback(resource.close)
             raise
+        answer_generator_provider = generators[ResearchModel.TERRA]
+        statement_support_provider = evaluators[ResearchModel.TERRA]
+        luna_answer_generator_provider = generators[ResearchModel.LUNA]
         lexical_candidate_limit = settings.rag.retrieval.lexical_candidate_limit
         m1_query_retrieval = M1QueryRetrievalDependencies(
             embedding_provider=query_embedding_provider,
@@ -936,19 +918,7 @@ def build_api_container(
         dict[tuple[ResearchModel, ResearchModel], GenerateValidatedAnswerService] | None
     ) = None
     if settings.query_providers is not None:
-        assert answer_generator_provider is not None
-        assert statement_support_provider is not None
-        assert luna_answer_generator_provider is not None
-        assert luna_statement_support_provider is not None
         assert provider_operation_executor is not None
-        generators = {
-            ResearchModel.TERRA: answer_generator_provider,
-            ResearchModel.LUNA: luna_answer_generator_provider,
-        }
-        evaluators = {
-            ResearchModel.TERRA: statement_support_provider,
-            ResearchModel.LUNA: luna_statement_support_provider,
-        }
         model_services = {
             (ResearchModel.TERRA, ResearchModel.TERRA): generate_validated_answer_service
         }
@@ -980,7 +950,7 @@ def build_api_container(
                             if citable_units_enabled
                             else M1_EVIDENCE_VALIDATION_PROFILE.validation_config_version
                             if support_model is ResearchModel.TERRA
-                            else "m1-evidence-validation-v1-luna-support"
+                            else f"m1-evidence-validation-v1-{support_model.name.lower()}-support"
                         )
                     ),
                     insufficient_message=M0_0_INSUFFICIENT_MESSAGE,
@@ -1028,6 +998,9 @@ def build_api_container(
                         else None
                     ),
                 )
+        generate_validated_answer_service = model_services[
+            (DEFAULT_RESEARCH_MODEL, DEFAULT_RESEARCH_MODEL)
+        ]
     open_original_service = OpenOriginalService(
         object_storage=object_storage.adapter,
         unit_of_work_factory=create_document_read_unit_of_work_factory(database.session_factory),
@@ -1045,7 +1018,9 @@ def build_api_container(
         answer_generator_provider=answer_generator_provider,
         statement_support_provider=statement_support_provider,
         luna_answer_generator_provider=luna_answer_generator_provider,
-        luna_statement_support_provider=luna_statement_support_provider,
+        luna_statement_support_provider=evaluators.get(ResearchModel.LUNA),
+        sol_answer_generator_provider=generators.get(ResearchModel.SOL),
+        sol_statement_support_provider=evaluators.get(ResearchModel.SOL),
         acceptance_dense_index=acceptance_dense_index,
         operation_tracer=operation_tracer,
         provider_operation_executor=provider_operation_executor,

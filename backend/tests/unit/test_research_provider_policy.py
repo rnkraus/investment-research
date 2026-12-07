@@ -250,7 +250,11 @@ def test_selected_model_service_receives_context_callback() -> None:
 
     service.answer(
         make_context(),
-        ResearchRetrievalInput(question=QUESTION, generation_model=ResearchModel.LUNA),
+        ResearchRetrievalInput(
+            question=QUESTION,
+            generation_model=ResearchModel.LUNA,
+            support_model=ResearchModel.TERRA,
+        ),
         on_context=callback,
     )
 

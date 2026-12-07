@@ -212,6 +212,7 @@ export const archiveCopy = {
     supportModelHint: "Checks whether each answer statement is supported.",
     terraModel: "GPT-5.6 Terra",
     lunaModel: "GPT-5.6 Luna",
+    solModel: "GPT-6.2 Sol",
     modelOptionsLoading: "Loading available models…",
     modelOptionsUnavailable:
       "Model choices could not be loaded. Research is paused until they are available.",
