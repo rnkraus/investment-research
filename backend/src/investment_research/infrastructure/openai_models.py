@@ -19,6 +19,7 @@ RESEARCH_MODEL_PRICES = MappingProxyType(
         ResearchModel.SOL: ResearchModelPrice(2_000_000, 10_000_000),
         ResearchModel.TERRA: ResearchModelPrice(2_000_000, 12_000_000),
         ResearchModel.LUNA: ResearchModelPrice(200_000, 1_200_000),
+        ResearchModel.LUNA_6: ResearchModelPrice(100_000, 500_000),
     }
 )
 

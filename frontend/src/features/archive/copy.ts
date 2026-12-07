@@ -211,7 +211,8 @@ export const archiveCopy = {
     supportModelLabel: "Evidence-check model",
     supportModelHint: "Checks whether each answer statement is supported.",
     terraModel: "GPT-5.6 Terra",
-    lunaModel: "GPT-5.6 Luna",
+    lunaModel: "GPT-6 Luna",
+    legacyLunaModel: "GPT-5.6 Luna",
     solModel: "GPT-6.2 Sol",
     modelOptionsLoading: "Loading available models…",
     modelOptionsUnavailable:

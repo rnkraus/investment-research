@@ -21,7 +21,7 @@ from investment_research.modules.operations.domain import (
 )
 from investment_research.modules.search.contracts import SelectedRetrievalCandidate
 
-LUNA_RERANK_CONFIG_VERSION = "openai-luna-listwise-v2"
+LUNA_RERANK_CONFIG_VERSION = "openai-gpt-6-luna-listwise-v3"
 LUNA_RERANK_POOL_LIMIT = 24
 LUNA_RERANK_MAX_OUTPUT_TOKENS = 512
 LUNA_RERANK_MAX_INPUT_BYTES = 52_000

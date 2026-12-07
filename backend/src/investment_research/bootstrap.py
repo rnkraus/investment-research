@@ -406,6 +406,8 @@ class ApiContainer:
     statement_support_provider: OpenAIStatementSupportEvaluator | None
     luna_answer_generator_provider: RuntimeAnswerGenerator | None
     luna_statement_support_provider: OpenAIStatementSupportEvaluator | None
+    legacy_luna_answer_generator_provider: RuntimeAnswerGenerator | None
+    legacy_luna_statement_support_provider: OpenAIStatementSupportEvaluator | None
     sol_answer_generator_provider: RuntimeAnswerGenerator | None
     sol_statement_support_provider: OpenAIStatementSupportEvaluator | None
     acceptance_dense_index: DeterministicSqliteDenseIndex | None
@@ -442,6 +444,8 @@ class ApiContainer:
                 self.statement_support_provider,
                 self.luna_answer_generator_provider,
                 self.luna_statement_support_provider,
+                self.legacy_luna_answer_generator_provider,
+                self.legacy_luna_statement_support_provider,
                 self.sol_answer_generator_provider,
                 self.sol_statement_support_provider,
                 self.acceptance_dense_index,
@@ -731,7 +735,7 @@ def build_api_container(
             raise
         answer_generator_provider = generators[ResearchModel.TERRA]
         statement_support_provider = evaluators[ResearchModel.TERRA]
-        luna_answer_generator_provider = generators[ResearchModel.LUNA]
+        luna_answer_generator_provider = generators[ResearchModel.LUNA_6]
         lexical_candidate_limit = settings.rag.retrieval.lexical_candidate_limit
         m1_query_retrieval = M1QueryRetrievalDependencies(
             embedding_provider=query_embedding_provider,
@@ -846,11 +850,13 @@ def build_api_container(
             ),
         )
         assert luna_answer_generator_provider is not None
-        luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA]
+        luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6]
         luna_reranker = AccountedLunaReranker(
-            provider=OpenAILunaReranker(luna_answer_generator_provider.client, ResearchModel.LUNA),
+            provider=OpenAILunaReranker(
+                luna_answer_generator_provider.client, ResearchModel.LUNA_6
+            ),
             executor=provider_operation_executor,
-            model=ResearchModel.LUNA,
+            model=ResearchModel.LUNA_6,
             cost_policy=ProviderCostPolicy(
                 input_micro_usd_per_million_units=luna_price.input_micro_usd_per_million_tokens,
                 output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
@@ -1018,7 +1024,9 @@ def build_api_container(
         answer_generator_provider=answer_generator_provider,
         statement_support_provider=statement_support_provider,
         luna_answer_generator_provider=luna_answer_generator_provider,
-        luna_statement_support_provider=evaluators.get(ResearchModel.LUNA),
+        luna_statement_support_provider=evaluators.get(ResearchModel.LUNA_6),
+        legacy_luna_answer_generator_provider=generators.get(ResearchModel.LUNA),
+        legacy_luna_statement_support_provider=evaluators.get(ResearchModel.LUNA),
         sol_answer_generator_provider=generators.get(ResearchModel.SOL),
         sol_statement_support_provider=evaluators.get(ResearchModel.SOL),
         acceptance_dense_index=acceptance_dense_index,

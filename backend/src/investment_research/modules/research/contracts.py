@@ -49,9 +49,11 @@ class ResearchModel(StrEnum):
     TERRA = "gpt-5.6-terra"
     LUNA = "gpt-5.6-luna"
     SOL = "gpt-6.2-sol"
+    LUNA_6 = "gpt-6-luna"
 
 
 DEFAULT_RESEARCH_MODEL = ResearchModel.SOL
+SELECTABLE_RESEARCH_MODELS = (ResearchModel.TERRA, ResearchModel.LUNA_6, ResearchModel.SOL)
 
 
 class QueryDecompositionMode(StrEnum):

@@ -45,10 +45,10 @@ from investment_research.modules.evidence.contracts import EvidenceValidationDec
 from investment_research.modules.research.application import ResearchProviderUnavailableError
 from investment_research.modules.research.citable_unit_contracts import CitableUnitLimitError
 from investment_research.modules.research.contracts import (
+    SELECTABLE_RESEARCH_MODELS,
     AnswerGenerationInput,
     AnswerGenerationSource,
     QueryDecompositionMode,
-    ResearchModel,
     ResearchProgressStage,
     ResearchRetrievalInput,
     UnvalidatedGeneratedAnswer,
@@ -67,10 +67,11 @@ def get_research_models(
     """Advertise only model choices backed by the active provider runtime."""
 
     model_services = service.model_services
+    available_models = SELECTABLE_RESEARCH_MODELS if model_services is not None else ()
     return ResearchModelOptions(
         provider_enabled=model_services is not None,
-        generation_models=(tuple(ResearchModel) if model_services is not None else ()),
-        support_models=(tuple(ResearchModel) if model_services is not None else ()),
+        generation_models=available_models,
+        support_models=available_models,
         query_decomposition_enabled=service.retrieval_service.query_decomposition_enabled,
         automatic_query_decomposition_enabled=service.retrieval_service.query_decomposition_enabled,
         luna_reranking_enabled=service.retrieval_service.luna_reranking_enabled,

@@ -32,6 +32,10 @@ def test_approved_models_have_distinct_prices_and_configuration_versions() -> No
     assert (
         RESEARCH_MODEL_PRICES[ResearchModel.LUNA].output_micro_usd_per_million_tokens == 1_200_000
     )
+    assert RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6].input_micro_usd_per_million_tokens == 100_000
+    assert (
+        RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6].output_micro_usd_per_million_tokens == 500_000
+    )
     assert RESEARCH_MODEL_PRICES[ResearchModel.SOL].input_micro_usd_per_million_tokens == 2_000_000
     assert (
         RESEARCH_MODEL_PRICES[ResearchModel.SOL].output_micro_usd_per_million_tokens == 10_000_000

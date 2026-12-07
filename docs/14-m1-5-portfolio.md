@@ -95,7 +95,9 @@ owner-approved on 2026-10-12, followed by bounded milestone acceptance on 2026-1
 In the current workspace, choose the document scope above the question and select individual
 documents in the collapsible sidebar. Choose answer and support models under `Model settings`.
 The local website and research API default both roles to GPT-6.2 Sol with low reasoning.
-GPT-5.6 Terra and GPT-5.6 Luna remain independently selectable for either role.
+GPT-5.6 Terra and GPT-6 Luna are independently selectable for either role. Optional Luna
+reranking also uses GPT-6 Luna, with reasoning disabled. The API still accepts the legacy
+`gpt-5.6-luna` ID to reproduce older evaluations.
 `Research details` shows the selected context. A rejected answer displays failed statements and
 their reasons alongside the failure notice.
 

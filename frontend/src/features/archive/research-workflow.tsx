@@ -57,7 +57,8 @@ function safeErrorMessage(error: unknown): string {
 const DEFAULT_RESEARCH_MODEL: ResearchModel = "gpt-6.2-sol";
 const MODEL_LABELS: Record<ResearchModel, string> = {
   "gpt-5.6-terra": archiveCopy.research.terraModel,
-  "gpt-5.6-luna": archiveCopy.research.lunaModel,
+  "gpt-5.6-luna": archiveCopy.research.legacyLunaModel,
+  "gpt-6-luna": archiveCopy.research.lunaModel,
   "gpt-6.2-sol": archiveCopy.research.solModel,
 };
 
