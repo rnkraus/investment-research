@@ -92,6 +92,10 @@ def test_report_title_preserves_explicit_fiscal_year_and_rejects_a_comparison() 
             SingleQuarterRequest(ReportingQuarter(4, 2026, True), require_quantity=True),
         ),
         (
+            "Compare Cedar's reported and adjusted gross margins for Q2 2026.",
+            SingleQuarterRequest(ReportingQuarter(2, 2026, None), require_quantity=True),
+        ),
+        (
             "How did Cedar describe its older systems in the Q3 2026 earnings call?",
             SingleQuarterRequest(ReportingQuarter(3, 2026, None), require_quantity=False),
         ),
@@ -103,6 +107,7 @@ def test_report_title_preserves_explicit_fiscal_year_and_rejects_a_comparison() 
         ("How did Cedar describe its products in the Q3 2026 earnings release?", None),
         ("How much capacity did Cedar add in Q3?", None),
         ("How much capacity did Cedar add in Q2 and Q3 2026?", None),
+        ("Compare the forecast for reported and adjusted gross margins in Q2 2026.", None),
         ("How much capacity was recorded as of February 13, 2026, during Q1 2026?", None),
     ],
 )
@@ -116,6 +121,8 @@ def test_single_quarter_followup_requires_one_explicit_period_and_supported_requ
     ("wording", "q3_title", "prefer_releases"),
     [
         ("from Q2 to Q3 releases", "Example Q3 2026 earnings release", True),
+        ("from Q2 to Q3 using the respective releases", "Example Q3 2026 earnings release", True),
+        ("from Q2 to Q3 using the respective releases", "Example Q3 2026 presentation", False),
         ("from Q2 to Q3", "Example Q3 2026 earnings release", False),
         ("from the Q2 release to the Q3 transcript", "Example Q3 2026 earnings release", False),
         ("from Q2 to Q3 releases", "Example Q3 2026 earnings release transcript", False),
@@ -153,6 +160,47 @@ def passage(number: int, document: int, text: str, *terms: str) -> QuarterPassag
         ),
         lexemes=frozenset(terms),
     )
+
+
+@pytest.mark.parametrize("compare_periods", [False, True])
+def test_quarter_followup_prefers_reported_margins_on_the_requested_basis(
+    compare_periods: bool,
+) -> None:
+    q2 = ReportingQuarter(2, 2026, None)
+    q3 = ReportingQuarter(3, 2026, None)
+    quarters = (q2, q3) if compare_periods else (q2,)
+    question = (
+        "Compare Cedar's reported GAAP gross margins for Q2 and Q3 2026."
+        if compare_periods
+        else "Compare Cedar's reported and adjusted gross margins for Q2 2026."
+    )
+    strong_overlap = frozenset({"cedar", "report", "adjust", "gaap", "gross", "margin"})
+    passages = (
+        passage(11, 1, "Adjusted gross margin was 35%.", *strong_overlap),
+        passage(
+            12,
+            1,
+            "We expect gross margin of 30% and adjusted gross margin of 35%.",
+            *strong_overlap,
+        ),
+        passage(
+            13, 1, "Gross margin was 25%. On a non-GAAP(*) basis, gross margin was 26%.", "margin"
+        ),
+        passage(14, 2, "Gross margin was 27%. Non-GAAP gross margin was 28%.", "margin"),
+    )
+    result = add_quarter_context(
+        question,
+        quarters,
+        {UUID(int=1): q2, UUID(int=2): q3},
+        passages,
+        strong_overlap,
+        (),
+        chunk_limit=8,
+        character_limit=24_000,
+    )
+    assert {item.chunk_id for item in result} == {
+        row.hit.chunk_id for row in (passages[2:] if compare_periods else passages[2:3])
+    }
 
 
 @pytest.mark.parametrize(

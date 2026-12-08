@@ -49,7 +49,8 @@ _CAPITAL_SPENDING = re.compile(r"\b(?:capital[\s-]+expenditures?|capex)\b", re.I
 _RELEASE_LABEL = r"(?:earnings|(?:financial[\s-]+)?results|quarterly|press)[\s-]+release"
 _RELEASE_TITLE = re.compile(rf"\b{_RELEASE_LABEL}\b", re.IGNORECASE)
 _REQUESTED_RELEASES = re.compile(
-    rf"\b(?:{_RELEASE_LABEL}|q[1-4]\b(?:[\s-]+(?:fy\s*)?20\d{{2}})?[\s-]+release)s?\b",
+    rf"\b(?:{_RELEASE_LABEL}|q[1-4]\b(?:[\s-]+(?:fy\s*)?20\d{{2}})?[\s-]+release)s?\b"
+    r"|\brespective releases\b",
     re.IGNORECASE,
 )
 _OTHER_REPORT_FORMATS = re.compile(r"\b(?:transcripts?|presentations?|slides?)\b", re.IGNORECASE)
@@ -124,17 +125,23 @@ _EPS_AMOUNT = re.compile(
     r"(?:grew|rose|fell|increased|decreased|declined)\s+(?:by\s+)?"
     r"\d+(?:\.\d+)?\s*%\s+to\s+)?\$\s*\d+(?:\.\d+)?"
 )
-_EPS_ADJUSTED_BASIS = re.compile(r"\b(?:non\s*-?\s*gaap|adjusted)\s*(?:\(\*+\))?\s+basis\b")
+_ADJUSTED_BASIS = re.compile(r"\b(?:non\s*-?\s*gaap|adjusted)\s*(?:\(\*+\))?\s+basis\b")
 _REPORTED_CLAUSE_BOUNDARY = re.compile(r"(?<!u\.s\.)(?<=[.!?])\s+|[;\u2022\uf0b7]")
 _NET_SALES = r"\bnet sales\b"
-_GROSS_MARGIN = r"\bgross margin\b"
+_GROSS_MARGIN = r"\bgross margins?\b"
 _ADJUSTED_METRIC = r"\b(?:adjusted|non\s*[-\u2013]?\s*gaap)\b"
+_MARGIN_PAIR_REQUEST = re.compile(
+    rf"(?:\b(?:reported|gaap) and {_ADJUSTED_METRIC}"
+    rf"|{_ADJUSTED_METRIC} and (?:reported|gaap))\s+{_GROSS_MARGIN}",
+    re.IGNORECASE,
+)
+_GAAP_MARGIN_REQUEST = re.compile(rf"\bgaap\s+{_GROSS_MARGIN}")
 _NET_SALES_AMOUNT = re.compile(
     rf"{_NET_SALES}\s+(?:(?:of|was|were|reached|totaled)\s+)?{_AMOUNT_PATTERN}"
 )
 _GROSS_MARGIN_PERCENT = re.compile(
     rf"(?:(?P<adjusted>{_ADJUSTED_METRIC})\s+)?(?:\bgaap\s+)?{_GROSS_MARGIN}"
-    r"\s+(?:(?:of|was|were|reached)\s+)?\d+(?:\.\d+)?\s*%"
+    r"\s+(?:(?:of|was|were|reached)\s+)?[-\u2212]?\d+(?:\.\d+)?\s*%"
 )
 _MARGIN_ADJUSTMENT_SUFFIX = re.compile(rf"\s*(?:\(\s*|on\s+(?:an?\s+)?){_ADJUSTED_METRIC}")
 _PROFITABILITY = r"\bprofitability\b"
@@ -271,7 +278,13 @@ def report_quarter(title: str) -> ReportingQuarter | None:
 
 def requested_single_quarter(question: str) -> SingleQuarterRequest | None:
     """Recognize a bounded quantitative or descriptive follow-up for one quarter."""
-    quantitative = bool(_QUANTITY_QUESTION.search(question))
+    quantitative = bool(
+        _QUANTITY_QUESTION.search(question)
+        or (
+            _MARGIN_PAIR_REQUEST.search(question)
+            and not (_OUTLOOK.search(question) or _FORECAST_REQUEST.search(question))
+        )
+    )
     descriptive = bool(
         _REQUESTED_CALL.search(question) and _TRANSCRIPT_DESCRIPTION.search(question)
     )
@@ -435,7 +448,7 @@ def _has_us_revenue_growth(body: str) -> bool:
 def _has_reported_and_adjusted_eps(body: str, *, allow_basis_clause: bool = False) -> bool:
     values = {
         label["adjusted"] is not None
-        or (allow_basis_clause and _EPS_ADJUSTED_BASIS.search(clause, 0, label.start()) is not None)
+        or (allow_basis_clause and _ADJUSTED_BASIS.search(clause, 0, label.start()) is not None)
         for clause in _reported_clauses(body)
         for label in _EPS_LABEL.finditer(clause)
         if _EPS_AMOUNT.match(clause, label.end())
@@ -454,6 +467,17 @@ def _has_profitability_with_cause(body: str) -> bool:
     return any(_PROFITABILITY_WITH_CAUSE.search(clause) for clause in _reported_clauses(body))
 
 
+def _reported_margin_bases(body: str) -> set[bool]:
+    """Identify whether reported margin values are adjusted."""
+    return {
+        match["adjusted"] is not None
+        or _ADJUSTED_BASIS.search(clause, 0, match.start()) is not None
+        or _MARGIN_ADJUSTMENT_SUFFIX.match(clause, match.end()) is not None
+        for clause in _reported_clauses(body)
+        for match in _GROSS_MARGIN_PERCENT.finditer(clause)
+    }
+
+
 def _requested_metric_evidence(
     question: str, *, single_quarter: bool
 ) -> Callable[[str], bool] | None:
@@ -467,6 +491,11 @@ def _requested_metric_evidence(
         return _has_profitability_with_cause
     if _EPS_PAIR_REQUEST.search(question):
         return _has_reported_and_adjusted_eps
+    if not (_OUTLOOK.search(question) or _FORECAST_REQUEST.search(question)):
+        if _MARGIN_PAIR_REQUEST.search(question):
+            return lambda body: _reported_margin_bases(body) == {False, True}
+        if _GAAP_MARGIN_REQUEST.search(question) and not re.search(_ADJUSTED_METRIC, question):
+            return lambda body: False in _reported_margin_bases(body)
     if (
         re.search(_US_DOLLAR, question)
         and _REVENUE.search(question)
@@ -507,11 +536,7 @@ def _reported_sales_and_margin_passages(
         clauses = tuple(_reported_clauses(_normalized(hit.text)))
         if quarter not in sales and any(_NET_SALES_AMOUNT.search(clause) for clause in clauses):
             sales[quarter] = hit
-        if quarter not in margins and any(
-            not match["adjusted"] and not _MARGIN_ADJUSTMENT_SUFFIX.match(clause, match.end())
-            for clause in clauses
-            for match in _GROSS_MARGIN_PERCENT.finditer(clause)
-        ):
+        if quarter not in margins and False in _reported_margin_bases(_normalized(hit.text)):
             margins[quarter] = hit
 
     if not all(quarter in sales and quarter in margins for quarter in quarters):
