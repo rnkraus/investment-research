@@ -298,14 +298,12 @@ Minimum operational views:
 - vector-index drift and reconciliation repairs;
 - deletion backlog and backup/restore status after hosting.
 
-The provisional M1 AI-provider budget target is **EUR 5 per month**. Because the approved provider
-prices and canonical ledger use US dollars, the local M1 runtime enforces a fixed hard ceiling of
-**USD 5 per workspace and UTC month** (`5,000,000` micro-USD). This fixed ceiling deliberately avoids
-runtime foreign-exchange dependencies and must be reviewed before the provider billing currency,
-workspace model, or deployment scope changes. It does not claim that later hosted infrastructure can
-fit inside the same amount. Record attributable usage for each AI operation and configure matching
-provider-side spending limits where available. Add hosted alerts before public release; avoid
-building a complex alerting stack for local-only development.
+The local M1 runtime enforces an owner-approved ceiling of **USD 10 per workspace and UTC month**
+(`10,000,000` micro-USD) for paid AI-provider operations. A local deployment can configure a lower
+budget. The canonical ledger uses US dollars and checks the configured budget before each provider
+call. Review the ceiling before changing the provider billing currency, workspace model, or
+deployment scope. Record attributable usage for each AI operation and configure matching
+provider-side spending limits where available. Add hosted alerts before public release.
 
 ## 11. Delivery and change safety
 

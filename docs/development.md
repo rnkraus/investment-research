@@ -91,7 +91,8 @@ chmod 600 .secrets/pinecone_index_api_key
 
 `touch` and `chmod` leave any existing file contents untouched. Do not paste keys into shell
 commands or terminal output.
-Set `INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD=5000000` and the hostname-only
+Set `INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD` to a positive amount up to `10000000`
+(USD 10 per workspace and UTC month) and set the hostname-only
 `INVESTMENT_RESEARCH_PINECONE_INDEX_HOST` in the ignored `.env`. Do not put the five provider keys
 there for Compose: `compose.m1-live.yaml` mounts their files only into the process that needs each
 key. The optional `*_SECRET_FILE` entries in `.env.example` select alternative source paths; the
