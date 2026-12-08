@@ -140,8 +140,8 @@ _NET_SALES_AMOUNT = re.compile(
     rf"{_NET_SALES}\s+(?:(?:of|was|were|reached|totaled)\s+)?{_AMOUNT_PATTERN}"
 )
 _GROSS_MARGIN_PERCENT = re.compile(
-    rf"(?:(?P<adjusted>{_ADJUSTED_METRIC})\s+)?(?:\bgaap\s+)?{_GROSS_MARGIN}"
-    r"\s+(?:(?:of|was|were|reached)\s+)?[-\u2212]?\d+(?:\.\d+)?\s*%"
+    rf"(?:(?P<adjusted>{_ADJUSTED_METRIC})\s+)?(?P<gaap>\bgaap\s+)?{_GROSS_MARGIN}"
+    r"\s+(?:(?:of|was|were|reached|%)\s+)?[-\u2212]?\d+(?:\.\d+)?\s*%"
 )
 _MARGIN_ADJUSTMENT_SUFFIX = re.compile(rf"\s*(?:\(\s*|on\s+(?:an?\s+)?){_ADJUSTED_METRIC}")
 _PROFITABILITY = r"\bprofitability\b"
@@ -467,7 +467,7 @@ def _has_profitability_with_cause(body: str) -> bool:
     return any(_PROFITABILITY_WITH_CAUSE.search(clause) for clause in _reported_clauses(body))
 
 
-def _reported_margin_bases(body: str) -> set[bool]:
+def _reported_margin_bases(body: str, *, explicit_gaap: bool = False) -> set[bool]:
     """Identify whether reported margin values are adjusted."""
     return {
         match["adjusted"] is not None
@@ -475,7 +475,16 @@ def _reported_margin_bases(body: str) -> set[bool]:
         or _MARGIN_ADJUSTMENT_SUFFIX.match(clause, match.end()) is not None
         for clause in _reported_clauses(body)
         for match in _GROSS_MARGIN_PERCENT.finditer(clause)
+        if not explicit_gaap or match["gaap"] is not None
     }
+
+
+def _asks_for_reported_gaap_margin(question: str) -> bool:
+    return bool(
+        _GAAP_MARGIN_REQUEST.search(question)
+        and not re.search(_ADJUSTED_METRIC, question)
+        and not (_OUTLOOK.search(question) or _FORECAST_REQUEST.search(question))
+    )
 
 
 def _requested_metric_evidence(
@@ -491,11 +500,12 @@ def _requested_metric_evidence(
         return _has_profitability_with_cause
     if _EPS_PAIR_REQUEST.search(question):
         return _has_reported_and_adjusted_eps
-    if not (_OUTLOOK.search(question) or _FORECAST_REQUEST.search(question)):
-        if _MARGIN_PAIR_REQUEST.search(question):
-            return lambda body: _reported_margin_bases(body) == {False, True}
-        if _GAAP_MARGIN_REQUEST.search(question) and not re.search(_ADJUSTED_METRIC, question):
-            return lambda body: False in _reported_margin_bases(body)
+    if _MARGIN_PAIR_REQUEST.search(question) and not (
+        _OUTLOOK.search(question) or _FORECAST_REQUEST.search(question)
+    ):
+        return lambda body: _reported_margin_bases(body) == {False, True}
+    if _asks_for_reported_gaap_margin(question):
+        return lambda body: False in _reported_margin_bases(body)
     if (
         re.search(_US_DOLLAR, question)
         and _REVENUE.search(question)
@@ -567,6 +577,7 @@ def add_quarter_context(
     normalized_question = _normalized(question)
     measure_labels = set(_MEASURE_LABEL.findall(normalized_question))
     asks_capital_outlook = bool(_OUTLOOK.search(question) and _CAPITAL_SPENDING.search(question))
+    prefer_explicit_gaap = _asks_for_reported_gaap_margin(normalized_question)
     requested_evidence = _requested_metric_evidence(
         normalized_question, single_quarter=len(quarters) == 1
     )
@@ -591,6 +602,10 @@ def add_quarter_context(
             if not require_quantity or contains_reported_quantity(item.hit.text)
         ),
         key=lambda item: (
+            not (
+                prefer_explicit_gaap
+                and False in _reported_margin_bases(_normalized(item.hit.text), explicit_gaap=True)
+            ),
             not (requested_evidence is not None and requested_evidence(_normalized(item.hit.text))),
             -score(item.hit.text, item.lexemes),
             len(item.hit.text),

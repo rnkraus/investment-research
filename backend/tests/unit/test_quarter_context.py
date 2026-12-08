@@ -203,6 +203,37 @@ def test_quarter_followup_prefers_reported_margins_on_the_requested_basis(
     }
 
 
+@pytest.mark.parametrize("explicit_gaap", [True, False])
+def test_gaap_margin_comparison_ranks_explicit_table_rows_ahead_of_summary(
+    explicit_gaap: bool,
+) -> None:
+    question = "Compare Cedar's Q2 and Q3 2026 GAAP gross margins using the respective releases."
+    q2, q3 = comparison_quarters(question)
+    terms = frozenset({"cedar", "gross", "margin", "gaap"})
+    highlights = (
+        passage(15, 1, "Cedar gross margin of 12.5%.", *terms),
+        passage(16, 2, "Cedar gross margin of 13.2%.", *terms),
+    )
+    basis = "GAAP" if explicit_gaap else "Non-GAAP"
+    tables = (
+        passage(17, 1, f"Q2'26 Q2'25\n{basis} gross margin % 12.5 % 11.6 %", "margin"),
+        passage(18, 2, f"Q3'26 Q3'25\n{basis} gross margin % 13.2 % 12.0 %", "margin"),
+    )
+    result = add_quarter_context(
+        question,
+        (q2, q3),
+        {UUID(int=1): q2, UUID(int=2): q3},
+        (*highlights, *tables),
+        terms,
+        (),
+        chunk_limit=8,
+        character_limit=24_000,
+    )
+    assert {item.chunk_id for item in result} == {
+        row.hit.chunk_id for row in (tables if explicit_gaap else highlights)
+    }
+
+
 @pytest.mark.parametrize(
     ("actual_metric", "outlook_year", "header", "matching_pair"),
     [
