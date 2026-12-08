@@ -25,7 +25,10 @@ from investment_research.modules.evidence.contracts import (
     OriginalSupportRange,
 )
 from investment_research.modules.evidence.persistence import EvidenceSpanRow, StatementEvidenceRow
-from investment_research.modules.evidence.support_context import original_attribution_prefix_range
+from investment_research.modules.evidence.support_context import (
+    original_attribution_disclosure_range,
+    original_attribution_prefix_range,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.pdf_table_units import (
@@ -254,9 +257,27 @@ class PostgresCanonicalEvidenceSourceReader:
                     text=block.text[start:end],
                 )
             )
-            remaining -= end - start + 2  # Separate the original prefixes with a blank line.
+            remaining -= end - start + 2  # Separate the original ranges with a blank line.
         if not ranges:
             return None
+        if source_locator_kind is SourceLocatorKind.PDF_PAGE and blocks[0].page_number == 1:
+            for block in blocks:
+                if block.page_number != 2:
+                    continue
+                disclosure = original_attribution_disclosure_range(
+                    block.text, character_limit=remaining
+                )
+                if disclosure is not None:
+                    start, end = disclosure
+                    ranges.append(
+                        OriginalSupportRange(
+                            structure_block_id=block.id,
+                            start_character=start,
+                            end_character=end,
+                            text=block.text[start:end],
+                        )
+                    )
+                    break
         return OriginalSupportContext(
             policy_version=M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
             workspace_id=context.workspace_id,

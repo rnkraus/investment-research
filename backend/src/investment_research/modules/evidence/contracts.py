@@ -134,11 +134,11 @@ class ResolvedEvidenceSpan(ImmutableEvidenceContract):
 M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT = 800
 PDF_ATTRIBUTION_BLOCK_LIMIT = 3
 M1_5_SUPPORT_CONTEXT_POLICY_VERSION: Final = "m1-5-same-block-attribution-v1"
-M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-prefix-attribution-v2"
+M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-opening-attribution-v3"
 
 
 class OriginalSupportRange(ImmutableEvidenceContract):
-    """One visible, bounded exact prefix anchored in an original block."""
+    """One visible, bounded exact range anchored in an original block."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
@@ -157,10 +157,10 @@ class OriginalSupportRange(ImmutableEvidenceContract):
 
 
 class OriginalSupportContext(OriginalSupportRange):
-    """Scoped original prefixes for attribution under one context policy."""
+    """Scoped original ranges for attribution under one context policy."""
 
     policy_version: Literal[
-        "m1-5-same-block-attribution-v1", "m1-5-document-prefix-attribution-v2"
+        "m1-5-same-block-attribution-v1", "m1-5-document-opening-attribution-v3"
     ] = M1_5_SUPPORT_CONTEXT_POLICY_VERSION
     workspace_id: UUID | None = None
     processing_run_id: UUID | None = None
