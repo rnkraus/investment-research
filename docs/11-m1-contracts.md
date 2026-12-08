@@ -565,9 +565,10 @@ the final canonical recheck uses the same question. No public API schema or temp
 filter changes. Model compliance still requires evaluation; exact quote matching alone cannot
 establish date-specific answer relevance.
 
-Document attribution v3 keeps exact opening ranges from the first three PDF blocks. The context
-can include page-one prefixes and one complete forward-looking disclaimer sentence from page two
-within the shared 800-code-point limit. The ranges can identify the reporting company and report
+Document attribution v4 keeps exact opening ranges from the first three PDF blocks. The context
+can include page-one prefixes and one complete disclosure sentence from page two, within the
+shared 800-code-point limit. It accepts a forward-looking disclaimer or a non-GAAP disclosure
+referring to the report or its appendix. The ranges can identify the reporting company and report
 title. Attribution to an individual speaker or analyst requires the cited source text.
 Neither profile translates quotations or changes canonical source text. This instruction applies
 to Terra and Luna alike; it is not a deterministic language validator or a new quality result.

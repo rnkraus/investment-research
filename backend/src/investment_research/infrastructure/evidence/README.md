@@ -38,8 +38,9 @@ The reader returns canonical facts rather than deciding whether they pass curren
 The M1.5 source-ID API and the standalone `document_attribution` profile enable an additional
 bounded opening-block read. It filters by the same trusted workspace, document version, and
 processing-run identifiers as the candidate and reads the first three PDF blocks in ordinal order.
-It preserves page-one prefixes and can also use one complete forward-looking disclaimer sentence
-from page two as issuer context when both pages are present in that read. Other sources and PDFs
+It preserves page-one prefixes and can also use one complete issuer disclosure sentence from
+page two when both pages are present in that read. The sentence can be a forward-looking
+disclaimer or a non-GAAP disclosure referring to the report or its appendix. Other sources and PDFs
 without a parsed page one use the first block only. The joined ranges and separators fit within
 800 Unicode code points. Each range retains its own original block and offsets through the final
 validation replay.
