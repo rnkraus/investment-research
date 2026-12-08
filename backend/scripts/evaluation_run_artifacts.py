@@ -8,6 +8,11 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from investment_research.modules.evidence.contracts import ValidationFinding
+from investment_research.modules.research.contracts import (
+    M1_GENERATED_STATEMENT_LIMIT,
+    UnvalidatedGeneratedStatement,
+)
 from investment_research.rag_settings import RagSettings
 from scripts.evaluate_portfolio import OfflineResult, score_snapshot
 from scripts.evaluation_profiles import (
@@ -58,6 +63,16 @@ class SavedManifest(ArtifactModel):
     usage_by_case: tuple[CaseUsage, ...] = Field(default=(), max_length=3_000)
 
 
+class SavedRejectedProposal(ArtifactModel):
+    statements: tuple[UnvalidatedGeneratedStatement, ...] = Field(
+        max_length=M1_GENERATED_STATEMENT_LIMIT
+    )
+
+
+class SavedRejection(ArtifactModel):
+    findings: tuple[ValidationFinding, ...] = Field(max_length=128)
+
+
 class SavedObservation(ArtifactModel):
     case: CaseId
     repetition: int = Field(default=1, ge=1, le=10)
@@ -65,6 +80,8 @@ class SavedObservation(ArtifactModel):
     status: Literal["retrieved", "searched", "STREAMED", "INSUFFICIENT", "REJECTED", "failed"]
     elapsed_ms: int = Field(ge=0)
     provider_usage: UsageSummary | None = None
+    rejected_proposal: SavedRejectedProposal | None = None
+    rejection: SavedRejection | None = None
 
     @property
     def key(self) -> tuple[str, str | None, int]:

@@ -11,11 +11,13 @@ from time import monotonic
 from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.bootstrap import ApiContainer, build_api_container
+from investment_research.modules.evidence.contracts import EvidenceValidationDecision
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     QueryDecompositionMode,
     ResearchModel,
     ResearchRetrievalInput,
+    UnvalidatedGeneratedAnswer,
 )
 from investment_research.settings import ApiSettings, load_api_settings
 from scripts.evaluation_profiles import (
@@ -154,6 +156,20 @@ def collect_case(
         selected = selection(case, repetition, prepared, sources)
         prepared_input = prepared
 
+    def capture_rejection(
+        proposal: UnvalidatedGeneratedAnswer, decision: EvidenceValidationDecision
+    ) -> None:
+        # The local journal explicitly opts into reasons omitted by normal serialization.
+        findings = [
+            finding.model_dump(mode="json") | {"support_reason": finding.support_reason}
+            for finding in decision.findings
+        ]
+        record.update(
+            rejected_proposal=proposal.model_dump(mode="json"),
+            rejection=decision.model_dump(mode="json", exclude={"findings"})
+            | {"findings": findings},
+        )
+
     started = monotonic()
     try:
         if profile.mode == "retrieval_live":
@@ -169,10 +185,7 @@ def collect_case(
                 context,
                 command,
                 on_context=capture,
-                on_rejection=lambda proposal, decision: record.update(
-                    rejected_proposal=proposal.model_dump(mode="json"),
-                    rejection=decision.model_dump(mode="json"),
-                ),
+                on_rejection=capture_rejection,
             )
             record.update(status=result.answer.state.value, result=result.model_dump(mode="json"))
     except RunBudgetExceededError:
