@@ -812,8 +812,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v18"
-    assert "citable-units-en-v18" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v19"
+    assert "citable-units-en-v19" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
@@ -881,20 +881,26 @@ def test_both_approved_models_use_the_same_id_contract(model: ResearchModel) -> 
     assert client.responses.calls[0]["model"] == model.value
 
 
-def test_requested_report_title_is_serialized_with_its_own_units() -> None:
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("report_title", "Cedar Q3 2026 Earnings Release"),
+        ("text_source_author", "Cedar Research Desk"),
+    ],
+)
+def test_source_metadata_is_serialized_with_its_own_unchanged_units(field: str, value: str) -> None:
     plain = make_input()
     (source,) = plain.catalog.sources
-    title = "Cedar Q3 2026 Earnings Release"
     scoped = CitableAnswerGenerationInput.from_catalog(
         context=plain.context,
         question=plain.question,
         catalog=plain.catalog.model_copy(
-            update={"sources": (source.model_copy(update={"report_title": title}),)}
+            update={"sources": (source.model_copy(update={field: value}),)}
         ),
     )
     generator, _ = make_generator(scoped)
     (annotated,) = json.loads(generator._serialize_input(scoped))["sources"]
-    assert annotated["report_title"] == title
+    assert annotated[field] == value
     assert (
         annotated["units"] == json.loads(generator._serialize_input(plain))["sources"][0]["units"]
     )

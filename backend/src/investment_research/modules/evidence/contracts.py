@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from investment_research.modules.documents.domain import (
+    DocumentCategory,
     DocumentLifecycleState,
     DocumentTitle,
     SourceAuthorName,
@@ -223,6 +224,8 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     document_current_version_id: UUID | None
     document_version_id: UUID
     document_title: DocumentTitle | None = None
+    document_category: DocumentCategory | None = None
+    text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
     version_published_at: AwareDatetime | None = None
     version_available_at: AwareDatetime | None
     version_captured_at: AwareDatetime
@@ -352,6 +355,7 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     attribution_context: OriginalSupportContext
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def require_same_original_source(self) -> Self:
@@ -380,6 +384,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
         ):
             raise ValueError("table unit context requires a cited PDF page")
+        if self.text_source_author is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.TEXT_PASSAGE
+        ):
+            raise ValueError("source author context requires a cited text passage")
         return self
 
 

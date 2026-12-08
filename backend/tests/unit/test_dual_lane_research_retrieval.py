@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from investment_research.infrastructure.operations.opentelemetry import OpenTelemetryOperationTracer
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import (
     ExecuteProviderOperationService,
@@ -99,7 +99,7 @@ from investment_research.modules.search.ports import (
     SearchProviderError,
     SearchProviderTransientError,
 )
-from investment_research.modules.search.quarter_context import QuarterPassage
+from investment_research.modules.search.quarter_context import QuarterPassage, QuarterReport
 from investment_research.modules.search.reranking_contracts import (
     BGE_RERANK_CONFIG_VERSION,
     BGE_RERANK_MODEL,
@@ -1327,11 +1327,13 @@ def test_quarter_followup_respects_manual_company_scope(request_releases: bool) 
     company_id = UUID(int=654)
     transcript_id = UUID(int=657)
     uow = RecordingUnitOfWork(lexical_hits=(q2,))
-    uow.lexical_search_mock.quarter_report_titles.return_value = {
-        q2.document_id: "Example Q2 2026 earnings release",
-        q3.document_id: "Example Q3 2026 earnings release",
-        transcript_id: "Example Q3 2026 earnings call transcript",
-    }
+    uow.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
+        {
+            q2.document_id: "Example Q2 2026 earnings release",
+            q3.document_id: "Example Q3 2026 earnings release",
+            transcript_id: "Example Q3 2026 earnings call transcript",
+        }
+    )
     terms = frozenset({"oper", "margin"})
     uow.lexical_search_mock.quarter_passages.return_value = (
         (QuarterPassage(q2, terms), QuarterPassage(q3, terms)),
@@ -1395,7 +1397,7 @@ def test_single_quarter_followup_requires_eligible_requested_calls(
     if scenario != "missing_call":
         titles[call.document_id] = "Cedar FY2026 Q3 Corrected Earnings Call Transcript"
     uow = RecordingUnitOfWork(lexical_hits=(initial,))
-    uow.lexical_search_mock.quarter_report_titles.return_value = titles
+    uow.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(titles)
     terms = frozenset({"older", "system"} if descriptive else {"capac", "add"})
     uow.lexical_search_mock.quarter_passages.return_value = ((QuarterPassage(call, terms),), terms)
     priority = create_autospec(CompanyPriorityReader, instance=True)
@@ -1465,10 +1467,12 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
         }
     )
     unit_of_work = RecordingUnitOfWork(lexical_hits=(initial,))
-    unit_of_work.lexical_search_mock.quarter_report_titles.return_value = {
-        initial.document_id: "Cedar FY2027 Q2 Earnings Presentation",
-        release.document_id: "Cedar FY2027 Q2 Earnings Release",
-    }
+    unit_of_work.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
+        {
+            initial.document_id: "Cedar FY2027 Q2 Earnings Presentation",
+            release.document_id: "Cedar FY2027 Q2 Earnings Release",
+        }
+    )
     terms = frozenset({"oper", "expens"})
     unit_of_work.lexical_search_mock.quarter_passages.return_value = (
         (QuarterPassage(release, terms),),
@@ -1522,10 +1526,12 @@ def test_ranked_report_evidence_can_enter_context_from_rrf_rank_nine(manual_comp
         }
     )
     unit_of_work = RecordingUnitOfWork(lexical_hits=(*initial, evidence))
-    unit_of_work.lexical_search_mock.quarter_report_titles.return_value = {
-        base.document_id: "Cedar FY2026 Q1 Earnings Release",
-        evidence.document_id: "Cedar FY2026 Q2 Earnings Presentation",
-    }
+    unit_of_work.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
+        {
+            base.document_id: "Cedar FY2026 Q1 Earnings Release",
+            evidence.document_id: "Cedar FY2026 Q2 Earnings Presentation",
+        }
+    )
     priority = create_autospec(CompanyPriorityReader, instance=True)
     priority.resolve.side_effect = [
         CompanyPriorityMatch(frozenset(), "no_company_match", 0),
@@ -1591,10 +1597,12 @@ def test_quarter_followup_reserves_forecast_and_reported_revenue_at_the_context_
     )
     uow = RecordingUnitOfWork(lexical_hits=(outlook, *others))
     uow.lexical_search_mock.search_pages.return_value = ()
-    uow.lexical_search_mock.quarter_report_titles.return_value = {
-        outlook.document_id: "Cedar Q2 2027 earnings release",
-        actual.document_id: "Cedar Q3 2027 supplemental figures",
-    }
+    uow.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
+        {
+            outlook.document_id: "Cedar Q2 2027 earnings release",
+            actual.document_id: "Cedar Q3 2027 supplemental figures",
+        }
+    )
     terms = frozenset({"revenu", "guidanc"})
     uow.lexical_search_mock.quarter_passages.return_value = (
         (QuarterPassage(outlook, terms), QuarterPassage(actual, terms)),
@@ -1647,6 +1655,13 @@ def test_quarter_followup_reserves_forecast_and_reported_revenue_at_the_context_
     assert outlook.text not in span.to_json()
 
 
+def make_quarter_reports(titles: dict[UUID, str]) -> dict[UUID, QuarterReport]:
+    return {
+        document: QuarterReport(title, DocumentCategory.EARNINGS_BRIEF, None)
+        for document, title in titles.items()
+    }
+
+
 @pytest.mark.parametrize("mode", ["comparison", "filtered", "cross_attribution", "ambiguous"])
 def test_company_metric_followup_reserves_actual_evidence(mode: str) -> None:
     anchor = make_lexical_hit()
@@ -1671,10 +1686,12 @@ def test_company_metric_followup_reserves_actual_evidence(mode: str) -> None:
     )
     uow = RecordingUnitOfWork(lexical_hits=(anchor,))
     uow.lexical_search_mock.search_pages.return_value = ()
-    uow.lexical_search_mock.quarter_report_titles.return_value = {
-        actual.document_id: "Alder Q2 FY2027 earnings release",
-        other.document_id: "Beacon Q2 FY2027 earnings release",
-    }
+    uow.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
+        {
+            actual.document_id: "Alder Q2 FY2027 earnings release",
+            other.document_id: "Beacon Q2 FY2027 earnings release",
+        }
+    )
     uow.lexical_search_mock.quarter_passages.side_effect = [
         ((QuarterPassage(forecast, frozenset()), QuarterPassage(actual, frozenset())), frozenset()),
         ((QuarterPassage(other, frozenset()),), frozenset()),

@@ -1986,10 +1986,11 @@ measurement of the revised prompt.
 three PDF blocks. It retains page-one prefixes and can add one complete disclosure sentence
 from page two for issuer attribution. A forward-looking disclaimer or a non-GAAP disclosure
 referring to the report or its appendix can name the issuer when the cover does not. The combined
-limit is 800 Unicode code points including separators. Document-support prompt v7
+limit is 800 Unicode code points including separators. Document-support prompt v8
 distinguishes the reporting company from individual speakers and adds original speaker labels and
 question context only for matching source ranges. Runtime validation uses
-`m1-5-document-attribution-batch-validation-v7-<model>`. See the
+`m1-5-document-attribution-batch-validation-v8-<model>`. For text sources, effective author
+metadata can identify who reported a quote. Exact original text still supplies its facts. See the
 [evidence reader contract](../backend/src/investment_research/infrastructure/evidence/README.md).
 
 **Live benchmark (2026-11-15).** The owner ran the comparison with `gpt-5.6-luna`. Both variants

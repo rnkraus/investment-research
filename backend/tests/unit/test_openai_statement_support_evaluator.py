@@ -252,6 +252,18 @@ def test_document_support_batch_matches_judgments_to_original_ordinals(
     assert call["max_output_tokens"] == 2 * OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS
 
 
+def test_archived_text_author_is_serialized_separately_from_the_reported_words() -> None:
+    source, reference = make_document_source_and_reference()
+    request = prepare_document(
+        source.model_copy(update={"text_source_author": "Cedar Research Desk"}), reference
+    )
+    assert request is not None
+    payload = OpenAIStatementSupportEvaluator._input_fields(request)
+    (evidence,) = cast(list[dict[str, object]], payload["evidence"])
+    assert evidence["text_source_author"] == "Cedar Research Desk"
+    assert evidence["exact_text"] == reference.exact_text
+
+
 def test_table_scale_is_serialized_with_its_unchanged_quote() -> None:
     quote = "Research expenses  12,500   9,000"
     source, reference = make_document_source_and_reference(

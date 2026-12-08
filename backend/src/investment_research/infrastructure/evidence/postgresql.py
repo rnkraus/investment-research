@@ -325,6 +325,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 StructureBlockRow,
                 DocumentVersionRow,
                 DocumentRow,
+                document_source_attribution_columns()[0],
             )
             .join(
                 RetrievalRunRow,
@@ -403,6 +404,7 @@ class PostgresCanonicalEvidenceSourceReader:
             structure_block,
             document_version,
             document,
+            author_name,
         ) = row
         return CanonicalEvidenceSource(
             workspace_id=context.workspace_id,
@@ -447,6 +449,12 @@ class PostgresCanonicalEvidenceSourceReader:
             document_current_version_id=document.current_version_id,
             document_version_id=document_version.id,
             document_title=document_version.title,
+            document_category=document.document_type,
+            text_source_author=(
+                author_name
+                if structure_block.source_locator_kind is SourceLocatorKind.TEXT_PASSAGE
+                else None
+            ),
             version_published_at=document_version.published_at,
             version_available_at=document_version.available_at,
             version_captured_at=document_version.captured_at,

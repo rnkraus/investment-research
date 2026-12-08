@@ -1,12 +1,18 @@
 """Exercise source-period resolution and bounded follow-up selection."""
 
+from datetime import UTC, date, datetime
 from uuid import UUID
 
 import pytest
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.search.company_metric_context import published_release_comparison
 from investment_research.modules.search.contracts import LexicalSearchHit
-from investment_research.modules.search.quarter_context import QuarterPassage, ReportingQuarter
+from investment_research.modules.search.quarter_context import (
+    QuarterPassage,
+    QuarterReport,
+    ReportingQuarter,
+)
 from investment_research.modules.search.report_source_context import (
     report_source_passages,
     requested_citation_report,
@@ -29,6 +35,37 @@ def test_explicit_report_owner_is_separate_from_other_companies_in_the_question(
     question = "According to Cedar's Q3 2026 earnings release, what did it say about Birch?"
     report = requested_citation_report(question)
     assert report is not None and report.issuer == "Cedar"
+
+
+def test_ordinal_fiscal_release_can_match_a_shorthand_earnings_title() -> None:
+    report = requested_citation_report(
+        "Which facilities did Cedar describe in its FY2026 fourth-quarter release?"
+    )
+    assert report is not None and report.ordinal_release
+    category = DocumentCategory.EARNINGS_BRIEF
+    assert requested_report_period("Cedar FY26/ Q4", report, category=category) == (
+        ReportingQuarter(4, 2026, True)
+    )
+    assert requested_report_period("Cedar FY26/ Q4", report) is None
+    assert requested_report_period("Cedar presentation FY26/ Q4", report, category=category) is None
+
+
+def test_release_comparison_uses_publication_month_and_separate_report_years() -> None:
+    request = published_release_comparison(
+        "Cedar and Birch both published a third-quarter earnings release in November 2026. "
+        "What quarter label and total revenue belong to each release?"
+    )
+    assert request is not None and request.companies == ("Cedar", "Birch")
+    assert request.publication_month == date(2026, 11, 1)
+    stamp = datetime(2026, 11, 17, tzinfo=UTC)
+    category = DocumentCategory.EARNINGS_BRIEF
+    assert request.matches(QuarterReport("Cedar 2026-Q3 Earnings Release", category, stamp))
+    assert request.matches(QuarterReport("Birch FY2027-Q3 Earnings Release", category, stamp))
+    assert not request.matches(QuarterReport("Birch FY2027-Q3 Earnings Call", category, stamp))
+    assert not request.matches(
+        QuarterReport("Birch FY2027-Q3 Earnings Release", category, stamp.replace(month=10))
+    )
+    assert not request.matches(QuarterReport("Birch FY2027-Q2 Earnings Release", category, stamp))
 
 
 @pytest.mark.parametrize(

@@ -2,8 +2,10 @@
 
 import re
 import unicodedata
+from calendar import month_name
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from datetime import date
 
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
@@ -12,6 +14,7 @@ from investment_research.modules.search.contracts import (
 from investment_research.modules.search.page_context import reserve_context_passages
 from investment_research.modules.search.quarter_context import (
     QuarterPassage,
+    QuarterReport,
     ReportingQuarter,
     report_quarter,
 )
@@ -33,6 +36,22 @@ _BOUNDARY = re.compile(r"(?<=[.!?])\s+(?=[A-Z])|[•▪●]|\n\s*\n")
 _AMOUNT_AFTER = re.compile(r":?|(?:of|at|was|were|reached|totaled|stood at|hit)(?: a record)?")
 _AMOUNT_BEFORE = re.compile(r"(?:of|in)?")
 _METRIC_WINDOW = 120
+_COMPANY_NAME = r"[\w$ .&'\u2019-]{1,100}?"
+_QUARTER_LABELS = ("first", "second", "third", "fourth")
+_PUBLISHED_RELEASES = re.compile(
+    rf"^(?P<left>{_COMPANY_NAME}) and (?P<right>{_COMPANY_NAME}) "
+    r"(?:both )?(?:published|released|issued) (?:a |their )?"
+    rf"(?P<quarter>{'|'.join(_QUARTER_LABELS)})[ -]quarter earnings releases? "
+    rf"in (?P<month>{'|'.join(month_name[1:])}) (?P<year>20\d{{2}})\b",
+    re.IGNORECASE,
+)
+_RELEASE_TITLE = re.compile(r"\b(?:earnings|financial results|press) release\b")
+_GROUP_REVENUE_HEADLINE = re.compile(
+    r"(?:^|[•▪●\uf0b7]|\b(?:first|second|third|fourth)[ -]quarter)"
+    r"\s*(?:total\s+)?revenue\s+(?:of|was|reached|totaled)\s+"
+    r"[$€£]\s*\d[\d,.]*\s*(?:million|billion|trillion)\b",
+    re.IGNORECASE | re.MULTILINE,
+)
 
 type MetricScore = tuple[bool, bool, bool, int, int]
 
@@ -42,6 +61,53 @@ class CompanyMetric:
     company: str
     metric: str
     quarter: ReportingQuarter
+
+
+@dataclass(frozen=True, slots=True)
+class PublishedReleaseComparison:
+    companies: tuple[str, str]
+    quarter_number: int
+    publication_month: date
+
+    def matches(self, report: QuarterReport) -> bool:
+        title = re.sub(r"[-_]+", " ", report.title).casefold()
+        period = report_quarter(title)
+        published = report.published_at
+        return (
+            published is not None
+            and published.date().replace(day=1) == self.publication_month
+            and period is not None
+            and period.number == self.quarter_number
+            and _RELEASE_TITLE.search(title) is not None
+        )
+
+
+def published_release_comparison(question: str) -> PublishedReleaseComparison | None:
+    """Keep the shared publication month separate from each issuer's fiscal year."""
+
+    query = " ".join(question.split())
+    match = _PUBLISHED_RELEASES.match(query)
+    if match is None:
+        return None
+    requested = query[match.end() :].casefold()
+    if "total revenue" not in requested or not re.search(r"\beach\b", requested):
+        return None
+    month = next(
+        index
+        for index, name in enumerate(month_name)
+        if name.casefold() == match["month"].casefold()
+    )
+    return PublishedReleaseComparison(
+        (match["left"], match["right"]),
+        _QUARTER_LABELS.index(match["quarter"].casefold()) + 1,
+        date(int(match["year"]), month, 1),
+    )
+
+
+def has_release_revenue(hit: LexicalSearchHit) -> bool:
+    """Accept an opening company-wide revenue headline, including layout line breaks."""
+
+    return hit.page_number == 1 and _GROUP_REVENUE_HEADLINE.search(hit.text) is not None
 
 
 def company_metric_comparison(question: str) -> tuple[CompanyMetric, ...]:

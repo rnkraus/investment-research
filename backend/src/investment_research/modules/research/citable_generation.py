@@ -92,7 +92,11 @@ class CitableGenerationInputBuilder:
                     if (
                         canonical.document_id not in company_documents
                         or canonical.document_title is None
-                        or requested_report_period(canonical.document_title, requested_report)
+                        or requested_report_period(
+                            canonical.document_title,
+                            requested_report,
+                            category=canonical.document_category,
+                        )
                         is None
                     ):
                         continue
@@ -114,6 +118,7 @@ class CitableGenerationInputBuilder:
                             transcript_contexts=canonical.transcript_contexts,
                             table_unit_header=canonical.table_unit_header,
                             report_title=report_title,
+                            text_source_author=canonical.text_source_author,
                         )
                     )
                 except ValidationError:

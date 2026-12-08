@@ -519,7 +519,7 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v18` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v19` preserves ID selection and server-resolved original text.
 The distinct source-unit IDs per statement are capped by `generation.statement_evidence_limit`
 in `config/rag.toml` (default 5, allowed 1 to 10). The support evaluator checks all selected
 ranges together within its existing text budget. Rejection diagnostics can show up to ten ranges.
@@ -539,7 +539,10 @@ For a question with one explicitly requested quarterly report type and year, sou
 preparation uses canonical source titles. Dated requests for remarks match titles identifying
 prepared remarks. A named issuer resolves through reviewed company
 metadata. Otherwise the explicit company filter or an unambiguous company mention supplies the
-scope. Only matching reports in that scope can supply source IDs. The source-ID resolver enforces
+scope. An explicitly requested fiscal year and written quarter may match a shorthand fiscal
+release title in the earnings-brief category. If exactly one eligible company report matches,
+the selector reserves its highest lexical passage. Only matching reports in scope can supply
+source IDs. The source-ID resolver enforces
 the restricted catalog. A recognized request with no matching selected passage follows the
 empty-context insufficiency path. Multiple report references retain ordinary source selection.
 A requested report title or period can select the source. The answer prompt repeats that scope
@@ -548,6 +551,13 @@ the specific fact being stated.
 When a question names a source that reports another person's statement, the prompt asks for both
 the reporting source and the speaker in the answer if the evidence identifies them. The answer
 cites the reported statement and the attribution unit when they are separate.
+For archived text, both model roles can receive the effective author of the paired version as
+separate metadata. It identifies who reported the quote. The quote supplies the speaker and facts.
+PDF attribution still uses the original text. The support replay reloads the effective metadata.
+A comparison of two named issuers' quarterly revenue releases can scope by shared publication
+month and quarter number. A release must have a matching canonical publication month and report
+title. The selector reserves one opening revenue passage per issuer when both are available.
+The year in each report title remains independent of the shared publication year.
 For how questions, the prompt asks for an explicit explanation of the mechanism when the cited
 units support the link.
 For explicit observation dates, the prompt preserves the available day and separates observation,

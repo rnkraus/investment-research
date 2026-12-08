@@ -6,7 +6,11 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from investment_research.modules.documents.domain import DocumentTitle, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    DocumentTitle,
+    SourceAuthorName,
+    SourceLocatorKind,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
@@ -101,6 +105,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
+    text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
     def require_exact_block_mapping(self) -> Self:

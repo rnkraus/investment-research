@@ -130,6 +130,7 @@ def build_document_contextual_support_input(
                 reference=reference,
                 attribution_context=attribution,
                 transcript_context=transcript,
+                text_source_author=source.text_source_author,
                 table_unit_header=(
                     source.table_unit_header
                     if source.table_unit_header and has_table_number_rows(reference.exact_text)
