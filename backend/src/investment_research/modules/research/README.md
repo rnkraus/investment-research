@@ -148,7 +148,8 @@ Explicit company and document scope applies to the follow-up. Otherwise, the com
 resolve unambiguously to reviewed company links. A period must be recognizable from the current
 document title, independently of the publication date. By default, the follow-up can add one quantitative
 passage per quarter and one expressly requested sequential comparison when the passage links the
-change to the selected metric amount. When a question expressly requests releases and each
+change to the selected metric amount. When a question expressly requests releases, including
+references to the respective releases of the named quarters, and each
 requested quarter has an eligible release identified by its title, the follow-up scans those
 releases. It uses the general report scope for mixed source requests or incomplete release
 coverage. It preserves the leading four selections and the eight-chunk and character limits.
@@ -173,6 +174,11 @@ requested currency amount and the year-over-year percentage take priority within
 For explicitly requested reported and adjusted diluted EPS, passages with both absolute values
 take priority. Numeric footnotes immediately after an EPS label are allowed, and forecast clauses
 do not qualify for either preference. Keyword ranking breaks ties and remains the fallback.
+
+A single-quarter comparison of reported and adjusted gross margins prefers a passage that
+contains both reported percentages and distinguishes their accounting bases. A comparison of GAAP
+gross margins across quarters prefers reported GAAP percentages in each period. Forecast clauses
+do not qualify for these preferences.
 
 For an explicit comparison of reported net sales and gross margin, the follow-up reserves a
 passage for each metric in each requested quarter. Net sales must be paired with a scaled
