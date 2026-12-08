@@ -476,6 +476,9 @@ def test_focused_prompt_preserves_qualifications_and_needed_attribution(
     assert "use the same scope in rendered_text" in instructions
     assert "Omit unrequested adjacent facts, forecasts, and explanations" in instructions
     assert "Retain uncertainty, conditions, and time scope" in instructions
+    assert "Keep source terms when paraphrasing could change meaning" in instructions
+    assert "Convert only on a cited basis" in instructions
+    assert 'keep "growth doubling" if the baseline is unknown' in instructions
     assert "Use the report title or period to select\nthe source" in instructions
     assert "Repeat it in the claim only if needed for the answer" in instructions
     assert "Do not borrow a time qualifier from the question or another fact" in instructions
@@ -813,8 +816,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v20"
-    assert "citable-units-en-v20" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v21"
+    assert "citable-units-en-v21" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 

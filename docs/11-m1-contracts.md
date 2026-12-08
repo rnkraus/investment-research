@@ -519,9 +519,11 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v20` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v21` preserves ID selection and server-resolved original text.
 It preserves relative timing tied to the source event, such as the quarter underway at the time
 of an earnings call. An explicitly requested exact period still requires evidence.
+It preserves source terms whose paraphrase could change a claim and requires a cited basis
+for numerical conversions.
 The distinct source-unit IDs per statement are capped by `generation.statement_evidence_limit`
 in `config/rag.toml` (default 5, allowed 1 to 10). The support evaluator checks all selected
 ranges together within its existing text budget. Rejection diagnostics can show up to ten ranges.
