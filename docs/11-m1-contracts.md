@@ -519,7 +519,7 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v17` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v18` preserves ID selection and server-resolved original text.
 The distinct source-unit IDs per statement are capped by `generation.statement_evidence_limit`
 in `config/rag.toml` (default 5, allowed 1 to 10). The support evaluator checks all selected
 ranges together within its existing text budget. Rejection diagnostics can show up to ten ranges.
@@ -542,6 +542,9 @@ metadata. Otherwise the explicit company filter or an unambiguous company mentio
 scope. Only matching reports in that scope can supply source IDs. The source-ID resolver enforces
 the restricted catalog. A recognized request with no matching selected passage follows the
 empty-context insufficiency path. Multiple report references retain ordinary source selection.
+A requested report title or period can select the source. The answer prompt repeats that scope
+in a claim only when it is needed and the evidence supports it. A time qualifier must apply to
+the specific fact being stated.
 When a question names a source that reports another person's statement, the prompt asks for both
 the reporting source and the speaker in the answer if the evidence identifies them. The answer
 cites the reported statement and the attribution unit when they are separate.

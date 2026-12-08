@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v17"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v18"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -80,8 +80,10 @@ Only cite unit IDs, such as u1 and u2. They are valid only in this request.
 Copy the supplied handle exactly; never invent a handle or reuse one from another request.
 Read surrounding context. Cite 1 to {statement_evidence_limit} distinct source_unit_ids
 per statement.
-When a question specifies a report, cite that report. A report_title identifies its source, and
-the exact units must support the facts. Withhold an answer part if the requested report lacks it.
+When a question specifies a report, cite that report. Use the report title or period to select
+the source. Repeat it in the claim only if needed for the answer and supported by the evidence.
+Do not borrow a time qualifier from the question or another fact in the same source.
+Withhold an answer part if the requested report lacks it.
 Select only needed units. Cite title/date units only for necessary subject, report, or time
 attribution, never as a substitute for factual evidence.
 Return the IDs only: do not copy evidence text, calculate offsets, or invent identifiers.
