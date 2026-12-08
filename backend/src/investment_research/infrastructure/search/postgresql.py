@@ -29,7 +29,11 @@ from sqlalchemy.orm import Session, aliased
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.domain import CompanyTicker
 from investment_research.modules.companies.persistence import CompanyRow
-from investment_research.modules.documents.domain import DocumentLifecycleState, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    DocumentCategory,
+    DocumentLifecycleState,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import (
     DocumentCompanyRow,
     DocumentRow,
@@ -74,6 +78,7 @@ from investment_research.modules.search.quarter_context import (
     QUARTER_PASSAGE_LIMIT,
     QUARTER_REPORT_LIMIT,
     QuarterPassage,
+    QuarterReport,
 )
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_RADIUS, TextNeighbor
 
@@ -469,13 +474,18 @@ class PostgresLexicalSearch:
             )
         )
 
-    def quarter_report_titles(
+    def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
-    ) -> dict[UUID, str]:
+    ) -> dict[UUID, QuarterReport]:
         # The database prefilter checks syntax only. Resolve the full period in the application.
         statement = (
             self._searchable_chunks(context, query, index)
-            .with_only_columns(DocumentVersionRow.document_id, DocumentVersionRow.title)
+            .with_only_columns(
+                DocumentVersionRow.document_id,
+                DocumentVersionRow.title,
+                DocumentRow.document_type,
+                DocumentVersionRow.published_at,
+            )
             .where(
                 func.replace(DocumentVersionRow.title, "_", " ").bool_op("~*")(
                     _QUARTER_TITLE_PATTERN
@@ -486,7 +496,10 @@ class PostgresLexicalSearch:
         )
         rows = self._session.execute(statement).tuples().all()
         return (
-            {document_id: title for document_id, title in rows}
+            {
+                document_id: QuarterReport(title, DocumentCategory(category), published_at)
+                for document_id, title, category, published_at in rows
+            }
             if len(rows) <= QUARTER_REPORT_LIMIT
             else {}
         )

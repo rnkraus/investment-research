@@ -4,8 +4,10 @@ import re
 import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
@@ -176,6 +178,15 @@ class ReportingQuarter:
         return (self.number, self.year) == (reported.number, reported.year) and (
             self.fiscal is None or self.fiscal == reported.fiscal
         )
+
+
+@dataclass(frozen=True, slots=True)
+class QuarterReport:
+    """Canonical catalog metadata for one eligible quarterly document."""
+
+    title: str
+    category: DocumentCategory
+    published_at: datetime | None
 
 
 @dataclass(frozen=True, slots=True)

@@ -50,11 +50,11 @@ M1_STATEMENT_SUPPORT_PROMPT_VERSION = "m1-statement-support-prompt-v1"
 LOCAL_STATEMENT_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-support-reason-prompt-v1"
 M1_5_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-attribution-support-prompt-v1"
 M1_5_LOCAL_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-attribution-support-reason-v1"
-M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v7"
+M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v8"
 M1_5_LOCAL_DOCUMENT_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = (
-    "m1-5-local-document-attribution-support-reason-v7"
+    "m1-5-local-document-attribution-support-reason-v8"
 )
-M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v7"
+M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v8"
 
 _TRANSIENT_STATUS_CODES = frozenset({408, 409, 429})
 _STATEMENT_SUPPORT_CRITERIA = """\
@@ -117,6 +117,8 @@ Quotes from different blocks with the same document_id AND document_version_id m
 identify that report and support its claims. Never transfer attribution across document versions
 or different documents. A later section's explicit different attribution or an ambiguous
 multi-report document overrides a general header: return false if the relationship is unclear.
+The text_source_author field names the archived author of the paired text source only. It can
+support who reported a quote. The exact text must establish the speaker and what they said.
 When transcript_turn is present, its role applies only to the paired exact_text. A question
 is context, not factual evidence. Use speaker_label only for the explicit attribution of its
 paired answer passage. A name alone does not establish a job title. question_excerpt may clarify
@@ -551,6 +553,11 @@ class OpenAIStatementSupportEvaluator:
                         "structure_block_id": str(item.reference.structure_block_id),
                         "exact_text": item.reference.exact_text,
                         "attribution_context": item.attribution_context.support_text,
+                        **(
+                            {"text_source_author": item.text_source_author}
+                            if item.text_source_author is not None
+                            else {}
+                        ),
                         **(
                             {"table_unit_header": item.table_unit_header}
                             if item.table_unit_header is not None

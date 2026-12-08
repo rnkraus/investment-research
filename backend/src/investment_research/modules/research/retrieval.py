@@ -45,6 +45,8 @@ from investment_research.modules.search.application import (
 from investment_research.modules.search.company_metric_context import (
     best_company_metric_passage,
     company_metric_comparison,
+    has_release_revenue,
+    published_release_comparison,
     reserve_company_metric_passages,
 )
 from investment_research.modules.search.contracts import (
@@ -119,6 +121,7 @@ from investment_research.modules.search.ranked_report_evidence import (
 )
 from investment_research.modules.search.report_source_context import (
     report_source_passages,
+    requested_citation_report,
     requested_report_period,
     requested_report_source,
 )
@@ -860,9 +863,117 @@ class RetrieveResearchService:
                 fused_ranks,
                 preferred_documents,
             )
+            selected_candidates = self._reserve_ordinal_release(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+                lexical_hits,
+                preferred_documents,
+            )
+            selected_candidates = self._reserve_published_release_comparison(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+                lexical_hits,
+            )
         if preferred_documents:
             selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
         return selected_candidates, fused_ranks, selector_version, chunk_limit
+
+    def _reserve_ordinal_release(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        profile: M1SelectionProfile | RrfSelectionProfile,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        lexical_hits: tuple[LexicalSearchHit, ...],
+        preferred_documents: frozenset[UUID],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        request = requested_citation_report(question)
+        if request is None or not request.ordinal_release:
+            return selected
+        documents = (
+            {hit.document_id for hit in lexical_hits}
+            if query.filters.company_id is not None
+            else preferred_documents
+        )
+        if not documents:
+            return selected
+        reports = reader.quarter_reports(context, query, index)
+        matching = {
+            doc
+            for doc, report in reports.items()
+            if doc in documents
+            and requested_report_period(report.title, request, category=report.category) is not None
+        }
+        nominee = next((hit for hit in lexical_hits if hit.document_id in matching), None)
+        if nominee is None or len(matching) != 1:
+            return selected
+        return reserve_context_passages(
+            (nominee,),
+            selected,
+            chunk_limit=profile.context_chunk_limit,
+            character_limit=profile.context_character_limit,
+        )
+
+    def _reserve_published_release_comparison(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        profile: M1SelectionProfile | RrfSelectionProfile,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        lexical_hits: tuple[LexicalSearchHit, ...],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        if (
+            self._company_priority is None
+            or query.filters.company_id is not None
+            or profile.context_chunk_limit < 2
+            or not (request := published_release_comparison(question))
+        ):
+            return selected
+        reports = {
+            doc
+            for doc, report in reader.quarter_reports(context, query, index).items()
+            if request.matches(report)
+        }
+        nominees: list[LexicalSearchHit] = []
+        seen: set[UUID] = set()
+        for issuer in request.companies:
+            match = self._company_priority.resolve(context, issuer, reports, explicit_mention=True)
+            if len(match.document_ids) != 1 or seen.intersection(match.document_ids):
+                return selected
+            nominee = next(
+                (
+                    hit
+                    for hit in lexical_hits
+                    if hit.document_id in match.document_ids and has_release_revenue(hit)
+                ),
+                None,
+            )
+            if nominee is None:
+                return selected
+            nominees.append(nominee)
+            seen.add(nominee.document_id)
+        return reserve_company_metric_passages(
+            nominees,
+            selected,
+            chunk_limit=profile.context_chunk_limit,
+            character_limit=profile.context_character_limit,
+        )
 
     def _reserve_ranked_report_evidence(
         self,
@@ -893,14 +1004,14 @@ class RetrieveResearchService:
         if not documents:
             return selected
         filters = query.filters.model_copy(update={"document_ids": tuple(sorted(documents))})
-        titles = reader.quarter_report_titles(
+        reports = reader.quarter_reports(
             context,
             query.model_copy(update={"filters": filters}),
             index.model_copy(update={"filters": filters}),
         )
         hit = ranked_report_passage(
             request,
-            {doc: title for doc, title in titles.items() if doc in documents},
+            {doc: report.title for doc, report in reports.items() if doc in documents},
             hits,
             fused_ranks,
             selected,
@@ -931,7 +1042,10 @@ class RetrieveResearchService:
             or not (requests := company_metric_comparison(question))
         ):
             return None
-        titles = reader.quarter_report_titles(context, query, index)
+        titles = {
+            doc: report.title
+            for doc, report in reader.quarter_reports(context, query, index).items()
+        }
         seen_documents: set[UUID] = set()
         nominees: list[LexicalSearchHit] = []
         for request in requests:
@@ -980,7 +1094,10 @@ class RetrieveResearchService:
             query.filters.company_id is None and self._company_priority is None
         ):
             return selected
-        titles = reader.quarter_report_titles(context, query, index)
+        titles = {
+            doc: report.title
+            for doc, report in reader.quarter_reports(context, query, index).items()
+        }
         allowed: Set[UUID]
         if query.filters.company_id is None and self._company_priority is not None:
             company_question = _COMPANY_POSSESSIVE.sub("", question)

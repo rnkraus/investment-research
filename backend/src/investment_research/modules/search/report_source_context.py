@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.search.contracts import LexicalSearchHit
 from investment_research.modules.search.observation_dates import requested_observation_date
 from investment_research.modules.search.page_context import (
@@ -28,7 +29,8 @@ _REPORT_REFERENCE = re.compile(
 _REMARKS_REFERENCE = r"(?:earnings\s+call\s+)?(?:prepared\s+)?remarks"
 _CITATION_REPORT_REFERENCE = re.compile(
     r"\b(?:in|from|based on|according to)\s+(?:the|its|(?P<issuer>[\w.-]+)['\u2019]s)\s+"
-    r"(?P<period>q[1-4]\s+(?:fy\s*)?20\d{2})\s+"
+    r"(?P<period>q[1-4]\s+(?:fy\s*)?20\d{2}|"
+    r"(?P<ordinal_period>fy\s*20\d{2}\s+(?:first|second|third|fourth)[ -]quarter))\s+"
     rf"(?P<format>{_REMARKS_REFERENCE}|"
     r"(?:earnings |results |financial results |press )?(?:release|call|video|presentation))\b",
     re.IGNORECASE,
@@ -49,6 +51,7 @@ _REPORT_FORMAT = {
     "remarks": re.compile(r"\bprepared\s+remarks\b"),
 }
 _COMPACT_REPORT_PERIOD = re.compile(r"\b[1-4]q(?:20)?\d{2}\b")
+_SHORT_FISCAL_TITLE = re.compile(r"\bfy\s*(?:20)?\d{2}\s*/?\s*q[1-4]\s*$")
 _FORECAST = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*|project\w*)\b", re.I)
 _ADJUSTED_BASIS = r"(?:adjusted|non\s*[-\u2013]?\s*gaap)"
 _PAIRED_BASIS_QUESTION = re.compile(
@@ -87,6 +90,7 @@ class ReportSourceRequest:
     forecast_quarter: ReportingQuarter | None
     forecast_fiscal_year: str | None
     issuer: str | None = None
+    ordinal_release: bool = False
 
 
 def requested_citation_report(question: str) -> ReportSourceRequest | None:
@@ -98,13 +102,15 @@ def requested_citation_report(question: str) -> ReportSourceRequest | None:
     quarter = report_quarter(reference["period"])
     if quarter is None:
         return None
+    format_name = reference["format"].lower().split()[-1]
     return ReportSourceRequest(
         (quarter,),
-        reference["format"].lower().split()[-1],
+        format_name,
         question,
         None,
         None,
         issuer=reference["issuer"],
+        ordinal_release=reference["ordinal_period"] is not None and format_name == "release",
     )
 
 
@@ -147,10 +153,17 @@ def requested_report_source(question: str) -> ReportSourceRequest | None:
     )
 
 
-def requested_report_period(title: str, request: ReportSourceRequest) -> ReportingQuarter | None:
+def requested_report_period(
+    title: str, request: ReportSourceRequest, *, category: DocumentCategory | None = None
+) -> ReportingQuarter | None:
     normalized = re.sub(r"[-_]+", " ", title).casefold()
     period = report_quarter(normalized)
-    if period is None or not _REPORT_FORMAT[request.format].search(normalized):
+    short_release = (
+        request.ordinal_release
+        and category is DocumentCategory.EARNINGS_BRIEF
+        and _SHORT_FISCAL_TITLE.search(normalized) is not None
+    )
+    if period is None or not (_REPORT_FORMAT[request.format].search(normalized) or short_release):
         return None
     if request.format == "release" and re.search(
         r"\b(?:call|transcript|presentation|video)\b", normalized

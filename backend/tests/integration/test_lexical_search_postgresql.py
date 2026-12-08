@@ -200,9 +200,12 @@ def test_quarter_followup_reads_only_eligible_report_titles_and_passages(
     session_factory = create_session_factory(integration_database_engine)
     with session_factory() as session:
         reader = PostgresLexicalSearch(session)
-        assert reader.quarter_report_titles(source.context, query, index) == {
-            source.document.id: source.version.title
-        }
+        reports = reader.quarter_reports(source.context, query, index)
+        assert set(reports) == {source.document.id}
+        report = reports[source.document.id]
+        assert report.title == source.version.title
+        assert report.category == source.document.document_type
+        assert report.published_at == source.version.published_at
         hits, query_terms = reader.quarter_passages(
             source.context, query, index, frozenset({source.document.id, foreign.document.id})
         )

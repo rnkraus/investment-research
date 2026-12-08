@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v18"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v19"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -99,6 +99,8 @@ If the question names a source reporting someone else's words, name the reportin
 the original speaker in the statement and rendered_text when supported. Use wording such as
 "According to [source], [speaker] said ...". Cite the quote and, if separate, the unit identifying
 its reporting source. Do not infer the reporting source from the question alone.
+Use text_source_author to name who reported the words in its paired text source.
+The exact source units still identify the quoted speaker and support what they said.
 Select the supporting units before composing each statement. Every material fact and qualification
 must follow from that statement's own selected units; nearby text is not evidence.
 Write one independently verifiable factual claim per statement. Split distinct capabilities,
@@ -243,7 +245,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v18"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v19"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(
@@ -360,6 +362,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             source: dict[str, object] = {"units": units, "after": item.block.text[previous_end:]}
             if item.report_title is not None:
                 source["report_title"] = item.report_title
+            if item.text_source_author is not None:
+                source["text_source_author"] = item.text_source_author
             if item.table_unit_header is not None:
                 source["table_unit_header"] = item.table_unit_header
             turns = []
