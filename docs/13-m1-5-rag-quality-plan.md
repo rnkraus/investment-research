@@ -1968,7 +1968,7 @@ batch fails closed. The website receives each rejected statement's reason throug
 diagnostic contract.
 
 The API accounts for one support operation with the combined usage and records the
-`-document-attribution-batch-reason-v5` configuration suffix. Before persistence, it reloads
+`-document-attribution-batch-reason-v6` configuration suffix. Before persistence, it reloads
 canonical evidence and reuses each result only when its statement ordinal and prepared input
 still match. The legacy M1 path and standalone evaluation profiles retain their individual
 checks. Measure live latency and judgment quality separately from offline contract tests.
@@ -1982,12 +1982,13 @@ identifiers use `m1-5-document-attribution-batch-validation-v2-<model>`. The que
 in input reservation and replay identity. The historical benchmark below used v1 and is not a
 measurement of the revised prompt.
 
-**PDF cover attribution.** Current policy `m1-5-document-prefix-attribution-v2` can pair a quote
-with prefixes from the first three original blocks of PDF page one, in reading order. Their
-combined limit remains 800 Unicode code points including separators. Document-support prompt v4
+**PDF cover attribution.** Current policy `m1-5-document-opening-attribution-v3` reads the first
+three PDF blocks. It retains page-one prefixes and can add one complete forward-looking
+disclaimer sentence from page two for issuer attribution. The combined limit is 800 Unicode code
+points including separators. Document-support prompt v6
 distinguishes the reporting company from individual speakers and adds original speaker labels and
 question context only for matching source ranges. Runtime validation uses
-`m1-5-document-attribution-batch-validation-v5-<model>`. See the
+`m1-5-document-attribution-batch-validation-v6-<model>`. See the
 [evidence reader contract](../backend/src/investment_research/infrastructure/evidence/README.md).
 
 **Live benchmark (2026-11-15).** The owner ran the comparison with `gpt-5.6-luna`. Both variants

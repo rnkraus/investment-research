@@ -20,6 +20,12 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
 
 _PARAGRAPH_SEPARATOR = re.compile(r"\n[ \t]*\n")
+_FORWARD_LOOKING_DISCLOSURE = re.compile(
+    r"(?:^|(?<=[.!?]))\s*(?P<sentence>[^.!?]{1,120}?\s+(?:undertakes|assumes)\s+"
+    r"no\s+obligation\s+to\s+update\s+(?:any\s+of\s+)?(?:these|its|the)\s+"
+    r"forward[\s-]+looking\s+statements\b[^.!?]{0,320}[.!?])",
+    re.IGNORECASE,
+)
 
 
 def build_contextual_support_input(
@@ -74,9 +80,9 @@ def build_document_contextual_support_input(
     references: Sequence[ValidatedEvidenceReference],
     sources: Mapping[UUID, CanonicalEvidenceSource | None],
 ) -> ContextualStatementSupportInput | None:
-    """Use canonical opening prefixes from the same workspace/version/processing run.
+    """Use canonical opening ranges from the same workspace/version/processing run.
 
-    A missing prefix does not silently fall back to another policy or a guessed report identity.
+    Missing opening context does not fall back to another policy or a guessed report identity.
     The reader supplies an exact original range; final persistence reloads it independently.
     """
 
@@ -143,6 +149,18 @@ def original_attribution_prefix_range(
     while end > start and text[end - 1].isspace():
         end -= 1
     return start, end
+
+
+def original_attribution_disclosure_range(
+    text: str, *, character_limit: int
+) -> tuple[int, int] | None:
+    """Keep one complete original forward-looking disclaimer sentence when it fits."""
+
+    match = _FORWARD_LOOKING_DISCLOSURE.search(text, endpos=min(len(text), 6_000))
+    if match is None:
+        return None
+    start, end = match.span("sentence")
+    return (start, end) if end - start <= character_limit else None
 
 
 def _matches_original_reference(

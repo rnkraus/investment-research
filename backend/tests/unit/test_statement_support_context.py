@@ -3,11 +3,16 @@
 import json
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
 from pydantic import ValidationError
 
+from investment_research.infrastructure.evidence.postgresql import (
+    PostgresCanonicalEvidenceSourceReader,
+)
 from investment_research.modules.documents.domain import (
     DocumentLifecycleState,
     SourceLocatorKind,
@@ -26,6 +31,7 @@ from investment_research.modules.evidence.contracts import (
 from investment_research.modules.evidence.support_context import (
     build_contextual_support_input,
     build_document_contextual_support_input,
+    original_attribution_disclosure_range,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
@@ -43,6 +49,50 @@ HEADER = "Northstar Grid Analytics Ltd.\nCapacity Update\nPublished July 22, 202
 QUOTE = "The primary constraint is a shortage of high-voltage transformers."
 TEXT = f"{HEADER}\n\n{QUOTE}"
 STATEMENT = "Northstar's July 22 capacity report identifies a transformer shortage."
+
+
+@pytest.mark.parametrize("disclosure_page", [2, 3])
+def test_pdf_attribution_adds_only_an_exact_disclosure_from_page_two(disclosure_page: int) -> None:
+    cover = "Investor Relations\nFY2026 Q3 Earnings"
+    disclosure = (
+        "Cedar Systems\nundertakes no obligation to update any of these "
+        "forward-looking statements unless required by law."
+    )
+    notice = "This material has been prepared for informational purposes.\n"
+    blocks = [
+        SimpleNamespace(id=UUID(int=100), page_number=1, text=cover),
+        SimpleNamespace(id=UUID(int=101), page_number=disclosure_page, text=notice + disclosure),
+    ]
+    session = Mock()
+    session.scalars.return_value.all.return_value = blocks
+    reader = PostgresCanonicalEvidenceSourceReader(session)
+    attribution = reader._document_attribution_context(
+        CONTEXT, UUID(int=4), UUID(int=5), UUID(int=6), SourceLocatorKind.PDF_PAGE
+    )
+    assert attribution is not None
+    assert attribution.policy_version == M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+    assert attribution.text == cover
+    if disclosure_page == 2:
+        (extra,) = attribution.additional_ranges
+        assert extra.structure_block_id == blocks[1].id
+        assert extra.text == blocks[1].text[extra.start_character : extra.end_character]
+        assert extra.start_character == len(notice) and extra.text == disclosure
+    else:
+        assert not attribution.additional_ranges
+    session.scalars.assert_called_once()
+
+
+def test_pdf_attribution_disclosure_requires_a_complete_bounded_sentence() -> None:
+    disclosure = "Cedar assumes no obligation to update its forward-looking statements."
+    assert original_attribution_disclosure_range(disclosure, character_limit=len(disclosure)) == (
+        0,
+        len(disclosure),
+    )
+    for candidate in (disclosure, disclosure.removesuffix("."), "Cedar updated its 2026 forecast."):
+        assert (
+            original_attribution_disclosure_range(candidate, character_limit=len(disclosure) - 1)
+            is None
+        )
 
 
 def make_source_and_reference(
