@@ -116,6 +116,7 @@ from investment_research.modules.search.query_embedding import (
     QueryEmbeddingAccountingProfile as QueryEmbeddingAccountingProfile,
 )
 from investment_research.modules.search.ranked_report_evidence import (
+    ranked_financing_terms,
     ranked_report_passage,
     requested_ranked_report,
 )
@@ -884,6 +885,14 @@ class RetrieveResearchService:
                 selected_candidates,
                 lexical_hits,
             )
+            terms = ranked_financing_terms(question, lexical_hits, fused_ranks, selected_candidates)
+            if terms is not None:
+                selected_candidates = add_page_context(
+                    selected_candidates,
+                    (terms,),
+                    chunk_limit=profile.context_chunk_limit,
+                    character_limit=profile.context_character_limit,
+                )
         if preferred_documents:
             selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
         return selected_candidates, fused_ranks, selector_version, chunk_limit
