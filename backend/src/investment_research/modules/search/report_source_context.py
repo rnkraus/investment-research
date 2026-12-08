@@ -25,15 +25,17 @@ _REPORT_REFERENCE = re.compile(
     r"(?P<format>(?:earnings |results |financial results )?(?:release|call|video))s?\b",
     re.IGNORECASE,
 )
+_REMARKS_REFERENCE = r"(?:earnings\s+call\s+)?(?:prepared\s+)?remarks"
 _CITATION_REPORT_REFERENCE = re.compile(
     r"\b(?:in|from|based on|according to)\s+(?:the|its|(?P<issuer>[\w.-]+)['\u2019]s)\s+"
     r"(?P<period>q[1-4]\s+(?:fy\s*)?20\d{2})\s+"
-    r"(?:earnings |results |financial results |press )?"
-    r"(?P<format>release|call|video|presentation)\b",
+    rf"(?P<format>{_REMARKS_REFERENCE}|"
+    r"(?:earnings |results |financial results |press )?(?:release|call|video|presentation))\b",
     re.IGNORECASE,
 )
 _REPORT_MENTION = re.compile(
-    r"\b(?:releases?|calls?(?:\s+transcripts?)?|videos?|presentations?|transcripts?)\b",
+    rf"\b(?:{_REMARKS_REFERENCE}|"
+    r"releases?|calls?(?:\s+transcripts?)?|videos?|presentations?|transcripts?)\b",
     re.IGNORECASE,
 )
 _REPORT_FORMAT = {
@@ -44,6 +46,7 @@ _REPORT_FORMAT = {
         r"|financial results.*transcript)\b"
     ),
     "presentation": re.compile(r"\bpresentation\b"),
+    "remarks": re.compile(r"\bprepared\s+remarks\b"),
 }
 _COMPACT_REPORT_PERIOD = re.compile(r"\b[1-4]q(?:20)?\d{2}\b")
 _FORECAST = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*|project\w*)\b", re.I)
@@ -96,7 +99,12 @@ def requested_citation_report(question: str) -> ReportSourceRequest | None:
     if quarter is None:
         return None
     return ReportSourceRequest(
-        (quarter,), reference["format"].lower(), question, None, None, issuer=reference["issuer"]
+        (quarter,),
+        reference["format"].lower().split()[-1],
+        question,
+        None,
+        None,
+        issuer=reference["issuer"],
     )
 
 

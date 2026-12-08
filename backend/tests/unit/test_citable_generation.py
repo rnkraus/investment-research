@@ -98,25 +98,27 @@ def test_catalog_is_detached_and_preserves_selected_canonical_text() -> None:
 
 
 @pytest.mark.parametrize(
-    ("title", "company_matches", "named_owner", "expected"),
+    ("title", "company_matches", "named_owner", "source_request", "expected"),
     [
-        ("Cedar Q3 2026 Earnings Release", 1, False, True),
-        ("Cedar Q3 2026 Earnings Presentation", 1, False, False),
-        ("Cedar Q2 2026 Earnings Release", 1, False, False),
-        ("Cedar Q3 2026 Earnings Presentation", 2, False, True),
-        ("Cedar Q3 2026 Earnings Release", 1, True, True),
+        ("Cedar Q3 2026 Earnings Release", 1, False, "Q3 2026 earnings release", True),
+        ("Cedar Q3 2026 Earnings Presentation", 1, False, "Q3 2026 earnings release", False),
+        ("Cedar Q2 2026 Earnings Release", 1, False, "Q3 2026 earnings release", False),
+        ("Cedar Q3 2026 Earnings Presentation", 2, False, "Q3 2026 earnings release", True),
+        ("Cedar Q3 2026 Earnings Release", 1, True, "Q3 2026 earnings release", True),
+        ("Cedar-FY2026-Q4-Earnings-Call-Prepared-Remarks", 1, False, "Q4 FY2026 remarks", True),
+        ("Cedar-FY2026-Q4-Earnings-Presentation", 1, False, "Q4 FY2026 remarks", False),
     ],
 )
 def test_only_the_requested_report_is_citable_for_a_uniquely_resolved_company(
-    title: str, company_matches: int, named_owner: bool, expected: bool
+    title: str, company_matches: int, named_owner: bool, source_request: str, expected: bool
 ) -> None:
     scope = make_scope()
     assert scope.canonical is not None
     scope.canonical = scope.canonical.model_copy(update={"document_title": title})
     question = (
-        "According to Cedar's Q3 2026 earnings release, what did it say about Birch?"
+        f"According to Cedar's {source_request}, what did it say about Birch?"
         if named_owner
-        else "What interim dividend did Cedar announce in its Q3 2026 earnings release?"
+        else f"What interim dividend did Cedar announce in its {source_request}?"
     )
     result = make_retrieval_result()
     result = result.model_copy(

@@ -536,7 +536,8 @@ Only the selected row supplies amounts. The header supplies scale and stated exc
 per-share data. The support prompt rejects missing scales and incorrect conversions. The header
 counts toward existing input limits. Original spans and their locations remain unchanged.
 For a question with one explicitly requested quarterly report type and year, source-unit
-preparation uses canonical source titles. A named issuer resolves through reviewed company
+preparation uses canonical source titles. Dated requests for remarks match titles identifying
+prepared remarks. A named issuer resolves through reviewed company
 metadata. Otherwise the explicit company filter or an unambiguous company mention supplies the
 scope. Only matching reports in that scope can supply source IDs. The source-ID resolver enforces
 the restricted catalog. A recognized request with no matching selected passage follows the

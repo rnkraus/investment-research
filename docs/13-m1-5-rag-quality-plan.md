@@ -26,7 +26,7 @@ evaluation commands use their own profiles.
 
 **Current source-unit rule:** Preparation uses `m1-5-citable-units-en-v3`, which
 retains the v2 PDF-heading behavior and protects `U.S.`/`U.K.` continuations from false sentence
-boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v17`.
+boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v18`.
 Non-default evidence limits append `-evidence-N`. Both profiles include
 the date-precision, reporting-source, and mechanism guidance described in [M1 contracts](11-m1-contracts.md).
 See the [abbreviation amendment](#country-abbreviation-amendment-2026-10-13).

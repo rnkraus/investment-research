@@ -810,7 +810,7 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
     assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v17"
-    assert "citable-units-en-v17" in profile.generation_config_version
+    assert "citable-units-en-v18" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
