@@ -177,8 +177,9 @@ do not qualify for either preference. Keyword ranking breaks ties and remains th
 
 A single-quarter comparison of reported and adjusted gross margins prefers a passage that
 contains both reported percentages and distinguishes their accounting bases. A comparison of GAAP
-gross margins across quarters prefers reported GAAP percentages in each period. Forecast clauses
-do not qualify for these preferences.
+gross margins across quarters prefers explicitly labeled GAAP percentages, including reconciliation
+rows, ahead of generic reported margin figures in each period. Forecast clauses do not qualify for
+these preferences.
 
 For an explicit comparison of reported net sales and gross margin, the follow-up reserves a
 passage for each metric in each requested quarter. Net sales must be paired with a scaled
@@ -228,7 +229,7 @@ The hit must come from the same document version and contain both a maturity dur
 numerical interest rate or spread. This reuses the retrieved candidates and keeps the leading
 half of the context within the existing limits.
 
-Selection versions end in `v19` for page and company-priority context selection, and `v21` for
+Selection versions end in `v20` for page and company-priority context selection, and `v22` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
