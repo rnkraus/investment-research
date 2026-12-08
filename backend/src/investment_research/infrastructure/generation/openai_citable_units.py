@@ -241,7 +241,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v17"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v18"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(

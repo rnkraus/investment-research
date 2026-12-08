@@ -32,11 +32,27 @@ def test_explicit_report_owner_is_separate_from_other_companies_in_the_question(
 
 
 @pytest.mark.parametrize(
+    "requested_format", ["remarks", "prepared remarks", "earnings call prepared remarks"]
+)
+def test_dated_remarks_request_matches_the_prepared_remarks_only(requested_format: str) -> None:
+    report = requested_citation_report(f"What did Cedar say in its Q4 FY2026 {requested_format}?")
+    assert report is not None and report.format == "remarks"
+    assert requested_report_period(
+        "Cedar-FY2026-Q4-Earnings-Call-Prepared-Remarks", report
+    ) == ReportingQuarter(4, 2026, True)
+    assert requested_report_period("Cedar-FY2026-Q4-Earnings-Presentation", report) is None
+    assert requested_report_period("Cedar-FY2026-Q4-Earnings-Call-Transcript", report) is None
+    assert requested_report_period("Cedar-FY2026-Q3-Prepared-Remarks", report) is None
+
+
+@pytest.mark.parametrize(
     "question",
     [
         "What dividend did Cedar announce in its Q3 earnings release?",
         "What was Cedar's Q3 2026 dividend?",
         "How did Cedar's outlook change from its Q2 2026 presentation to its Q3 release?",
+        "How did Cedar describe demand in its Q4 FY2026 remarks and its presentation?",
+        "What did Cedar say in its prepared remarks?",
     ],
 )
 def test_undated_and_multiple_sources_keep_the_ordinary_citation_catalog(question: str) -> None:
