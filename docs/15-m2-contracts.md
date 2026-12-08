@@ -482,7 +482,8 @@ The remaining text describes accepted target behavior, not currently active feat
 The following values derive from current upload/parser, processing, queue, provider, and
 deletion bounds and were accepted for M2 on 2026-10-14. Failure tests remain required before
 activation. They are not existing new
-environment keys or an authorization to change model prices, RAG limits, or the USD 5 monthly cap.
+environment keys or an authorization to change model prices, RAG limits, or the
+[local provider budget ceiling](04-security-and-operations.md#10-observability-and-cost-control).
 
 | Policy | Initial contract and derivation |
 | --- | --- |

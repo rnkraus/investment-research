@@ -1354,19 +1354,23 @@ def test_paid_provider_settings_require_the_shared_capped_monthly_budget() -> No
         WorkerSettings(indexing_providers=providers)
     with pytest.raises(ValidationError, match="requires the monthly provider budget"):
         ApiSettings(provider_monthly_budget_micro_usd=5_000_000)
-    with pytest.raises(ValidationError, match="less than or equal to 5000000"):
+    with pytest.raises(ValidationError, match="less than or equal to 10000000"):
         ApiSettings(
             query_providers=providers,
             generation_provider=generation,
-            provider_monthly_budget_micro_usd=5_000_001,
+            provider_monthly_budget_micro_usd=10_000_001,
         )
 
     settings = ApiSettings(
         query_providers=providers,
         generation_provider=generation,
-        provider_monthly_budget_micro_usd=5_000_000,
+        provider_monthly_budget_micro_usd=10_000_000,
     )
-    assert settings.provider_monthly_budget_micro_usd == 5_000_000
+    assert settings.provider_monthly_budget_micro_usd == 10_000_000
+    worker = WorkerSettings(
+        indexing_providers=providers, provider_monthly_budget_micro_usd=10_000_000
+    )
+    assert worker.provider_monthly_budget_micro_usd == 10_000_000
 
 
 @pytest.mark.parametrize(

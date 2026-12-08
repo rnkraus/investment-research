@@ -188,7 +188,7 @@ def test_unsafe_or_invalid_secret_sources_fail_closed_without_values_or_paths(
         (settings.HOST_NAME, f"https://{MARKER}.pinecone.io"),
         (settings.BUDGET_NAME, None),
         (settings.BUDGET_NAME, "0"),
-        (settings.BUDGET_NAME, "5000001"),
+        (settings.BUDGET_NAME, "10000001"),
         (settings.BUDGET_NAME, MARKER),
     ],
 )

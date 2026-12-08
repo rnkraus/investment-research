@@ -59,7 +59,6 @@ from investment_research.modules.search.ports import (
     SearchProviderTransientError,
 )
 from investment_research.settings import (
-    M1_MAX_PROVIDER_MONTHLY_BUDGET_MICRO_USD,
     GenerationProviderSettings,
     WorkerSettings,
 )
@@ -85,8 +84,7 @@ def test_workflow_supplies_required_monthly_provider_budget() -> None:
     environment = smoke_step.split("        env:\n", 1)[1].split("        run:", 1)[0]
 
     assert (
-        "          INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD: "
-        f'"{M1_MAX_PROVIDER_MONTHLY_BUDGET_MICRO_USD}"\n'
+        '          INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD: "5000000"\n'
     ) in environment
     assert "--show-local-generation-output" not in smoke_step
 
