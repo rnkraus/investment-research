@@ -18,6 +18,18 @@ from investment_research.modules.search.quarter_context import (
 )
 
 _FUSED_CANDIDATE_LIMIT = 20
+_FINANCING = re.compile(r"\b(?:financing|facilit(?:y|ies)|loans?|credit agreement)\b", re.I)
+_MATURITY = re.compile(r"\b(?:maturit(?:y|ies)|tenor)\b", re.I)
+_INTEREST = re.compile(r"\b(?:interest|spreads?)\b", re.I)
+_FINANCING_AMOUNT = re.compile(r"[$€£]\s*\d[\d,.]*\s*(?:million|billion|mn|bn)\b", re.I)
+_MATURITY_TERM = re.compile(
+    r"\b\d+\s*[- ]\s*(?:day|month|year)s?\s+(?:maturity|tenor)\b"
+    r"|\b(?:maturity|tenor)\s+(?:of\s+|is\s+)?\d+\s+(?:days?|months?|years?)\b",
+    re.I,
+)
+_INTEREST_TERM = re.compile(
+    r"\b(?:interest|spread)\b.{0,80}?\d+(?:\.\d+)?\s*(?:%|bps\b|basis points\b)", re.I
+)
 _CASH_DIVIDEND_REQUEST = re.compile(r"\bcash dividend\b.+\bper common share\b")
 _CASH_DIVIDEND = re.compile(
     r"\bcash dividend(?:\s+(?:of|was))?\s+[$€£]\s*\d+(?:\.\d+)?\s+per\s+"
@@ -151,3 +163,49 @@ def ranked_report_passage(
     if hit is None:
         return None
     return LexicalSearchHit(**hit.model_dump(exclude={"raw_score"}), raw_score=1.0)
+
+
+def ranked_financing_terms(
+    question: str,
+    hits: Iterable[LexicalSearchHit],
+    ranks: Mapping[UUID, int],
+    selected: tuple[SelectedRetrievalCandidate, ...],
+) -> LexicalSearchHit | None:
+    """Find both requested financing terms in the top financing disclosure's version."""
+    if not (
+        selected
+        and _FINANCING.search(question)
+        and _MATURITY.search(question)
+        and _INTEREST.search(question)
+        and requested_observation_date(question) is None
+    ):
+        return None
+    anchor = selected[0]
+    if not (
+        anchor.chunk_id in ranks
+        and _FINANCING.search(anchor.text)
+        and _FINANCING_AMOUNT.search(anchor.text)
+    ):
+        return None
+
+    def supports(hit: LexicalSearchHit | SelectedRetrievalCandidate) -> bool:
+        if (
+            hit.document_id != anchor.document_id
+            or hit.document_version_id != anchor.document_version_id
+        ):
+            return False
+        text = " ".join(hit.text.split())
+        return bool(_MATURITY_TERM.search(text) and _INTEREST_TERM.search(text))
+
+    if any(supports(hit) for hit in selected):
+        return None
+    return min(
+        (
+            hit
+            for hit in hits
+            if ranks.get(hit.chunk_id, _FUSED_CANDIDATE_LIMIT + 1) <= _FUSED_CANDIDATE_LIMIT
+            and supports(hit)
+        ),
+        key=lambda hit: ranks[hit.chunk_id],
+        default=None,
+    )

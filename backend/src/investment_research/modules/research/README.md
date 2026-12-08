@@ -222,7 +222,13 @@ possessive ending removed against the same candidate documents.
 An explicit presentation request requires a presentation title. An existing complete match
 stays in place. The original RRF ranks and both context limits continue to apply.
 
-Selection versions end in `v16` for page and company-priority context selection, and `v17` for
+If a financing question asks for maturity and interest terms and the leading chunk identifies
+a financing amount, the selector can add one lexical hit from the first 20 fused candidates.
+The hit must come from the same document version and contain both a maturity duration and a
+numerical interest rate or spread. This reuses the retrieved candidates and keeps the leading
+half of the context within the existing limits.
+
+Selection versions end in `v19` for page and company-priority context selection, and `v21` for
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 

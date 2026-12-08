@@ -11,6 +11,7 @@ from investment_research.modules.search.contracts import (
 )
 from investment_research.modules.search.domain import RetrievalOrigin
 from investment_research.modules.search.ranked_report_evidence import (
+    ranked_financing_terms,
     ranked_report_passage,
     requested_ranked_report,
 )
@@ -103,3 +104,41 @@ def test_capacity_milestone_requires_the_requested_presentation() -> None:
         )
         is None
     )
+
+
+@pytest.mark.parametrize(
+    "scenario", ["qualified", "already_selected", "wrong_version", "low_rank", "interest_only"]
+)
+def test_financing_terms_require_both_facts_from_the_selected_document_version(
+    scenario: str,
+) -> None:
+    anchor = _hit(1, "Cedar secured a $500 million financing facility from its lender.")
+    body = "The facility has a 180-day maturity and bears interest at a spread of 150 bps."
+    terms = _hit(2, body).model_copy(
+        update={
+            "document_id": anchor.document_id,
+            "document_version_id": UUID(int=801)
+            if scenario == "wrong_version"
+            else anchor.document_version_id,
+            "text": "The facility bears interest at a spread of 150 bps."
+            if scenario == "interest_only"
+            else body,
+        }
+    )
+    ranks = {
+        anchor.chunk_id: 1,
+        terms.chunk_id: 21 if scenario == "low_rank" else 11,
+    }
+    existing = (anchor, terms) if scenario == "already_selected" else (anchor,)
+    selected = tuple(
+        SelectedRetrievalCandidate(
+            **hit.model_dump(), origin=RetrievalOrigin.LEXICAL, rank=rank, selection_rank=rank
+        )
+        for rank, hit in enumerate(existing, 1)
+    )
+    assert ranked_financing_terms(
+        "What maturity and initial interest spread did Cedar disclose for the facility?",
+        (terms,),
+        ranks,
+        selected,
+    ) == (terms if scenario == "qualified" else None)
