@@ -26,6 +26,13 @@ _FORWARD_LOOKING_DISCLOSURE = re.compile(
     r"forward[\s-]+looking\s+statements\b[^.!?]{0,320}[.!?])",
     re.IGNORECASE,
 )
+_ACCOUNTING_DISCLOSURE = re.compile(
+    r"(?:^|(?<=[.!?]))\s*(?P<sentence>Further\s+information\s+(?:about|on|regarding)\s+"
+    r"[\w.,&() -]{1,100}['\u2019]s\s+use\s+of\s+non[-\s]+GAAP\s+"
+    r"(?:financial\s+)?measures\b[^.!?]{0,280}\b"
+    r"(?:the\s+appendix|this\s+(?:report|presentation))\b[^.!?]{0,80}[.!?])",
+    re.IGNORECASE,
+)
 
 
 def build_contextual_support_input(
@@ -154,13 +161,16 @@ def original_attribution_prefix_range(
 def original_attribution_disclosure_range(
     text: str, *, character_limit: int
 ) -> tuple[int, int] | None:
-    """Keep one complete original forward-looking disclaimer sentence when it fits."""
+    """Keep a complete original issuer disclosure when it fits the remaining budget."""
 
-    match = _FORWARD_LOOKING_DISCLOSURE.search(text, endpos=min(len(text), 6_000))
-    if match is None:
-        return None
-    start, end = match.span("sentence")
-    return (start, end) if end - start <= character_limit else None
+    endpos = min(len(text), 6_000)
+    for pattern in (_FORWARD_LOOKING_DISCLOSURE, _ACCOUNTING_DISCLOSURE):
+        match = pattern.search(text, endpos=endpos)
+        if match is not None:
+            start, end = match.span("sentence")
+            if end - start <= character_limit:
+                return start, end
+    return None
 
 
 def _matches_original_reference(

@@ -1982,13 +1982,14 @@ identifiers use `m1-5-document-attribution-batch-validation-v2-<model>`. The que
 in input reservation and replay identity. The historical benchmark below used v1 and is not a
 measurement of the revised prompt.
 
-**PDF cover attribution.** Current policy `m1-5-document-opening-attribution-v3` reads the first
-three PDF blocks. It retains page-one prefixes and can add one complete forward-looking
-disclaimer sentence from page two for issuer attribution. The combined limit is 800 Unicode code
-points including separators. Document-support prompt v6
+**PDF cover attribution.** Current policy `m1-5-document-opening-attribution-v4` reads the first
+three PDF blocks. It retains page-one prefixes and can add one complete disclosure sentence
+from page two for issuer attribution. A forward-looking disclaimer or a non-GAAP disclosure
+referring to the report or its appendix can name the issuer when the cover does not. The combined
+limit is 800 Unicode code points including separators. Document-support prompt v7
 distinguishes the reporting company from individual speakers and adds original speaker labels and
 question context only for matching source ranges. Runtime validation uses
-`m1-5-document-attribution-batch-validation-v6-<model>`. See the
+`m1-5-document-attribution-batch-validation-v7-<model>`. See the
 [evidence reader contract](../backend/src/investment_research/infrastructure/evidence/README.md).
 
 **Live benchmark (2026-11-15).** The owner ran the comparison with `gpt-5.6-luna`. Both variants

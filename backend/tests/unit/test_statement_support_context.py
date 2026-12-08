@@ -52,12 +52,19 @@ STATEMENT = "Northstar's July 22 capacity report identifies a transformer shorta
 
 
 @pytest.mark.parametrize("disclosure_page", [2, 3])
-def test_pdf_attribution_adds_only_an_exact_disclosure_from_page_two(disclosure_page: int) -> None:
-    cover = "Investor Relations\nFY2026 Q3 Earnings"
-    disclosure = (
+@pytest.mark.parametrize(
+    "disclosure",
+    [
         "Cedar Systems\nundertakes no obligation to update any of these "
-        "forward-looking statements unless required by law."
-    )
+        "forward-looking statements unless required by law.",
+        "Further information regarding Cedar Systems, Inc.'s use of non-\nGAAP measures "
+        "and reconciliations between GAAP and non-GAAP measures are included in the Appendix.",
+    ],
+)
+def test_pdf_attribution_adds_only_an_exact_disclosure_from_page_two(
+    disclosure_page: int, disclosure: str
+) -> None:
+    cover = "Investor Relations\nFY2026 Q3 Earnings"
     notice = "This material has been prepared for informational purposes.\n"
     blocks = [
         SimpleNamespace(id=UUID(int=100), page_number=1, text=cover),
@@ -93,6 +100,23 @@ def test_pdf_attribution_disclosure_requires_a_complete_bounded_sentence() -> No
             original_attribution_disclosure_range(candidate, character_limit=len(disclosure) - 1)
             is None
         )
+
+
+def test_accounting_attribution_requires_a_reference_to_its_report_and_fits_the_budget() -> None:
+    disclosure = (
+        "Further information regarding Cedar's use of non-GAAP measures "
+        "is included in this presentation."
+    )
+    external = disclosure.replace("this presentation", "the supplier's presentation")
+    assert original_attribution_disclosure_range(disclosure, character_limit=len(disclosure)) == (
+        0,
+        len(disclosure),
+    )
+    assert (
+        original_attribution_disclosure_range(disclosure, character_limit=len(disclosure) - 1)
+        is None
+    )
+    assert original_attribution_disclosure_range(external, character_limit=800) is None
 
 
 def make_source_and_reference(
