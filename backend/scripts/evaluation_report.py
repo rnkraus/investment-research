@@ -5,10 +5,13 @@ from html import escape
 from pathlib import Path
 from statistics import median
 
+from investment_research.modules.evidence.contracts import ValidationFinding
+from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.operations.domain import ProviderOperationKind
+from investment_research.modules.research.contracts import UnvalidatedEvidenceReference
 from scripts.evaluate_portfolio import compare_saved
 from scripts.evaluation_profiles import checked_repository_file
-from scripts.evaluation_run_artifacts import RunArtifactError, SavedRun
+from scripts.evaluation_run_artifacts import RunArtifactError, SavedObservation, SavedRun
 from scripts.evaluation_usage import UsageSummary
 from scripts.portfolio_snapshots import (
     EVIDENCE_TOP_K,
@@ -388,6 +391,66 @@ def _passage_lists(row: RecordedSelection, titles: dict[str, str]) -> str:
     return _passage_details(name, context_items) + other
 
 
+def _rejection_reason(finding: ValidationFinding) -> str:
+    if finding.support_reason is not None:
+        detail = f"Checker reason: {finding.support_reason}"
+    else:
+        detail = finding.reason or ""
+        if finding.rule is ValidationRule.STATEMENT_SUPPORT:
+            detail += " · Checker explanation was not recorded."
+    return f"<li><strong>{text(finding.rule.value)}</strong> · {text(detail)}</li>"
+
+
+def _rejected_quote(
+    reference: UnvalidatedEvidenceReference,
+    row: RecordedSelection | None,
+    titles: dict[str, str],
+) -> str:
+    passages = row.selected if row is not None else ()
+    locations = {
+        (passage.source, passage.page)
+        for passage in passages
+        if passage.text[reference.start_character : reference.end_character] == reference.exact_text
+    }
+    place = ""
+    if len(locations) == 1:
+        ((source, page),) = locations
+        page_label = f" · p. {page}" if page is not None else ""
+        place = f"<small>{text(titles.get(source, source) + page_label)}</small>"
+    return f"{place}<blockquote>{text(reference.exact_text)}</blockquote>"
+
+
+def _rejection_details(
+    observation: SavedObservation | None,
+    row: RecordedSelection | None,
+    titles: dict[str, str],
+) -> str:
+    if observation is None or observation.status != "REJECTED":
+        return ""
+    heading = "<h4>Rejected answer diagnostics</h4>"
+    if observation.rejected_proposal is None or observation.rejection is None:
+        return heading + "<p>Per-statement diagnostics were not recorded.</p>"
+    failed = [finding for finding in observation.rejection.findings if not finding.passed]
+    entries = []
+    for ordinal, statement in enumerate(observation.rejected_proposal.statements):
+        reasons = "".join(
+            _rejection_reason(finding) for finding in failed if finding.statement_ordinal == ordinal
+        )
+        if reasons:
+            quotes = "".join(_rejected_quote(ref, row, titles) for ref in statement.evidence)
+            entries.append(
+                f'<div class="target"><strong>Rejected statement {ordinal + 1}</strong>'
+                f"<p>{text(statement.text)}</p><ul>{reasons}</ul>"
+                f"<details><summary>Proposed source passages</summary>{quotes}</details></div>"
+            )
+    general = "".join(
+        _rejection_reason(finding) for finding in failed if finding.statement_ordinal is None
+    )
+    if general:
+        entries.append(f"<p>Answer-level checks</p><ul>{general}</ul>")
+    return heading + "".join(entries)
+
+
 def _render_detailed_run(run: SavedRun) -> str:
     observations = {item.key: item for item in run.observations}
     selections = {selection_key(row): row for row in run.scored.rows} if run.scored else {}
@@ -431,8 +494,10 @@ def _render_detailed_run(run: SavedRun) -> str:
             passages = (
                 _passage_lists(row, titles) if row is not None else "<p>No passages recorded.</p>"
             )
+            diagnostics = _rejection_details(observed, row, titles)
             details.append(
-                f'<div><p class="small">{text(mode_label)} · {text(status)}</p>{passages}</div>'
+                f'<div><p class="small">{text(mode_label)} · {text(status)}</p>'
+                f"{diagnostics}{passages}</div>"
             )
             if row is not None:
                 rows.append(row)

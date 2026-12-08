@@ -17,7 +17,7 @@ import pytest
 
 from scripts.evaluation_profiles import resolve_profile
 from scripts.evaluation_report import render_comparison, render_run, write_report
-from scripts.evaluation_run_artifacts import load_run
+from scripts.evaluation_run_artifacts import SavedObservation, load_run
 from scripts.portfolio_snapshots import OfflineEvaluationError, RecordedSelection, settings_for
 from scripts.run_portfolio_evaluation import preview
 from scripts.score_portfolio_retrieval import Case, EvidencePassage, Target
@@ -208,6 +208,69 @@ def test_local_detail_report_escapes_questions_and_lists_saved_candidates(
     assert "&lt;script&gt;retrieved-only passage&lt;/script&gt;" in detailed
     assert "<script>" not in detailed
     assert "retrieved-only passage" not in summary
+
+
+def test_local_report_shows_rejected_claims_with_their_own_reasons(
+    bundle: tuple[Path, Path],
+) -> None:
+    run = load_run("outputs/run")
+    assert run.scored is not None
+    passage = run.scored.rows[0].selected[0]
+    reference = {
+        "retrieval_candidate_id": str(passage.chunk_id),
+        "start_character": 0,
+        "end_character": len(passage.text),
+        "exact_text": passage.text,
+    }
+    observation = SavedObservation.model_validate_json(
+        json.dumps(
+            run.observations[0].model_dump(mode="json")
+            | {
+                "status": "REJECTED",
+                "rejected_proposal": {
+                    "statements": [
+                        {"text": "Claim with <script> markup", "evidence": [reference]},
+                        {"text": "Another rejected claim", "evidence": [reference]},
+                        {"text": "Claim passed individually", "evidence": [reference]},
+                    ]
+                },
+                "rejection": {
+                    "findings": [
+                        {
+                            "rule": "STATEMENT_SUPPORT",
+                            "statement_ordinal": 0,
+                            "passed": False,
+                            "reason": "Generic support failure",
+                            "support_reason": "Rate was < 4%",
+                        },
+                        {
+                            "rule": "STATEMENT_SUPPORT",
+                            "statement_ordinal": 1,
+                            "passed": False,
+                            "reason": "Generic support failure",
+                        },
+                        {"rule": "STATEMENT_SUPPORT", "statement_ordinal": 2, "passed": True},
+                        {"rule": "COVERAGE", "passed": False, "reason": "Coverage failed"},
+                    ]
+                },
+            }
+        )
+    )
+    run = replace(run, observations=(observation, *run.observations[1:]))
+    detailed = render_run(run, include_passages=True)
+    first, second = detailed.split("Rejected statement 2", maxsplit=1)
+
+    assert "Rejected statement 1" in first
+    assert "Claim with &lt;script&gt; markup" in first
+    assert "Checker reason: Rate was &lt; 4%" in first
+    assert escape(passage.text) in first
+    assert "Checker reason: Rate was" not in second
+    assert "Another rejected claim" in second
+    assert "Generic support failure · Checker explanation was not recorded." in second
+    assert "Claim passed individually" not in detailed
+    assert "<script>" not in detailed
+    assert "Answer-level checks" in second and "Coverage failed" in second
+    assert "Rejected answer diagnostics" not in render_run(run)
 
 
 def test_detail_report_shows_one_expected_quote_with_results_per_search_mode(

@@ -20,6 +20,11 @@ from investment_research.modules.documents.contracts import (
     DocumentProcessingSnapshot,
 )
 from investment_research.modules.documents.domain import OriginalMediaType, SourceLocatorKind
+from investment_research.modules.evidence.contracts import (
+    EvidenceValidationDecision,
+    ValidationFinding,
+)
+from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.identity.application import FixedLocalIdentityContextProvider
 from investment_research.modules.operations.application import (
     ExecuteProviderOperationService,
@@ -33,7 +38,11 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationSource,
     QueryDecompositionMode,
     ResearchModel,
+    UnvalidatedEvidenceReference,
+    UnvalidatedGeneratedAnswer,
+    UnvalidatedGeneratedStatement,
 )
+from investment_research.modules.research.domain import CoverageStatus
 from investment_research.modules.search.domain import RetrievalFilters, RetrievalOrigin
 from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from scripts import run_portfolio_evaluation as runner
@@ -365,6 +374,63 @@ def test_rag_execution_passes_selected_models_scope_and_optional_calls(
     assert command.support_model is ResearchModel.TERRA
     assert command.rerank_with_luna and command.decompose_query
     assert command.document_ids
+
+
+def test_rag_journal_keeps_the_reason_for_each_rejected_statement(
+    live: ResolvedEvaluationProfile, tmp_path: Path
+) -> None:
+    resolved = replace(live, profile=live.profile.model_copy(update={"mode": "rag_live"}))
+    container, prepared = stub_container(resolved)
+    source = prepared.sources[0]
+    reference = UnvalidatedEvidenceReference(
+        retrieval_candidate_id=source.retrieval_candidate_id,
+        start_character=0,
+        end_character=len(source.text),
+        exact_text=source.text,
+    )
+    reasons = ("The report gives a different date.", "The amount uses a different scale.")
+    proposal = UnvalidatedGeneratedAnswer(
+        coverage_status=CoverageStatus.COMPLETE,
+        rendered_text="Two unsupported claims.",
+        statements=tuple(
+            UnvalidatedGeneratedStatement(text=f"Claim {i + 1}", evidence=(reference,))
+            for i in range(len(reasons))
+        ),
+    )
+    decision = EvidenceValidationDecision(
+        accepted=False,
+        coverage_status=None,
+        statements=(),
+        findings=tuple(
+            ValidationFinding(
+                rule=ValidationRule.STATEMENT_SUPPORT,
+                statement_ordinal=i,
+                passed=False,
+                reason="Canonical evidence does not support the complete statement.",
+                support_reason=reason,
+            )
+            for i, reason in enumerate(reasons)
+        ),
+    )
+
+    def answer(*args: object, **kwargs: Any) -> object:
+        kwargs["on_context"](prepared)
+        kwargs["on_rejection"](proposal, decision)
+        return SimpleNamespace(
+            answer=SimpleNamespace(state=SimpleNamespace(value="REJECTED")),
+            model_dump=lambda **kwargs: {},
+        )
+
+    container.answer_research_request_service.answer.side_effect = answer  # type: ignore[attr-defined]
+    runner.collect(container, resolved, RunBudget(80_000, 8), tmp_path)
+    journal = json.loads((tmp_path / "results.jsonl").read_text())
+
+    assert journal["status"] == "REJECTED"
+    assert [
+        (finding["statement_ordinal"], finding["support_reason"])
+        for finding in journal["rejection"]["findings"]
+    ] == list(enumerate(reasons))
+    assert all("support_reason" not in finding for finding in decision.model_dump()["findings"])
 
 
 def test_automatic_mode_reaches_retrieval_and_round_trips_in_saved_settings(

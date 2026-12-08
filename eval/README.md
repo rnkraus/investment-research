@@ -53,6 +53,9 @@ rechecked. Historical raw run files remain unchanged.
 - Per-case marker ranks, selected source aliases/pages, recorded durations and configuration are
   displayed. Raw questions, passages, model outputs and runtime identifiers are omitted. Unknown
   source aliases are replaced with neutral labels; dynamic text is HTML-escaped.
+- The local detail report (`--include-passages`) shows each rejected statement with its own
+  checker explanation and proposed quotes. It displays answer-level checks separately. Older
+  recordings show the saved rule message when the checker explanation was not recorded.
 - New recordings include provider-reported input/output tokens and estimated usage costs per
   case, mode, repetition, role and model. Estimates use the application's price policy at execution
   time, not provider invoices. The journal and manifest summaries must agree before rendering.
