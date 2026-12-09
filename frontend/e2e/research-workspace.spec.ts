@@ -73,6 +73,87 @@ test("Automatic search and the keyword strategy are independent request choices"
   await expect(page.getByText("No supporting evidence found.")).toBeVisible();
 });
 
+test("adjacent validated citations share a card and retain both source links", async ({
+  page,
+  context,
+}) => {
+  const identifier = (n: number) =>
+    `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const stream = { schema_version: "1.0", research_request_id: identifier(1) };
+  const statement = "Revenue increased and margins improved.";
+  const excerpts = ["Revenue increased.", "Margins improved."];
+  const events = [
+    {
+      ...stream,
+      event: "answer.statement",
+      statement_id: identifier(2),
+      order: 0,
+      text: statement,
+    },
+    ...excerpts.map((_, index) => ({
+      ...stream,
+      event: "answer.citation",
+      statement_id: identifier(2),
+      evidence_span_id: identifier(10 + index),
+      display_order: index,
+      relationship: "SUPPORTS",
+    })),
+    { ...stream, event: "answer.completed", coverage: "COMPLETE" },
+  ];
+  await context.route("**/api/v1/research-requests", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: events
+        .map(
+          (event) =>
+            `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
+        )
+        .join(""),
+    }),
+  );
+  for (const [index, excerpt] of excerpts.entries()) {
+    const spanId = identifier(10 + index);
+    await context.route(`**/api/v1/evidence-spans/${spanId}`, (route) =>
+      route.fulfill({
+        json: {
+          evidence_span_id: spanId,
+          document_id: identifier(3),
+          document_version_id: identifier(4),
+          document_title: "Quarterly release",
+          start_character: 0,
+          end_character: excerpt.length,
+          exact_text: excerpt,
+          text_sha256: "a".repeat(64),
+          locator: { kind: "PDF_PAGE", page: 2 },
+          viewer_url: `/sources/${spanId}`,
+          adjacency: {
+            processing_run_id: identifier(5),
+            block_ordinal: index,
+            starts_block: true,
+            ends_block: true,
+            following_whitespace: "",
+          },
+        },
+      }),
+    );
+  }
+
+  await page.goto("/");
+  await page
+    .getByLabel("Research question")
+    .fill("What did the release report?");
+  await page
+    .getByRole("button", { name: "Ask the archive", exact: true })
+    .click();
+  await expect(page.locator("blockquote")).toHaveText(excerpts.join(" "));
+  await page.getByText("Individual citations (2)").click();
+  for (const index of excerpts.keys()) {
+    await expect(
+      page.getByRole("link", { name: `Open cited excerpt ${index + 1}` }),
+    ).toHaveAttribute("href", `/sources/${identifier(10 + index)}`);
+  }
+});
+
 test("evidence rejection diagnostics are visible without expanding research details", async ({
   page,
   context,
