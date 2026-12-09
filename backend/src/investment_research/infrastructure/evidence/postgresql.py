@@ -95,6 +95,7 @@ class PostgresCanonicalEvidenceSpanReader:
         statement = (
             select(
                 EvidenceSpanRow,
+                StructureBlockRow,
                 DocumentVersionRow.document_id,
                 DocumentVersionRow.title,
                 *document_source_attribution_columns(),
@@ -102,6 +103,15 @@ class PostgresCanonicalEvidenceSpanReader:
                 DocumentRow.lifecycle_state,
                 DocumentRow.current_version_id,
                 linked_to_streamed_answer.label("linked_to_streamed_answer"),
+            )
+            .join_from(
+                EvidenceSpanRow,
+                StructureBlockRow,
+                and_(
+                    StructureBlockRow.workspace_id == EvidenceSpanRow.workspace_id,
+                    StructureBlockRow.document_version_id == EvidenceSpanRow.document_version_id,
+                    StructureBlockRow.id == EvidenceSpanRow.structure_block_id,
+                ),
             )
             .join(
                 DocumentVersionRow,
@@ -129,6 +139,7 @@ class PostgresCanonicalEvidenceSpanReader:
 
         (
             span,
+            block,
             document_id,
             title,
             author_name,
@@ -148,6 +159,7 @@ class PostgresCanonicalEvidenceSpanReader:
             document_lifecycle_state=lifecycle_state,
             document_current_version_id=current_version_id,
             linked_to_streamed_answer=is_linked,
+            structure_block=StructureBlock.model_validate(block, from_attributes=True),
         )
 
 

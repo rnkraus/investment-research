@@ -1334,10 +1334,58 @@
         "title": "EvidenceRelationship",
         "type": "string"
       },
+      "EvidenceSpanAdjacency": {
+        "additionalProperties": false,
+        "description": "Source-order metadata for grouping citations without including uncited text.",
+        "properties": {
+          "block_ordinal": {
+            "minimum": 0.0,
+            "title": "Block Ordinal",
+            "type": "integer"
+          },
+          "ends_block": {
+            "title": "Ends Block",
+            "type": "boolean"
+          },
+          "following_whitespace": {
+            "maxLength": 128,
+            "title": "Following Whitespace",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "starts_block": {
+            "title": "Starts Block",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "processing_run_id",
+          "block_ordinal",
+          "starts_block",
+          "ends_block",
+          "following_whitespace"
+        ],
+        "title": "EvidenceSpanAdjacency",
+        "type": "object"
+      },
       "EvidenceSpanResult": {
         "additionalProperties": false,
         "description": "Exact source location returned for an authorized citation.",
         "properties": {
+          "adjacency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EvidenceSpanAdjacency"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "author_name": {
             "anyOf": [
               {

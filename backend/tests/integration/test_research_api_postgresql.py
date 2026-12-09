@@ -250,6 +250,8 @@ def test_evidence_api_resolves_a_streamed_citation_to_its_exact_active_source(
     assert payload["published_at"] == source.version.published_at.isoformat().replace("+00:00", "Z")
     assert payload["locator"] == {"kind": "PDF_PAGE", "page": 2}
     assert payload["start_character"] == expected_start
+    assert payload["adjacency"]["block_ordinal"] == 0
+    assert payload["adjacency"]["starts_block"] is False
     assert payload["end_character"] == (
         expected_start + len(M0_0_FIXTURE_ANSWER_CASE.evidence_text)
     )

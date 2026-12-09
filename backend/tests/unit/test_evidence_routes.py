@@ -21,7 +21,10 @@ from investment_research.modules.evidence.application import (
     EvidenceSpanUnavailableError,
     ResolveEvidenceSpanService,
 )
-from investment_research.modules.evidence.contracts import ResolvedEvidenceSpan
+from investment_research.modules.evidence.contracts import (
+    EvidenceSpanAdjacency,
+    ResolvedEvidenceSpan,
+)
 from investment_research.modules.evidence.domain import EvidenceSpan
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.settings import ApiSettings
@@ -77,6 +80,13 @@ def make_result() -> ResolvedEvidenceSpan:
         author_name="Northstar Research",
         username="@NorthstarIR",
         published_at=PUBLISHED_AT,
+        adjacency=EvidenceSpanAdjacency(
+            processing_run_id=BLOCK_ID,
+            block_ordinal=3,
+            starts_block=True,
+            ends_block=False,
+            following_whitespace="\n",
+        ),
         span=EvidenceSpan(
             id=SPAN_ID,
             workspace_id=WORKSPACE_ID,
@@ -169,6 +179,13 @@ def test_evidence_route_returns_exact_location_and_protected_viewer_target(
         "text_sha256": sha256(EVIDENCE_TEXT.encode()).hexdigest(),
         "locator": {"kind": "PDF_PAGE", "page": 2},
         "viewer_url": expected_viewer_url,
+        "adjacency": {
+            "processing_run_id": str(BLOCK_ID),
+            "block_ordinal": 3,
+            "starts_block": True,
+            "ends_block": False,
+            "following_whitespace": "\n",
+        },
     }
     assert response.headers["cache-control"] == "private, no-store"
     assert "workspace" not in response.text

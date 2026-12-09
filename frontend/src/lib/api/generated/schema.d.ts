@@ -1020,10 +1020,30 @@ export interface components {
          */
         readonly EvidenceRelationship: "SUPPORTS" | "CONFLICTS";
         /**
+         * EvidenceSpanAdjacency
+         * @description Source-order metadata for grouping citations without including uncited text.
+         */
+        readonly EvidenceSpanAdjacency: {
+            /** Block Ordinal */
+            readonly block_ordinal: number;
+            /** Ends Block */
+            readonly ends_block: boolean;
+            /** Following Whitespace */
+            readonly following_whitespace: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            /** Starts Block */
+            readonly starts_block: boolean;
+        };
+        /**
          * EvidenceSpanResult
          * @description Exact source location returned for an authorized citation.
          */
         readonly EvidenceSpanResult: {
+            readonly adjacency?: components["schemas"]["EvidenceSpanAdjacency"] | null;
             /** Author Name */
             readonly author_name?: string | null;
             /**

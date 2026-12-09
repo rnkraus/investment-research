@@ -25,6 +25,7 @@ from investment_research.modules.evidence.ports import (
     EvidenceReadUnitOfWorkFactory,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -152,6 +153,41 @@ def test_resolve_keeps_unknown_publication_date_instead_of_using_capture_time() 
 
     assert result.document_title == DOCUMENT_TITLE
     assert result.published_at is None
+
+
+@pytest.mark.parametrize(
+    ("tail", "ends_block", "following_whitespace"),
+    [(" \nA separate sentence.", False, " \n"), ("\n\n", True, "\n\n")],
+)
+def test_resolve_returns_only_whitespace_after_the_validated_span(
+    tail: str, ends_block: bool, following_whitespace: str
+) -> None:
+    source = make_source()
+    text = EVIDENCE_TEXT + tail
+    block = StructureBlock(
+        id=BLOCK_ID,
+        workspace_id=WORKSPACE_ID,
+        processing_run_id=OTHER_VERSION_ID,
+        document_version_id=VERSION_ID,
+        source_locator_kind=SourceLocatorKind.PDF_PAGE,
+        page_number=2,
+        block_type=StructureBlockType.PARAGRAPH,
+        ordinal=3,
+        text=text,
+        start_character=50,
+        end_character=50 + len(text),
+        created_at=CREATED_AT,
+    )
+    service, _ = make_service(source.model_copy(update={"structure_block": block}))
+
+    adjacency = service.resolve(make_context(), SPAN_ID).adjacency
+
+    assert adjacency is not None
+    assert adjacency.processing_run_id == OTHER_VERSION_ID
+    assert adjacency.block_ordinal == 3
+    assert adjacency.starts_block
+    assert adjacency.ends_block is ends_block
+    assert adjacency.following_whitespace == following_whitespace
 
 
 @pytest.mark.parametrize(

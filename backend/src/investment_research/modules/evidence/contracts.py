@@ -21,7 +21,7 @@ from investment_research.modules.evidence.domain import (
     ValidationRule,
 )
 from investment_research.modules.operations.domain import ProviderUsage
-from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
@@ -107,6 +107,26 @@ class StatementSupportBatchResult(ImmutableEvidenceContract):
     usage: ProviderUsage
 
 
+MAX_CITATION_WHITESPACE = 128
+
+
+class EvidenceSpanAdjacency(ImmutableEvidenceContract):
+    """Source-order metadata for grouping citations without including uncited text."""
+
+    processing_run_id: UUID
+    block_ordinal: int = Field(ge=0)
+    starts_block: bool
+    ends_block: bool
+    following_whitespace: str = Field(max_length=MAX_CITATION_WHITESPACE)
+
+    @field_validator("following_whitespace")
+    @classmethod
+    def require_only_whitespace(cls, value: str) -> str:
+        if value and not value.isspace():
+            raise ValueError("citation separator must contain only whitespace")
+        return value
+
+
 class CanonicalEvidenceSpanSource(ImmutableEvidenceContract):
     """Canonical state needed to authorize one persisted citation span."""
 
@@ -119,6 +139,7 @@ class CanonicalEvidenceSpanSource(ImmutableEvidenceContract):
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
     linked_to_streamed_answer: bool
+    structure_block: StructureBlock | None = None
 
 
 class ResolvedEvidenceSpan(ImmutableEvidenceContract):
@@ -130,6 +151,7 @@ class ResolvedEvidenceSpan(ImmutableEvidenceContract):
     author_name: SourceAuthorName | None = None
     username: SourceUsername | None = None
     published_at: AwareDatetime | None = None
+    adjacency: EvidenceSpanAdjacency | None = None
 
 
 M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT = 800

@@ -198,3 +198,9 @@ HTTP layer maps its immutable source locator to the discriminated `PDF_PAGE` or 
 result and constructs `/sources/{evidence_span_id}` because URLs are a transport concern rather
 than an Evidence domain value. It never exposes a storage URL or places exact source text in the
 viewer URL.
+
+The citation response includes display metadata when the authorized text matches its stored
+block. Processing-run and block positions let the web client find consecutive excerpts.
+Only whitespace between excerpts qualifies for grouping. Consecutive blocks qualify when the
+excerpts reach both block boundaries within the same source location. The answer view combines
+such excerpts into one card per statement and relationship, with links to each exact citation.
