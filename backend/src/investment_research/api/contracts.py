@@ -34,6 +34,7 @@ from investment_research.modules.documents.domain import (
     SourceUsername,
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
+from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
@@ -309,6 +310,7 @@ class EvidenceSpanResult(StrictContract):
     text_sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
     locator: EvidenceSourceLocator
     viewer_url: str
+    adjacency: EvidenceSpanAdjacency | None = None
 
     @model_validator(mode="after")
     def require_ordered_character_range(self) -> EvidenceSpanResult:

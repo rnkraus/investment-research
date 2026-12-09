@@ -91,4 +91,5 @@ def resolve_evidence_span(
         text_sha256=span.text_sha256,
         locator=locator,
         viewer_url=f"/sources/{span.id}",
+        adjacency=resolved.adjacency,
     )
