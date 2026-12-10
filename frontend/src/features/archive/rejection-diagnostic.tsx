@@ -21,7 +21,7 @@ export function RejectionDiagnostic({
   return (
     <details
       open
-      className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-slate-950"
+      className="mt-4 rounded-xl border border-warning-line bg-warning-tint p-4 text-ink"
     >
       <summary className="cursor-pointer font-semibold">{copy.heading}</summary>
       <p className="mt-3 text-sm leading-6">{copy.warning}</p>
@@ -36,7 +36,7 @@ export function RejectionDiagnostic({
         {diagnostic.statements.map((statement) => (
           <li
             key={statement.ordinal}
-            className="rounded-lg border border-amber-200 bg-white p-4"
+            className="rounded-lg border border-warning-line bg-surface p-4"
           >
             <h4 className="text-sm font-semibold">
               {copy.statement} {statement.ordinal + 1}
@@ -85,7 +85,7 @@ export function RejectionDiagnostic({
                       ? ` · ${copy.page} ${source.page_number}`
                       : ""}
                   </p>
-                  <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-amber-400 pl-3 text-sm leading-6">
+                  <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-warning pl-3 text-sm leading-6">
                     {quote}
                   </blockquote>
                 </div>

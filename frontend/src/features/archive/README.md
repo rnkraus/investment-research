@@ -26,7 +26,8 @@ PostgreSQL, or parse document content.
 
 ## Workspace presentation
 
-The home page is a research workspace rather than a numbered demonstration. Its compact header
+The home page is a dark research workspace with separate **Research** and **Search archive**
+views. Switching views keeps the question draft and search state. Its compact header
 offers **Add source**, which opens an inline import panel and moves keyboard focus to it. Closing
 returns focus to the trigger. The panel stays mounted while hidden: import drafts, selected dates,
 active requests, and processing polls are preserved. The stable workspace callback refreshes the
@@ -59,15 +60,23 @@ Company and publication filters narrow title and passage results.
 embedding provider under the shared workspace budget. Both modes link to original passages.
 Changing modes preserves the query and clears the previous results. Semantic unavailability
 and budget exhaustion leave keyword search available.
-The sidebar shows titles, publication dates, processing status, and original links; other metadata
-and selection help are expandable. It cannot be hidden while deletion confirmation or submission
-locks selection. Permanent deletion controls remain at the top of the sidebar.
+The sidebar groups the loaded catalog pages by assigned company, including its ticker when
+available. A document with several company assignments appears under each company and shares one
+selection. Unassigned documents are grouped by username or author name, with an **Other sources**
+group for documents without attribution. A three-dot disclosure beside each title contains its
+processing status, original link, document details, and the attribution and company editors.
+Permanent deletion controls remain at the top of the sidebar.
 
 Answer and evidence-check model choices are independent under collapsed **Model settings**;
 their current pair is visible in the summary. **Search mode** starts at **Standard** and can
 offer **Automatic**, query decomposition, or Luna reranking when the API advertises them.
 Automatic lets the backend decide whether to add targeted searches. Progress, validated
-results, and safe failures remain in the main area. The local M1.5 profile shows available
+results, and safe failures remain in the main area. Validated citations display the source
+title and locator with an expandable exact quotation. On wide screens a citation opens
+the verified original beside the answer, with a link to its full view. For PDFs, the preview
+opens at the cited page and the quotation stays with the answer. On narrow screens the citation
+opens the full view directly. Both views use the same PDF page and text-anchor checks.
+The local M1.5 profile shows available
 rejection details expanded in the
 failure card and labels them as unvalidated. The collapsed **Research details** section below
 the result shows the retrieved context.

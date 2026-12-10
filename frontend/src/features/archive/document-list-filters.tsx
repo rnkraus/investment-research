@@ -4,7 +4,7 @@ import { archiveCopy } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
 
 const selectClass =
-  "rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-normal disabled:opacity-50";
+  "w-full min-w-0 rounded-lg border border-line-strong bg-surface px-2 py-1.5 font-normal disabled:opacity-50";
 
 export function DocumentListFilterControls({
   filters,
@@ -16,10 +16,7 @@ export function DocumentListFilterControls({
   readonly onChange: (filters: DocumentListFilters) => void;
 }) {
   return (
-    <fieldset
-      disabled={disabled}
-      className="mt-3 space-y-2 text-xs text-slate-700"
-    >
+    <fieldset disabled={disabled} className="mt-3 space-y-2 text-xs text-muted">
       <legend className="sr-only">Document list filters</legend>
       <label className="grid min-w-0 gap-1 font-semibold">
         {archiveCopy.documentCategory.label}

@@ -53,10 +53,10 @@ export function DocumentCategoryEditor({
 
   return (
     <form className="mt-3 space-y-2" onSubmit={(event) => void save(event)}>
-      <label className="grid gap-1 font-semibold text-slate-700">
+      <label className="grid gap-1 font-semibold text-muted">
         {copy.label}
         <select
-          className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-normal"
+          className="rounded-lg border border-line-strong bg-surface px-2 py-1.5 font-normal"
           value={category}
           disabled={status === "saving"}
           onChange={(event) => {
@@ -73,7 +73,7 @@ export function DocumentCategoryEditor({
         </select>
       </label>
       <button
-        className="rounded-lg border border-slate-300 px-2 py-1.5 font-semibold text-teal-700 disabled:opacity-50"
+        className="rounded-lg border border-line-strong px-2 py-1.5 font-semibold text-accent disabled:opacity-50"
         type="submit"
         disabled={!canSave || status === "saving"}
       >
@@ -83,7 +83,7 @@ export function DocumentCategoryEditor({
       </button>
       {status === "saved" && <p role="status">{copy.saved}</p>}
       {status === "failed" && (
-        <p role="alert" className="text-rose-700">
+        <p role="alert" className="text-danger">
           {copy.failed}
         </p>
       )}

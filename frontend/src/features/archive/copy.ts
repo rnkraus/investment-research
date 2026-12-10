@@ -18,7 +18,9 @@ export const archiveCopy = {
   workspace: {
     addSource: "Add source",
     closeImport: "Close import",
-    skipToResearch: "Skip to research",
+    skipToResearch: "Skip to workspace",
+    viewsLabel: "Archive workspace",
+    views: { research: "Research", search: "Search archive" },
   },
   rejectionDiagnostic: {
     heading: "Rejected answer diagnostics",
@@ -92,7 +94,10 @@ export const archiveCopy = {
   },
   catalog: {
     heading: "Documents",
-    description: "Open originals or select sources for your next question.",
+    description: "Expand a group to browse or select its sources.",
+    otherSources: "Other sources",
+    documentActions: "Actions for",
+    documentUpdated: "Document updated:",
     selectionHelp: "Selection help",
     metadataDetails: "Document details",
     editSourceAttribution: "Edit source attribution",
@@ -238,7 +243,6 @@ export const archiveCopy = {
     failedLabel: "Research stopped safely",
   },
   citation: {
-    supports: "Supporting evidence",
     conflicts: "Conflicting evidence",
     resolving: "Resolving exact source…",
     publishedLabel: "Published",
@@ -246,6 +250,7 @@ export const archiveCopy = {
     pageLabel: "Page",
     textRangeLabel: "Characters",
     openOriginal: "Open original source",
+    showCitedText: "Show cited text",
     individualCitations: "Individual citations",
     openExcerpt: "Open cited excerpt",
   },
@@ -259,6 +264,9 @@ export const archiveCopy = {
     pageLabel: "Physical PDF page",
     textRangeLabel: "Canonical character range",
     backToArchive: "Back to research archive",
+    preview: "Source preview",
+    closePreview: "Close source preview",
+    openFullView: "Open full source view",
     unavailable:
       "This source could not be verified or is no longer available in this workspace.",
   },

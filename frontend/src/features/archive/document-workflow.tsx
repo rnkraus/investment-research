@@ -58,15 +58,15 @@ function processingMessage(result: ProcessingRunResult): string {
 function statusStyle(state: ProcessingRunResult["state"]): string {
   switch (state) {
     case "SEARCHABLE":
-      return "border-emerald-300 bg-emerald-50 text-emerald-800";
+      return "border-success-line bg-success-tint text-success";
     case "FAILED":
-      return "border-rose-300 bg-rose-50 text-rose-800";
+      return "border-danger-line bg-danger-tint text-danger";
     case "PARSING":
     case "LEXICAL_READY":
     case "INDEXING":
-      return "border-sky-300 bg-sky-50 text-sky-800";
+      return "border-info-line bg-info-tint text-info";
     case "CAPTURED":
-      return "border-amber-300 bg-amber-50 text-amber-900";
+      return "border-warning-line bg-warning-tint text-warning";
   }
 }
 
@@ -259,19 +259,19 @@ export function DocumentWorkflow({
   return (
     <section
       aria-label="Document import and processing"
-      className="mb-6 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"
+      className="mb-6 rounded-2xl border border-line bg-surface p-5 sm:p-6"
     >
       <div className="mb-5 flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-lg font-semibold tracking-tight text-slate-950">
+          <h2 className="text-lg font-semibold tracking-tight text-ink">
             {archiveCopy.upload.heading}
           </h2>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
             {archiveCopy.upload.description}
           </p>
         </div>
         <button
-          className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700"
+          className="shrink-0 rounded-lg border border-line-strong px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent"
           onClick={onClose}
           type="button"
         >
@@ -282,10 +282,10 @@ export function DocumentWorkflow({
         <form className="min-w-0" onSubmit={handleSubmit}>
           <div className="space-y-5">
             <fieldset disabled={isUploading}>
-              <legend className="text-sm font-semibold text-slate-800">
+              <legend className="text-sm font-semibold text-ink">
                 {archiveCopy.upload.modeLegend}
               </legend>
-              <div className="mt-2 grid grid-cols-2 gap-2 rounded-2xl bg-slate-100 p-1">
+              <div className="mt-2 grid grid-cols-2 gap-2 rounded-2xl bg-surface-raised p-1">
                 {(
                   [
                     ["pdf", archiveCopy.upload.pdfMode],
@@ -304,7 +304,7 @@ export function DocumentWorkflow({
                       type="radio"
                       value={mode}
                     />
-                    <span className="block rounded-xl px-4 py-2.5 text-center text-sm font-semibold text-slate-600 transition hover:text-slate-900 peer-checked:bg-white peer-checked:text-slate-950 peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-teal-600">
+                    <span className="block rounded-xl px-4 py-2.5 text-center text-sm font-semibold text-muted transition hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
                       {label}
                     </span>
                   </label>
@@ -315,14 +315,14 @@ export function DocumentWorkflow({
             {inputMode === "pdf" ? (
               <div>
                 <label
-                  className="text-sm font-semibold text-slate-800"
+                  className="text-sm font-semibold text-ink"
                   htmlFor={fileInputId}
                 >
                   {archiveCopy.upload.fileLabel}
                 </label>
                 <input
                   accept=".pdf,application/pdf"
-                  className="mt-2 block w-full rounded-2xl border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm text-slate-700 file:mr-4 file:rounded-full file:border-0 file:bg-slate-900 file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:border-teal-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
+                  className="mt-2 block w-full rounded-2xl border border-dashed border-line-strong bg-canvas px-4 py-4 text-sm text-muted file:mr-4 file:rounded-full file:border-0 file:bg-surface-raised file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                   id={fileInputId}
                   name="document"
                   onChange={(event) => {
@@ -332,20 +332,20 @@ export function DocumentWorkflow({
                   required
                   type="file"
                 />
-                <p className="mt-2 text-xs text-slate-500">
+                <p className="mt-2 text-xs text-subtle">
                   {archiveCopy.upload.fileHint}
                 </p>
               </div>
             ) : (
               <div>
                 <label
-                  className="text-sm font-semibold text-slate-800"
+                  className="text-sm font-semibold text-ink"
                   htmlFor={textInputId}
                 >
                   {archiveCopy.upload.textLabel}
                 </label>
                 <textarea
-                  className="mt-2 block min-h-48 w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm leading-6 text-slate-950 shadow-xs outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                  className="mt-2 block min-h-48 w-full resize-y rounded-2xl border border-line-strong bg-surface px-4 py-3 text-sm leading-6 text-ink shadow-xs outline-none placeholder:text-subtle focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
                   id={textInputId}
                   maxLength={100_000}
                   onChange={(event) => {
@@ -356,7 +356,7 @@ export function DocumentWorkflow({
                   required
                   value={text}
                 />
-                <p className="mt-2 text-xs text-slate-500">
+                <p className="mt-2 text-xs text-subtle">
                   {archiveCopy.upload.textHint}
                 </p>
               </div>
@@ -364,13 +364,13 @@ export function DocumentWorkflow({
 
             <div>
               <label
-                className="text-sm font-semibold text-slate-800"
+                className="text-sm font-semibold text-ink"
                 htmlFor={titleInputId}
               >
                 {archiveCopy.upload.titleLabel}
               </label>
               <input
-                className="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-950 shadow-xs outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-4 py-3 text-sm text-ink shadow-xs outline-none placeholder:text-subtle focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
                 id={titleInputId}
                 maxLength={300}
                 onChange={(event) => setTitle(event.target.value)}
@@ -381,10 +381,10 @@ export function DocumentWorkflow({
               />
             </div>
 
-            <label className="grid gap-2 text-sm font-semibold text-slate-800">
+            <label className="grid gap-2 text-sm font-semibold text-ink">
               {archiveCopy.documentCategory.label}
               <select
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-normal text-slate-950 shadow-xs focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                className="w-full rounded-xl border border-line-strong bg-surface px-4 py-3 text-sm font-normal text-ink shadow-xs focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
                 value={documentCategory}
                 onChange={(event) =>
                   setDocumentCategory(event.target.value as DocumentCategory)
@@ -398,13 +398,13 @@ export function DocumentWorkflow({
 
             <div>
               <label
-                className="text-sm font-semibold text-slate-800"
+                className="text-sm font-semibold text-ink"
                 htmlFor={publicationDateInputId}
               >
                 {archiveCopy.upload.publicationDateLabel}
               </label>
               <input
-                className="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-950 shadow-xs outline-none focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-4 py-3 text-sm text-ink shadow-xs outline-none focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
                 id={publicationDateInputId}
                 onChange={(event) => setPublicationDate(event.target.value)}
                 type="date"
@@ -414,7 +414,7 @@ export function DocumentWorkflow({
           </div>
 
           {inputMode === "pdf" && file !== undefined ? (
-            <p className="mt-5 rounded-xl bg-slate-100 px-4 py-3 text-sm text-slate-700">
+            <p className="mt-5 rounded-xl bg-surface-raised px-4 py-3 text-sm text-muted">
               <span className="font-semibold">
                 {archiveCopy.upload.selectedFile}:
               </span>{" "}
@@ -424,7 +424,7 @@ export function DocumentWorkflow({
 
           {errorMessage !== undefined ? (
             <p
-              className="mt-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+              className="mt-5 rounded-xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
               role="alert"
             >
               {errorMessage}
@@ -432,7 +432,7 @@ export function DocumentWorkflow({
           ) : null}
 
           <button
-            className="mt-6 inline-flex w-full items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-not-allowed disabled:bg-slate-400 sm:w-auto"
+            className="mt-6 inline-flex w-full items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-disabled sm:w-auto"
             disabled={isUploading}
             type="submit"
           >
@@ -442,13 +442,13 @@ export function DocumentWorkflow({
           </button>
         </form>
 
-        <section className="rounded-xl border border-slate-200 bg-slate-50 p-5">
-          <h3 className="text-sm font-semibold text-slate-950">
+        <section className="rounded-xl border border-line bg-canvas p-5">
+          <h3 className="text-sm font-semibold text-ink">
             {archiveCopy.processing.heading}
           </h3>
 
           {accepted === undefined || processing === undefined ? (
-            <p className="mt-3 text-sm leading-6 text-slate-600">
+            <p className="mt-3 text-sm leading-6 text-muted">
               {archiveCopy.processing.idle}
             </p>
           ) : (
@@ -458,11 +458,11 @@ export function DocumentWorkflow({
               >
                 {processing.state}
               </span>
-              <p className="mt-3 text-sm leading-6 text-slate-700">
+              <p className="mt-3 text-sm leading-6 text-muted">
                 {processingMessage(processing)}
               </p>
-              <details className="mt-4 text-xs text-slate-600">
-                <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-teal-700">
+              <details className="mt-4 text-xs text-muted">
+                <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-accent">
                   {archiveCopy.processing.runLabel}
                 </summary>
                 <dl className="mt-2">
@@ -479,12 +479,12 @@ export function DocumentWorkflow({
 
               {shouldPollProcessing(processing.state) ? (
                 <div className="mt-6">
-                  <p className="text-sm leading-6 text-slate-600">
+                  <p className="text-sm leading-6 text-muted">
                     {archiveCopy.processing.waiting}
                   </p>
                   <div className="mt-4">
                     <button
-                      className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:cursor-wait disabled:opacity-50"
+                      className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-50"
                       disabled={isChecking}
                       onClick={() => void refreshStatus()}
                       type="button"

@@ -7,7 +7,6 @@ import {
   type ArchiveSearchMode,
   type CompanySummary,
   type DocumentCatalogEntry,
-  type DocumentCategory,
   type DocumentListCursor,
   type DocumentListFilters,
   type LexicalSearchStrategy,
@@ -15,15 +14,13 @@ import {
 } from "@/lib/api/client";
 
 import { ArchivePassageSearch } from "./archive-passage-search";
-import { formatSourceAttribution } from "./source-attribution";
 
 import { archiveCopy } from "./copy";
 import { CompanyFilter } from "./company-filter";
-import { DocumentCategoryEditor } from "./document-category";
-import { DocumentCompanyEditor } from "./document-company-editor";
+import { DocumentCatalogRow } from "./document-catalog-row";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import { DocumentListFilterControls } from "./document-list-filters";
-import { DocumentSourceAttributionEditor } from "./document-source-attribution-editor";
+import { groupCatalogDocuments, OTHER_DOCUMENT_GROUP } from "./document-groups";
 import { DEFAULT_KEYWORD_STRATEGY } from "./keyword-strategy-select";
 import {
   DOCUMENT_SELECTION_LIMIT,
@@ -42,13 +39,6 @@ import {
   type PublicationDates,
 } from "./publication-date-filter";
 
-function displayDate(value: string | null | undefined): string {
-  // Keep publication, capture, and availability distinct; never infer missing dates.
-  return value == null
-    ? archiveCopy.catalog.unknownDate
-    : new Date(value).toISOString().slice(0, 10);
-}
-
 export function ArchiveResearch({
   refreshKey,
 }: {
@@ -57,6 +47,9 @@ export function ArchiveResearch({
   const scopeName = useId();
   const documentListId = useId();
   const [isListVisible, setIsListVisible] = useState(true);
+  const [workspaceView, setWorkspaceView] = useState<"research" | "search">(
+    "research",
+  );
   const [company, setCompany] = useState<CompanySummary | null>(null);
   const [archiveSearchMode, setArchiveSearchMode] =
     useState<ArchiveSearchMode>("keyword");
@@ -88,9 +81,7 @@ export function ArchiveResearch({
     listFilters.document_type != null ||
     listFilters.media_type != null ||
     listFilters.processing_state != null;
-  const [companyDocumentId, setCompanyDocumentId] = useState<string | null>(
-    null,
-  );
+  const [companyRowKey, setCompanyRowKey] = useState<string | null>(null);
   const [documents, setDocuments] = useState<readonly DocumentCatalogEntry[]>(
     [],
   );
@@ -103,9 +94,49 @@ export function ArchiveResearch({
   const [isResearching, setIsResearching] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [answerResetKey, setAnswerResetKey] = useState(0);
+  const [updatedTitle, setUpdatedTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [selectionWasReset, setSelectionWasReset] = useState(false);
   const request = useRef<AbortController | null>(null);
+
+  function updateDocument(
+    document: DocumentCatalogEntry,
+    values: Partial<
+      Pick<
+        DocumentCatalogEntry,
+        "author_name" | "username" | "companies" | "document_type"
+      >
+    >,
+  ) {
+    setDocuments((current) =>
+      current.map((entry) =>
+        entry.document_id === document.document_id &&
+        entry.document_version_id === document.document_version_id
+          ? { ...entry, ...values }
+          : entry,
+      ),
+    );
+  }
+
+  function updateCompanyMetadata(updated: CompanySummary) {
+    setCompany((current) =>
+      current?.company_id === updated.company_id ? updated : current,
+    );
+    setDocuments((current) =>
+      current.map((entry) =>
+        entry.companies?.some(
+          (assigned) => assigned.company_id === updated.company_id,
+        )
+          ? {
+              ...entry,
+              companies: entry.companies.map((assigned) =>
+                assigned.company_id === updated.company_id ? updated : assigned,
+              ),
+            }
+          : entry,
+      ),
+    );
+  }
 
   function selectCompany(nextCompany: CompanySummary | null) {
     setSelection(EMPTY_DOCUMENT_SELECTION);
@@ -116,7 +147,13 @@ export function ArchiveResearch({
     setIsListVisible(!isListVisible);
     if (isListVisible && window.matchMedia("(width < 64rem)").matches) {
       window.requestAnimationFrame(() => {
-        document.getElementById("research-heading")?.scrollIntoView();
+        document
+          .getElementById(
+            workspaceView === "research"
+              ? "research-heading"
+              : "search-heading",
+          )
+          ?.scrollIntoView();
       });
     }
   }
@@ -130,7 +167,7 @@ export function ArchiveResearch({
       setIsLoading(true);
       setFailed(false);
       setDocuments([]);
-      setCompanyDocumentId(null);
+      setCompanyRowKey(null);
       setCursor(undefined);
       setSelectionWasReset(true);
       setSelection(resetDocumentSelection);
@@ -215,14 +252,14 @@ export function ArchiveResearch({
         aria-controls={documentListId}
         disabled={isDeleting}
         onClick={toggleDocumentList}
-        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+        className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
       >
         {isListVisible
           ? archiveCopy.catalog.hideDocuments
           : archiveCopy.catalog.showDocuments}
       </button>
       <div
-        className={`grid items-start gap-5 ${isListVisible ? "lg:grid-cols-[20rem_minmax(0,1fr)]" : "grid-cols-1"}`}
+        className={`grid items-start gap-5 ${isListVisible ? "lg:grid-cols-[17rem_minmax(0,1fr)]" : "grid-cols-1"}`}
       >
         <aside
           id={documentListId}
@@ -231,17 +268,17 @@ export function ArchiveResearch({
         >
           <section
             aria-labelledby="catalog-heading"
-            className="rounded-2xl border border-slate-200 bg-white p-4"
+            className="rounded-2xl border border-line bg-surface p-4"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2
                   id="catalog-heading"
-                  className="text-base font-semibold tracking-tight text-slate-950"
+                  className="text-base font-semibold tracking-tight text-ink"
                 >
                   {archiveCopy.catalog.heading}
                 </h2>
-                <p className="mt-2 text-xs leading-5 text-slate-600">
+                <p className="mt-2 text-xs leading-5 text-muted">
                   {archiveCopy.catalog.description}
                 </p>
               </div>
@@ -249,7 +286,7 @@ export function ArchiveResearch({
                 type="button"
                 disabled={isLoading || isResearching || isDeleting}
                 onClick={() => setRefreshCount((current) => current + 1)}
-                className="shrink-0 rounded-lg border border-slate-300 px-2 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+                className="shrink-0 rounded-lg border border-line-strong px-2 py-1.5 text-xs font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
               >
                 {archiveCopy.catalog.refresh}
               </button>
@@ -280,218 +317,107 @@ export function ArchiveResearch({
               <legend className="sr-only">{archiveCopy.catalog.heading}</legend>
 
               <div className="mt-4 max-h-[60dvh] overflow-y-auto overscroll-contain">
-                <ul className="divide-y divide-slate-200">
-                  {documents.map((document) => {
-                    const selected = selection.documents.some(
-                      (item) => item.document_id === document.document_id,
-                    );
-                    const selectable = isDocumentSelectable(document);
-                    const attribution = formatSourceAttribution(document);
-                    const categoryLabels = archiveCopy.documentCategory.labels;
-                    const categoryLabel = Object.hasOwn(
-                      categoryLabels,
-                      document.document_type,
-                    )
-                      ? categoryLabels[
-                          document.document_type as DocumentCategory
-                        ]
-                      : document.document_type;
-                    const editingCompanies =
-                      companyDocumentId === document.document_id;
-                    const companyPanelId = `${documentListId}-companies-${document.document_id}`;
-                    const label = `${archiveCopy.catalog.selectDocument}: ${document.title}`;
-                    return (
-                      <li
-                        key={document.document_id}
-                        className="flex items-start gap-2 py-4"
-                      >
-                        <input
-                          type="checkbox"
-                          id={`${documentListId}-${document.document_id}`}
-                          aria-label={label}
-                          checked={selected && selection.scope === "SELECTED"}
-                          disabled={
-                            isLoading ||
-                            !selectable ||
-                            (!selected &&
-                              selection.documents.length >=
-                                DOCUMENT_SELECTION_LIMIT)
-                          }
-                          onChange={() => {
-                            setSelection((current) =>
-                              toggleDocumentSelection(current, document),
-                            );
-                            setSelectionWasReset(false);
-                          }}
-                          className="mt-1 size-4 shrink-0 accent-teal-700"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <h3 className="text-sm font-semibold break-words text-slate-900">
-                            <label
-                              htmlFor={`${documentListId}-${document.document_id}`}
-                              className={
-                                selectable ? "cursor-pointer" : undefined
-                              }
-                            >
-                              {document.title}
-                            </label>
-                          </h3>
-                          {attribution && (
-                            <p className="mt-2 break-words text-xs text-slate-600">
-                              {attribution}
-                            </p>
-                          )}
-                          <p className="mt-2 text-xs text-slate-600">
-                            {categoryLabel} · {archiveCopy.catalog.published}:{" "}
-                            {displayDate(document.published_at)}
-                          </p>
-                          <p
-                            className={`mt-2 text-xs font-semibold ${document.processing?.state === "SEARCHABLE" ? "text-emerald-700" : "text-slate-600"}`}
-                          >
-                            {document.processing === null
-                              ? archiveCopy.catalog.notProcessed
-                              : archiveCopy.catalog.statuses[
-                                  document.processing.state
-                                ]}
-                          </p>
-                          <a
-                            href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="mt-2 inline-block text-xs font-semibold text-teal-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
-                            aria-label={`${archiveCopy.catalog.openOriginal}: ${document.title}`}
-                          >
-                            {archiveCopy.catalog.openOriginal}
-                          </a>
-                          <details className="mt-2 text-xs text-slate-500">
-                            <summary className="cursor-pointer focus-visible:outline-2 focus-visible:outline-teal-700">
-                              {archiveCopy.catalog.metadataDetails}
-                            </summary>
-                            <p className="mt-2 text-xs text-slate-600">
-                              {document.media_type === "application/pdf"
-                                ? "PDF"
-                                : "Text"}{" "}
-                              · {document.language} ·{" "}
-                              {document.byte_size.toLocaleString("en-US")} bytes
-                            </p>
-                            <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
-                              {(
-                                [
-                                  [
-                                    archiveCopy.catalog.captured,
-                                    document.captured_at,
-                                  ],
-                                  [
-                                    archiveCopy.catalog.available,
-                                    document.available_at,
-                                  ],
-                                ] as const
-                              ).map(([name, value]) => (
-                                <div key={name} className="flex gap-1">
-                                  <dt>{name}:</dt>
-                                  <dd>{displayDate(value)}</dd>
-                                </div>
-                              ))}
-                            </dl>
-                            <DocumentCategoryEditor
+                <div className="space-y-2">
+                  {groupCatalogDocuments(documents).map((group) => (
+                    <details
+                      className="group/documents rounded-xl border border-line bg-canvas"
+                      key={group.key}
+                      open={group.key === OTHER_DOCUMENT_GROUP}
+                    >
+                      <summary className="flex cursor-pointer list-none items-start gap-2 rounded-xl px-3 py-2.5 text-sm font-semibold text-ink hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+                        <span
+                          aria-hidden="true"
+                          className="shrink-0 text-accent transition-transform group-open/documents:rotate-90"
+                        >
+                          ›
+                        </span>
+                        <span className="min-w-0 wrap-anywhere">
+                          {group.label}
+                        </span>
+                      </summary>
+                      <ul className="divide-y divide-line border-t border-line px-3">
+                        {group.documents.map((document) => {
+                          const rowKey = `${group.key}:${document.document_id}`;
+                          const selected = selection.documents.some(
+                            (item) => item.document_id === document.document_id,
+                          );
+                          return (
+                            <DocumentCatalogRow
                               document={document}
-                              onSaved={({ document_id, document_type }) => {
+                              editingCompanies={companyRowKey === rowKey}
+                              key={document.document_id}
+                              selected={
+                                selected && selection.scope === "SELECTED"
+                              }
+                              selectionDisabled={
+                                isLoading ||
+                                !isDocumentSelectable(document) ||
+                                (!selected &&
+                                  selection.documents.length >=
+                                    DOCUMENT_SELECTION_LIMIT)
+                              }
+                              onSelect={() => {
+                                setSelection((current) =>
+                                  toggleDocumentSelection(current, document),
+                                );
+                                setSelectionWasReset(false);
+                              }}
+                              onToggleCompanies={() =>
+                                setCompanyRowKey(
+                                  companyRowKey === rowKey ? null : rowKey,
+                                )
+                              }
+                              onCategorySaved={(documentType) => {
                                 if (listFilters.document_type != null) {
                                   setRefreshCount((current) => current + 1);
-                                  return;
+                                } else {
+                                  updateDocument(document, {
+                                    document_type: documentType,
+                                  });
                                 }
-                                setDocuments((current) =>
-                                  current.map((entry) =>
-                                    entry.document_id === document_id
-                                      ? { ...entry, document_type }
-                                      : entry,
-                                  ),
-                                );
                               }}
+                              onAttributionSaved={({
+                                author_name,
+                                username,
+                              }) => {
+                                if (sourceAttribution !== null) {
+                                  setRefreshCount((current) => current + 1);
+                                } else {
+                                  updateDocument(document, {
+                                    author_name,
+                                    username,
+                                  });
+                                }
+                                setUpdatedTitle(document.title);
+                              }}
+                              onAssignmentsSaved={(companies) => {
+                                if (
+                                  companyId !== undefined &&
+                                  !companies.some(
+                                    (assigned) =>
+                                      assigned.company_id === companyId,
+                                  )
+                                ) {
+                                  setRefreshCount((current) => current + 1);
+                                } else {
+                                  updateDocument(document, { companies });
+                                }
+                                setUpdatedTitle(document.title);
+                              }}
+                              onCompanyUpdated={updateCompanyMetadata}
                             />
-                          </details>
-                          <DocumentSourceAttributionEditor
-                            key={document.document_version_id}
-                            document={document}
-                            onSaved={({
-                              document_id,
-                              document_version_id,
-                              author_name,
-                              username,
-                            }) => {
-                              if (sourceAttribution !== null) {
-                                setRefreshCount((current) => current + 1);
-                                return;
-                              }
-                              setDocuments((current) =>
-                                current.map((entry) =>
-                                  entry.document_id === document_id &&
-                                  entry.document_version_id ===
-                                    document_version_id
-                                    ? { ...entry, author_name, username }
-                                    : entry,
-                                ),
-                              );
-                            }}
-                          />
-                          <button
-                            type="button"
-                            aria-expanded={editingCompanies}
-                            aria-controls={
-                              editingCompanies ? companyPanelId : undefined
-                            }
-                            aria-label={`${editingCompanies ? "Close" : "Edit"} companies for ${document.title}`}
-                            className="mt-2 text-xs font-semibold text-teal-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
-                            onClick={() =>
-                              setCompanyDocumentId(
-                                editingCompanies ? null : document.document_id,
-                              )
-                            }
-                          >
-                            {editingCompanies
-                              ? "Close companies"
-                              : "Edit companies"}
-                          </button>
-                          {editingCompanies && (
-                            <DocumentCompanyEditor
-                              documentId={document.document_id}
-                              documentTitle={document.title}
-                              panelId={companyPanelId}
-                              onAssignmentsSaved={
-                                companyId === undefined
-                                  ? undefined
-                                  : (companies) => {
-                                      if (
-                                        !companies.some(
-                                          (item) =>
-                                            item.company_id === companyId,
-                                        )
-                                      ) {
-                                        setRefreshCount(
-                                          (current) => current + 1,
-                                        );
-                                      }
-                                    }
-                              }
-                            />
-                          )}
-                          {document.processing?.state === "FAILED" &&
-                          document.processing.error_summary ? (
-                            <p className="mt-1 text-xs text-rose-700">
-                              {document.processing.error_summary}
-                            </p>
-                          ) : null}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
+                          );
+                        })}
+                      </ul>
+                    </details>
+                  ))}
+                </div>
                 {cursor != null ? (
                   <button
                     type="button"
                     disabled={isLoading}
                     onClick={() => void loadMore()}
-                    className="mt-4 rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+                    className="mt-4 rounded-xl border border-line-strong px-4 py-2 text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                   >
                     {archiveCopy.catalog.loadMore}
                   </button>
@@ -499,12 +425,17 @@ export function ArchiveResearch({
               </div>
             </fieldset>
 
-            <div aria-live="polite" className="mt-3 text-sm text-slate-600">
+            <div aria-live="polite" className="mt-3 text-sm text-muted">
+              {updatedTitle && !isLoading && (
+                <p className="wrap-anywhere text-success">
+                  {archiveCopy.catalog.documentUpdated} {updatedTitle}
+                </p>
+              )}
               {isLoading ? (
                 <p role="status">{archiveCopy.catalog.loading}</p>
               ) : null}
               {failed ? (
-                <p role="alert" className="text-rose-700">
+                <p role="alert" className="text-danger">
                   {archiveCopy.catalog.unavailable}
                 </p>
               ) : null}
@@ -522,8 +453,8 @@ export function ArchiveResearch({
                 <p className="mt-2">{archiveCopy.catalog.selectionLimit}</p>
               ) : null}
             </div>
-            <details className="mt-4 text-xs text-slate-500">
-              <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-teal-700">
+            <details className="mt-4 text-xs text-subtle">
+              <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-accent">
                 {archiveCopy.catalog.selectionHelp}
               </summary>
               <p className="mt-2 leading-5">
@@ -532,15 +463,37 @@ export function ArchiveResearch({
             </details>
           </section>
         </aside>
-        <div className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
+        <div
+          className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6"
+          id="workspace-content"
+          tabIndex={-1}
+        >
+          <div
+            aria-label={archiveCopy.workspace.viewsLabel}
+            className="mb-5 inline-flex flex-wrap gap-1 rounded-xl border border-line bg-canvas p-1"
+            role="group"
+          >
+            {(["research", "search"] as const).map((view) => (
+              <button
+                aria-pressed={workspaceView === view}
+                className="rounded-lg px-3 py-2 text-sm font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-surface-raised aria-pressed:text-accent"
+                key={view}
+                onClick={() => setWorkspaceView(view)}
+                type="button"
+              >
+                {archiveCopy.workspace.views[view]}
+              </button>
+            ))}
+          </div>
           <fieldset
             disabled={isResearching || isDeleting}
-            className="border-b border-slate-200 pb-5"
+            className="border-b border-line pb-3"
+            hidden={workspaceView !== "research"}
           >
-            <legend className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+            <legend className="text-xs font-semibold tracking-wide text-subtle uppercase">
               {archiveCopy.research.scopeLegend}
             </legend>
-            <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-slate-700">
+            <div className="mt-2 flex flex-wrap items-center gap-4 text-sm text-muted">
               {(["ALL", "SELECTED"] as const).map((scope) => (
                 <label
                   key={scope}
@@ -557,7 +510,7 @@ export function ArchiveResearch({
                       }));
                       setSelectionWasReset(false);
                     }}
-                    className="accent-teal-700"
+                    className="accent-accent"
                   />
                   {scope === "ALL"
                     ? hasPublicationFilter
@@ -575,14 +528,14 @@ export function ArchiveResearch({
                   setSelection(resetDocumentSelection);
                   setSelectionWasReset(false);
                 }}
-                className="text-xs font-semibold text-teal-800 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:text-slate-400"
+                className="text-xs font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle"
               >
                 {archiveCopy.catalog.clearSelection}
               </button>
             </div>
             <div
               aria-live="polite"
-              className="mt-2 text-xs leading-5 text-slate-600"
+              className="mt-2 text-xs leading-5 text-muted"
             >
               {selection.scope === "SELECTED" ? (
                 <p>
@@ -597,7 +550,7 @@ export function ArchiveResearch({
               ) : null}
             </div>
           </fieldset>
-          <div className="space-y-4 border-b border-slate-200 py-4">
+          <div className="grid gap-3 border-b border-line py-4 xl:grid-cols-3">
             <CompanyFilter
               company={company}
               disabled={isResearching || isDeleting}
@@ -620,10 +573,17 @@ export function ArchiveResearch({
               }}
             />
           </div>
-          <details className="border-b border-slate-200 py-4">
-            <summary className="cursor-pointer text-sm font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-teal-700">
-              Search archive
-            </summary>
+          <section
+            aria-labelledby="search-heading"
+            hidden={workspaceView !== "search"}
+            className="pt-6"
+          >
+            <h2
+              className="text-2xl font-semibold tracking-tight text-ink"
+              id="search-heading"
+            >
+              {archiveCopy.workspace.views.search}
+            </h2>
             <ArchivePassageSearch
               key={`${JSON.stringify(filters)}:${answerResetKey}`}
               filters={filters}
@@ -634,14 +594,16 @@ export function ArchiveResearch({
               disabled={isResearching || isDeleting}
               onSelectCompany={selectCompany}
             />
-          </details>
-          <ResearchWorkflow
-            key={answerResetKey}
-            documents={documents}
-            documentIds={researchDocumentIds}
-            filters={filters}
-            onBusyChange={setIsResearching}
-          />
+          </section>
+          <div hidden={workspaceView !== "research"}>
+            <ResearchWorkflow
+              key={answerResetKey}
+              documents={documents}
+              documentIds={researchDocumentIds}
+              filters={filters}
+              onBusyChange={setIsResearching}
+            />
+          </div>
         </div>
       </div>
     </div>

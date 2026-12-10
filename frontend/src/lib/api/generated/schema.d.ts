@@ -765,6 +765,11 @@ export interface components {
              */
             readonly captured_at: string;
             /**
+             * Companies
+             * @default []
+             */
+            readonly companies: readonly components["schemas"]["CompanySummary"][];
+            /**
              * Created At
              * Format: date-time
              */

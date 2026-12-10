@@ -102,10 +102,7 @@ export function ArchivePassageSearch({
         }}
       >
         <div className="flex flex-wrap items-center gap-2">
-          <label
-            htmlFor={modeId}
-            className="text-sm font-semibold text-slate-700"
-          >
+          <label htmlFor={modeId} className="text-sm font-semibold text-muted">
             Search mode
           </label>
           <select
@@ -121,7 +118,7 @@ export function ArchivePassageSearch({
               );
               setState(undefined);
             }}
-            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm"
           >
             <option value="keyword">Keyword</option>
             <option value="semantic">Semantic</option>
@@ -138,7 +135,7 @@ export function ArchivePassageSearch({
             disabled={disabled || loading}
           />
         )}
-        <p className="text-sm text-slate-600">
+        <p className="text-sm text-muted">
           {mode === "hybrid"
             ? "Combine keyword and semantic matches in one ranked list. Submitting sends the query to the configured embedding provider and uses the workspace budget."
             : paidSearch
@@ -146,10 +143,7 @@ export function ArchivePassageSearch({
               : "Search by ticker, document title, or keywords. Use quotation marks to find a phrase in the text."}{" "}
           The selected company and publication dates narrow the matches.
         </p>
-        <label
-          htmlFor={queryId}
-          className="text-sm font-semibold text-slate-700"
-        >
+        <label htmlFor={queryId} className="text-sm font-semibold text-muted">
           {paidSearch ? "Describe the passage" : "Ticker, title, or keywords"}
         </label>
         <div className="mt-1 flex flex-wrap gap-2">
@@ -160,12 +154,12 @@ export function ArchivePassageSearch({
             maxLength={300}
             disabled={disabled}
             onChange={(event) => setQuery(event.target.value)}
-            className="min-w-40 flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="min-w-40 flex-1 rounded-lg border border-line-strong px-3 py-2 text-sm"
           />
           <button
             type="submit"
             disabled={disabled || loading || !query.trim()}
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-teal-800 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+            className="rounded-lg border border-line-strong px-3 py-2 text-sm font-semibold text-accent hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
           >
             Find matches
           </button>
@@ -177,13 +171,13 @@ export function ArchivePassageSearch({
         </p>
       )}
       {state?.status === "ERROR" && (
-        <p role="alert" className="text-sm text-rose-700">
+        <p role="alert" className="text-sm text-danger">
           {state.message}
         </p>
       )}
       {state?.status === "RESULTS" && result && (
         <section aria-label="Archive search results" className="space-y-3">
-          <p role="status" className="text-sm text-slate-600">
+          <p role="status" className="text-sm text-muted">
             {result.companies.length ||
             result.documents.length ||
             result.items.length
@@ -192,14 +186,12 @@ export function ArchivePassageSearch({
           </p>
           {result.companies.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Companies
-              </h3>
+              <h3 className="text-sm font-semibold text-ink">Companies</h3>
               <ul className="space-y-2">
                 {result.companies.map((company) => (
                   <li
                     key={company.company_id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 p-3 text-sm"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm"
                   >
                     <span>
                       {company.name}
@@ -216,7 +208,7 @@ export function ArchivePassageSearch({
                           ? undefined
                           : `Use as company filter for ${company.name}`
                       }
-                      className="font-semibold text-teal-800 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+                      className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                     >
                       {filters.company_id === company.company_id
                         ? "Company selected"
@@ -229,25 +221,23 @@ export function ArchivePassageSearch({
           )}
           {result.documents.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Documents
-              </h3>
+              <h3 className="text-sm font-semibold text-ink">Documents</h3>
               <ul className="space-y-2">
                 {result.documents.map((document) => {
                   const date = formatPublicationDate(document.published_at);
                   return (
                     <li
                       key={document.document_id}
-                      className="rounded-xl border border-slate-200 p-3"
+                      className="rounded-xl border border-line p-3"
                     >
                       <Link
                         href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
-                        className="text-sm font-semibold text-teal-800 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
+                        className="text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
                       >
                         {document.title}
                       </Link>
                       {date && (
-                        <p className="mt-1 text-xs text-slate-600">
+                        <p className="mt-1 text-xs text-muted">
                           Published {date}
                         </p>
                       )}
@@ -259,7 +249,7 @@ export function ArchivePassageSearch({
           )}
           {result.items.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-slate-900">
+              <h3 className="text-sm font-semibold text-ink">
                 {mode === "hybrid"
                   ? "Hybrid passages"
                   : paidSearch
@@ -267,7 +257,7 @@ export function ArchivePassageSearch({
                     : "Text passages"}
               </h3>
               {result.has_more && (
-                <p className="text-xs text-slate-600">
+                <p className="text-xs text-muted">
                   Refine the search to narrow the passage matches.
                 </p>
               )}
@@ -281,12 +271,12 @@ export function ArchivePassageSearch({
                   return (
                     <li
                       key={hit.chunk_id}
-                      className="rounded-xl border border-slate-200 p-3"
+                      className="rounded-xl border border-line p-3"
                     >
-                      <h4 className="text-sm font-semibold text-slate-950">
+                      <h4 className="text-sm font-semibold text-ink">
                         {hit.title}
                       </h4>
-                      <p className="mt-1 text-xs text-slate-600">
+                      <p className="mt-1 text-xs text-muted">
                         {location}
                         {date ? ` · Published ${date}` : ""}
                       </p>
@@ -297,7 +287,7 @@ export function ArchivePassageSearch({
                         href={
                           page === null ? original : `${original}?page=${page}`
                         }
-                        className="mt-2 inline-block text-sm font-semibold text-teal-800 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
+                        className="mt-2 inline-block text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
                       >
                         Open original
                       </Link>

@@ -12,8 +12,13 @@ export const COMPANY_ASSIGNMENT_LIMIT = 20;
 const COMPANY_PAGE_SIZE = 20;
 
 export type DocumentAccepted = components["schemas"]["DocumentAccepted"];
-export type DocumentCatalogEntry =
-  components["schemas"]["DocumentCatalogEntry"];
+export type DocumentCatalogEntry = Omit<
+  components["schemas"]["DocumentCatalogEntry"],
+  "companies"
+> & {
+  // Older API builds did not project assignments on catalog entries.
+  readonly companies?: readonly CompanySummary[];
+};
 export type DocumentCategory = components["schemas"]["DocumentCategory"];
 export type DocumentCategoryResult =
   components["schemas"]["DocumentCategoryResult"];
@@ -25,7 +30,10 @@ export type SourceAttributionChoice =
   components["schemas"]["SourceAttributionChoice"];
 export type SourceAttributionPage =
   components["schemas"]["SourceAttributionPage"];
-export type DocumentCatalogPage = components["schemas"]["DocumentCatalogPage"];
+export type DocumentCatalogPage = Omit<
+  components["schemas"]["DocumentCatalogPage"],
+  "items"
+> & { readonly items: readonly DocumentCatalogEntry[] };
 export type ArchiveSearchInput = components["schemas"]["ArchiveSearchInput"];
 export type ArchiveSearchMode = ArchiveSearchInput["mode"];
 export type LexicalSearchStrategy =
@@ -341,11 +349,18 @@ function isDocumentCompanyAssignment(
     typeof value.revision === "number" &&
     Number.isSafeInteger(value.revision) &&
     value.revision >= 0 &&
-    Array.isArray(value.companies) &&
-    value.companies.length <= COMPANY_ASSIGNMENT_LIMIT &&
-    value.companies.every(isCompanySummary) &&
-    new Set(value.companies.map((company) => company.company_id)).size ===
-      value.companies.length
+    isCompanyAssignmentList(value.companies)
+  );
+}
+
+function isCompanyAssignmentList(
+  value: unknown,
+): value is readonly CompanySummary[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= COMPANY_ASSIGNMENT_LIMIT &&
+    value.every(isCompanySummary) &&
+    new Set(value.map((company) => company.company_id)).size === value.length
   );
 }
 
@@ -472,6 +487,8 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     isOptionalTimestamp(value.published_at) &&
     isOptionalTimestamp(value.available_at) &&
     hasValidSourceAttribution(value) &&
+    (value.companies === undefined ||
+      isCompanyAssignmentList(value.companies)) &&
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&

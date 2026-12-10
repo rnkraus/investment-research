@@ -773,6 +773,15 @@
             "title": "Captured At",
             "type": "string"
           },
+          "companies": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CompanySummary"
+            },
+            "maxItems": 20,
+            "title": "Companies",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",

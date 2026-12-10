@@ -12,9 +12,9 @@ import {
 } from "@/lib/api/client";
 
 const buttonClass =
-  "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50";
+  "rounded-lg border border-line-strong bg-surface px-2 py-1.5 text-xs font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 const inputClass =
-  "w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-teal-700";
+  "w-full rounded-lg border border-line-strong bg-surface px-2 py-1.5 text-sm text-ink focus-visible:outline-2 focus-visible:outline-accent";
 // HTML counts UTF-16 units. Allow every 200-code-point name accepted by the API.
 const nameInputMaxLength = 400;
 const tickerMaxLength = 20;
@@ -28,11 +28,13 @@ export function DocumentCompanyEditor({
   documentTitle,
   panelId,
   onAssignmentsSaved,
+  onCompanyUpdated,
 }: {
   readonly documentId: string;
   readonly documentTitle: string;
   readonly panelId: string;
   readonly onAssignmentsSaved?: (companies: readonly CompanySummary[]) => void;
+  readonly onCompanyUpdated?: (company: CompanySummary) => void;
 }) {
   const searchId = useId();
   const nameId = useId();
@@ -176,6 +178,7 @@ export function DocumentCompanyEditor({
         company.company_id,
         changes,
       );
+      onCompanyUpdated?.(updated);
       setSelected((current) =>
         current.map((company) =>
           company.company_id === updated.company_id ? updated : company,
@@ -234,16 +237,16 @@ export function DocumentCompanyEditor({
     <section
       id={panelId}
       aria-label={`Companies for ${documentTitle}`}
-      className="mt-3 space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs"
+      className="mt-3 space-y-3 rounded-xl border border-line bg-canvas p-3 text-xs"
     >
       {pending === "load" && <p role="status">Loading company assignments…</p>}
       {error && (
-        <p role="alert" className="text-rose-700">
+        <p role="alert" className="text-danger">
           {error}
         </p>
       )}
       {notice && (
-        <p role="status" className="text-teal-800">
+        <p role="status" className="text-accent">
           {notice}
         </p>
       )}
@@ -267,11 +270,11 @@ export function DocumentCompanyEditor({
           disabled={isBusy || needsReload}
           className="min-w-0 space-y-3"
         >
-          <legend className="mb-2 font-semibold text-slate-900">
+          <legend className="mb-2 font-semibold text-ink">
             Selected companies
           </legend>
           {selected.length === 0 ? (
-            <p className="text-slate-600">No companies selected.</p>
+            <p className="text-muted">No companies selected.</p>
           ) : (
             <ul className="space-y-1">
               {selected.map((company) => (
@@ -302,7 +305,7 @@ export function DocumentCompanyEditor({
             </ul>
           )}
           {atLimit && (
-            <p className="text-slate-600">
+            <p className="text-muted">
               You can link up to {COMPANY_ASSIGNMENT_LIMIT} companies.
             </p>
           )}
@@ -419,7 +422,7 @@ export function DocumentCompanyEditor({
                         ) : (
                           <button
                             type="button"
-                            className="font-semibold text-teal-700 underline focus-visible:outline-2"
+                            className="font-semibold text-accent underline focus-visible:outline-2"
                             aria-label={`Edit company details for ${company.name}`}
                             onClick={() =>
                               setCompanyEdit({
@@ -493,7 +496,7 @@ export function DocumentCompanyEditor({
 
           <button
             type="button"
-            className="rounded-lg bg-teal-700 px-3 py-2 font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+            className="rounded-lg bg-accent-solid px-3 py-2 font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
             disabled={!changed}
             onClick={() => void save()}
           >

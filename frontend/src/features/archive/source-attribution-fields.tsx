@@ -40,14 +40,11 @@ export function SourceAttributionFields({
           const id = `${inputId}-${name}`;
           return (
             <div key={name}>
-              <label
-                className="text-sm font-semibold text-slate-800"
-                htmlFor={id}
-              >
+              <label className="text-sm font-semibold text-ink" htmlFor={id}>
                 {label}
               </label>
               <input
-                className="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-950 shadow-xs outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+                className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-4 py-3 text-sm text-ink shadow-xs outline-none placeholder:text-subtle focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
                 id={id}
                 name={name}
                 maxLength={maxLength}
