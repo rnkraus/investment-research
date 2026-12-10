@@ -271,17 +271,12 @@ export function ArchiveResearch({
             className="rounded-2xl border border-line bg-surface p-4"
           >
             <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  id="catalog-heading"
-                  className="text-base font-semibold tracking-tight text-ink"
-                >
-                  {archiveCopy.catalog.heading}
-                </h2>
-                <p className="mt-2 text-xs leading-5 text-muted">
-                  {archiveCopy.catalog.description}
-                </p>
-              </div>
+              <h2
+                id="catalog-heading"
+                className="text-base font-semibold tracking-tight text-ink"
+              >
+                {archiveCopy.catalog.heading}
+              </h2>
               <button
                 type="button"
                 disabled={isLoading || isResearching || isDeleting}

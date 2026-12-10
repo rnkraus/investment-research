@@ -68,6 +68,38 @@ async function mockArchive(
   );
 }
 
+test("the deletion warning is available from the sidebar info button", async ({
+  page,
+  context,
+}) => {
+  await mockArchive(context, () => false);
+  await page.goto("/");
+  const sidebar = page.getByRole("region", { name: "Documents", exact: true });
+  const hint = sidebar.getByRole("button", {
+    name: "About permanent deletion",
+  });
+  const warning = sidebar.getByRole("tooltip");
+
+  await expect(
+    sidebar.getByText("Expand a group to browse or select its sources."),
+  ).toBeVisible();
+  await expect(warning).toBeHidden();
+  await hint.hover();
+  await expect(warning).toHaveText(
+    "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
+  );
+  await expect(warning).toBeVisible();
+  await sidebar
+    .getByRole("heading", { name: "Documents", exact: true })
+    .hover();
+  await expect(warning).toBeHidden();
+
+  await hint.focus();
+  await expect(warning).toBeVisible();
+  await hint.press("Escape");
+  await expect(warning).toBeHidden();
+});
+
 test("bulk deletion requires confirmation, clears stale answers, and waits for completed receipts", async ({
   page,
   context,

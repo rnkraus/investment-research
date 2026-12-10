@@ -258,8 +258,9 @@ On a conflicting edit, **Reload assignments** loads the latest saved selection b
 
 ## Permanent local deletion
 
-Delete selected appears at the top of the document sidebar. Collapsing the sidebar also hides its
-controls without cancelling accepted cleanup; reopening restores its tracked status. All-source scope,
+Delete selected appears at the top of the document sidebar. Hover over or focus the adjacent info
+button to read what permanent deletion removes. Collapsing the sidebar also hides its controls
+without cancelling accepted cleanup; reopening restores its tracked status. All-source scope,
 empty selection, failed catalog reads, and ongoing research disable deletion. A second explicit
 confirmation lists the frozen selection and explains irreversible source/dependent-answer removal
 and the backup/provider/export boundaries in ADR-0019. Cancel sends no request. Selection and
