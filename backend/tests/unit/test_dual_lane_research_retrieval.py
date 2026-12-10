@@ -87,6 +87,7 @@ from investment_research.modules.search.fusion_contracts import (
     RrfSelectionProfile,
 )
 from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION, PdfNeighbor
+from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from investment_research.modules.search.ports import (
     DenseCandidateQualifier,
     DenseRetriever,
@@ -1454,7 +1455,11 @@ def test_single_quarter_followup_requires_eligible_requested_calls(
         assert [item.chunk_id for item in result.sources] == [initial.chunk_id]
 
 
-def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_search() -> None:
+@pytest.mark.parametrize("already_selected", [False, True])
+@pytest.mark.parametrize("manual_company", [False, True])
+def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_search(
+    already_selected: bool, manual_company: bool
+) -> None:
     initial = make_lexical_hit().model_copy(
         update={"text": "The Q2 presentation summarized operating expenses."}
     )
@@ -1466,7 +1471,16 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
             "text": "Q3 FY2027 outlook. GAAP operating expenses are expected to be $120 million.",
         }
     )
-    unit_of_work = RecordingUnitOfWork(lexical_hits=(initial,))
+    baseline = (initial,)
+    if already_selected:
+        baseline += tuple(
+            initial.model_copy(update={"chunk_id": UUID(int=673 + offset)}) for offset in range(3)
+        )
+    lexical_hits = (*baseline, release) if already_selected else baseline
+    unit_of_work = RecordingUnitOfWork(lexical_hits=lexical_hits)
+    unit_of_work.retrieval_mock.add_result.side_effect = SqlAlchemyRetrievalRepository(
+        Mock()
+    ).add_result
     unit_of_work.lexical_search_mock.quarter_reports.return_value = make_quarter_reports(
         {
             initial.document_id: "Cedar FY2027 Q2 Earnings Presentation",
@@ -1479,15 +1493,21 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
         terms,
     )
     embedding, dense = make_provider_mocks()
+    priority = create_autospec(CompanyPriorityReader, instance=True)
+    priority.resolve.return_value = CompanyPriorityMatch(
+        frozenset({initial.document_id, release.document_id}), "preferred_documents_found", 1
+    )
+    candidate_ids = tuple(UUID(int=680 + offset) for offset in range(len(lexical_hits) + 1))
     service = make_service(
         unit_of_work,
         embedding_provider=embedding,
         dense_retriever=dense,
-        identifiers=(REQUEST_ID, RUN_ID, UUID(int=670), UUID(int=671)),
+        identifiers=(REQUEST_ID, RUN_ID, *candidate_ids),
         selection_profile=RrfSelectionProfile(),
         expand_page_context=True,
+        company_priority=priority,
     )
-    company_id = UUID(int=672)
+    company_id = UUID(int=672) if manual_company else None
     result = service.retrieve(
         make_context(),
         ResearchRetrievalInput(
@@ -1503,11 +1523,17 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
     assert "q3 fy2027" in query.normalized_query and "q2 release" not in query.normalized_query
     assert query.filters == qualified.filters == result.retrieval_run.filters
     assert query.filters.company_id == company_id and not query.filters.document_ids
-    assert [item.chunk_id for item in result.sources] == [release.chunk_id, initial.chunk_id]
-    assert any(
-        hit.chunk_id == release.chunk_id and hit.origin is RetrievalOrigin.STRUCTURED
-        for hit in result.candidates
-    )
+    assert [item.chunk_id for item in result.sources] == [
+        release.chunk_id,
+        *(hit.chunk_id for hit in baseline),
+    ]
+    release_candidates = {
+        hit.origin: hit for hit in result.candidates if hit.chunk_id == release.chunk_id
+    }
+    assert release_candidates[RetrievalOrigin.STRUCTURED].selection_rank == 1
+    if already_selected:
+        assert release_candidates[RetrievalOrigin.LEXICAL].fused_rank == 5
+        assert release_candidates[RetrievalOrigin.LEXICAL].selection_rank is None
 
 
 @pytest.mark.parametrize("manual_company", [False, True])

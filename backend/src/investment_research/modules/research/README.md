@@ -214,6 +214,9 @@ For a sequential outlook that opens on a PDF
 page, the selector can use a qualifying continuation on the next page of the same version.
 The usual hybrid retrieval and eligibility filters still apply. The selected passages take
 priority within the existing chunk and character limits, with no additional provider calls.
+If a reserved passage moves ahead of other fused selections, its context position is recorded
+as a structured selection. Its original lexical, dense, and fusion ranks remain available for
+evaluation, and the passage appears once in the final context.
 
 For a supported single-quarter question, the selector can reserve one qualifying passage
 from the first 20 fused hits if the context lacks one. It verifies the requested company and
