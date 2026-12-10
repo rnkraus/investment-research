@@ -114,6 +114,7 @@ export const archiveCopy = {
     showDocuments: "Show documents",
     clearSelection: "Clear selection",
     deleteSelected: "Delete selected",
+    deletionHelp: "About permanent deletion",
     deletionHint:
       "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
     loadMore: "Load more documents",

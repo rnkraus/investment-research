@@ -34,6 +34,7 @@ export function DocumentDeletionPanel({
 }) {
   const headingId = useId();
   const hintId = useId();
+  const [hintDismissed, setHintDismissed] = useState(false);
   const [confirmation, setConfirmation] = useState<
     readonly DocumentCatalogEntry[] | null
   >(null);
@@ -155,27 +156,59 @@ export function DocumentDeletionPanel({
 
   return (
     <div className="mt-3">
-      <button
-        type="button"
-        disabled={
-          disabled ||
-          documents.length === 0 ||
-          confirmation !== null ||
-          batch !== null ||
-          busy
-        }
-        aria-describedby={hintId}
-        onClick={() => {
-          setConfirmation([...documents]);
-          setRejected(false);
-          onBusyChange(true);
-        }}
-        className={`${buttonClass} border-danger-line text-danger`}
-      >
-        {archiveCopy.catalog.deleteSelected}
-      </button>
-      <p id={hintId} className="mt-2 text-xs text-subtle">
-        {archiveCopy.catalog.deletionHint}
+      <div className="relative flex items-center gap-2">
+        <button
+          type="button"
+          disabled={
+            disabled ||
+            documents.length === 0 ||
+            confirmation !== null ||
+            batch !== null ||
+            busy
+          }
+          aria-describedby={hintId}
+          onClick={() => {
+            setConfirmation([...documents]);
+            setRejected(false);
+            onBusyChange(true);
+          }}
+          className={`${buttonClass} border-danger-line text-danger`}
+        >
+          {archiveCopy.catalog.deleteSelected}
+        </button>
+        <div
+          className="group/deletion-hint flex items-center self-stretch"
+          onPointerEnter={() => setHintDismissed(false)}
+        >
+          <button
+            type="button"
+            aria-label={archiveCopy.catalog.deletionHelp}
+            aria-describedby={hintId}
+            onFocus={() => setHintDismissed(false)}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              setHintDismissed(false);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setHintDismissed(true);
+            }}
+            className="grid size-7 place-items-center rounded-full border border-line-strong text-xs font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+          >
+            <span aria-hidden="true">i</span>
+          </button>
+          <div
+            id={hintId}
+            role="tooltip"
+            className={`absolute inset-x-0 top-full z-10 hidden pt-1 ${hintDismissed ? "" : "group-hover/deletion-hint:block group-focus-within/deletion-hint:block"}`}
+          >
+            <p className="rounded-lg border border-line-strong bg-surface-raised p-3 text-xs leading-5 text-ink shadow-lg">
+              {archiveCopy.catalog.deletionHint}
+            </p>
+          </div>
+        </div>
+      </div>
+      <p className="mt-2 text-xs leading-5 text-muted">
+        {archiveCopy.catalog.description}
       </p>
 
       {confirmation !== null ? (
