@@ -47,11 +47,11 @@ export function DocumentSourceAttributionEditor({
 
   return (
     <details className="mt-2 text-xs">
-      <summary className="cursor-pointer font-semibold text-teal-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700">
+      <summary className="cursor-pointer font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent">
         {copy.editSourceAttribution}
       </summary>
       <form
-        className="mt-2 rounded-lg border border-slate-200 p-3"
+        className="mt-2 rounded-lg border border-line p-3"
         onSubmit={(event) => void save(event)}
         onChange={() => {
           if (status === "saved" || status === "failed") setStatus("idle");
@@ -64,7 +64,7 @@ export function DocumentSourceAttributionEditor({
           <SourceAttributionFields initial={document} />
           <button
             type="submit"
-            className="rounded-lg border border-slate-300 px-3 py-2 font-semibold text-teal-700 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50"
+            className="rounded-lg border border-line-strong px-3 py-2 font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
           >
             {status === "saving"
               ? copy.savingSourceAttribution
@@ -77,7 +77,7 @@ export function DocumentSourceAttributionEditor({
           </p>
         )}
         {(status === "stale" || status === "failed") && (
-          <p role="alert" className="mt-2 text-rose-700">
+          <p role="alert" className="mt-2 text-danger">
             {status === "stale"
               ? copy.sourceAttributionStale
               : copy.sourceAttributionFailed}

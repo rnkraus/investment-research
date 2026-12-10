@@ -69,23 +69,23 @@ export function OriginalViewer({
   return (
     <main className="min-h-screen px-5 py-6 sm:px-8 lg:px-12">
       <div className="mx-auto max-w-6xl">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
           <div>
-            <p className="text-xs font-bold tracking-[0.2em] text-teal-700 uppercase">
+            <p className="text-xs font-bold tracking-[0.2em] text-accent uppercase">
               {archiveCopy.catalog.originalEyebrow}
             </p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
               {archiveCopy.catalog.originalHeading}
             </h1>
           </div>
           <Link
             href="/"
-            className="text-sm font-semibold text-teal-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
+            className="text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
           >
             {archiveCopy.source.backToArchive}
           </Link>
         </header>
-        <p className="mt-5 text-sm text-slate-600">
+        <p className="mt-5 text-sm text-muted">
           {archiveCopy.catalog.originalNotice}
         </p>
         <section aria-live="polite" className="py-8">
@@ -95,37 +95,37 @@ export function OriginalViewer({
           {state.status === "ERROR" ? (
             <p
               role="alert"
-              className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900"
+              className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-sm text-danger"
             >
               {archiveCopy.catalog.originalUnavailable}
             </p>
           ) : null}
           {state.status === "PDF" ? (
             <div className="space-y-4">
-              <h2 className="text-lg font-semibold text-slate-950">
+              <h2 className="text-lg font-semibold text-ink">
                 {archiveCopy.source.pdfHeading}
               </h2>
               <a
                 href={state.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-block text-sm font-semibold text-teal-700 underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-teal-700"
+                className="inline-block text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
               >
                 {archiveCopy.catalog.openPdf}
               </a>
               <iframe
                 src={state.url}
                 title={archiveCopy.source.pdfHeading}
-                className="h-[72vh] w-full rounded-3xl border border-slate-300 bg-white"
+                className="h-[72vh] w-full rounded-3xl border border-line-strong bg-surface"
               />
             </div>
           ) : null}
           {state.status === "TEXT" ? (
-            <article className="rounded-3xl border border-slate-200 bg-white p-6">
-              <h2 className="text-lg font-semibold text-slate-950">
+            <article className="rounded-3xl border border-line bg-surface p-6">
+              <h2 className="text-lg font-semibold text-ink">
                 {archiveCopy.source.textHeading}
               </h2>
-              <pre className="mt-6 overflow-x-auto rounded-2xl bg-slate-950 p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-slate-100">
+              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-ink">
                 {state.text}
               </pre>
             </article>

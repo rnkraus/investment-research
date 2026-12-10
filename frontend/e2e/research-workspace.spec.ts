@@ -73,7 +73,7 @@ test("Automatic search and the keyword strategy are independent request choices"
   await expect(page.getByText("No supporting evidence found.")).toBeVisible();
 });
 
-test("adjacent validated citations share a card and retain both source links", async ({
+test("adjacent citations stay compact and open the correct original on desktop and mobile", async ({
   page,
   context,
 }) => {
@@ -137,7 +137,13 @@ test("adjacent validated citations share a card and retain both source links", a
       }),
     );
   }
+  await context.route(
+    `**/api/v1/documents/${identifier(3)}/versions/${identifier(4)}/original`,
+    (route) =>
+      route.fulfill({ contentType: "application/pdf", body: "%PDF-1.7" }),
+  );
 
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
   await page
     .getByLabel("Research question")
@@ -145,6 +151,12 @@ test("adjacent validated citations share a card and retain both source links", a
   await page
     .getByRole("button", { name: "Ask the archive", exact: true })
     .click();
+  const citation = page.getByRole("link", {
+    name: "Open original source: Quarterly release · Page 2",
+  });
+  await expect(citation).toBeVisible();
+  await expect(page.locator("blockquote")).toBeHidden();
+  await page.getByText("Show cited text", { exact: true }).click();
   await expect(page.locator("blockquote")).toHaveText(excerpts.join(" "));
   await page.getByText("Individual citations (2)").click();
   for (const index of excerpts.keys()) {
@@ -152,6 +164,35 @@ test("adjacent validated citations share a card and retain both source links", a
       page.getByRole("link", { name: `Open cited excerpt ${index + 1}` }),
     ).toHaveAttribute("href", `/sources/${identifier(10 + index)}`);
   }
+
+  await citation.click();
+  const preview = page.getByRole("complementary", { name: "Source preview" });
+  await expect(preview.locator("blockquote")).toHaveCount(0);
+  await expect(
+    preview.getByRole("heading", { name: "Source preview" }),
+  ).toBeFocused();
+  await expect(preview.locator("iframe")).toHaveAttribute(
+    "src",
+    /^blob:.*#page=2$/,
+  );
+  await expect(page.getByText(statement, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(citation).toBeFocused();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  const popupPromise = page.waitForEvent("popup");
+  await citation.click();
+  const original = await popupPromise;
+  await expect(
+    original.getByRole("heading", { name: "Original PDF" }),
+  ).toBeVisible();
+  await expect(original.locator("blockquote")).toHaveText(excerpts[0]);
+  await expect(original.locator("iframe")).toHaveAttribute(
+    "src",
+    /^blob:.*#page=2$/,
+  );
+  await expect(preview).toBeHidden();
 });
 
 test("evidence rejection diagnostics are visible without expanding research details", async ({
@@ -276,6 +317,14 @@ test("the workspace starts with research and preserves import drafts and keyboar
   await expect(page.getByText(/^Step [124]$/)).toHaveCount(0);
   await question.fill("What does this company do?");
 
+  await page
+    .getByRole("button", { name: "Search archive", exact: true })
+    .click();
+  await expect(question).toBeHidden();
+  await expect(page.getByLabel("Ticker, title, or keywords")).toBeVisible();
+  await page.getByRole("button", { name: "Research", exact: true }).click();
+  await expect(question).toHaveValue("What does this company do?");
+
   await addSource.click();
   await expect(addSource).toHaveAttribute("aria-expanded", "true");
   await expect(
@@ -355,6 +404,7 @@ test("document category edits can be found with the list filter", async ({
   await filter.selectOption("transcript");
   await expect(source).toHaveCount(0);
   await filter.selectOption("");
+  await source.getByLabel(`Actions for ${title}`).click();
   await source.getByText("Document details", { exact: true }).click();
   await source
     .getByRole("combobox", { name: "Document category" })
@@ -362,7 +412,121 @@ test("document category edits can be found with the list filter", async ({
   await source.getByRole("button", { name: "Save category" }).click();
   await expect(source.getByRole("status")).toHaveText("Category saved.");
   await filter.selectOption("transcript");
+  await source.getByLabel(`Actions for ${title}`).click();
+  await source.getByText("Document details", { exact: true }).click();
   await expect(source.getByText(/Transcript · Published/)).toBeVisible();
+});
+
+test("the document sidebar groups sources and shares selections across company groups", async ({
+  page,
+  context,
+}) => {
+  const identifier = (n: number) =>
+    `10000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const createdAt = "2026-12-01T10:00:00Z";
+  function document(n: number, title: string) {
+    const id = identifier(n);
+    const version = identifier(n + 10);
+    return {
+      document_id: id,
+      document_version_id: version,
+      title,
+      document_type: "earnings_brief",
+      language: "en",
+      media_type: "application/pdf",
+      byte_size: 42,
+      created_at: createdAt,
+      captured_at: createdAt,
+      processing: {
+        processing_run_id: identifier(n + 20),
+        document_version_id: version,
+        state: "SEARCHABLE",
+        error_summary: null,
+      },
+      original_url: `/api/v1/documents/${id}/versions/${version}/original`,
+    };
+  }
+  await context.route("**/api/v1/documents?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            ...document(1, "Shared report"),
+            companies: [
+              {
+                company_id: identifier(31),
+                name: "Northstar",
+                ticker: "NSTR",
+                created_at: createdAt,
+              },
+              {
+                company_id: identifier(32),
+                name: "Blue Ridge",
+                created_at: createdAt,
+              },
+            ],
+          },
+          { ...document(3, "Another report"), username: "samresearch" },
+          {
+            ...document(2, "Author report"),
+            author_name: "Sam Lee",
+            username: "@SamResearch",
+          },
+          { ...document(4, "Unassigned report") },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto("/");
+  const northstar = page.locator("details").filter({
+    has: page.locator("summary").getByText("Northstar (NSTR)", { exact: true }),
+  });
+  const blueRidge = page.locator("details").filter({
+    has: page.locator("summary").getByText("Blue Ridge", { exact: true }),
+  });
+  await expect(
+    northstar.getByText("Shared report", { exact: true }),
+  ).toBeHidden();
+  await page.getByText("Northstar (NSTR)", { exact: true }).click();
+  await page.getByText("Blue Ridge", { exact: true }).click();
+  await northstar
+    .getByRole("checkbox", { name: "Select document: Shared report" })
+    .check();
+  await expect(
+    blueRidge.getByRole("checkbox", { name: "Select document: Shared report" }),
+  ).toBeChecked();
+  await expect(
+    page.getByText("Selected documents: 1.", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    northstar.getByRole("link", { name: "Open original: Shared report" }),
+  ).toBeHidden();
+  await northstar.getByLabel("Actions for Shared report").click();
+  await expect(
+    northstar.getByText("Searchable", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    northstar.getByRole("link", { name: "Open original: Shared report" }),
+  ).toBeVisible();
+  await expect(
+    northstar.getByText("Document details", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    northstar.getByText("Edit source attribution", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    northstar.getByRole("button", { name: "Edit companies for Shared report" }),
+  ).toBeVisible();
+  await page
+    .locator("summary")
+    .getByText("Sam Lee (@SamResearch)", { exact: true })
+    .click();
+  await expect(page.getByText("Author report", { exact: true })).toBeVisible();
+  await expect(page.getByText("Another report", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("Unassigned report", { exact: true }),
+  ).toBeVisible();
 });
 
 test("collapsed model settings preserve independent answer and evidence-check choices", async ({
@@ -421,6 +585,19 @@ test("desktop columns become a collapsible single-column workspace on narrow scr
   expect(sidebar).not.toBeNull();
   expect(main).not.toBeNull();
   expect(main!.x).toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width);
+
+  const formatFilter = await documents
+    .getByLabel("Source format")
+    .boundingBox();
+  const statusFilter = await documents
+    .getByLabel("Processing status")
+    .boundingBox();
+  expect(formatFilter).not.toBeNull();
+  expect(statusFilter).not.toBeNull();
+  expect(statusFilter!.width).toBeCloseTo(formatFilter!.width, 0);
+  expect(statusFilter!.x + statusFilter!.width).toBeLessThan(
+    sidebar!.x + sidebar!.width,
+  );
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page

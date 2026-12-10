@@ -32,37 +32,37 @@ export function ResearchWorkspace() {
   return (
     <>
       <a
-        className="sr-only focus:not-sr-only focus:mb-4 focus:block focus:rounded-lg focus:bg-white focus:p-3 focus:text-teal-800"
-        href="#research-heading"
+        className="sr-only focus:not-sr-only focus:mb-4 focus:block focus:rounded-lg focus:bg-surface focus:p-3 focus:text-accent"
+        href="#workspace-content"
       >
         {archiveCopy.workspace.skipToResearch}
       </a>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
         <div className="flex items-center gap-3">
           <span
             aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-xl bg-slate-950 text-sm font-bold text-white"
+            className="grid size-10 shrink-0 place-items-center rounded-xl border border-accent-deep bg-accent-tint text-sm font-bold text-accent"
           >
             IR
           </span>
           <div>
-            <h1 className="text-sm font-semibold tracking-tight text-slate-950 sm:text-base">
+            <h1 className="text-sm font-semibold tracking-tight text-ink sm:text-base">
               {productCopy.name}
             </h1>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-subtle">
               {archiveCopy.workspaceLabel}
             </p>
           </div>
         </div>
         <div className="flex items-center gap-3">
-          <span className="hidden text-xs text-slate-500 sm:block">
+          <span className="hidden text-xs text-subtle sm:block">
             {archiveCopy.localOnly}
           </span>
           <button
             ref={addSourceButton}
             aria-controls={importPanelId}
             aria-expanded={isImportOpen}
-            className="rounded-xl bg-teal-700 px-4 py-2.5 text-sm font-semibold text-white hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+            className="rounded-xl bg-accent-solid px-4 py-2.5 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             onClick={() => {
               if (isImportOpen) {
                 closeImport();

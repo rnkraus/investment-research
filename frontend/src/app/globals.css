@@ -1,18 +1,49 @@
 @import "tailwindcss";
 
-:root {
-  color-scheme: light;
-  background: #f7f8fa;
-  color: #172033;
-  font-family: Arial, Helvetica, sans-serif;
+@theme {
+  --color-canvas: #0c111b;
+  --color-surface: #121b29;
+  --color-surface-raised: #1b283a;
+  --color-line: #28374a;
+  --color-line-strong: #42566f;
+  --color-ink: #eaf1fa;
+  --color-muted: #b7c5d8;
+  --color-subtle: #95a8c0;
+  --color-disabled: #415267;
+  --color-accent: #6de0ca;
+  --color-accent-hover: #a4f5e6;
+  --color-accent-deep: #328d80;
+  --color-accent-tint: #183934;
+  --color-accent-solid: #70e4cc;
+  --color-accent-solid-hover: #a4f5e6;
+  --color-on-accent: #10251f;
+  --color-success: #91e6ba;
+  --color-success-tint: #18382e;
+  --color-success-line: #2f6553;
+  --color-warning: #ffda99;
+  --color-warning-tint: #372b1c;
+  --color-warning-line: #715633;
+  --color-danger: #ffadb6;
+  --color-danger-tint: #38212d;
+  --color-danger-line: #73404f;
+  --color-info: #aedbff;
+  --color-info-tint: #172f46;
+  --color-info-line: #355a7b;
 }
 
-* {
-  box-sizing: border-box;
+:root {
+  color-scheme: dark;
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family:
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    "Segoe UI",
+    sans-serif;
 }
 
 body {
   min-height: 100vh;
   margin: 0;
-  background: #f7f8fa;
 }

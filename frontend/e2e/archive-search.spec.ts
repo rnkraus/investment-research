@@ -83,7 +83,9 @@ test("archive result groups open originals and apply company filters without ask
   );
 
   await page.goto("/");
-  await page.getByText("Search archive", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Search archive", exact: true })
+    .click();
   const input = page.getByLabel("Ticker, title, or keywords");
   const search = page.getByRole("button", { name: "Find matches" });
   const strategy = page
@@ -202,7 +204,9 @@ for (const searchMode of ["semantic", "hybrid"] as const) {
     });
 
     await page.goto("/");
-    await page.getByText("Search archive", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Search archive", exact: true })
+      .click();
     const form = page.locator("form").filter({
       has: page.getByRole("button", { name: "Find matches" }),
     });

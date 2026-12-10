@@ -25,14 +25,14 @@ export function KeywordStrategySelect({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <label htmlFor={id} className="text-sm font-semibold text-slate-700">
+      <label htmlFor={id} className="text-sm font-semibold text-muted">
         Keyword strategy
       </label>
       <select
         id={id}
         value={value}
         disabled={disabled}
-        className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm focus:border-teal-600 focus:outline-none focus:ring-3 focus:ring-teal-100"
+        className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
         onChange={(event) => {
           const selected = KEYWORD_STRATEGIES.find(
             ({ value }) => value === event.target.value,

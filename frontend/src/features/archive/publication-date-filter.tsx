@@ -24,9 +24,9 @@ export function PublicationDateFilter({
   const [to, setTo] = useState("");
   const reversed = from !== "" && to !== "" && from > to;
   const active = applied.published_from != null || applied.published_to != null;
-  const inputClass = "rounded-lg border border-slate-300 px-2 py-1.5";
+  const inputClass = "rounded-lg border border-line-strong px-2 py-1.5";
   const buttonClass =
-    "rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50";
+    "rounded-lg border border-line-strong px-2.5 py-1.5 text-xs font-semibold hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
   return (
     <form
@@ -40,11 +40,8 @@ export function PublicationDateFilter({
         }
       }}
     >
-      <fieldset
-        disabled={disabled}
-        className="space-y-2 text-sm text-slate-700"
-      >
-        <legend className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+      <fieldset disabled={disabled} className="space-y-2 text-sm text-muted">
+        <legend className="text-xs font-semibold tracking-wide text-subtle uppercase">
           Publication date
         </legend>
         <div className="flex flex-wrap items-end gap-2">
@@ -92,7 +89,7 @@ export function PublicationDateFilter({
         {reversed && (
           <p role="alert">The start date must be on or before the end date.</p>
         )}
-        <p aria-live="polite" className="text-xs text-slate-600">
+        <p aria-live="polite" className="text-xs text-muted">
           {active
             ? `Applied: ${applied.published_from ?? "Any start"} through ${applied.published_to ?? "any end"} (UTC, inclusive).`
             : "Applies to the document list and new questions."}

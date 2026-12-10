@@ -3,7 +3,7 @@
 import { useId, useState } from "react";
 
 const buttonClass =
-  "rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-700 hover:border-teal-600 focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50";
+  "rounded-lg border border-line-strong px-2.5 py-1.5 text-xs font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 interface ScopePage<Item> {
   readonly items: readonly Item[];
@@ -66,8 +66,8 @@ export function ArchiveScopePicker<Item>({
   const nextCursor = results?.page.next_cursor;
 
   return (
-    <fieldset disabled={disabled} className="space-y-2 text-sm text-slate-700">
-      <legend className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+    <fieldset disabled={disabled} className="space-y-2 text-sm text-muted">
+      <legend className="text-xs font-semibold tracking-wide text-subtle uppercase">
         {title}
       </legend>
       {selected !== null ? (
@@ -97,7 +97,7 @@ export function ArchiveScopePicker<Item>({
             </label>
             <input
               id={searchId}
-              className="min-w-0 rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm"
+              className="min-w-0 rounded-lg border border-line-strong px-2.5 py-1.5 text-sm"
               type="search"
               maxLength={maxLength}
               placeholder={placeholder}
@@ -150,7 +150,7 @@ export function ArchiveScopePicker<Item>({
           )}
         </>
       )}
-      <p className="text-xs text-slate-600">
+      <p className="text-xs text-muted">
         Applies to the document list, archive searches, and new questions.
       </p>
     </fieldset>

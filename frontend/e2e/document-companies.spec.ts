@@ -108,6 +108,7 @@ test("a document can save company selections and recover from a conflicting edit
   });
 
   await page.goto("/");
+  await page.getByLabel("Actions for Synthetic source").click();
   await page
     .getByRole("button", { name: "Edit companies for Synthetic source" })
     .click();
@@ -136,7 +137,23 @@ test("a document can save company selections and recover from a conflicting edit
   expect(writes).toHaveLength(0);
   const save = editor.getByRole("button", { name: "Save companies" });
   await save.click();
-  await expect(editor.getByText("Company assignments saved.")).toBeVisible();
+  await expect(
+    page.getByText("Document updated: Synthetic source"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Blue Ridge (BLRG)", { exact: true }),
+  ).toBeVisible();
+  await page.getByText("Northstar Energy (NGRID)", { exact: true }).click();
+  await page
+    .getByLabel("Actions for Synthetic source")
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Edit companies for Synthetic source" })
+    .click();
+  await expect(
+    editor.getByRole("button", { name: "Remove Blue Ridge" }),
+  ).toBeVisible();
   expect(writes[0]).toEqual({
     expected_document_version_id: VERSION,
     expected_revision: 0,

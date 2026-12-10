@@ -1,6 +1,13 @@
 "use client";
 
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  type FormEvent,
+  type MouseEvent,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 
 import {
   ApiProtocolError,
@@ -11,6 +18,7 @@ import {
   type ArchiveFilters,
   type ResearchModel,
   type DocumentCatalogEntry,
+  type EvidenceSpanResult,
   type ResearchModelOptions,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
@@ -35,6 +43,7 @@ import {
   ResearchSequenceError,
   type ResearchSession,
 } from "./research-session";
+import { SourceViewer } from "./source-viewer";
 
 interface ResearchWorkflowProps {
   readonly documents?: readonly DocumentCatalogEntry[];
@@ -77,7 +86,11 @@ export function ResearchWorkflow({
   const searchModeId = useId();
   const generationModelId = useId();
   const supportModelId = useId();
+  const previewId = useId();
   const requestController = useRef<AbortController | null>(null);
+  const previewHeading = useRef<HTMLHeadingElement>(null);
+  const previewTrigger = useRef<HTMLAnchorElement>(null);
+  const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
   const [question, setQuestion] = useState<string>("");
   const [searchMode, setSearchMode] = useState<
     "standard" | "automatic" | "decomposition" | "luna"
@@ -100,6 +113,38 @@ export function ResearchWorkflow({
   const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(true);
   const [modelOptionsFailed, setModelOptionsFailed] = useState(false);
   const [modelOptionsRequestId, setModelOptionsRequestId] = useState(0);
+
+  useEffect(() => {
+    if (previewSource !== undefined) {
+      previewHeading.current?.focus();
+    }
+  }, [previewSource]);
+
+  function openCitation(
+    event: MouseEvent<HTMLAnchorElement>,
+    source: EvidenceSpanResult,
+  ) {
+    if (
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey ||
+      !window.matchMedia("(min-width: 80rem)").matches
+    ) {
+      return;
+    }
+    event.preventDefault();
+    previewTrigger.current = event.currentTarget;
+    setPreviewSource(source);
+    if (previewSource === source) {
+      previewHeading.current?.focus();
+    }
+  }
+
+  function closeCitation() {
+    setPreviewSource(undefined);
+    previewTrigger.current?.focus();
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -156,6 +201,7 @@ export function ResearchWorkflow({
     requestController.current = controller;
     let currentSession = beginResearchSession();
     setSession(currentSession);
+    setPreviewSource(undefined);
     setIsBusy(true);
     onBusyChange(true);
     setErrorMessage(undefined);
@@ -253,25 +299,25 @@ export function ResearchWorkflow({
   return (
     <section aria-labelledby="research-heading" className="pt-6">
       <h2
-        className="text-2xl font-semibold tracking-tight text-slate-950"
+        className="text-3xl font-semibold tracking-tight text-ink"
         id="research-heading"
         tabIndex={-1}
       >
         {archiveCopy.research.heading}
       </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-600">
+      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
         {archiveCopy.research.description}
       </p>
 
       <form className="mt-5" onSubmit={handleSubmit}>
         <label
-          className="block text-sm font-semibold text-slate-800"
+          className="block text-sm font-semibold text-ink"
           htmlFor={questionInputId}
         >
           {archiveCopy.research.questionLabel}
         </label>
         <textarea
-          className="mt-2 block min-h-28 w-full resize-y rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm leading-6 text-slate-950 shadow-xs outline-none placeholder:text-slate-400 focus:border-teal-600 focus:ring-3 focus:ring-teal-100"
+          className="mt-2 block min-h-28 w-full resize-y rounded-xl border border-line-strong bg-canvas px-4 py-3 text-base leading-7 text-ink outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent-tint"
           disabled={isBusy}
           id={questionInputId}
           maxLength={2_000}
@@ -285,7 +331,7 @@ export function ResearchWorkflow({
         modelOptions?.luna_reranking_enabled ? (
           <div className="mt-4">
             <label
-              className="block text-sm font-semibold text-slate-800"
+              className="block text-sm font-semibold text-ink"
               htmlFor={searchModeId}
             >
               {archiveCopy.research.searchModeLabel}
@@ -294,7 +340,7 @@ export function ResearchWorkflow({
               aria-describedby={
                 searchMode !== "standard" ? `${searchModeId}-hint` : undefined
               }
-              className="mt-2 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-teal-600 focus:outline-none focus:ring-3 focus:ring-teal-100 sm:w-auto"
+              className="mt-2 w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint sm:w-auto"
               disabled={isBusy}
               id={searchModeId}
               onChange={(event) => {
@@ -331,7 +377,7 @@ export function ResearchWorkflow({
             </select>
             {searchMode !== "standard" ? (
               <p
-                className="mt-1 text-xs text-slate-600"
+                className="mt-1 text-xs text-muted"
                 id={`${searchModeId}-hint`}
               >
                 {searchMode === "luna"
@@ -353,15 +399,15 @@ export function ResearchWorkflow({
           </div>
         ) : null}
         {isLoadingModelOptions ? (
-          <p className="mt-5 text-sm text-slate-600" role="status">
+          <p className="mt-5 text-sm text-muted" role="status">
             {archiveCopy.research.modelOptionsLoading}
           </p>
         ) : null}
         {modelOptionsFailed ? (
-          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-950">
+          <div className="mt-5 rounded-xl border border-warning-line bg-warning-tint p-4 text-sm text-warning">
             <p role="alert">{archiveCopy.research.modelOptionsUnavailable}</p>
             <button
-              className="mt-2 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700"
+              className="mt-2 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               onClick={retryModelOptions}
               type="button"
             >
@@ -370,18 +416,18 @@ export function ResearchWorkflow({
           </div>
         ) : null}
         {modelOptions?.provider_enabled === false ? (
-          <p className="mt-5 text-sm text-slate-600">
+          <p className="mt-5 text-sm text-muted">
             {archiveCopy.research.deterministicMode}
           </p>
         ) : null}
         {modelOptions?.provider_enabled === true ? (
           <details
-            className="mt-4 rounded-xl border border-slate-200 p-4"
+            className="mt-4 rounded-xl border border-line p-4"
             data-testid="model-settings"
           >
-            <summary className="cursor-pointer text-sm font-semibold text-slate-700 focus-visible:outline-2 focus-visible:outline-teal-700">
+            <summary className="cursor-pointer text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent">
               {archiveCopy.research.modelSettingsLabel}
-              <span className="ml-2 text-xs font-normal text-slate-500">
+              <span className="ml-2 text-xs font-normal text-subtle">
                 {modelLabel(generationModel)} / {modelLabel(supportModel)}
               </span>
             </summary>
@@ -392,16 +438,16 @@ export function ResearchWorkflow({
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label
-                    className="block text-sm font-semibold text-slate-800"
+                    className="block text-sm font-semibold text-ink"
                     htmlFor={generationModelId}
                   >
                     {archiveCopy.research.generationModelLabel}
                   </label>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-muted">
                     {archiveCopy.research.generationModelHint}
                   </p>
                   <select
-                    className="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-teal-600 focus:outline-none focus:ring-3 focus:ring-teal-100 disabled:opacity-50"
+                    className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
                     disabled={isBusy}
                     id={generationModelId}
                     onChange={(event) => {
@@ -423,16 +469,16 @@ export function ResearchWorkflow({
                 </div>
                 <div>
                   <label
-                    className="block text-sm font-semibold text-slate-800"
+                    className="block text-sm font-semibold text-ink"
                     htmlFor={supportModelId}
                   >
                     {archiveCopy.research.supportModelLabel}
                   </label>
-                  <p className="mt-1 text-xs text-slate-600">
+                  <p className="mt-1 text-xs text-muted">
                     {archiveCopy.research.supportModelHint}
                   </p>
                   <select
-                    className="mt-2 block w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-950 focus:border-teal-600 focus:outline-none focus:ring-3 focus:ring-teal-100 disabled:opacity-50"
+                    className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
                     disabled={isBusy}
                     id={supportModelId}
                     onChange={(event) => {
@@ -457,7 +503,7 @@ export function ResearchWorkflow({
           </details>
         ) : null}
         <button
-          className="mt-5 inline-flex items-center justify-center rounded-xl bg-teal-700 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-teal-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-700 disabled:cursor-wait disabled:bg-slate-400"
+          className="mt-5 inline-flex items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
           disabled={isBusy || !modelSelectionReady || documentIds === undefined}
           type="submit"
         >
@@ -469,7 +515,7 @@ export function ResearchWorkflow({
 
       <div aria-live="polite" className="mt-7">
         {session.status === "RUNNING" ? (
-          <div className="rounded-2xl bg-sky-50 px-4 py-4 text-sm text-sky-950">
+          <div className="rounded-2xl bg-info-tint px-4 py-4 text-sm text-info">
             <h3 className="font-semibold">
               {archiveCopy.research.progressHeading}
             </h3>
@@ -485,12 +531,12 @@ export function ResearchWorkflow({
                   return (
                     <li
                       aria-current={active ? "step" : undefined}
-                      className={`flex items-start gap-3 ${active ? "font-semibold" : completed ? "text-sky-800" : "text-slate-500"}`}
+                      className={`flex items-start gap-3 ${active ? "font-semibold" : completed ? "text-info" : "text-subtle"}`}
                       key={step.stage}
                     >
                       <span
                         aria-hidden="true"
-                        className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs ${active ? "bg-sky-800 text-white" : completed ? "bg-sky-200 text-sky-900" : "bg-white text-slate-500"}`}
+                        className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs ${active ? "bg-sky-800 text-white" : completed ? "bg-info-tint text-info" : "bg-surface text-subtle"}`}
                       >
                         {completed ? "✓" : index + 1}
                       </span>
@@ -505,7 +551,7 @@ export function ResearchWorkflow({
 
         {errorMessage !== undefined ? (
           <p
-            className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+            className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
             role="alert"
           >
             {errorMessage}
@@ -513,7 +559,7 @@ export function ResearchWorkflow({
         ) : null}
 
         {session.status === "INSUFFICIENT" ? (
-          <article className="rounded-2xl border border-amber-200 bg-amber-50 p-5 text-amber-950">
+          <article className="rounded-2xl border border-warning-line bg-warning-tint p-5 text-warning">
             <h3 className="font-semibold">
               {archiveCopy.research.insufficientLabel}
             </h3>
@@ -522,7 +568,7 @@ export function ResearchWorkflow({
         ) : null}
 
         {session.status === "FAILED" ? (
-          <article className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-rose-950">
+          <article className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-danger">
             <h3 className="font-semibold">
               {archiveCopy.research.failedLabel}
             </h3>
@@ -539,152 +585,202 @@ export function ResearchWorkflow({
         ) : null}
 
         {session.status === "COMPLETED" ? (
-          <article>
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
-              <h3 className="text-lg font-semibold text-slate-950">
-                {archiveCopy.research.resultLabel}
-              </h3>
-              <span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
-                {archiveCopy.research.coverageLabel}: {session.coverage}
-              </span>
-            </div>
-            {session.coverage === "PARTIAL" ? (
-              <p className="mt-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-                {archiveCopy.research.partialCoverageNote}
-              </p>
-            ) : null}
-            <ol className="mt-5 space-y-6">
-              {session.statements.map((statement) => (
-                <li key={statement.statementId}>
-                  <p className="text-base leading-7 text-slate-900">
-                    {statement.text}
-                  </p>
-                  <ol className="mt-3 space-y-3">
-                    {groupAdjacentCitations(statement.citations).map(
-                      ({ first: citation, following, text }) => {
-                        const lastLocator = following.at(-1)?.source?.locator;
-                        return (
-                          <li
-                            className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
-                            key={`${statement.statementId}-${citation.evidenceSpanId}`}
-                          >
-                            <p className="text-xs font-bold tracking-wide text-teal-700 uppercase">
-                              {citation.relationship === "SUPPORTS"
-                                ? archiveCopy.citation.supports
-                                : archiveCopy.citation.conflicts}
-                            </p>
-                            {citation.source === undefined ? (
-                              <p className="mt-2 text-sm text-slate-600">
-                                {archiveCopy.citation.resolving}
-                              </p>
-                            ) : (
-                              <>
-                                <blockquote className="mt-3 border-l-2 border-teal-600 pl-4 text-sm leading-6 text-slate-700">
-                                  {text}
-                                </blockquote>
-                                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                                  <span className="text-xs font-semibold text-slate-500">
-                                    {[
-                                      citation.source.document_title,
-                                      formatSourceAttribution(citation.source),
-                                    ]
-                                      .filter(Boolean)
-                                      .join(" · ")}
-                                    {" · "}
-                                    {citation.source.published_at == null ? (
-                                      archiveCopy.citation.unknownDate
-                                    ) : (
-                                      <>
-                                        {archiveCopy.citation.publishedLabel}{" "}
-                                        <time
-                                          dateTime={
-                                            citation.source.published_at
-                                          }
-                                        >
-                                          {formatPublicationDate(
-                                            citation.source.published_at,
-                                          )}
-                                        </time>
-                                      </>
-                                    )}
-                                    {" · "}
-                                    {citation.source.locator.kind ===
-                                    "PDF_PAGE" ? (
-                                      <>
-                                        {archiveCopy.citation.pageLabel}{" "}
-                                        {citation.source.locator.page}
-                                      </>
-                                    ) : (
-                                      <>
-                                        {archiveCopy.citation.textRangeLabel}{" "}
-                                        {citation.source.locator
-                                          .start_character + 1}
-                                        {"–"}
-                                        {lastLocator?.kind === "TEXT_PASSAGE"
-                                          ? lastLocator.end_character
-                                          : citation.source.locator
-                                              .end_character}
-                                      </>
-                                    )}
-                                  </span>
+          <div
+            className={
+              previewSource
+                ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
+                : undefined
+            }
+          >
+            <article className="min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+                <h3 className="text-lg font-semibold text-ink">
+                  {archiveCopy.research.resultLabel}
+                </h3>
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-bold ${session.coverage === "PARTIAL" ? "bg-warning-tint text-warning" : "bg-success-tint text-success"}`}
+                >
+                  {archiveCopy.research.coverageLabel}: {session.coverage}
+                </span>
+              </div>
+              {session.coverage === "PARTIAL" ? (
+                <p className="mt-4 rounded-2xl border border-warning-line bg-warning-tint px-4 py-3 text-sm text-warning">
+                  {archiveCopy.research.partialCoverageNote}
+                </p>
+              ) : null}
+              <ol className="mt-5 space-y-6">
+                {session.statements.map((statement) => (
+                  <li key={statement.statementId}>
+                    <p className="text-base leading-7 text-ink">
+                      {statement.text}
+                    </p>
+                    <ol className="mt-3 space-y-3">
+                      {groupAdjacentCitations(statement.citations).map(
+                        ({ first: citation, following, text }) => {
+                          const source = citation.source;
+                          const locator = source?.locator;
+                          const lastLocator = following.at(-1)?.source?.locator;
+                          const location =
+                            locator?.kind === "PDF_PAGE"
+                              ? `${archiveCopy.citation.pageLabel} ${locator.page}`
+                              : locator?.kind === "TEXT_PASSAGE"
+                                ? `${archiveCopy.citation.textRangeLabel} ${locator.start_character + 1}–${lastLocator?.kind === "TEXT_PASSAGE" ? lastLocator.end_character : locator.end_character}`
+                                : undefined;
+                          const isSupporting =
+                            citation.relationship === "SUPPORTS";
+                          return (
+                            <li
+                              className="rounded-xl border border-line bg-canvas px-3 py-2.5"
+                              key={citation.evidenceSpanId}
+                            >
+                              {source === undefined ? (
+                                <p className="text-sm text-muted">
+                                  {archiveCopy.citation.resolving}
+                                </p>
+                              ) : (
+                                <>
                                   <a
-                                    className="text-sm font-semibold text-teal-700 underline decoration-teal-300 underline-offset-4 hover:text-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
-                                    href={citation.source.viewer_url}
+                                    aria-label={`${archiveCopy.citation.openOriginal}: ${source.document_title} · ${location}`}
+                                    className="flex items-start justify-between gap-2 rounded-sm text-sm font-semibold text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                                    href={source.viewer_url}
+                                    onClick={(event) =>
+                                      openCitation(event, source)
+                                    }
                                     rel="noopener noreferrer"
                                     target="_blank"
                                   >
-                                    {archiveCopy.citation.openOriginal}
+                                    <span className="wrap-anywhere">
+                                      {source.document_title}
+                                    </span>
+                                    <span className="shrink-0 rounded bg-accent-tint px-2 py-0.5 text-xs">
+                                      {location}
+                                    </span>
                                   </a>
-                                </div>
-                                {following.length > 0 ? (
-                                  <details className="mt-2 text-sm text-slate-600">
-                                    <summary className="cursor-pointer">
-                                      {archiveCopy.citation.individualCitations}{" "}
-                                      ({following.length + 1})
+                                  <details className="mt-2 text-xs text-subtle">
+                                    <summary
+                                      className={`cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-accent ${isSupporting ? "" : "text-warning"}`}
+                                    >
+                                      {isSupporting
+                                        ? archiveCopy.citation.showCitedText
+                                        : archiveCopy.citation.conflicts}
                                     </summary>
-                                    <ol className="mt-1 space-y-1">
-                                      {[citation, ...following].map(
-                                        (excerpt, index) =>
-                                          excerpt.source && (
-                                            <li key={excerpt.evidenceSpanId}>
-                                              <a
-                                                className="font-semibold text-teal-700 underline"
-                                                href={excerpt.source.viewer_url}
-                                                rel="noopener noreferrer"
-                                                target="_blank"
-                                              >
-                                                {
-                                                  archiveCopy.citation
-                                                    .openExcerpt
-                                                }{" "}
-                                                {index + 1}
-                                              </a>
-                                            </li>
-                                          ),
-                                      )}
-                                    </ol>
+                                    <blockquote className="mt-3 border-l-2 border-accent-deep pl-3 text-sm leading-6 wrap-anywhere text-muted">
+                                      {text}
+                                    </blockquote>
+                                    <p className="mt-2 text-xs leading-5 text-subtle">
+                                      {[
+                                        formatSourceAttribution(source),
+                                        source.published_at == null
+                                          ? archiveCopy.citation.unknownDate
+                                          : `${archiveCopy.citation.publishedLabel} ${formatPublicationDate(source.published_at)}`,
+                                      ]
+                                        .filter(Boolean)
+                                        .join(" · ")}
+                                    </p>
+                                    {following.length > 0 && (
+                                      <details className="mt-2">
+                                        <summary className="cursor-pointer">
+                                          {
+                                            archiveCopy.citation
+                                              .individualCitations
+                                          }{" "}
+                                          ({following.length + 1})
+                                        </summary>
+                                        <ol className="mt-1 space-y-1">
+                                          {[citation, ...following].map(
+                                            (excerpt, index) =>
+                                              excerpt.source && (
+                                                <li
+                                                  key={excerpt.evidenceSpanId}
+                                                >
+                                                  <a
+                                                    className="font-semibold text-accent underline"
+                                                    href={
+                                                      excerpt.source.viewer_url
+                                                    }
+                                                    rel="noopener noreferrer"
+                                                    target="_blank"
+                                                  >
+                                                    {
+                                                      archiveCopy.citation
+                                                        .openExcerpt
+                                                    }{" "}
+                                                    {index + 1}
+                                                  </a>
+                                                </li>
+                                              ),
+                                          )}
+                                        </ol>
+                                      </details>
+                                    )}
                                   </details>
-                                ) : null}
-                              </>
-                            )}
-                          </li>
-                        );
-                      },
-                    )}
-                  </ol>
-                </li>
-              ))}
-            </ol>
-          </article>
+                                </>
+                              )}
+                            </li>
+                          );
+                        },
+                      )}
+                    </ol>
+                  </li>
+                ))}
+              </ol>
+            </article>
+            {previewSource && (
+              <aside
+                aria-labelledby={previewId}
+                className="min-w-0 rounded-xl border border-line bg-surface-raised p-4"
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    closeCitation();
+                  }
+                }}
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <h3
+                    className="text-sm font-semibold text-ink"
+                    id={previewId}
+                    ref={previewHeading}
+                    tabIndex={-1}
+                  >
+                    {archiveCopy.source.preview}
+                  </h3>
+                  <button
+                    aria-label={archiveCopy.source.closePreview}
+                    className="-mt-1 grid size-8 shrink-0 place-items-center rounded-lg border border-line-strong text-lg text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                    onClick={closeCitation}
+                    type="button"
+                  >
+                    <span aria-hidden="true">×</span>
+                  </button>
+                </div>
+                <p className="mt-2 text-sm font-medium wrap-anywhere text-ink">
+                  {previewSource.document_title}
+                </p>
+                <a
+                  className="mt-2 inline-block text-xs font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
+                  href={previewSource.viewer_url}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                >
+                  {archiveCopy.source.openFullView}
+                </a>
+                <SourceViewer
+                  evidenceSpanId={previewSource.evidence_span_id}
+                  key={previewSource.evidence_span_id}
+                  embedded
+                />
+              </aside>
+            )}
+          </div>
         ) : null}
       </div>
       {session.retrievalContext !== undefined ? (
         <details
           key={session.researchRequestId}
-          className="mt-6 border-t border-slate-200 pt-4"
+          className="mt-6 border-t border-line pt-4"
           data-testid="research-details"
         >
-          <summary className="cursor-pointer text-sm font-semibold text-slate-600 focus-visible:outline-2 focus-visible:outline-teal-700">
+          <summary className="cursor-pointer text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent">
             {archiveCopy.research.detailsLabel}
           </summary>
           <RetrievalContext

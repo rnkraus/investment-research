@@ -52,8 +52,11 @@ async function askQuestion(page: Page, question: string, statement: string) {
 }
 
 async function openCitation(page: Page): Promise<Page> {
+  await page.getByRole("link", { name: /^Open original source:/ }).click();
+  const preview = page.getByRole("complementary", { name: "Source preview" });
+  await expect(preview).toBeVisible();
   const popupPromise = page.waitForEvent("popup");
-  await page.getByRole("link", { name: "Open original source" }).click();
+  await preview.getByRole("link", { name: "Open full source view" }).click();
   const sourcePage = await popupPromise;
   await sourcePage.waitForLoadState("domcontentloaded");
   return sourcePage;
@@ -79,7 +82,9 @@ async function verifyArchiveDiscovery(page: Page, capture: DocumentAccepted) {
   );
   await expect(assigned).toBeOK();
 
-  await page.getByText("Search archive", { exact: true }).click();
+  await page
+    .getByRole("button", { name: "Search archive", exact: true })
+    .click();
   const input = page.getByLabel("Ticker, title, or keywords");
   const results = page.getByRole("region", { name: "Archive search results" });
   async function find(query: string, matches = true) {
@@ -151,12 +156,17 @@ test.describe("M1 visible browser journey", () => {
     const capture: DocumentAccepted = await (await captured).json();
     await waitUntilSearchable(page);
 
+    await page
+      .locator("summary")
+      .getByText("Northstar Research (@NorthstarIR)", { exact: true })
+      .click();
     const source = page.getByRole("listitem").filter({
       has: page.getByRole("checkbox", {
         name: `Select document: ${PDF_TITLE}`,
         exact: true,
       }),
     });
+    await source.getByLabel(`Actions for ${PDF_TITLE}`).click();
     await source.getByText("Edit source attribution", { exact: true }).click();
     const author = source.getByLabel("Author or organization (optional)");
     const handle = source.getByLabel("Username (optional)");
@@ -173,8 +183,13 @@ test.describe("M1 visible browser journey", () => {
     await source
       .getByRole("button", { name: "Save source attribution" })
       .click();
-    await expect(source.getByText("Source attribution saved.")).toBeVisible();
-    await source.getByText("Edit source attribution", { exact: true }).click();
+    await expect(
+      page.getByText(`Document updated: ${PDF_TITLE}`, { exact: true }),
+    ).toBeVisible();
+    await page
+      .locator("summary")
+      .getByText("Northstar Investor Relations (@NorthstarPR)", { exact: true })
+      .click();
 
     await page
       .getByRole("checkbox", {
@@ -183,19 +198,17 @@ test.describe("M1 visible browser journey", () => {
       })
       .check();
     await askQuestion(page, PDF_QUESTION, PDF_STATEMENT);
+    await page.getByText("Show cited text", { exact: true }).click();
     await expect(page.getByText(PDF_EVIDENCE, { exact: true })).toBeVisible();
     await expect(
-      page.getByText("Northstar Investor Relations (@NorthstarPR)", {
-        exact: true,
-      }),
+      page
+        .getByRole("region", { name: "Ask the archive" })
+        .getByText(/Northstar Investor Relations \(@NorthstarPR\)/),
     ).toBeVisible();
     await expect(
-      page.getByText(
-        `${PDF_TITLE} · Northstar Investor Relations (@NorthstarPR)`,
-        {
-          exact: false,
-        },
-      ),
+      page.getByRole("link", {
+        name: `Open original source: ${PDF_TITLE} · Page 2`,
+      }),
     ).toBeVisible();
 
     const researchDetails = page.getByTestId("research-details");
@@ -242,12 +255,17 @@ test.describe("M1 visible browser journey", () => {
       page.getByRole("heading", { name: "Ask the archive" }),
     ).toBeVisible();
     await expect(page.getByLabel("All saved documents")).toBeChecked();
+    await page
+      .locator("summary")
+      .getByText("Northstar Investor Relations (@NorthstarPR)", { exact: true })
+      .click();
     await expect(
       page.getByRole("checkbox", {
         name: `Select document: ${PDF_TITLE}`,
         exact: true,
       }),
     ).toBeEnabled();
+    await page.getByLabel(`Actions for ${PDF_TITLE}`).click();
     const originalPopup = page.waitForEvent("popup");
     await page
       .getByRole("link", { name: `Open original: ${PDF_TITLE}`, exact: true })
@@ -268,6 +286,7 @@ test.describe("M1 visible browser journey", () => {
       })
       .check();
     await askQuestion(page, PDF_QUESTION, PDF_STATEMENT);
+    await page.getByText("Show cited text", { exact: true }).click();
     await expect(page.getByText(PDF_EVIDENCE, { exact: true })).toBeVisible();
 
     const filter = page.getByRole("searchbox", { name: "Author or username" });
@@ -324,6 +343,10 @@ test.describe("M1 visible browser journey", () => {
     await waitUntilSearchable(page);
 
     await page
+      .locator("summary")
+      .getByText("@NorthstarNews", { exact: true })
+      .click();
+    await page
       .getByRole("checkbox", {
         name: `Select document: ${TEXT_TITLE}`,
         exact: true,
@@ -335,6 +358,7 @@ test.describe("M1 visible browser journey", () => {
         exact: true,
       }),
     });
+    await source.getByLabel(`Actions for ${TEXT_TITLE}`).click();
     await source.getByText("Edit source attribution", { exact: true }).click();
     const handle = source.getByLabel("Username (optional)");
     await expect(handle).toHaveValue("NorthstarNews");
@@ -342,12 +366,15 @@ test.describe("M1 visible browser journey", () => {
     await source
       .getByRole("button", { name: "Save source attribution" })
       .click();
-    await expect(source.getByText("Source attribution saved.")).toBeVisible();
+    await expect(
+      page.getByText(`Document updated: ${TEXT_TITLE}`, { exact: true }),
+    ).toBeVisible();
     await expect(
       source.getByText("@NorthstarNews", { exact: true }),
     ).toHaveCount(0);
 
     await askQuestion(page, TEXT_QUESTION, TEXT_STATEMENT);
+    await page.getByText("Show cited text", { exact: true }).click();
     await expect(page.getByText(TEXT_EVIDENCE, { exact: true })).toBeVisible();
 
     const sourcePage = await openCitation(page);
@@ -555,6 +582,7 @@ test.describe("M1 visible browser journey", () => {
       }),
     ).toBeChecked();
 
+    await page.getByLabel("Actions for Catalog source 1").click();
     const popupPromise = page.waitForEvent("popup");
     await page
       .getByRole("link", {

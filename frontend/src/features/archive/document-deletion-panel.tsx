@@ -19,7 +19,7 @@ import {
 } from "./document-deletion";
 
 const buttonClass =
-  "rounded-xl border px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-teal-700 disabled:opacity-50";
+  "rounded-xl border px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 export function DocumentDeletionPanel({
   documents,
@@ -170,29 +170,29 @@ export function DocumentDeletionPanel({
           setRejected(false);
           onBusyChange(true);
         }}
-        className={`${buttonClass} border-rose-300 text-rose-700`}
+        className={`${buttonClass} border-danger-line text-danger`}
       >
         {archiveCopy.catalog.deleteSelected}
       </button>
-      <p id={hintId} className="mt-2 text-xs text-slate-500">
+      <p id={hintId} className="mt-2 text-xs text-subtle">
         {archiveCopy.catalog.deletionHint}
       </p>
 
       {confirmation !== null ? (
         <section
           aria-labelledby={headingId}
-          className="mt-3 rounded-xl border border-rose-300 bg-rose-50 p-4"
+          className="mt-3 rounded-xl border border-danger-line bg-danger-tint p-4"
         >
-          <h3 id={headingId} className="font-semibold text-rose-900">
+          <h3 id={headingId} className="font-semibold text-danger">
             {archiveCopy.deletion.heading}
           </h3>
-          <p className="mt-2 text-sm text-rose-900">
+          <p className="mt-2 text-sm text-danger">
             {archiveCopy.deletion.warning}
           </p>
-          <p className="mt-2 text-xs text-slate-700">
+          <p className="mt-2 text-xs text-muted">
             {archiveCopy.deletion.boundary}
           </p>
-          <p className="mt-2 text-xs text-slate-700">
+          <p className="mt-2 text-xs text-muted">
             {archiveCopy.deletion.trackingLifetime}
           </p>
           <p className="mt-3 text-sm font-semibold">
@@ -224,7 +224,7 @@ export function DocumentDeletionPanel({
             <button
               type="button"
               disabled={busy}
-              className={`${buttonClass} border-slate-300 text-slate-700`}
+              className={`${buttonClass} border-line-strong text-muted`}
               onClick={() => {
                 setConfirmation(null);
                 onBusyChange(false);
@@ -238,14 +238,14 @@ export function DocumentDeletionPanel({
 
       <div aria-live="polite" aria-atomic="true">
         {rejected ? (
-          <p role="alert" className="mt-3 text-sm text-rose-700">
+          <p role="alert" className="mt-3 text-sm text-danger">
             {archiveCopy.deletion.rejected}
           </p>
         ) : null}
         {batch !== null ? (
           <section
             aria-label={archiveCopy.deletion.tracking}
-            className="mt-3 rounded-xl border border-slate-300 p-4 text-sm"
+            className="mt-3 rounded-xl border border-line-strong p-4 text-sm"
           >
             <p className="font-semibold">
               {archiveCopy.deletion.progress}: {completedCount} /{" "}
@@ -259,15 +259,15 @@ export function DocumentDeletionPanel({
                   : archiveCopy.deletion.pending}
             </p>
             {batch.dispatchPendingDocumentIds.length > 0 ? (
-              <p className="mt-2 text-amber-800">
+              <p className="mt-2 text-warning">
                 {archiveCopy.deletion.dispatchPending}
               </p>
             ) : null}
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-xs text-subtle">
               {archiveCopy.deletion.clearedAnswer}
             </p>
             {!complete ? (
-              <p className="mt-2 text-xs text-slate-500">
+              <p className="mt-2 text-xs text-subtle">
                 {archiveCopy.deletion.trackingLifetime}
               </p>
             ) : null}
@@ -277,7 +277,7 @@ export function DocumentDeletionPanel({
               </p>
             ) : null}
             {!busy && !complete ? (
-              <p role="status" className="mt-2 text-slate-700">
+              <p role="status" className="mt-2 text-muted">
                 {automaticallyUpdating
                   ? archiveCopy.deletion.automaticallyUpdating
                   : archiveCopy.deletion.automaticUpdatesStopped}
@@ -288,7 +288,7 @@ export function DocumentDeletionPanel({
                 <button
                   type="button"
                   disabled={busy}
-                  className={`${buttonClass} border-slate-300`}
+                  className={`${buttonClass} border-line-strong`}
                   onClick={() => setBatch(null)}
                 >
                   {archiveCopy.deletion.close}
@@ -298,7 +298,7 @@ export function DocumentDeletionPanel({
                   <button
                     type="button"
                     disabled={busy || disabled}
-                    className={`${buttonClass} border-slate-300`}
+                    className={`${buttonClass} border-line-strong`}
                     onClick={() => void run(batch, false)}
                   >
                     {archiveCopy.deletion.check}
@@ -306,7 +306,7 @@ export function DocumentDeletionPanel({
                   <button
                     type="button"
                     disabled={busy || disabled}
-                    className={`${buttonClass} border-rose-300 text-rose-700`}
+                    className={`${buttonClass} border-danger-line text-danger`}
                     onClick={() => void run(batch, true)}
                   >
                     {archiveCopy.deletion.retry}

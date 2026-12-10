@@ -16,6 +16,7 @@ import { type VerifiedTextAnchor, verifyTextAnchor } from "./source-anchor";
 
 interface SourceViewerProps {
   readonly evidenceSpanId: string;
+  readonly embedded?: boolean;
 }
 
 type SourceViewerState =
@@ -36,7 +37,10 @@ type SourceViewerState =
       readonly endCharacter: number;
     };
 
-export function SourceViewer({ evidenceSpanId }: SourceViewerProps) {
+export function SourceViewer({
+  evidenceSpanId,
+  embedded = false,
+}: SourceViewerProps) {
   const [state, setState] = useState<SourceViewerState>({ status: "LOADING" });
 
   useEffect(() => {
@@ -115,36 +119,44 @@ export function SourceViewer({ evidenceSpanId }: SourceViewerProps) {
     };
   }, [evidenceSpanId]);
 
-  return (
-    <main className="min-h-screen px-5 py-6 sm:px-8 lg:px-12">
-      <div className="mx-auto max-w-6xl">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-5">
-          <div>
-            <p className="text-xs font-bold tracking-[0.2em] text-teal-700 uppercase">
-              {archiveCopy.source.eyebrow}
-            </p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">
-              {archiveCopy.source.heading}
-            </h1>
-          </div>
-          <Link
-            className="text-sm font-semibold text-teal-700 underline decoration-teal-300 underline-offset-4 hover:text-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
-            href="/"
-          >
-            {archiveCopy.source.backToArchive}
-          </Link>
-        </header>
+  const Container = embedded ? "div" : "main";
 
-        <section aria-live="polite" className="py-8">
+  return (
+    <Container
+      className={
+        embedded ? undefined : "min-h-screen px-5 py-6 sm:px-8 lg:px-12"
+      }
+    >
+      <div className="mx-auto max-w-6xl">
+        {!embedded && (
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
+            <div>
+              <p className="text-xs font-bold tracking-[0.2em] text-accent uppercase">
+                {archiveCopy.source.eyebrow}
+              </p>
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
+                {archiveCopy.source.heading}
+              </h1>
+            </div>
+            <Link
+              className="text-sm font-semibold text-accent underline decoration-accent-deep underline-offset-4 hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              href="/"
+            >
+              {archiveCopy.source.backToArchive}
+            </Link>
+          </header>
+        )}
+
+        <section aria-live="polite" className={embedded ? "py-3" : "py-8"}>
           {state.status === "LOADING" ? (
-            <p className="rounded-2xl border border-sky-200 bg-sky-50 p-5 text-sm text-sky-900">
+            <p className="rounded-2xl border border-info-line bg-info-tint p-5 text-sm text-info">
               {archiveCopy.source.loading}
             </p>
           ) : null}
 
           {state.status === "ERROR" ? (
             <p
-              className="rounded-2xl border border-rose-200 bg-rose-50 p-5 text-sm text-rose-900"
+              className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-sm text-danger"
               role="alert"
             >
               {archiveCopy.source.unavailable}
@@ -152,33 +164,35 @@ export function SourceViewer({ evidenceSpanId }: SourceViewerProps) {
           ) : null}
 
           {state.status === "PDF" ? (
-            <div className="space-y-6">
-              <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm shadow-slate-200/70">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <h2 className="text-lg font-semibold text-slate-950">
-                    {archiveCopy.source.pdfHeading}
-                  </h2>
-                  <span
-                    className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800"
-                    data-pdf-page={state.page}
-                  >
-                    {archiveCopy.source.pageLabel} {state.page}
-                  </span>
-                </div>
-                {state.attribution && (
-                  <p className="mt-2 text-sm text-slate-600">
-                    {state.attribution}
+            <div className="space-y-4">
+              {!embedded && (
+                <article className="rounded-xl border border-line bg-canvas p-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <h2 className="text-lg font-semibold text-ink">
+                      {archiveCopy.source.pdfHeading}
+                    </h2>
+                    <span
+                      className="rounded-full bg-accent-tint px-3 py-1 text-xs font-bold text-accent"
+                      data-pdf-page={state.page}
+                    >
+                      {archiveCopy.source.pageLabel} {state.page}
+                    </span>
+                  </div>
+                  {state.attribution && (
+                    <p className="mt-2 text-sm text-muted">
+                      {state.attribution}
+                    </p>
+                  )}
+                  <p className="mt-5 text-xs font-bold tracking-wide text-subtle uppercase">
+                    {archiveCopy.source.exactEvidence}
                   </p>
-                )}
-                <p className="mt-5 text-xs font-bold tracking-wide text-slate-500 uppercase">
-                  {archiveCopy.source.exactEvidence}
-                </p>
-                <blockquote className="mt-2 border-l-2 border-teal-600 pl-4 text-sm leading-6 text-slate-700">
-                  {state.exactText}
-                </blockquote>
-              </article>
+                  <blockquote className="mt-2 border-l-2 border-accent-deep pl-4 text-sm leading-6 wrap-anywhere text-muted">
+                    {state.exactText}
+                  </blockquote>
+                </article>
+              )}
               <iframe
-                className="h-[72vh] w-full rounded-3xl border border-slate-300 bg-white"
+                className={`w-full rounded-xl border border-line-strong bg-surface ${embedded ? "h-[55vh]" : "h-[72vh]"}`}
                 src={state.viewerUrl}
                 title={`${archiveCopy.source.pdfHeading}, ${archiveCopy.source.pageLabel} ${state.page}`}
               />
@@ -186,23 +200,23 @@ export function SourceViewer({ evidenceSpanId }: SourceViewerProps) {
           ) : null}
 
           {state.status === "TEXT" ? (
-            <article className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm shadow-slate-200/70 sm:p-8">
+            <article
+              className={`rounded-xl border border-line bg-canvas ${embedded ? "p-4" : "p-6 sm:p-8"}`}
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="text-lg font-semibold text-slate-950">
+                <h2 className="text-lg font-semibold text-ink">
                   {archiveCopy.source.textHeading}
                 </h2>
-                <span className="rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
+                <span className="rounded-full bg-accent-tint px-3 py-1 text-xs font-bold text-accent">
                   {archiveCopy.source.textRangeLabel} {state.startCharacter + 1}
                   {"–"}
                   {state.endCharacter}
                 </span>
               </div>
               {state.attribution && (
-                <p className="mt-2 text-sm text-slate-600">
-                  {state.attribution}
-                </p>
+                <p className="mt-2 text-sm text-muted">{state.attribution}</p>
               )}
-              <pre className="mt-6 overflow-x-auto rounded-2xl bg-slate-950 p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-slate-100">
+              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-ink">
                 {state.anchor.before}
                 <mark
                   className="rounded-sm bg-amber-300 px-0.5 text-slate-950"
@@ -216,6 +230,6 @@ export function SourceViewer({ evidenceSpanId }: SourceViewerProps) {
           ) : null}
         </section>
       </div>
-    </main>
+    </Container>
   );
 }

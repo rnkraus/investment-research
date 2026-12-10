@@ -23,19 +23,17 @@ export function RetrievalContext({
 
   return (
     <details
-      className="mt-6 rounded-2xl border border-slate-200 bg-white p-5"
+      className="mt-6 rounded-2xl border border-line bg-surface p-5"
       data-testid="retrieval-context"
     >
-      <summary className="cursor-pointer font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-teal-700">
+      <summary className="cursor-pointer font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent">
         {copy.heading} · {sources.length} {copy.chunks} · {documentCount}{" "}
         {copy.documents} · {characterCount.toLocaleString("en-US")}{" "}
         {copy.characters}
       </summary>
-      <p className="mt-3 text-sm leading-6 text-slate-600">
-        {copy.description}
-      </p>
+      <p className="mt-3 text-sm leading-6 text-muted">{copy.description}</p>
       {sources.length === 0 ? (
-        <p className="mt-3 text-sm text-slate-700">{copy.empty}</p>
+        <p className="mt-3 text-sm text-muted">{copy.empty}</p>
       ) : (
         <ol className="mt-4 space-y-3">
           {sources.map((source, index) => {
@@ -44,8 +42,8 @@ export function RetrievalContext({
             )?.title;
             return (
               <li key={source.retrieval_candidate_id}>
-                <details className="rounded-xl border border-slate-200 bg-slate-50 p-4">
-                  <summary className="cursor-pointer break-words text-sm font-semibold text-slate-900 focus-visible:outline-2 focus-visible:outline-teal-700">
+                <details className="rounded-xl border border-line bg-canvas p-4">
+                  <summary className="cursor-pointer break-words text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent">
                     {index + 1}.{" "}
                     {title ?? `${copy.document} ${source.document_id}`}
                     {" · "}
@@ -53,7 +51,7 @@ export function RetrievalContext({
                       ? `${copy.page} ${source.page_number}`
                       : copy.textSource}
                   </summary>
-                  <dl className="mt-3 grid gap-1 break-all text-xs text-slate-600">
+                  <dl className="mt-3 grid gap-1 break-all text-xs text-muted">
                     <div>
                       <dt className="inline font-semibold">
                         {copy.document}:{" "}
@@ -70,14 +68,14 @@ export function RetrievalContext({
                     </div>
                   </dl>
                   <a
-                    className="mt-3 inline-block text-sm font-semibold text-teal-800 underline underline-offset-4"
+                    className="mt-3 inline-block text-sm font-semibold text-accent underline underline-offset-4"
                     href={`/documents/${source.document_id}/versions/${source.document_version_id}`}
                     rel="noreferrer"
                     target="_blank"
                   >
                     {copy.openOriginal}
                   </a>
-                  <p className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-slate-200 bg-white p-3 text-sm leading-6 text-slate-800">
+                  <p className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-sm leading-6 text-ink">
                     {source.text}
                   </p>
                 </details>
