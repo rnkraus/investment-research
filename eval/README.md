@@ -336,6 +336,8 @@ offline workflow, not a fresh quality measurement or a rerun of the earlier live
 
 ## Recorded evaluations
 
+- [Expanded archive evaluation](expanded-archive-evaluation.md) summarizes the recorded retrieval,
+  answer, and abstention outcomes across two 100-case catalogs and the five final targeted retests.
 - [Retrieval progress on a second set of 100 questions](second-whole-archive-retrieval-100.md)
   records the improvement from 82 to 90 fully evidenced questions with reviewed equivalents
   in a single standard run after adding source-period follow-up and context reservation.
