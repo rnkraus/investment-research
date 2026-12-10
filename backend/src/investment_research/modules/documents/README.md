@@ -126,12 +126,15 @@ flowchart LR
     JOIN --> FILTER[Company, publication date, format and processing status]
     FILTER --> ORDER[Creation time and document UUID descending]
     ORDER --> BOUND[Page size plus one lookahead row]
-    BOUND --> PAGE[DocumentListPage and optional next cursor]
+    BOUND --> COMPANIES[Read reviewed companies for the bounded page]
+    COMPANIES --> PAGE[DocumentListPage and optional next cursor]
 ```
 
 The owner approved a small read-only document-selection follow-up ahead of the broader M3 archive
-work. `GET /api/v1/documents` returns current metadata and latest processing status from one
-scoped query. The website consumes this contract for saved-document listing,
+work. `GET /api/v1/documents` returns current metadata and latest processing status from a
+scoped query. A second scoped query loads the reviewed company summaries for that page in bulk,
+so company assignments cannot change page boundaries. The website consumes this contract for
+saved-document listing,
 independent original views, and explicit multi-source research selection; its UI flow is documented
 in the [archive feature guide](../../../../../frontend/src/features/archive/README.md).
 

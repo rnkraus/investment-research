@@ -1,10 +1,14 @@
 """Canonical PostgreSQL projection for the document catalog."""
 
-from collections.abc import Callable
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from uuid import UUID
 
 from sqlalchemy import and_, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
+from investment_research.modules.companies.contracts import CompanySummary
+from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.contracts import (
     SOURCE_ATTRIBUTION_PAGE_SIZE,
     DocumentListCursor,
@@ -18,6 +22,7 @@ from investment_research.modules.documents.contracts import (
 )
 from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import (
+    DocumentCompanyRow,
     DocumentRow,
     DocumentSourceAttributionRow,
     DocumentVersionRow,
@@ -133,9 +138,14 @@ class PostgresDocumentCatalogReader:
 
         with self._session_factory() as session:
             rows = session.execute(statement).mappings().all()
+            page_rows = rows[: query.page_size]
+            companies = _companies_by_document(
+                session, context, [row["document_id"] for row in page_rows]
+            )
         entries: list[DocumentListEntry] = []
-        for row in rows[: query.page_size]:
+        for row in page_rows:
             values = dict(row)
+            values["companies"] = companies.get(values["document_id"], ())
             run_id = values.pop("run_id")
             run_state = values.pop("run_state")
             run_error = values.pop("run_error")
@@ -209,3 +219,32 @@ class PostgresDocumentCatalogReader:
             items=tuple(SourceAttributionChoice(kind=kind, value=value) for kind, value, _ in page),
             next_cursor=page[-1][2] if len(rows) > SOURCE_ATTRIBUTION_PAGE_SIZE else None,
         )
+
+
+def _companies_by_document(
+    session: Session, context: WorkspaceContext, document_ids: Sequence[UUID]
+) -> dict[UUID, list[CompanySummary]]:
+    """Fetch reviewed assignments in one query after the document page is bounded."""
+
+    companies: dict[UUID, list[CompanySummary]] = defaultdict(list)
+    if not document_ids:
+        return companies
+
+    statement = (
+        select(DocumentCompanyRow.document_id, CompanyRow)
+        .join(
+            CompanyRow,
+            and_(
+                CompanyRow.workspace_id == DocumentCompanyRow.workspace_id,
+                CompanyRow.id == DocumentCompanyRow.company_id,
+            ),
+        )
+        .where(
+            DocumentCompanyRow.workspace_id == context.workspace_id,
+            DocumentCompanyRow.document_id.in_(document_ids),
+        )
+        .order_by(DocumentCompanyRow.document_id, CompanyRow.normalized_name, CompanyRow.id)
+    )
+    for document_id, company in session.execute(statement).tuples():
+        companies[document_id].append(CompanySummary.from_company(company.to_domain()))
+    return companies

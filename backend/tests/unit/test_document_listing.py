@@ -84,6 +84,7 @@ def test_document_list_entry_excludes_private_artifact_metadata() -> None:
         "created_at",
         "captured_at",
         "processing",
+        "companies",
     }
     with pytest.raises(ValidationError):
         DocumentListEntry.model_validate({**make_entry(3).model_dump(), "storage_key": "private"})

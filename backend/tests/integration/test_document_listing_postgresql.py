@@ -271,6 +271,7 @@ def test_company_and_publication_filters_precede_catalog_pagination(
         foreign_document = add_document(session, foreign, published_at=CREATED_AT)
 
     company = add_company(engine, owner)
+    partner = add_company(engine, owner, "Synthetic partner")
     foreign_company = add_company(engine, foreign)
     assignments = create_document_company_service(session_factory)
     for context, document, company_id in (
@@ -282,6 +283,8 @@ def test_company_and_publication_filters_precede_catalog_pagination(
     ):
         snapshot = assignments.get(context, document.id)
         assignments.replace(context, document.id, replacement(snapshot, company_id))
+    snapshot = assignments.get(owner, newer.id)
+    assignments.replace(owner, newer.id, replacement(snapshot, company, partner))
 
     application = create_app(
         integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
@@ -297,6 +300,10 @@ def test_company_and_publication_filters_precede_catalog_pagination(
         first = client.get("/api/v1/documents", params=params)
         assert first.status_code == 200
         assert [item["document_id"] for item in first.json()["items"]] == [str(newer.id)]
+        assert [item["company_id"] for item in first.json()["items"][0]["companies"]] == [
+            str(company),
+            str(partner),
+        ]
         cursor = first.json()["next_cursor"]
         second = client.get(
             "/api/v1/documents",
@@ -308,6 +315,9 @@ def test_company_and_publication_filters_precede_catalog_pagination(
         )
         assert second.status_code == 200
         assert [item["document_id"] for item in second.json()["items"]] == [str(older.id)]
+        assert [item["company_id"] for item in second.json()["items"][0]["companies"]] == [
+            str(company)
+        ]
         assert second.json()["next_cursor"] is None
         for unavailable in (foreign_company, uuid4()):
             missing = client.get("/api/v1/documents", params={"company_id": str(unavailable)})

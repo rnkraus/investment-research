@@ -185,6 +185,26 @@ test("catalog title limits count Unicode code points as the backend does", async
   );
 });
 
+test("catalog validates reviewed company lists when the API provides them", async () => {
+  const company = {
+    company_id: RUN_ID,
+    name: "Synthetic company",
+    ticker: "SYN",
+    created_at: CREATED_AT,
+  };
+  const document = entry({ companies: [company] });
+  assert.deepEqual(
+    (await clientWithPage({ items: [document] }).listDocuments()).items,
+    [document],
+  );
+  await assert.rejects(
+    clientWithPage({
+      items: [entry({ companies: [company, company] })],
+    }).listDocuments(),
+    ApiProtocolError,
+  );
+});
+
 test("catalog rejects invalid metadata and mismatched status or original routes", async () => {
   for (const overrides of [
     { document_id: "not-a-uuid" },

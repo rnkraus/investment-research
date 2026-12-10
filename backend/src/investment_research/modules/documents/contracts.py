@@ -13,6 +13,8 @@ from pydantic import (
     field_validator,
 )
 
+from investment_research.modules.companies.contracts import CompanySummary
+from investment_research.modules.documents.company_assignment import COMPANY_ASSIGNMENT_LIMIT
 from investment_research.modules.documents.domain import (
     DocumentCategory,
     DocumentTitle,
@@ -168,6 +170,7 @@ class DocumentListEntry(CaptureMetadata):
     created_at: AwareDatetime
     captured_at: AwareDatetime
     processing: DocumentProcessingSnapshot | None = None
+    companies: tuple[CompanySummary, ...] = Field(default=(), max_length=COMPANY_ASSIGNMENT_LIMIT)
 
     @field_validator("created_at", "captured_at")
     @classmethod
