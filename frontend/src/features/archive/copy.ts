@@ -246,6 +246,8 @@ export const archiveCopy = {
     pageLabel: "Page",
     textRangeLabel: "Characters",
     openOriginal: "Open original source",
+    individualCitations: "Individual citations",
+    openExcerpt: "Open cited excerpt",
   },
   source: {
     eyebrow: "Verified source",

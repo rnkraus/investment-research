@@ -8,8 +8,10 @@ from pydantic import ValidationError
 
 from investment_research.modules.documents.domain import DocumentLifecycleState, SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
+    MAX_CITATION_WHITESPACE,
     CanonicalEvidenceSource,
     ContextualStatementSupportInput,
+    EvidenceSpanAdjacency,
     EvidenceValidationDecision,
     ResolvedEvidenceSpan,
     StatementSupportJudgment,
@@ -17,7 +19,7 @@ from investment_research.modules.evidence.contracts import (
     ValidatedStatementProposal,
     ValidationFinding,
 )
-from investment_research.modules.evidence.domain import ValidationRule
+from investment_research.modules.evidence.domain import EvidenceSpan, ValidationRule
 from investment_research.modules.evidence.ports import (
     CanonicalEvidenceSourceReader,
     ContextualStatementSupportEvaluator,
@@ -29,7 +31,7 @@ from investment_research.modules.evidence.ports import (
     StatementSupportProviderContractError,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.research.contracts import (
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
@@ -46,6 +48,32 @@ from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_SELE
 
 class EvidenceSpanUnavailableError(Exception):
     """Hide whether a citation span is unknown, inaccessible, stale, or unlinked."""
+
+
+def _span_adjacency(
+    span: EvidenceSpan, block: StructureBlock | None
+) -> EvidenceSpanAdjacency | None:
+    if (
+        block is None
+        or block.id != span.structure_block_id
+        or block.workspace_id != span.workspace_id
+        or block.document_version_id != span.document_version_id
+        or block.source_locator_kind != span.source_locator_kind
+        or block.page_number != span.page_number
+        or block.text[span.start_character : span.end_character] != span.exact_text
+    ):
+        return None
+
+    before = block.text[: span.start_character]
+    after = block.text[span.end_character :]
+    prefix = after[:MAX_CITATION_WHITESPACE]
+    return EvidenceSpanAdjacency(
+        processing_run_id=block.processing_run_id,
+        block_ordinal=block.ordinal,
+        starts_block=not before.strip(),
+        ends_block=not after.strip(),
+        following_whitespace=prefix[: len(prefix) - len(prefix.lstrip())],
+    )
 
 
 class ResolveEvidenceSpanService:
@@ -83,6 +111,7 @@ class ResolveEvidenceSpanService:
             author_name=source.author_name,
             username=source.username,
             published_at=source.published_at,
+            adjacency=_span_adjacency(source.span, source.structure_block),
         )
 
 

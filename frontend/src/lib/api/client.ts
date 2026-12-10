@@ -521,7 +521,21 @@ function isEvidenceSpanResult(value: unknown): value is EvidenceSpanResult {
     typeof value.text_sha256 === "string" &&
     SHA256_PATTERN.test(value.text_sha256) &&
     isNonEmptyString(value.viewer_url) &&
-    isEvidenceLocator(value.locator)
+    isEvidenceLocator(value.locator) &&
+    (value.adjacency == null || isEvidenceAdjacency(value.adjacency))
+  );
+}
+
+function isEvidenceAdjacency(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isUuid(value.processing_run_id) &&
+    isNonNegativeInteger(value.block_ordinal) &&
+    typeof value.starts_block === "boolean" &&
+    typeof value.ends_block === "boolean" &&
+    typeof value.following_whitespace === "string" &&
+    value.following_whitespace.length <= 128 &&
+    /^[\p{White_Space}\u001c-\u001f]*$/u.test(value.following_whitespace)
   );
 }
 

@@ -17,6 +17,7 @@ import {
 
 import { formatSourceAttribution } from "./source-attribution";
 
+import { groupAdjacentCitations } from "./citation-groups";
 import { archiveCopy } from "./copy";
 import {
   DEFAULT_KEYWORD_STRATEGY,
@@ -559,77 +560,117 @@ export function ResearchWorkflow({
                     {statement.text}
                   </p>
                   <ol className="mt-3 space-y-3">
-                    {statement.citations.map((citation) => (
-                      <li
-                        className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
-                        key={`${statement.statementId}-${citation.evidenceSpanId}`}
-                      >
-                        <p className="text-xs font-bold tracking-wide text-teal-700 uppercase">
-                          {citation.relationship === "SUPPORTS"
-                            ? archiveCopy.citation.supports
-                            : archiveCopy.citation.conflicts}
-                        </p>
-                        {citation.source === undefined ? (
-                          <p className="mt-2 text-sm text-slate-600">
-                            {archiveCopy.citation.resolving}
-                          </p>
-                        ) : (
-                          <>
-                            <blockquote className="mt-3 border-l-2 border-teal-600 pl-4 text-sm leading-6 text-slate-700">
-                              {citation.source.exact_text}
-                            </blockquote>
-                            <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                              <span className="text-xs font-semibold text-slate-500">
-                                {[
-                                  citation.source.document_title,
-                                  formatSourceAttribution(citation.source),
-                                ]
-                                  .filter(Boolean)
-                                  .join(" · ")}
-                                {" · "}
-                                {citation.source.published_at == null ? (
-                                  archiveCopy.citation.unknownDate
-                                ) : (
-                                  <>
-                                    {archiveCopy.citation.publishedLabel}{" "}
-                                    <time
-                                      dateTime={citation.source.published_at}
-                                    >
-                                      {formatPublicationDate(
-                                        citation.source.published_at,
+                    {groupAdjacentCitations(statement.citations).map(
+                      ({ first: citation, following, text }) => {
+                        const lastLocator = following.at(-1)?.source?.locator;
+                        return (
+                          <li
+                            className="rounded-2xl border border-slate-200 bg-slate-50 p-4"
+                            key={`${statement.statementId}-${citation.evidenceSpanId}`}
+                          >
+                            <p className="text-xs font-bold tracking-wide text-teal-700 uppercase">
+                              {citation.relationship === "SUPPORTS"
+                                ? archiveCopy.citation.supports
+                                : archiveCopy.citation.conflicts}
+                            </p>
+                            {citation.source === undefined ? (
+                              <p className="mt-2 text-sm text-slate-600">
+                                {archiveCopy.citation.resolving}
+                              </p>
+                            ) : (
+                              <>
+                                <blockquote className="mt-3 border-l-2 border-teal-600 pl-4 text-sm leading-6 text-slate-700">
+                                  {text}
+                                </blockquote>
+                                <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                                  <span className="text-xs font-semibold text-slate-500">
+                                    {[
+                                      citation.source.document_title,
+                                      formatSourceAttribution(citation.source),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")}
+                                    {" · "}
+                                    {citation.source.published_at == null ? (
+                                      archiveCopy.citation.unknownDate
+                                    ) : (
+                                      <>
+                                        {archiveCopy.citation.publishedLabel}{" "}
+                                        <time
+                                          dateTime={
+                                            citation.source.published_at
+                                          }
+                                        >
+                                          {formatPublicationDate(
+                                            citation.source.published_at,
+                                          )}
+                                        </time>
+                                      </>
+                                    )}
+                                    {" · "}
+                                    {citation.source.locator.kind ===
+                                    "PDF_PAGE" ? (
+                                      <>
+                                        {archiveCopy.citation.pageLabel}{" "}
+                                        {citation.source.locator.page}
+                                      </>
+                                    ) : (
+                                      <>
+                                        {archiveCopy.citation.textRangeLabel}{" "}
+                                        {citation.source.locator
+                                          .start_character + 1}
+                                        {"–"}
+                                        {lastLocator?.kind === "TEXT_PASSAGE"
+                                          ? lastLocator.end_character
+                                          : citation.source.locator
+                                              .end_character}
+                                      </>
+                                    )}
+                                  </span>
+                                  <a
+                                    className="text-sm font-semibold text-teal-700 underline decoration-teal-300 underline-offset-4 hover:text-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
+                                    href={citation.source.viewer_url}
+                                    rel="noopener noreferrer"
+                                    target="_blank"
+                                  >
+                                    {archiveCopy.citation.openOriginal}
+                                  </a>
+                                </div>
+                                {following.length > 0 ? (
+                                  <details className="mt-2 text-sm text-slate-600">
+                                    <summary className="cursor-pointer">
+                                      {archiveCopy.citation.individualCitations}{" "}
+                                      ({following.length + 1})
+                                    </summary>
+                                    <ol className="mt-1 space-y-1">
+                                      {[citation, ...following].map(
+                                        (excerpt, index) =>
+                                          excerpt.source && (
+                                            <li key={excerpt.evidenceSpanId}>
+                                              <a
+                                                className="font-semibold text-teal-700 underline"
+                                                href={excerpt.source.viewer_url}
+                                                rel="noopener noreferrer"
+                                                target="_blank"
+                                              >
+                                                {
+                                                  archiveCopy.citation
+                                                    .openExcerpt
+                                                }{" "}
+                                                {index + 1}
+                                              </a>
+                                            </li>
+                                          ),
                                       )}
-                                    </time>
-                                  </>
-                                )}
-                                {" · "}
-                                {citation.source.locator.kind === "PDF_PAGE" ? (
-                                  <>
-                                    {archiveCopy.citation.pageLabel}{" "}
-                                    {citation.source.locator.page}
-                                  </>
-                                ) : (
-                                  <>
-                                    {archiveCopy.citation.textRangeLabel}{" "}
-                                    {citation.source.locator.start_character +
-                                      1}
-                                    {"–"}
-                                    {citation.source.locator.end_character}
-                                  </>
-                                )}
-                              </span>
-                              <a
-                                className="text-sm font-semibold text-teal-700 underline decoration-teal-300 underline-offset-4 hover:text-teal-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-600"
-                                href={citation.source.viewer_url}
-                                rel="noopener noreferrer"
-                                target="_blank"
-                              >
-                                {archiveCopy.citation.openOriginal}
-                              </a>
-                            </div>
-                          </>
-                        )}
-                      </li>
-                    ))}
+                                    </ol>
+                                  </details>
+                                ) : null}
+                              </>
+                            )}
+                          </li>
+                        );
+                      },
+                    )}
                   </ol>
                 </li>
               ))}
