@@ -19,7 +19,7 @@ from investment_research.modules.search.observation_dates import (
     requested_observation_date,
 )
 
-PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v20"
+PAGE_SELECTOR_VERSION = "m1-5-rrf-k60-page-context-v21"
 PAGE_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-k60-page-context-v1",
@@ -41,6 +41,7 @@ PAGE_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-k60-page-context-v17",
         "m1-5-rrf-k60-page-context-v18",
         "m1-5-rrf-k60-page-context-v19",
+        "m1-5-rrf-k60-page-context-v20",
         PAGE_SELECTOR_VERSION,
     }
 )
@@ -236,20 +237,35 @@ def reserve_context_passages(
     chunk_limit: int,
     character_limit: int,
 ) -> tuple[SelectedRetrievalCandidate, ...]:
-    """Reserve bounded evidence while retaining recorded provenance for existing chunks."""
+    """Reserve bounded evidence without reordering selections attributed to RRF."""
     if not 0 < len(nominees) <= min(chunk_limit, STRUCTURED_CONTEXT_LIMIT):
         return selected
     ids = {hit.chunk_id for hit in nominees}
     if len(ids) != len(nominees) or sum(len(hit.text) for hit in nominees) > character_limit:
         return selected
     by_chunk = {hit.chunk_id: hit for hit in selected}
-    promoted = tuple(
-        by_chunk[hit.chunk_id] if hit.chunk_id in by_chunk else _structured(hit) for hit in nominees
-    )
     remaining = tuple(hit for hit in selected if hit.chunk_id not in ids)
+    next_ranked_position = next(
+        (hit.selection_rank for hit in remaining if hit.origin is not RetrievalOrigin.STRUCTURED),
+        len(selected) + 1,
+    )
+    promoted: list[SelectedRetrievalCandidate] = []
+    # Walk back from the retained hits so the selections still attributed to RRF
+    # remain a subsequence of their original order.
+    for nominee in reversed(nominees):
+        original = by_chunk.get(nominee.chunk_id)
+        if original is None or (
+            original.origin is not RetrievalOrigin.STRUCTURED
+            and original.selection_rank > next_ranked_position
+        ):
+            promoted.append(_structured(nominee))
+            continue
+        promoted.append(original)
+        if original.origin is not RetrievalOrigin.STRUCTURED:
+            next_ranked_position = original.selection_rank
     result: list[SelectedRetrievalCandidate] = []
     structured = characters = 0
-    for hit in (*promoted, *remaining):
+    for hit in (*reversed(promoted), *remaining):
         if len(result) == chunk_limit:
             break
         if characters + len(hit.text) > character_limit:
