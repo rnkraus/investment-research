@@ -172,19 +172,20 @@ For processing status, the route supplies the server-resolved workspace and one 
 `GetProcessingRunService`. A separate short-lived read session resolves the canonical snapshot; the
 API returns only its public state and sanitized failure summary and cannot invoke parsing.
 
-For research retrieval, `RetrieveResearchService` retains the credential-free lexical regression
-path and supports the M1 dual-lane path when query-provider dependencies are injected. The M1 path
-creates the query embedding and obtains bounded Pinecone identifiers before opening a database
-transaction. One short transaction then creates the immutable request, runs eligible PostgreSQL
-lexical search, canonically qualifies dense identifiers, applies deterministic selection, and
-stages the run plus every lane candidate. `GenerateValidatedAnswerService` is wired with the
-deterministic M0.0 generator, an independent support evaluator, and the answer-validation unit of
-work. It reloads canonical evidence and persists only a safe terminal aggregate.
+`RetrieveResearchService` retains the credential-free lexical regression path. The provider-backed
+path persists the request and resolves the current versions of any explicitly selected documents
+in a short transaction. It then embeds the query and retrieves bounded Pinecone identifiers outside
+that transaction. A later transaction runs eligible PostgreSQL lexical search, qualifies dense
+identifiers against canonical records, selects context, and records the run and its candidates.
+Optional reranking also runs outside the canonical selection transaction. The configured
+`GenerateValidatedAnswerService` reloads canonical evidence, uses the selected generator and
+support evaluator, and persists the terminal result. The credential-free path uses deterministic
+fixture adapters.
 
-`AnswerResearchRequestService` composes those two focused services into the complete application
-use case. The research HTTP route calls this single boundary and receives only
-`ValidatedAnswerResult`; it does not coordinate retrieval and generation or gain access to
-unvalidated generator output. The route serializes the validated terminal aggregate into typed SSE
-events and never emits raw generator tokens or validation details.
+`AnswerResearchRequestService` composes those services into the complete application use case.
+The research HTTP route receives progress, selected context, and the terminal result through that
+boundary. It emits validated statements and citations as typed SSE events after validation. The
+local M1.5 profile may also send rejected-claim diagnostics in a failure event. Raw generator
+tokens are never streamed.
 
 The package follows the boundaries in [`docs/02-system-design.md`](../../../docs/02-system-design.md#4-component-boundaries).

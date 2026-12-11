@@ -6,17 +6,20 @@ Alembic owns every PostgreSQL schema change. Application startup must never call
 ## Structure
 
 ```text
-alembic.ini
+backend/
+├── alembic.ini
 └── migrations/
     ├── env.py
     ├── script.py.mako
     └── versions/
-        └── 0001_m0_0_schema.py
+        ├── 0001_m0_0_schema.py
+        ├── ...
+        └── 0023_source_username.py
 ```
 
 | Path | Responsibility |
 | --- | --- |
-| `alembic.ini` | Locates this directory and configures migration logging. |
+| `../alembic.ini` | Locates this directory and configures migration logging. |
 | `env.py` | Loads validated settings and the complete application-owned metadata. |
 | `script.py.mako` | Provides the typed template for later revisions. |
 | `versions/` | Stores the immutable, ordered schema history. |
@@ -92,3 +95,9 @@ do not themselves delete archive content or activate a public endpoint. See
 Revision `0019_archive_query_embedding` admits workspace-owned archive embedding operations in
 the existing ledger. It changes two check constraints and preserves historical records.
 Downgrade refuses to discard the operation kind while archive embedding records exist.
+
+Revisions `0020_document_source_attribution` and `0021_source_attribution_edits` add optional
+source attribution and store owner corrections separately from the captured versions. Revision
+`0022_query_planning` admits query-planning operations to the provider cost ledger. The current
+head, `0023_source_username`, renames the username column in both attribution tables and preserves
+the existing values. Its downgrade restores the prior column name.

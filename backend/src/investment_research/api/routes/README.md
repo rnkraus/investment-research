@@ -17,7 +17,7 @@ This directory contains thin FastAPI route modules. A route owns HTTP parsing, d
 | `document_companies.py` | `GET, PUT /api/v1/documents/{document_id}/companies` | Reads or replaces company links with revision checking on writes. |
 | `companies.py` | `GET, POST /api/v1/companies` | Lists or creates scoped company records. |
 | `companies.py` | `PATCH /api/v1/companies/{company_id}` and `PATCH /api/v1/companies/{company_id}/ticker` | Updates company details or its ticker. |
-| `archive_search.py` | `POST /api/v1/archive-search` | Returns scoped keyword or semantic discovery results. |
+| `archive_search.py` | `POST /api/v1/archive-search` | Returns scoped keyword, semantic, or hybrid results without generating an answer. |
 | `document_deletions.py` | `POST /api/v1/documents/deletions` | Admits a confirmed explicit batch and publishes pending purge jobs after commit. |
 | `document_deletions.py` | `GET /api/v1/documents/{document_id}/deletion` | Returns a content-free deletion receipt, including after source removal. |
 | `documents.py`  | `GET /api/v1/documents/{document_id}/versions/{version_id}/original` | Returns an authorized, integrity-checked current PDF or text original.               |
@@ -127,12 +127,12 @@ flowchart LR
     MAP --> SSE[text/event-stream]
 ```
 
-The research route accepts a question and optional document and temporal filters but no workspace
-identifier. It calls one complete application use case and maps only its validated terminal result.
-The stream may emit progress before the complete result is validated, but never answer content.
-Validated answers emit each statement followed by its ordered citation references and one completion
-event. Insufficient and rejected results emit no statements or citations. Failures after the stream
-starts use a safe terminal event. Successful responses disable private caching, content sniffing,
+The research route accepts a question and optional document and temporal filters. Workspace
+identity comes from trusted request context. The stream can emit progress and `research.context`
+with selected passages before validation. Validated answers emit each statement followed by its
+ordered citations and one completion event. Rejected results and full abstentions have no
+validated statement or citation events. Local M1.5 failures can include the rejected claims, check
+reasons, and selected excerpts as diagnostics. Stream responses disable caching, content sniffing,
 and intermediary transformations so progress frames can be delivered promptly.
 
 ```mermaid

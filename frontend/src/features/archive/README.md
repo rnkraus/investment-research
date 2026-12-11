@@ -1,6 +1,6 @@
 # Archive Feature
 
-This directory owns the English M1 archive workflow presented by the home page. It coordinates
+This directory owns the English archive workflow presented by the home page. It coordinates
 browser state and calls the shared API client; it does not define transport payloads, access
 PostgreSQL, or parse document content.
 
@@ -11,6 +11,8 @@ PostgreSQL, or parse document content.
 | `copy.ts`                     | Centralizes English feature text and defaults for later localization.                  |
 | `research-workspace.tsx`      | Composes the compact header, collapsible import panel, and archive research workspace. |
 | `archive-research.tsx`        | Loads the saved-document catalog and coordinates explicit research scope.              |
+| `archive-passage-search.tsx`  | Renders archive search modes and scoped results.                                        |
+| `keyword-strategy-select.tsx` | Shares the keyword strategy choices and default between both views.                     |
 | `document-selection.ts`       | Keeps bounded selection and empty-scope admission independent of React.                |
 | `document-deletion.ts`        | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
 | `document-deletion-panel.tsx` | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
@@ -56,10 +58,12 @@ passages. A company result can set the company filter. A title result opens the
 original document. Passage results show their publication date and PDF page when
 available, and PDF links open at that page. Use quotation marks for a text phrase.
 Company and publication filters narrow title and passage results.
-**Semantic** searches for passages by meaning. Submitting the query sends it to the configured
-embedding provider under the shared workspace budget. Both modes link to original passages.
-Changing modes preserves the query and clears the previous results. Semantic unavailability
-and budget exhaustion leave keyword search available.
+**Semantic** searches for passages by meaning. **Hybrid** combines keyword and semantic passage
+ranks using reciprocal rank fusion (RRF). Both use the configured embedding provider under the
+shared workspace budget. **Keyword** and **Hybrid** default to **Weighted OR** and also offer
+**Simple OR** and **Websearch**. All three modes link to original passages and run without answer
+generation. Changing modes preserves the query and clears the previous results. Provider
+unavailability and budget exhaustion leave keyword search available.
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
 available. A document with several company assignments appears under each company and shares one
 selection. Unassigned documents are grouped by username or author name, with an **Other sources**
@@ -316,10 +320,10 @@ The durable receipt endpoint survives deletion; broader delivery and reconciliat
 work. A pending batch stays visible until confirmed complete rather than being silently dismissed.
 Usage accounting, exported copies, provider-held copies, and backups are not claimed erased.
 
-In provider mode, the form independently selects the answer-generation and statement-support models from the
-backend-advertised Terra/Luna choices; both default to Terra. In deterministic mode, the paid-model
-controls are absent. An unavailable or invalid choices response disables submission instead of
-making an implicit model choice. The UI never treats streamed partial text as a usable answer.
+In provider mode, the form independently selects the answer and evidence-check models from the
+backend-advertised choices. Both default to GPT-6.2 Sol, with GPT-5.6 Terra and GPT-6 Luna also
+available. In deterministic mode, the paid-model controls are absent. An unavailable or invalid
+choices response disables submission. The UI never treats streamed partial text as a usable answer.
 After a validated terminal event, each unique evidence span is resolved through the
 workspace-scoped API. The resulting viewer URL must still pass the frontend's stable local
 source-path check before it becomes an original-source link. The discriminated locator renders

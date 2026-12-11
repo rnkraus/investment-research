@@ -34,13 +34,13 @@ flowchart LR
     UI[Browser feature] --> CLIENT[client.ts]
     CLIENT --> SAME[/api/v1 path]
     SAME --> PROXY[Next.js same-origin rewrite]
-    PROXY --> API[Loopback FastAPI]
+    PROXY --> API[FastAPI]
 ```
 
 The browser receives only relative `/api/v1/` paths. `next.config.ts` reads the server-only
-`INVESTMENT_RESEARCH_API_ORIGIN` setting and accepts only a credential-free loopback HTTP origin in
-M1. This avoids exposing an internal target in a `NEXT_PUBLIC_` variable and avoids a permissive
-CORS policy.
+`INVESTMENT_RESEARCH_API_ORIGIN` setting. Host mode accepts credential-free HTTP or HTTPS loopback
+origins. Container mode accepts only `http://api:8000`. This avoids exposing an internal target in
+a `NEXT_PUBLIC_` variable and avoids a permissive CORS policy.
 
 The local M1 rewrite has a 120-second proxy timeout because one synchronous research request can
 include multiple bounded provider calls before FastAPI emits its validated answer events. This
@@ -53,10 +53,10 @@ trusted solely because TypeScript compiled. Server-sent events are buffered acro
 chunks, decoded by their `event` discriminator, and rejected if their runtime shape does not match the
 generated union. PDF capture uses the multipart endpoint; pasted-text capture uses its bounded JSON
 endpoint. Both return the same `DocumentAccepted` contract and enter the same status flow.
-The research-model options endpoint is checked against the two approved model identifiers and
-rejects malformed or inconsistent availability data. The UI does not submit a provider-backed
-research request until these options load; selected identifiers are sent in the typed request body,
-while provider credentials never enter the browser.
+The client validates research-model options against the approved identifiers and rejects malformed
+or inconsistent availability data. The API advertises GPT-6.2 Sol as the default in provider mode,
+alongside GPT-5.6 Terra and GPT-6 Luna. The UI waits for the options before submitting research
+and sends the selected identifiers in the typed request body. Provider credentials stay server-side.
 Backend-provided status and viewer URLs must remain relative application API paths. Evidence results
 must carry either a valid `PDF_PAGE` or `TEXT_PASSAGE` locator; unknown locator kinds fail before they
 reach the UI.

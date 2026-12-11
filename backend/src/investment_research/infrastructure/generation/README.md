@@ -88,7 +88,9 @@ lifetime. When that configuration is absent, the deterministic fixture adapter r
 Normal CI therefore performs no provider network calls; a separate explicit live-provider smoke
 check owns any real-provider verification.
 
-## Standalone M1.5 source-unit ID adapter
+<a id="standalone-m15-source-unit-id-adapter"></a>
+
+## M1.5 source-unit ID adapter
 
 `OpenAICitableUnitAnswerGenerator` reuses `OpenAIAnswerGenerator`'s bounded request, token-usage
 validation, safe failure mapping, and explicitly injected local-output callbacks. Its prompt,
@@ -127,21 +129,20 @@ flowchart LR
     PROPOSAL --> VALIDATE[Mandatory canonical and support validation]
 ```
 
-Catalog preparation admits at most 256 units, but a request must also fit the existing 16,000-unit
-input-overhead reservation. Preflight measures UTF-8 bytes for the serialized metadata, prompt,
-and schema, reserving 512 additional units each for SDK schema expansion and request framing.
-Question/source bytes are already reserved by M1 accounting and are not counted twice. A metadata
-overflow fails before any generation call rather than raising the budget, silently dropping units,
-or reverting to copied quotes. Research calls the free `preflight` before canonical spend
-reservation; the evaluation budget wrapper also preflights before its own reservation. An empty
-catalog is routed to the existing insufficient-result path with no generation or support call.
+Catalog preparation admits at most 256 units. Preflight measures UTF-8 bytes for the serialized
+metadata, prompt, and schema, reserving 512 additional units each for SDK schema expansion and
+request framing. The [live configuration](../../../../../config/README.md) reserves 18,000 units
+for this overhead. Explicitly constructed profiles default to 16,000. Question and source text
+have separate reservations. If optional transcript metadata does not fit, the adapter omits those
+annotations while retaining the source units. Input that still exceeds the limit cannot reach the
+generation provider. Research and the evaluation budget wrapper both preflight before reserving
+model spend. An empty catalog takes the insufficient-result path without generation or support.
 
-`citable_answer_profile` identifies the selected Terra/Luna model with the unchanged v3
-generator/input and v5 configuration/prompt identifiers for source-unit policy v2. The prompt
-wording is unchanged from v4; the new identifier records the changed PDF selection boundaries in
-evaluation plans as well as model-specific generation records. Historical v1-unit/v4-prompt
-measurements are not rewritten or treated as results for this profile. See the
-[precision amendment](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
+`citable_answer_profile` pairs the compact v4 generator with the
+`m1-5-citable-units-en-answer-prompt-v21` prompt. The generation configuration identifies the
+selected model, low reasoning effort, and prompt revision. A non-default evidence limit adds an
+`-evidence-N` suffix. Historical source-unit and prompt comparisons retain the versions recorded in
+the [RAG quality plan](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Four unrelated synthetic examples show
 financial claims, unsupported inference, partial coverage, and conflicting reports; their facts
