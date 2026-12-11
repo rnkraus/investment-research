@@ -4,10 +4,10 @@ This directory contains shared, framework-light frontend utilities and applicati
 
 ## Contents
 
-| Path              | Responsibility                                                 |
-| ----------------- | -------------------------------------------------------------- |
-| `product-copy.ts` | Central product name and short evidence-focused description.   |
-| `api/`            | Generated backend contracts and, later, the typed HTTP client. |
+| Path              | Responsibility                                               |
+| ----------------- | ------------------------------------------------------------ |
+| `product-copy.ts` | Central product name and short evidence-focused description. |
+| `api/`            | Generated API types and the typed HTTP client.               |
 
 ```mermaid
 flowchart LR

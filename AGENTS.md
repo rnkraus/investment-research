@@ -18,15 +18,16 @@ Use these documents as the project specification:
 - `docs/02-system-design.md` — architecture and technical baseline.
 - `docs/03-domain-model.md` — domain terminology and invariants.
 - `docs/04-security-and-operations.md` — security and operational requirements.
-- `docs/05-delivery-plan.md` — current milestones, order, and exit gates.
+- [Delivery plan](docs/05-delivery-plan.md) — current milestone status, sequencing, and exit gates.
 - `docs/06-future-features.md` — unscheduled ideas, not approved implementation scope.
 - `docs/07-m0-0-architecture-flows.md` — paired target and M0.0 module, workflow, and lifecycle diagrams.
 - `docs/08-m0-0-implementation-plan.md` — implementation-ready M0.0 repository structure, contracts, sequence, and verification gates.
 - `docs/09-m0-implementation-plan.md` — implementation-ready M0 runtime topology, replacement sequence, work blocks, and verification gates.
 - `docs/10-m1-implementation-plan.md` — M1 thin-slice decisions, repository delta, implementation sequence, and verification gates.
 - `docs/11-m1-contracts.md` — frozen M1 application, provider, API, usage, tracing, and verification contracts.
-- `docs/12-m2-implementation-plan.md` — proposed M2 lifecycle sequence, repository delta, decisions to freeze, and verification gates; review its open decisions before implementation.
-- `docs/13-m1-5-rag-quality-plan.md` — proposed RAG-first evaluation, retrieval, citation-selection, and portfolio sequence between M1 and M2.
+- `docs/12-m2-implementation-plan.md` — M2 work blocks, implementation sequence, and verification records.
+- `docs/13-m1-5-rag-quality-plan.md` — M1.5 local scope, RAG experiments, and acceptance record.
+- `docs/15-m2-contracts.md` — accepted M2 lifecycle contracts, limits, and activation gates.
 - `docs/adr/` — accepted architectural decisions when they exist.
 
 Accepted ADRs govern the decisions they address. Keep affected compact documents synchronized with later decisions. Report conflicts instead of choosing silently.

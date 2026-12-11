@@ -4,19 +4,20 @@ This directory contains the English-first Next.js web application. It presents a
 
 ## Structure
 
-| Path                      | Responsibility                                                 |
-| ------------------------- | -------------------------------------------------------------- |
-| `src/app/`                | Next.js App Router layout, pages, and global styles.           |
-| `src/features/`           | Feature-owned UI state, components, and English copy.          |
-| `src/lib/`                | Shared product copy and the typed API boundary.                |
-| `tests/`                  | Deterministic frontend contract and product tests.             |
-| `.env.example`            | Safe local example for the server-only FastAPI origin.         |
-| `Dockerfile`              | Locked multi-stage standalone build and Distroless runtime.    |
-| `Dockerfile.dockerignore` | Allowlisted build context that excludes local and secret data. |
-| `package.json`            | Frontend dependencies and executable development checks.       |
-| `next.config.ts`          | Standalone output and allowlisted same-origin API target.      |
-| `postcss.config.mjs`      | Tailwind CSS PostCSS integration.                              |
-| `tsconfig.json`           | Strict TypeScript and Next.js compiler configuration.          |
+| Path                                    | Responsibility                                                                 |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `src/app/`                              | Next.js App Router layout, pages, and global styles.                           |
+| `src/features/`                         | Feature-owned UI state, components, and English copy.                          |
+| `src/lib/`                              | Shared product copy and API integration.                                       |
+| [`src/lib/api/`](src/lib/api/README.md) | Generated API types, typed HTTP client, response validation, and SSE decoding. |
+| `tests/`                                | Deterministic frontend contract and product tests.                             |
+| `.env.example`                          | Safe local example for the server-only FastAPI origin.                         |
+| `Dockerfile`                            | Locked multi-stage standalone build and Distroless runtime.                    |
+| `Dockerfile.dockerignore`               | Allowlisted build context that excludes local and secret data.                 |
+| `package.json`                          | Frontend dependencies and executable development checks.                       |
+| `next.config.ts`                        | Standalone output and allowlisted same-origin API target.                      |
+| `postcss.config.mjs`                    | Tailwind CSS PostCSS integration.                                              |
+| `tsconfig.json`                         | Strict TypeScript and Next.js compiler configuration.                          |
 
 ## Data boundary
 
@@ -49,4 +50,7 @@ the server-side target to `http://api:8000`; arbitrary service names, credential
 and fragments are rejected. Compose connects the web service only to the frontend network and
 publishes its port on loopback.
 
-The generated API types are development-only declarations and add no browser runtime code. Installation, startup, and verification commands are maintained in the repository [`README.md`](../README.md).
+The generated API types are development-only declarations and add no browser runtime code. The
+Development Guide covers [installation](../docs/development.md#install),
+[local startup](../docs/development.md#run-locally), and
+[verification](../docs/development.md#verify-changes).

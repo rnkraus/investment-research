@@ -63,4 +63,6 @@ required merge checks by job name in the repository ruleset.
 - Keep all container checks bounded, isolated by unique project names, and self-cleaning.
 - Never place production credentials or private data in workflow files or logs. Fixed CI-only service values must remain isolated and disposable.
 
-Developer commands and local setup remain documented in the root [`README.md`](../README.md). Repository-wide security and verification rules remain in [`AGENTS.md`](../AGENTS.md).
+The Development Guide covers [local setup](../docs/development.md#install) and
+[verification commands](../docs/development.md#verify-changes). Repository-wide security and
+verification rules live in [`AGENTS.md`](../AGENTS.md).
