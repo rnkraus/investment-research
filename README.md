@@ -7,7 +7,16 @@ paste text, search your archive, and ask questions across saved sources.
 
 **Local single-user app in active development.**
 
-**Tech stack** · Next.js, TypeScript, FastAPI, PostgreSQL, Pinecone, OpenAI, Celery, Redis, Docker Compose
+## Tech stack
+
+| Area | Technologies and role |
+| --- | --- |
+| Frontend | Next.js, React, TypeScript, and Tailwind CSS for the research workspace and PDF viewer |
+| Backend | Python, FastAPI, and Pydantic for request validation and shared API contracts |
+| Data and ingestion | PostgreSQL, SQLAlchemy, and Alembic for archive records and migrations. SeaweedFS stores originals. Celery and Redis handle background processing. |
+| RAG | PostgreSQL Weighted OR, OpenAI embeddings, Pinecone, and reciprocal rank fusion. GPT-6.2 Sol is the default for answer generation and evidence checking. |
+| Observability | OpenTelemetry with optional LangSmith export for request timing and model usage |
+| Testing and runtime | pytest, Playwright, and GitHub Actions for automated checks. Docker Compose runs the local stack. |
 
 ## Demo: Amazon's Q3 results versus guidance
 
@@ -59,15 +68,27 @@ and document type.
 
 ## Evaluation and observability
 
+The answer evaluation covered **200 cases** across two catalogs. These batches show the
+progress from the Terra pilot to live runs with Sol.
+
+| Evaluation stage | First-pass result |
+| --- | ---: |
+| GPT-5.6 Terra for answers and evidence checks | 8/12 answerable cases met the review criteria. 3/3 expected abstentions. |
+| GPT-6.2 Sol for answers, GPT-5.6 Terra for evidence checks | 45/50 accepted answers covering the requested facts |
+| Sol for both roles, first live batch | 18/20 validated |
+| Sol for both roles, next three live batches | 21/21, 20/20, and 16/20 validated |
+| Sol for both roles, 25 additional questions | 24/25 validated |
+
+Across the five Sol/Sol live batches, **99 of 106 questions (93.4%)** passed the application's
+evidence checks on the first attempt. We investigated failures, addressed the issues, and
+retested the affected questions. In the latest reviewed results across revisions and retests,
+**200 of 200 cases met their expected outcome**. That includes **181 accepted answers** and
+**19 expected abstentions**.
+
 One standard hybrid retrieval run searched **131 document versions** across the whole archive
 with Luna reranking disabled. The final context covered all originally marked evidence in **82
 of 90** answerable cases. With reviewed equivalent passages, coverage reached **90 of 90**.
-Both scores describe the same run on a catalog used during tuning. The separate answer and
-abstention results combine runs and targeted retests across revisions.
-
-In one retest, the evidence checker rejected a Bloom Energy margin comparison because the
-quotes omitted the GAAP basis. After retrieval prioritized explicitly labeled GAAP rows,
-the answer cited both requested releases and passed the check.
+Both scores describe the same run on a catalog used during tuning.
 
 OpenTelemetry traces show retrieval, generation, and evidence-check duration and model usage.
 The optional LangSmith export carries technical telemetry only. Local evaluation reports show
