@@ -288,10 +288,12 @@ Subsequent source-unit preparation, support evaluation, and final evidence reche
 `AnswerResearchRequestService` is the route-facing application use case. It passes the committed
 retrieval result to the selected `GenerateValidatedAnswerService` and returns only the validated
 terminal result. In the provider-backed runtime, answer-generation and statement-support models
-are selected independently from the approved Terra/Luna pairs before retrieval starts. The
-credential-free runtime retains its deterministic service and Terra/Terra request defaults, without
-making a paid provider call. This composition keeps HTTP code unaware of intermediate retrieval
-data and preserves the two focused services as independently testable boundaries.
+are selected independently from the allowlist before retrieval starts. Both default to GPT-6.2
+Sol. The API also advertises GPT-5.6 Terra and GPT-6 Luna, and accepts GPT-5.6 Luna for legacy
+requests. The credential-free runtime accepts the default Sol/Sol IDs and the legacy Terra/Terra
+pair but uses the same deterministic service for both. Progress, context, and local rejection
+diagnostics are exposed through callbacks; HTTP code delegates retrieval and generation to the
+application services.
 
 `RetrieveResearchService` is implemented in `retrieval.py`; `application.py` re-exports the
 existing public names so bootstrap and API imports remain stable during this internal split.

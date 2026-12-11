@@ -251,11 +251,12 @@ M0.0 runner command. Its non-root, read-only Distroless container reaches only t
 frontend network. Browser API requests remain same-origin; PostgreSQL, Redis, object storage, and
 the parser are not reachable from the web container.
 
-In the provider-backed M1 runtime, the research form offers independent answer-generation and
-statement-support model selections: `gpt-5.6-terra` or `gpt-5.6-luna`, with Terra as the default for
-both. The browser obtains the available choices from FastAPI and sends only model identifiers; API
-credentials stay server-side. If the choices cannot be loaded, research submission is disabled
-rather than silently using another model. The deterministic runtime has no paid-model controls.
+In the provider-backed runtime, the research form offers independent answer-generation and
+evidence-check model selections. Both default to GPT-6.2 Sol (`gpt-6.2-sol`). The other choices are
+GPT-5.6 Terra (`gpt-5.6-terra`) and GPT-6 Luna (`gpt-6-luna`). The legacy `gpt-5.6-luna` identifier
+remains accepted for API and evaluation compatibility. The browser loads the available choices
+from FastAPI and disables research submission if that load fails. Provider credentials stay
+server-side. The deterministic runtime has no paid-model controls.
 The research form is available without a new upload: its default searches eligible saved documents
 in the local workspace. The paginated catalog opens saved originals independently of a question and
 allows selecting 1–100 documents. Research requires every selected source to be `SEARCHABLE`;
@@ -600,9 +601,9 @@ Parser dependency updates must keep the active processing profiles aligned with 
 parser version. Rebuild the API, worker, and parser together. Existing processing runs retain their
 recorded parser version; do not relabel an older run to bypass a version mismatch.
 
-The temporary `pypdf` release-age exception is limited to the exact `7.0.1` pin and the
-November 10 release artifacts. Remove its package-specific cutoff after the release passes
-the standard seven-day age gate.
+The package-specific `pypdf` release-age cutoff still applies to the locked `7.0.1` release. The
+November 10 artifacts now meet the standard seven-day age gate. Removing the temporary cutoff
+requires a dependency-maintenance change and lockfile verification.
 
 See [dependency and container verification](./security-verification.md) for dated results,
 verification methods, and limitations. Detailed open-finding notes stay local and outside version
