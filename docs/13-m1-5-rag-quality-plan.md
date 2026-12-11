@@ -10,51 +10,28 @@
 and accepted [ADRs](./adr/README.md). This plan advances selected M4 RAG work without claiming
 that the full M4 gate is complete.
 
-The [local acceptance and M2 handoff](#local-acceptance-and-m2-handoff-2026-10-14) records the
-M1.5 closeout decision. Dated work blocks retain the status and measurements from their
-original runs. M2 Steps 0 and 1 were accepted for local operation.
-[M2 implementation status](./12-m2-implementation-plan.md#step-1-closeout-2026-11-02)
+Start with the [local acceptance and M2 handoff](#local-acceptance-and-m2-handoff-2026-10-14)
+for the approved scope and verification. The [delivery plan](./05-delivery-plan.md#7-m2--reliable-ingestion-and-lifecycle)
+tracks the current milestone status. The dated work blocks below preserve each run's original
+configuration, results, and next-step decisions.
 
 ## 1. Outcome and boundary
 
-**Current local default (owner-approved 2026-10-12):** Provider-backed live Compose and host API
-startup default to `m1-5-citable-units` with RRF, source-ID generation, and batched
-document-attribution support. The retained `m1` profile remains available for comparison.
-Pinecone BGE and raw diagnostics are separate opt-ins. Frozen acceptance adapters and standalone
-evaluation commands use their own profiles.
-[Batched support contract](#batched-statement-support-in-the-local-api)
+The accepted local portfolio workflow answers questions over eligible PDFs and pasted text and
+links validated claims to their exact original passages. The default provider-backed
+`m1-5-citable-units` profile uses RRF, server-resolved source IDs, and
+[batched evidence checks](#batched-statement-support-in-the-local-api). The `m1` profile remains
+available for comparison. The website can show rejected claims, selected excerpts, and the
+checker's reason as unvalidated diagnostics.
 
-**Current source-unit rule:** Preparation uses `m1-5-citable-units-en-v3`, which
-retains the v2 PDF-heading behavior and protects `U.S.`/`U.K.` continuations from false sentence
-boundaries. The default live answer configuration identifier ends in `low-citable-units-en-v18`.
-Non-default evidence limits append `-evidence-N`. Both profiles include
-the date-precision, reporting-source, and mechanism guidance described in [M1 contracts](11-m1-contracts.md).
-See the [abbreviation amendment](#country-abbreviation-amendment-2026-10-13).
+Fixed local identity and loopback access remain in force. External providers may process only
+approved public, synthetic, openly licensed, or otherwise approved non-sensitive material.
+Pinecone BGE reranking and raw failure logs stay opt-in within their respective boundaries.
+Broader lifecycle, discovery, and direct RAG release gates remain under M2, M3, and M4.
 
-**Local rejection inspection:** The M1.5 website displays rejected claims, matching selected
-excerpts, and the evidence checker's reason when available. The panel labels the claims as
-unvalidated and clears them on the next request. The diagnostics overlay adds raw failure logs
-for approved public or synthetic sources.
-[Stream contract](./11-m1-contracts.md#113-research-stream) ·
-[Runtime guide](./development.md#default-m15-source-id-research)
-
-The accepted M1 path already answers questions over saved, eligible PDF and pasted-text documents
-with lexical and dense retrieval, typed generation, statement-support evaluation, and exact
-original-source citations. M1.5 makes that path more robust and measurable for a local portfolio
-demonstration. It does not turn the application into a public or production service.
-
-The implementation order is M1 → M1.5 → M2 → M3 → remaining M4 work. M2 still owns durable
-delivery, versions, reprocessing, deletion repair, and index reconciliation. The separately approved
-local catalog and permanent-deletion follow-ups are inherited, not evidence that M2 or M3 is complete.
-M3 still owns broader archive discovery, company metadata, filters, and a broader evaluation core.
-M4 still owns the complete routed, conversational, temporal, and production-shaped direct-RAG gate.
-
-Only approved public, synthetic, openly licensed, or otherwise approved non-sensitive material
-may reach external providers. Fixed local identity and loopback-only access remain in force. No
-new production dependency, paid-plan upgrade, or hosted tracing service is approved by this plan.
-The owner separately approved the bounded Pinecone reranking experiment in
-[ADR-0018](./adr/0018-pinecone-reranking-experiment.md); that approval permits implementation,
-not live execution, private-data processing, or default adoption.
+[Current runtime and diagnostics](./development.md#default-m15-source-id-research) ·
+[Generation and prompt versions](../backend/src/investment_research/infrastructure/generation/README.md#m15-source-unit-id-adapter) ·
+[Evaluation workflow and reports](../eval/README.md)
 
 ## 2. Baseline and design rules
 

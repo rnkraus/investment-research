@@ -84,7 +84,9 @@ In den fünf Sol-Liveblöcken wurden **99 von 106 Antworten (93,4 %)** beim erst
 validiert. Fehlgeschlagene Fälle wurden untersucht, korrigiert und gezielt erneut geprüft.
 Im letzten geprüften Stand über mehrere Versionen und Nachtests erreichten **200 von 200 Fällen
 das erwartete Ergebnis**. Dazu zählen **181 akzeptierte Antworten** und **19 erwartete
-Enthaltungen**.
+Enthaltungen**. Die jüngsten Ergebnisse stammen aus 153 vollständigen App-Ausführungen und
+47 Live-Modellprüfungen mit gespeicherten Retrieval-Kontexten. Ein vollständiger Lauf auf
+einem einzigen Code-Stand steht noch aus.
 
 In einem Lauf mit der hybriden Standardsuche über **131 Dokumentversionen** erreichten bei
 **82 von 90 beantwortbaren Fällen** alle ursprünglich markierten Fundstellen den finalen

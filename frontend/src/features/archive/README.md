@@ -11,8 +11,8 @@ PostgreSQL, or parse document content.
 | `copy.ts`                     | Centralizes English feature text and defaults for later localization.                  |
 | `research-workspace.tsx`      | Composes the compact header, collapsible import panel, and archive research workspace. |
 | `archive-research.tsx`        | Loads the saved-document catalog and coordinates explicit research scope.              |
-| `archive-passage-search.tsx`  | Renders archive search modes and scoped results.                                        |
-| `keyword-strategy-select.tsx` | Shares the keyword strategy choices and default between both views.                     |
+| `archive-passage-search.tsx`  | Renders archive search modes and scoped results.                                       |
+| `keyword-strategy-select.tsx` | Shares the keyword strategy choices and default between both views.                    |
 | `document-selection.ts`       | Keeps bounded selection and empty-scope admission independent of React.                |
 | `document-deletion.ts`        | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
 | `document-deletion-panel.tsx` | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |

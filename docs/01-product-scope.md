@@ -45,7 +45,8 @@ Workspace isolation is required from the first release. The demo must contain no
 5. Ask an archive question and receive a streamed answer.
 6. Inspect citations at the original page and passage.
 7. Receive an explicit notice when evidence is missing or conflicting.
-8. Reprocess, soft-delete, or restore a document without stale content appearing in new answers.
+8. Reprocess a document or confirm permanent deletion of selected documents. New answers exclude
+   deleted documents immediately and use only eligible versions after reprocessing.
 
 This end-to-end journey is the primary V1 acceptance test.
 
@@ -67,7 +68,8 @@ This end-to-end journey is the primary V1 acceptance test.
 - Extract page-aware text, headings, paragraphs, lists, and tables where supported.
 - Create structure-aware chunks and searchable indexes.
 - Show processing failures and allow safe retries and reprocessing.
-- Soft-delete and restore documents during the recovery period.
+- Permanently delete explicitly selected local documents after confirmation and remove affected
+  saved answers. Show whether cleanup is pending or complete.
 
 Optional AI enrichment must not block a successfully parsed document from becoming searchable.
 
@@ -124,7 +126,7 @@ These are enforced product rules, not optional prompt instructions:
 | UC-05 | “What was publicly knowable on 30 June 2025?” | Only evidence available by the selected cutoff is eligible | Public time and personal archive time are separate modes |
 | UC-06 | Ask an unsupported question | Explicit insufficient-evidence response; cited partial findings if present | Absence in the archive does not mean false in reality |
 | UC-07 | Open a citation | Correct immutable document version opens at the cited location | Citation must match the version used for generation |
-| UC-08 | Reprocess or delete a document | Versioned outputs or immediate retrieval exclusion | Stale vector records cannot qualify as evidence |
+| UC-08 | Reprocess or permanently delete a document | Versioned outputs, or immediate exclusion followed by source and affected-answer cleanup | Stale vector records cannot qualify as evidence |
 
 ## 7. Planned after V1
 
@@ -157,9 +159,13 @@ Advanced retrieval methods are adopted only when evaluation shows a material imp
 
 - V1 processes only public or non-sensitive documents through approved external providers.
 - Demo content must be synthetic, openly licensed, or otherwise redistributable.
-- Soft deletion removes a document from normal use immediately.
-- Documents remain recoverable for 30 days, then enter irreversible deletion.
-- Affected backups expire within 35 days unless a documented hold applies.
+- Confirmed local deletion immediately excludes selected documents from browsing, retrieval, and
+  source access. Asynchronous cleanup removes their content and complete affected saved answers,
+  including answers that also cited retained sources. The application offers no recovery period.
+  See [ADR-0019](./adr/0019-permanent-local-document-deletion.md) for the full retention rules.
+- Affected backups follow a separate expiry policy of 35 days unless a documented hold applies.
+  Database recovery is an operational procedure. Multi-user and public operation require a
+  separately reviewed retention and authorization policy.
 
 ## 10. V1 release criteria
 

@@ -83,7 +83,9 @@ Across the five Sol/Sol live batches, **99 of 106 questions (93.4%)** passed the
 evidence checks on the first attempt. We investigated failures, addressed the issues, and
 retested the affected questions. In the latest reviewed results across revisions and retests,
 **200 of 200 cases met their expected outcome**. That includes **181 accepted answers** and
-**19 expected abstentions**.
+**19 expected abstentions**. The latest outcomes come from 153 end-to-end app executions and
+47 live model evaluations using saved retrieval contexts. A full run on a single revision
+remains open.
 
 One standard hybrid retrieval run searched **131 document versions** across the whole archive
 with Luna reranking disabled. The final context covered all originally marked evidence in **82
