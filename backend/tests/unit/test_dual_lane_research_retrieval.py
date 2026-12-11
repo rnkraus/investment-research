@@ -1471,7 +1471,7 @@ def test_source_followup_promotes_the_requested_report_without_narrowing_hybrid_
             "text": "Q3 FY2027 outlook. GAAP operating expenses are expected to be $120 million.",
         }
     )
-    baseline = (initial,)
+    baseline: tuple[LexicalSearchHit, ...] = (initial,)
     if already_selected:
         baseline += tuple(
             initial.model_copy(update={"chunk_id": UUID(int=673 + offset)}) for offset in range(3)
