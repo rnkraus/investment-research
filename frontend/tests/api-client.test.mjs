@@ -1056,3 +1056,131 @@ test("local source paths require exactly one opaque evidence identifier", () => 
     assert.throws(() => requireLocalSourcePath(unsafePath), ApiProtocolError);
   }
 });
+
+function mockDeadline(t, expectedMs) {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (milliseconds) => {
+    assert.equal(milliseconds, expectedMs);
+    return deadline.signal;
+  });
+  return () => deadline.abort(new DOMException("deadline", "TimeoutError"));
+}
+
+function stalledFetch(_path, { signal }) {
+  return new Promise((_, reject) => {
+    signal.throwIfAborted();
+    signal.addEventListener("abort", () => reject(signal.reason), {
+      once: true,
+    });
+  });
+}
+
+test("a stalled model request times out without cancelling its caller", async (t) => {
+  const expire = mockDeadline(t, 30_000);
+  const caller = new AbortController();
+  const pending = createApiClient(stalledFetch).getResearchModelOptions(
+    caller.signal,
+  );
+  expire();
+  await assert.rejects(pending, ApiTransportError);
+  assert.equal(caller.signal.aborted, false);
+});
+
+test("explicit cancellation preserves the caller's reason", async () => {
+  const caller = new AbortController();
+  const pending = createApiClient(stalledFetch).listDocuments(
+    undefined,
+    caller.signal,
+  );
+  caller.abort();
+  await assert.rejects(pending, (error) => error === caller.signal.reason);
+});
+
+test("the status deadline covers a stalled JSON body after headers", async (t) => {
+  const expire = mockDeadline(t, 30_000);
+  const client = createApiClient(async (path, init) => ({
+    ok: true,
+    json() {
+      const reading = stalledFetch(path, init);
+      expire();
+      return reading;
+    },
+  }));
+  await assert.rejects(
+    client.getProcessingRun(`/api/v1/processing-runs/${PROCESSING_RUN_ID}`),
+    ApiTransportError,
+  );
+});
+
+test("an upload timeout warns about uncertain acceptance and never resubmits", async (t) => {
+  const expire = mockDeadline(t, 120_000);
+  const fetch = t.mock.fn(stalledFetch);
+  const pending = createApiClient(fetch).capturePastedText({
+    text: "Synthetic text",
+  });
+  expire();
+  await assert.rejects(pending, /may have been saved/);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("the download deadline covers an incomplete original", async (t) => {
+  const expire = mockDeadline(t, 120_000);
+  const client = createApiClient(async (path, init) => ({
+    ok: true,
+    headers: new Headers({ "content-type": "application/pdf" }),
+    blob() {
+      const reading = stalledFetch(path, init);
+      expire();
+      return reading;
+    },
+  }));
+  await assert.rejects(
+    client.openOriginal(DOCUMENT_ID, VERSION_ID),
+    ApiTransportError,
+  );
+});
+
+test("a paid archive search timeout warns before retry", async (t) => {
+  const expire = mockDeadline(t, 120_000);
+  const pending = createApiClient(stalledFetch).searchArchive({
+    query: "Revenue",
+    mode: "hybrid",
+  });
+  expire();
+  await assert.rejects(pending, /another provider charge/);
+});
+
+test("research keep-alives reset the idle deadline without emitting events", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let stream;
+  let signal;
+  const client = createApiClient(async (_, init) => {
+    signal = init.signal;
+    return new Response(
+      new ReadableStream({
+        start(controller) {
+          stream = controller;
+          signal.addEventListener("abort", () =>
+            controller.error(signal.reason),
+          );
+        },
+      }),
+    );
+  });
+  const pending = collectResearch(client);
+  await new Promise(setImmediate);
+  t.mock.timers.tick(100_000);
+  stream.enqueue(new TextEncoder().encode(": keep-alive\n\n"));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(119_999);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  await assert.rejects(pending, /timed out.*another provider charge/);
+});
+
+test("research has an overall deadline even if the server never sends headers", async (t) => {
+  const expire = mockDeadline(t, 600_000);
+  const pending = collectResearch(createApiClient(stalledFetch));
+  expire();
+  await assert.rejects(pending, /timed out.*another provider charge/);
+});

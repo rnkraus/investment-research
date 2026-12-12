@@ -97,22 +97,51 @@ export async function requestError(
   });
 }
 
-export async function requestJson<T>(
+const DEFAULT_TIMEOUT_MS = 30_000;
+export const EXTENDED_TIMEOUT_MS = 120_000;
+
+export async function withRequestTimeout<T>(
+  caller: AbortSignal | null | undefined,
+  timeoutMs: number,
+  run: (signal: AbortSignal) => Promise<T>,
+  message = "The request timed out. Check the current status before retrying.",
+): Promise<T> {
+  const timeout = AbortSignal.timeout(timeoutMs);
+  const signal = caller ? AbortSignal.any([caller, timeout]) : timeout;
+  try {
+    return await run(signal);
+  } catch (error) {
+    // Reading a body can turn a cancellation into a parsing or HTTP error.
+    caller?.throwIfAborted();
+    if (timeout.aborted) throw new ApiTransportError(message);
+    throw error;
+  }
+}
+
+export function requestJson<T>(
   fetchImplementation: FetchImplementation,
   path: string,
   guard: JsonGuard<T>,
   init?: RequestInit,
+  timeoutMs = DEFAULT_TIMEOUT_MS,
+  timeoutMessage?: string,
 ): Promise<T> {
-  const response = await fetchImplementation(path, init);
-  if (!response.ok) {
-    throw await requestError(response);
-  }
-
-  const payload = await readJson(response);
-  if (!guard(payload)) {
-    throw new ApiProtocolError();
-  }
-  return payload;
+  return withRequestTimeout(
+    init?.signal,
+    timeoutMs,
+    async (signal) => {
+      const response = await fetchImplementation(path, { ...init, signal });
+      if (!response.ok) {
+        throw await requestError(response);
+      }
+      const payload = await readJson(response);
+      if (!guard(payload)) {
+        throw new ApiProtocolError();
+      }
+      return payload;
+    },
+    timeoutMessage,
+  );
 }
 
 export function requireLocalApiPath(value: string): string {

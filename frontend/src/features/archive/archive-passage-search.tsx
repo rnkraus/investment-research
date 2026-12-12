@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import {
   apiClient,
   ApiRequestError,
+  ApiTransportError,
   type ArchiveFilters,
   type ArchiveSearchMode,
   type ArchiveSearchResult,
@@ -26,6 +27,7 @@ type SearchState =
     };
 
 function searchErrorMessage(error: unknown, mode: ArchiveSearchMode): string {
+  if (error instanceof ApiTransportError) return error.message;
   if (mode !== "keyword" && error instanceof ApiRequestError) {
     if (error.status === 429) {
       return "The workspace provider budget is exhausted. Keyword search is still available.";

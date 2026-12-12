@@ -268,6 +268,7 @@ function parseServerSentEvent(frame: string): ResearchStreamEvent | undefined {
 
 export async function* decodeResearchStream(
   response: Response,
+  onActivity: () => void,
 ): AsyncGenerator<ResearchStreamEvent> {
   if (response.body === null) {
     throw new ApiProtocolError();
@@ -277,32 +278,38 @@ export async function* decodeResearchStream(
   const decoder = new TextDecoder();
   let buffer = "";
 
-  while (true) {
-    const { done, value } = await reader.read();
-    buffer = (buffer + decoder.decode(value, { stream: !done })).replaceAll(
-      "\r\n",
-      "\n",
-    );
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      // Keep-alive comments count as traffic even though they emit no event.
+      if (value?.byteLength) onActivity();
+      buffer = (buffer + decoder.decode(value, { stream: !done })).replaceAll(
+        "\r\n",
+        "\n",
+      );
 
-    let boundary = buffer.indexOf("\n\n");
-    while (boundary >= 0) {
-      const event = parseServerSentEvent(buffer.slice(0, boundary));
-      buffer = buffer.slice(boundary + 2);
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary >= 0) {
+        const event = parseServerSentEvent(buffer.slice(0, boundary));
+        buffer = buffer.slice(boundary + 2);
+        if (event !== undefined) {
+          yield event;
+        }
+        boundary = buffer.indexOf("\n\n");
+      }
+
+      if (done) {
+        break;
+      }
+    }
+
+    if (buffer.trim()) {
+      const event = parseServerSentEvent(buffer);
       if (event !== undefined) {
         yield event;
       }
-      boundary = buffer.indexOf("\n\n");
     }
-
-    if (done) {
-      break;
-    }
-  }
-
-  if (buffer.trim()) {
-    const event = parseServerSentEvent(buffer);
-    if (event !== undefined) {
-      yield event;
-    }
+  } finally {
+    reader.releaseLock();
   }
 }

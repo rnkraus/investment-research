@@ -135,7 +135,9 @@ test("catalog sends filters with both exact cursor fields, no cache, and cancell
     after_document_id: cursor.document_id,
   });
   assert.equal(receivedInit.cache, "no-store");
-  assert.equal(receivedInit.signal, controller.signal);
+  assert.equal(receivedInit.signal.aborted, false);
+  controller.abort();
+  assert.equal(receivedInit.signal.reason, controller.signal.reason);
 });
 
 test("catalog accepts empty, text, pending, missing, and failed processing snapshots", async () => {
