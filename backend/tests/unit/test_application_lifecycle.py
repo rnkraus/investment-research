@@ -10,6 +10,7 @@ from uuid import UUID
 import pytest
 from celery import Celery  # type: ignore[import-untyped]
 from fastapi.testclient import TestClient
+from pinecone.grpc import GrpcIndex
 from sqlalchemy import Engine
 
 from investment_research import bootstrap as bootstrap_module
@@ -64,6 +65,7 @@ from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
 )
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
+from investment_research.infrastructure.search import pinecone as pinecone_module
 from investment_research.infrastructure.search.deterministic_index import (
     DeterministicSqliteDenseIndex,
 )
@@ -937,7 +939,18 @@ def test_build_api_container_wires_credential_free_m1_acceptance(
         container.close()
 
 
-def test_build_worker_container_wires_only_processing_resources(tmp_path: Path) -> None:
+@pytest.fixture
+def worker_grpc_index(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    """Keep the real writer and factory without opening a native TLS channel."""
+    constructor = create_autospec(GrpcIndex)
+    monkeypatch.setattr(pinecone_module, "GrpcIndex", constructor)
+    index: Mock = constructor.return_value
+    return index
+
+
+def test_build_worker_container_wires_only_processing_resources(
+    tmp_path: Path, worker_grpc_index: Mock
+) -> None:
     storage_root = tmp_path / "objects"
     settings = make_worker_settings(storage_root)
     container = build_worker_container(settings)
@@ -951,6 +964,7 @@ def test_build_worker_container_wires_only_processing_resources(tmp_path: Path) 
             assert isinstance(container.object_storage, LocalObjectStorage)
             assert isinstance(container.embedding_provider, OpenAIEmbeddingProvider)
             assert isinstance(container.dense_index_writer, PineconeDenseIndexWriter)
+            assert container.dense_index_writer.index is worker_grpc_index
             assert isinstance(container.operation_tracer, OpenTelemetryOperationTracer)
             assert container.provider_operation_executor is not None
             assert isinstance(container.open_original_service, OpenOriginalService)
@@ -1128,6 +1142,7 @@ def test_worker_repair_uses_the_existing_identity_and_matching_processing_ceilin
 
 def test_s3_provider_wires_same_adapter_into_api_and_worker(
     monkeypatch: pytest.MonkeyPatch,
+    worker_grpc_index: Mock,
 ) -> None:
     client = UnusedS3Client()
     client_calls: list[dict[str, object]] = []
@@ -1175,21 +1190,18 @@ def test_s3_provider_wires_same_adapter_into_api_and_worker(
     finally:
         api_container.close()
         worker_container.close()
+    worker_grpc_index.close.assert_called_once_with()
 
 
 def test_worker_container_closes_provider_and_database_resources(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    worker_grpc_index: Mock,
 ) -> None:
     events: list[str] = []
-    original_dense_close = PineconeDenseIndexWriter.close
     original_embedding_close = OpenAIEmbeddingProvider.close
     original_tracer_close = OpenTelemetryOperationTracer.close
     original_database_dispose = Engine.dispose
-
-    def close_dense(writer: PineconeDenseIndexWriter) -> None:
-        events.append("dense-index")
-        original_dense_close(writer)
 
     def close_embedding(provider: OpenAIEmbeddingProvider) -> None:
         events.append("embedding")
@@ -1203,7 +1215,7 @@ def test_worker_container_closes_provider_and_database_resources(
         events.append("tracer")
         original_tracer_close(tracer)
 
-    monkeypatch.setattr(PineconeDenseIndexWriter, "close", close_dense)
+    worker_grpc_index.close.side_effect = lambda: events.append("dense-index")
     monkeypatch.setattr(OpenAIEmbeddingProvider, "close", close_embedding)
     monkeypatch.setattr(OpenTelemetryOperationTracer, "close", close_tracer)
     monkeypatch.setattr(Engine, "dispose", dispose_database)
