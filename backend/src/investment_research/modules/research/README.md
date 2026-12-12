@@ -8,6 +8,7 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | --------------------------- | ----------------------------------------------------------------------------------------- |
 | `application.py`            | Connects retrieval and answer validation and preserves existing application imports.      |
 | `retrieval.py`              | Runs lexical or dual-lane retrieval and persists qualified candidates.                    |
+| `context_selection.py`      | Selects qualified passages and expands context within the active retrieval limits.        |
 | `query_planning.py`         | Detects explicit search goals and merges bounded, accounted lexical refinements.           |
 | `reranking.py`              | Reserves quota/cost, validates one reranking attempt, and finalizes usage outside retrieval transactions. |
 | `answer_validation.py`      | Accounts for generation and support, validates evidence, and saves terminal answers.      |
@@ -113,6 +114,13 @@ See [Search](../search/README.md#standalone-m15-reciprocal-rank-fusion) for the 
 comparison boundary.
 
 ### Live source-ID context expansion
+
+`RetrieveResearchService` passes qualified lexical and dense hits to `ResearchContextSelector`
+with the current workspace, scoped query, and transaction's reader. The selector returns ordered
+candidates, fusion ranks, the selector version, and the effective chunk limit. For optional Luna
+reranking, the service computes this baseline before the provider call and repeats selection
+with a fresh canonical read before saving. A change to either lane or the baseline invalidates
+the reranked result.
 
 The normal source-ID runtime uses page-context selection with a maximum of eight
 chunks and the configured character ceiling. It ranks complete PDF pages and text documents
