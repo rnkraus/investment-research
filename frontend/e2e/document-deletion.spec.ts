@@ -146,9 +146,13 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     exact: true,
   });
   await expect(ask).toBeEnabled();
-  await page
-    .getByLabel("Research question")
-    .fill("What do these synthetic sources say?");
+  const question = page.getByLabel("Research question");
+  const prompt = "What do these synthetic sources say?";
+  const allDocuments = page.getByRole("radio", {
+    name: "All saved documents",
+    exact: true,
+  });
+  await question.fill(prompt);
   await ask.click();
   const oldAnswer = page.getByRole("heading", {
     name: "Insufficient evidence",
@@ -159,18 +163,17 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     exact: true,
   });
   await expect(deleteSelected).toBeDisabled();
-  await page
-    .getByRole("checkbox", {
-      name: "Select document: Synthetic searchable source",
-      exact: true,
-    })
-    .check();
-  await page
-    .getByRole("checkbox", {
-      name: "Select document: Synthetic failed source",
-      exact: true,
-    })
-    .check();
+  const searchable = page.getByRole("checkbox", {
+    name: "Select document: Synthetic searchable source",
+    exact: true,
+  });
+  const failed = page.getByRole("checkbox", {
+    name: "Select document: Synthetic failed source",
+    exact: true,
+  });
+  await searchable.check();
+  await expect(oldAnswer).toHaveCount(0);
+  await failed.check();
   await expect(ask).toBeDisabled();
   await deleteSelected.click();
   await expect(
@@ -184,7 +187,15 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
   expect(submissions).toBe(0);
   await page.getByRole("button", { name: "Cancel", exact: true }).click();
   expect(submissions).toBe(0);
+  await expect(searchable).toBeChecked();
+  await expect(failed).toBeChecked();
+  await expect(oldAnswer).toHaveCount(0);
+
+  // Cancellation preserves the answer in its original research scope.
+  await allDocuments.check();
   await expect(oldAnswer).toBeVisible();
+  await searchable.check();
+  await failed.check();
   await deleteSelected.click();
   await page
     .getByRole("button", { name: "Permanently delete", exact: true })
@@ -203,10 +214,11 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     page.getByRole("radio", { name: "Selected documents", exact: true }),
   ).toBeChecked();
   await expect(ask).toBeDisabled();
-  await page
-    .getByRole("radio", { name: "All saved documents", exact: true })
-    .check();
+  // Restoring the same scope and question must not revive a deleted result.
+  await allDocuments.check();
   await expect(ask).toBeEnabled();
+  await question.fill(prompt);
+  await expect(oldAnswer).toHaveCount(0);
   complete = true;
   await expect(
     page.getByText("Confirmed cleanup: 2 / 2", { exact: true }),
@@ -215,12 +227,8 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     page.getByRole("button", { name: "Close deletion status", exact: true }),
   ).toBeEnabled();
   expect(submissions).toBe(1);
-  await expect(
-    page.getByRole("checkbox", {
-      name: "Select document: Synthetic searchable source",
-      exact: true,
-    }),
-  ).toHaveCount(0);
+  await expect(searchable).toHaveCount(0);
+  await expect(failed).toHaveCount(0);
 });
 
 for (const state of ["CAPTURED", "LEXICAL_READY"] as const) {
