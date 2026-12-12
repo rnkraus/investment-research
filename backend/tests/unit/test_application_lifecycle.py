@@ -140,6 +140,9 @@ def indexing_provider_values() -> dict[str, object]:
 class UnusedS3Client:
     """Satisfy the narrow client protocol without allowing accidental network-like calls."""
 
+    def __init__(self) -> None:
+        self.close = Mock()
+
     def head_bucket(self, **kwargs: object) -> Mapping[str, object]:
         raise AssertionError("container construction must not probe S3")
 
@@ -1164,12 +1167,14 @@ def test_s3_provider_wires_same_adapter_into_api_and_worker(
     monkeypatch: pytest.MonkeyPatch,
     worker_grpc_index: Mock,
 ) -> None:
-    client = UnusedS3Client()
+    api_client = UnusedS3Client()
+    worker_client = UnusedS3Client()
+    clients = iter((api_client, worker_client))
     client_calls: list[dict[str, object]] = []
 
     def record_client_configuration(**kwargs: object) -> UnusedS3Client:
         client_calls.append(kwargs)
-        return client
+        return next(clients)
 
     monkeypatch.setattr(bootstrap_module, "create_s3_client", record_client_configuration)
     api_container = build_api_container(ApiSettings.model_validate(s3_provider_values()))
@@ -1210,6 +1215,8 @@ def test_s3_provider_wires_same_adapter_into_api_and_worker(
     finally:
         api_container.close()
         worker_container.close()
+    api_client.close.assert_called_once_with()
+    worker_client.close.assert_called_once_with()
     worker_grpc_index.close.assert_called_once_with()
 
 
@@ -1242,6 +1249,7 @@ def test_worker_container_closes_provider_and_database_resources(
     container = build_worker_container(make_worker_settings(tmp_path / "objects"))
 
     container.close()
+    container.close()
 
     assert events == ["dense-index", "embedding", "tracer", "database"]
 
@@ -1265,6 +1273,7 @@ def test_api_container_closes_query_provider_and_database_resources(
     monkeypatch.setattr(Engine, "dispose", dispose_database)
     container = build_api_container(make_m1_api_settings(tmp_path / "objects"))
 
+    container.close()
     container.close()
 
     assert events == [
@@ -1344,6 +1353,51 @@ def test_api_container_releases_all_prior_resources_when_support_setup_fails(
         "queue",
         "database",
     ]
+
+
+def test_api_releases_providers_when_answer_composition_fails(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fakes = install_api_provider_fakes(monkeypatch)
+    monkeypatch.setattr(
+        bootstrap_module, "build_answer_services", Mock(side_effect=RuntimeError("answer setup"))
+    )
+
+    with pytest.raises(RuntimeError, match="answer setup"):
+        build_api_container(make_m1_api_settings(tmp_path / "objects"))
+
+    for provider in (
+        fakes.embedding_provider,
+        fakes.dense_retriever,
+        fakes.answer_generator,
+        fakes.support_evaluator,
+        fakes.luna_answer_generator,
+        fakes.luna_support_evaluator,
+        fakes.legacy_luna_answer_generator,
+        fakes.legacy_luna_support_evaluator,
+        fakes.sol_answer_generator,
+        fakes.sol_support_evaluator,
+    ):
+        provider.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize("role", ["api", "worker"])
+def test_failed_tracer_setup_releases_database(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, role: str
+) -> None:
+    dispose = Mock()
+    monkeypatch.setattr(Engine, "dispose", dispose)
+    monkeypatch.setattr(
+        bootstrap_module, "create_operation_tracer", Mock(side_effect=RuntimeError("tracer setup"))
+    )
+
+    with pytest.raises(RuntimeError, match="tracer setup"):
+        if role == "api":
+            build_api_container(make_api_settings(tmp_path / "objects"))
+        else:
+            build_worker_container(make_worker_settings(tmp_path / "objects"))
+
+    dispose.assert_called_once_with()
 
 
 def test_application_lifespan_owns_container(

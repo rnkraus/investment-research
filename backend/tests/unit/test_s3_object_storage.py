@@ -74,6 +74,9 @@ class FakeS3Client:
         self.next_object_head_error: BaseException | None = None
         self.last_response_body: TrackingBytesIO | None = None
 
+    def close(self) -> None:
+        """The in-memory client has no connections to release."""
+
     def head_bucket(self, **kwargs: object) -> Mapping[str, object]:
         self.head_calls.append(kwargs)
         self._raise_once("next_head_error")
