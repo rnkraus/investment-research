@@ -1369,8 +1369,9 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
     try:
         factory.assert_called_once_with(container.session_factory, lexical_strategy="websearch")
         service = container.retrieve_research_service
-        assert not service._expand_text_neighbors and not service._expand_page_context
-        assert service._company_priority is None
+        selector = service._context_selector
+        assert not selector.expand_text_neighbors and not selector.expand_page_context
+        assert selector.company_priority is None
         dependencies = service._m1_query_retrieval
         assert dependencies is not None
         assert dependencies.dense_retriever is not fakes.dense_retriever
