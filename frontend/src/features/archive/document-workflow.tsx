@@ -2,7 +2,6 @@
 
 import {
   type FormEvent,
-  useCallback,
   useEffect,
   useId,
   useRef,
@@ -21,12 +20,11 @@ import {
 
 import { archiveCopy, fixtureDefaults } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
-import { shouldPollProcessing } from "./processing-state";
+import { monitorProcessingRun, shouldPollProcessing } from "./processing-state";
 import { getLocalPublicationDate } from "./publication-date";
 import { readSourceAttribution } from "./source-attribution";
 import { SourceAttributionFields } from "./source-attribution-fields";
 
-const PROCESSING_POLL_INTERVAL_MS = 2_000;
 type SourceInputMode = "pdf" | "text";
 
 // Read the browser clock after hydration; the static server page has no user timezone.
@@ -94,6 +92,7 @@ export function DocumentWorkflow({
   const titleInputId = useId();
   const publicationDateInputId = useId();
   const uploadController = useRef<AbortController | null>(null);
+  const monitor = useRef<ReturnType<typeof monitorProcessingRun> | null>(null);
   const [inputMode, setInputMode] = useState<SourceInputMode>("pdf");
   const [file, setFile] = useState<File>();
   const [text, setText] = useState("");
@@ -124,61 +123,9 @@ export function DocumentWorkflow({
       const controller = uploadController.current;
       uploadController.current = null;
       controller?.abort();
+      monitor.current?.stop();
     };
   }, []);
-
-  const refreshStatus = useCallback(
-    async (signal?: AbortSignal): Promise<boolean> => {
-      if (accepted === undefined) {
-        return false;
-      }
-
-      setIsChecking(true);
-      try {
-        const result = await apiClient.getProcessingRun(
-          accepted.processing_status_url,
-          signal,
-        );
-        setProcessing(result);
-        setErrorMessage(undefined);
-        return true;
-      } catch (error) {
-        if (error instanceof DOMException && error.name === "AbortError") {
-          return false;
-        }
-        setErrorMessage(safeErrorMessage(error));
-        return false;
-      } finally {
-        if (!signal?.aborted) {
-          setIsChecking(false);
-        }
-      }
-    },
-    [accepted],
-  );
-
-  useEffect(() => {
-    if (accepted === undefined || !shouldPollProcessing(processing?.state)) {
-      return;
-    }
-
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const poll = async () => {
-      const succeeded = await refreshStatus(controller.signal);
-      if (succeeded && !controller.signal.aborted) {
-        timer = setTimeout(poll, PROCESSING_POLL_INTERVAL_MS);
-      }
-    };
-    timer = setTimeout(poll, PROCESSING_POLL_INTERVAL_MS);
-
-    return () => {
-      controller.abort();
-      if (timer !== undefined) {
-        clearTimeout(timer);
-      }
-    };
-  }, [accepted, processing?.state, refreshStatus]);
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -191,6 +138,9 @@ export function DocumentWorkflow({
       return;
     }
 
+    monitor.current?.stop();
+    monitor.current = null;
+    setIsChecking(false);
     uploadController.current?.abort();
     const controller = new AbortController();
     uploadController.current = controller;
@@ -237,6 +187,7 @@ export function DocumentWorkflow({
           controller.signal,
         );
       }
+      if (controller.signal.aborted) return;
       setAccepted(result);
       setProcessing({
         processing_run_id: result.processing_run_id,
@@ -244,8 +195,18 @@ export function DocumentWorkflow({
         state: "CAPTURED",
         error_summary: null,
       });
+      monitor.current = monitorProcessingRun(
+        result,
+        apiClient.getProcessingRun,
+        (status) => {
+          setProcessing(status);
+          setErrorMessage(undefined);
+        },
+        (error) => setErrorMessage(safeErrorMessage(error)),
+        setIsChecking,
+      );
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
+      if (!controller.signal.aborted) {
         setErrorMessage(safeErrorMessage(error));
       }
     } finally {
@@ -486,7 +447,7 @@ export function DocumentWorkflow({
                     <button
                       className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-50"
                       disabled={isChecking}
-                      onClick={() => void refreshStatus()}
+                      onClick={() => void monitor.current?.refresh()}
                       type="button"
                     >
                       {isChecking

@@ -132,6 +132,9 @@ never starts parsing inside the API process. Each capture endpoint commits the c
 run and publishes its task to Celery, and the component polls the workspace-scoped status endpoint
 until the run reaches `SEARCHABLE` or `FAILED`. Both `LEXICAL_READY` and `INDEXING` remain active
 M1 states and therefore continue polling without offering the new document as a research filter.
+Manual refresh and polling share one in-flight request per upload. Starting another upload cancels
+the previous timer and request. Late results and errors are ignored. A status update must match
+both the accepted processing run and document version.
 The worker invokes the isolated parser runner through protocol v2 while the historical protocol-v1
 PDF path remains a backend regression contract.
 
