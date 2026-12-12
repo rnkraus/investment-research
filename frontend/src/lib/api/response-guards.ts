@@ -1,0 +1,464 @@
+import {
+  type CompanySummary,
+  type CompanyCatalogPage,
+  type DocumentCompanyAssignment,
+  COMPANY_ASSIGNMENT_LIMIT,
+  COMPANY_PAGE_SIZE,
+  type DocumentAccepted,
+  type DocumentCatalogEntry,
+  type DocumentSourceAttribution,
+  type SourceAttributionPage,
+  type DocumentCatalogPage,
+  type ArchiveSearchResult,
+  type DocumentListCursor,
+  type DocumentDeletionResult,
+  type DocumentDeletionsAccepted,
+  type ProcessingRunResult,
+  type ResearchModel,
+  type ResearchModelOptions,
+  type EvidenceSpanResult,
+  type ApiErrorCode,
+} from "./contracts.ts";
+
+type JsonRecord = Readonly<Record<string, unknown>>;
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/;
+const ERROR_CODES = new Set<ApiErrorCode>([
+  "INVALID_REQUEST",
+  "NOT_FOUND",
+  "CONFLICT",
+  "PAYLOAD_TOO_LARGE",
+  "UNSUPPORTED_MEDIA_TYPE",
+  "PROCESSING_FAILED",
+  "EVIDENCE_VALIDATION_FAILED",
+  "PROVIDER_UNAVAILABLE",
+  "RESEARCH_CONTEXT_LIMIT",
+  "INTERNAL_ERROR",
+]);
+const PROCESSING_STATES = new Set([
+  "CAPTURED",
+  "PARSING",
+  "LEXICAL_READY",
+  "INDEXING",
+  "SEARCHABLE",
+  "FAILED",
+]);
+
+const RESEARCH_MODELS = new Set<ResearchModel>([
+  "gpt-5.6-terra",
+  "gpt-5.6-luna",
+  "gpt-6-luna",
+  "gpt-6.2-sol",
+]);
+
+export function isRecord(value: unknown): value is JsonRecord {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
+
+export function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function isArchiveDocumentHit(
+  value: unknown,
+): value is ArchiveSearchResult["documents"][number] {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isNonEmptyString(value.title) &&
+    (value.published_at === null || isTimestamp(value.published_at))
+  );
+}
+
+export function isArchiveSearchResult(
+  value: unknown,
+): value is ArchiveSearchResult {
+  return (
+    isRecord(value) &&
+    typeof value.has_more === "boolean" &&
+    Array.isArray(value.companies) &&
+    value.companies.length <= 20 &&
+    value.companies.every(isCompanySummary) &&
+    Array.isArray(value.documents) &&
+    value.documents.length <= 20 &&
+    value.documents.every(isArchiveDocumentHit) &&
+    Array.isArray(value.items) &&
+    value.items.length <= 20 &&
+    value.items.every(
+      (item: unknown) =>
+        isRecord(item) &&
+        isUuid(item.chunk_id) &&
+        isUuid(item.document_id) &&
+        isUuid(item.document_version_id) &&
+        isNonEmptyString(item.title) &&
+        isNonEmptyString(item.passage) &&
+        (item.published_at === null || isTimestamp(item.published_at)) &&
+        ((item.source_locator_kind === "PDF_PAGE" &&
+          typeof item.page_number === "number" &&
+          Number.isSafeInteger(item.page_number) &&
+          item.page_number > 0) ||
+          (item.source_locator_kind === "TEXT_PASSAGE" &&
+            item.page_number === null)),
+    )
+  );
+}
+
+export function isResearchModel(value: unknown): value is ResearchModel {
+  return (
+    typeof value === "string" && RESEARCH_MODELS.has(value as ResearchModel)
+  );
+}
+
+export function isResearchModelOptions(
+  value: unknown,
+): value is ResearchModelOptions {
+  if (
+    !isRecord(value) ||
+    typeof value.provider_enabled !== "boolean" ||
+    (value.query_decomposition_enabled !== undefined &&
+      typeof value.query_decomposition_enabled !== "boolean") ||
+    (value.automatic_query_decomposition_enabled !== undefined &&
+      typeof value.automatic_query_decomposition_enabled !== "boolean") ||
+    (value.luna_reranking_enabled !== undefined &&
+      typeof value.luna_reranking_enabled !== "boolean") ||
+    !Array.isArray(value.generation_models) ||
+    !Array.isArray(value.support_models) ||
+    !value.generation_models.every(isResearchModel) ||
+    !value.support_models.every(isResearchModel)
+  ) {
+    return false;
+  }
+
+  if (!value.provider_enabled) {
+    return (
+      value.query_decomposition_enabled !== true &&
+      value.automatic_query_decomposition_enabled !== true &&
+      value.luna_reranking_enabled !== true &&
+      value.generation_models.length === 0 &&
+      value.support_models.length === 0
+    );
+  }
+  return (
+    value.generation_models.length > 0 &&
+    value.support_models.length > 0 &&
+    new Set(value.generation_models).size === value.generation_models.length &&
+    new Set(value.support_models).size === value.support_models.length
+  );
+}
+
+export function isNonNegativeInteger(value: unknown): value is number {
+  return Number.isInteger(value) && Number(value) >= 0;
+}
+
+export function isDocumentAccepted(value: unknown): value is DocumentAccepted {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isUuid(value.processing_run_id) &&
+    value.state === "CAPTURED" &&
+    isNonEmptyString(value.processing_status_url)
+  );
+}
+
+export function isProcessingRunResult(
+  value: unknown,
+): value is ProcessingRunResult {
+  return (
+    isRecord(value) &&
+    isUuid(value.processing_run_id) &&
+    isUuid(value.document_version_id) &&
+    typeof value.state === "string" &&
+    PROCESSING_STATES.has(value.state) &&
+    (value.error_summary === undefined ||
+      value.error_summary === null ||
+      isNonEmptyString(value.error_summary))
+  );
+}
+
+function isTimestamp(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      value,
+    ) &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
+export function isCompanySummary(value: unknown): value is CompanySummary {
+  return (
+    isRecord(value) &&
+    isUuid(value.company_id) &&
+    isNonEmptyString(value.name) &&
+    Array.from(value.name).length <= 200 &&
+    (value.ticker == null ||
+      (typeof value.ticker === "string" &&
+        /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(value.ticker))) &&
+    isTimestamp(value.created_at)
+  );
+}
+
+export function isCompanyCursor(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{1,4096}$/.test(value);
+}
+
+export function isCompanyCatalogPage(
+  value: unknown,
+): value is CompanyCatalogPage {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.items) &&
+    value.items.length <= COMPANY_PAGE_SIZE &&
+    value.items.every(isCompanySummary) &&
+    new Set(value.items.map((company) => company.company_id)).size ===
+      value.items.length &&
+    (value.next_cursor == null || isCompanyCursor(value.next_cursor))
+  );
+}
+
+export function isDocumentCompanyAssignment(
+  value: unknown,
+): value is DocumentCompanyAssignment {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    typeof value.revision === "number" &&
+    Number.isSafeInteger(value.revision) &&
+    value.revision >= 0 &&
+    isCompanyAssignmentList(value.companies)
+  );
+}
+
+function isCompanyAssignmentList(
+  value: unknown,
+): value is readonly CompanySummary[] {
+  return (
+    Array.isArray(value) &&
+    value.length <= COMPANY_ASSIGNMENT_LIMIT &&
+    value.every(isCompanySummary) &&
+    new Set(value.map((company) => company.company_id)).size === value.length
+  );
+}
+
+function isOptionalTimestamp(value: unknown): boolean {
+  return value === undefined || value === null || isTimestamp(value);
+}
+
+export function isDocumentDeletionResult(
+  value: unknown,
+): value is DocumentDeletionResult {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 5 ||
+    !isUuid(value.document_id) ||
+    !isTimestamp(value.requested_at) ||
+    value.status_url !== `/api/v1/documents/${value.document_id}/deletion`
+  ) {
+    return false;
+  }
+  return (
+    (value.state === "PENDING" && value.completed_at === null) ||
+    (value.state === "COMPLETED" &&
+      isTimestamp(value.completed_at) &&
+      Date.parse(value.completed_at) >= Date.parse(value.requested_at))
+  );
+}
+
+export function isDocumentDeletionsAccepted(
+  value: unknown,
+): value is DocumentDeletionsAccepted {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 2 &&
+    Array.isArray(value.items) &&
+    value.items.length > 0 &&
+    value.items.length <= 100 &&
+    value.items.every(isDocumentDeletionResult) &&
+    Array.isArray(value.dispatch_pending_document_ids) &&
+    value.dispatch_pending_document_ids.every(isUuid)
+  );
+}
+
+export function isDocumentListCursor(
+  value: unknown,
+): value is DocumentListCursor {
+  return (
+    isRecord(value) &&
+    isTimestamp(value.created_at) &&
+    isUuid(value.document_id)
+  );
+}
+
+function hasValidSourceAttribution(value: JsonRecord): boolean {
+  const { author_name: author, username: handle } = value;
+  return (
+    (author == null ||
+      (isNonEmptyString(author) &&
+        author.trim().length > 0 &&
+        Array.from(author).length <= 200)) &&
+    (handle == null ||
+      (typeof handle === "string" && /^@?[A-Za-z0-9_]{1,15}$/.test(handle)))
+  );
+}
+
+export function isDocumentSourceAttribution(
+  value: unknown,
+): value is DocumentSourceAttribution {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    value.author_name !== undefined &&
+    value.username !== undefined &&
+    hasValidSourceAttribution(value)
+  );
+}
+
+export function isSourceAttributionCursor(value: unknown): value is string {
+  return isNonEmptyString(value) && Array.from(value).length <= 207;
+}
+
+export function isSourceAttributionPage(
+  value: unknown,
+): value is SourceAttributionPage {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.items) &&
+    value.items.length <= 20 &&
+    value.items.every(
+      (choice: unknown) =>
+        isRecord(choice) &&
+        isNonEmptyString(choice.value) &&
+        (choice.kind === "author"
+          ? choice.value.trim().length > 0 &&
+            Array.from(choice.value).length <= 200
+          : choice.kind === "handle" &&
+            /^@[A-Za-z0-9_]{1,15}$/.test(choice.value)),
+    ) &&
+    (value.next_cursor === null || isSourceAttributionCursor(value.next_cursor))
+  );
+}
+
+function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isNonEmptyString(value.title) &&
+    Array.from(value.title).length <= 300 &&
+    isNonEmptyString(value.language) &&
+    typeof value.document_type === "string" &&
+    value.document_type.length <= 64 &&
+    /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(value.document_type) &&
+    ["application/pdf", "text/plain"].includes(String(value.media_type)) &&
+    Number.isSafeInteger(value.byte_size) &&
+    Number(value.byte_size) > 0 &&
+    isTimestamp(value.created_at) &&
+    isTimestamp(value.captured_at) &&
+    isOptionalTimestamp(value.published_at) &&
+    isOptionalTimestamp(value.available_at) &&
+    hasValidSourceAttribution(value) &&
+    (value.companies === undefined ||
+      isCompanyAssignmentList(value.companies)) &&
+    (value.processing === null ||
+      (isProcessingRunResult(value.processing) &&
+        value.processing.document_version_id === value.document_version_id)) &&
+    value.original_url ===
+      `/api/v1/documents/${value.document_id}/versions/${value.document_version_id}/original`
+  );
+}
+
+export function isDocumentCatalogPage(
+  value: unknown,
+): value is DocumentCatalogPage {
+  if (
+    !isRecord(value) ||
+    !Array.isArray(value.items) ||
+    value.items.length > 100 ||
+    !value.items.every(isDocumentCatalogEntry) ||
+    new Set(value.items.map((item) => item.document_id)).size !==
+      value.items.length
+  ) {
+    return false;
+  }
+  if (value.next_cursor === undefined || value.next_cursor === null) {
+    return true;
+  }
+  const last = value.items.at(-1);
+  return (
+    isDocumentListCursor(value.next_cursor) &&
+    last !== undefined &&
+    value.next_cursor.document_id === last.document_id &&
+    value.next_cursor.created_at === last.created_at
+  );
+}
+
+export function isEvidenceSpanResult(
+  value: unknown,
+): value is EvidenceSpanResult {
+  return (
+    isRecord(value) &&
+    isUuid(value.evidence_span_id) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isNonEmptyString(value.document_title) &&
+    value.document_title.trim().length > 0 &&
+    Array.from(value.document_title).length <= 300 &&
+    hasValidSourceAttribution(value) &&
+    isOptionalTimestamp(value.published_at) &&
+    isNonNegativeInteger(value.start_character) &&
+    Number.isInteger(value.end_character) &&
+    Number(value.end_character) > Number(value.start_character) &&
+    isNonEmptyString(value.exact_text) &&
+    typeof value.text_sha256 === "string" &&
+    SHA256_PATTERN.test(value.text_sha256) &&
+    isNonEmptyString(value.viewer_url) &&
+    isEvidenceLocator(value.locator) &&
+    (value.adjacency == null || isEvidenceAdjacency(value.adjacency))
+  );
+}
+
+function isEvidenceAdjacency(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isUuid(value.processing_run_id) &&
+    isNonNegativeInteger(value.block_ordinal) &&
+    typeof value.starts_block === "boolean" &&
+    typeof value.ends_block === "boolean" &&
+    typeof value.following_whitespace === "string" &&
+    value.following_whitespace.length <= 128 &&
+    /^[\p{White_Space}\u001c-\u001f]*$/u.test(value.following_whitespace)
+  );
+}
+
+function isEvidenceLocator(
+  value: unknown,
+): value is EvidenceSpanResult["locator"] {
+  if (!isRecord(value)) {
+    return false;
+  }
+  if (value.kind === "PDF_PAGE") {
+    return Number.isInteger(value.page) && Number(value.page) >= 1;
+  }
+  if (value.kind === "TEXT_PASSAGE") {
+    return (
+      isNonNegativeInteger(value.start_character) &&
+      Number.isInteger(value.end_character) &&
+      Number(value.end_character) > Number(value.start_character)
+    );
+  }
+  return false;
+}
+
+export function isErrorCode(value: unknown): value is ApiErrorCode {
+  return typeof value === "string" && ERROR_CODES.has(value as ApiErrorCode);
+}

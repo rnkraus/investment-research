@@ -5,11 +5,19 @@ with a small application-owned HTTP client and explicit runtime checks at the ne
 
 ## Contents
 
-| Path                     | Responsibility                                                                   |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `generated/openapi.json` | Deterministic snapshot exported from the FastAPI application.                    |
-| `generated/schema.d.ts`  | Readonly TypeScript declarations generated from that snapshot.                   |
-| `client.ts`              | Sends typed requests, validates responses, decodes SSE, and rejects unsafe URLs. |
+| Path                     | Responsibility                                                           |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `generated/openapi.json` | Deterministic snapshot exported from the FastAPI application.            |
+| `generated/schema.d.ts`  | Readonly TypeScript declarations generated from that snapshot.           |
+| `client.ts`              | Public entry point for endpoint methods, types, errors, and path checks. |
+| `contracts.ts`           | Derives payload types from OpenAPI and defines shared client limits.     |
+| `response-guards.ts`     | Validates JSON payloads and shared fields used by research events.       |
+| `transport.ts`           | Handles JSON requests, safe errors, and same-origin path validation.     |
+| `research-stream.ts`     | Decodes SSE frames and validates event names, payloads, and diagnostics. |
+
+Feature code imports from `client.ts`. Internal runtime imports use explicit `.ts` extensions so
+the Node test runner can load the same modules directly. TypeScript checks these imports with
+`allowImportingTsExtensions` and `noEmit`.
 
 ## Contract lifecycle
 
@@ -57,7 +65,8 @@ The client validates research-model options against the approved identifiers and
 or inconsistent availability data. The API advertises GPT-6.2 Sol as the default in provider mode,
 alongside GPT-5.6 Terra and GPT-6 Luna. The UI waits for the options before submitting research
 and sends the selected identifiers in the typed request body. Provider credentials stay server-side.
-Backend-provided status and viewer URLs must remain relative application API paths. Evidence results
+Processing status URLs must stay under `/api/v1/`. The research workflow checks the viewer
+path against `/sources/{evidence_span_id}` before displaying a citation link. Evidence results
 must carry either a valid `PDF_PAGE` or `TEXT_PASSAGE` locator; unknown locator kinds fail before they
 reach the UI.
 
