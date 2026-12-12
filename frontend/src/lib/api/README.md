@@ -56,6 +56,19 @@ limit prevents the observed 30-second disconnect but does not guarantee that eve
 will finish within the proxy window. A disconnected browser does not prove that the backend stopped;
 repeating the question can create another paid provider operation.
 
+Browser deadlines cover both the initial request and reading the response body. An earlier
+caller cancellation or a shorter feature deadline still takes precedence.
+
+| Operation                                                             | Browser deadline                                                      |
+| --------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Standard JSON requests, including model options and processing status | 30 seconds                                                            |
+| PDF and text capture, original downloads, and archive search          | 120 seconds                                                           |
+| Research stream                                                       | 120 seconds without data or 10 minutes overall, whichever comes first |
+
+Stream chunks, including the API's keep-alive comments, reset only the idle timer. The client
+never resubmits a timed-out request automatically. After a capture timeout, refresh the catalog
+to check whether the document was saved before submitting it again.
+
 Successful JSON responses are checked for the fields used by the application instead of being
 trusted solely because TypeScript compiled. Server-sent events are buffered across arbitrary network
 chunks, decoded by their `event` discriminator, and rejected if their runtime shape does not match the

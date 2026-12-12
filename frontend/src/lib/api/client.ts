@@ -51,8 +51,11 @@ import {
 } from "./response-guards.ts";
 import {
   ApiProtocolError,
+  ApiRequestError,
   ApiTransportError,
   type FetchImplementation,
+  EXTENDED_TIMEOUT_MS,
+  withRequestTimeout,
   requestError,
   requestJson,
   requireLocalApiPath,
@@ -105,6 +108,10 @@ export {
   requireLocalApiPath,
   requireLocalSourcePath,
 } from "./transport.ts";
+
+const RESEARCH_TOTAL_TIMEOUT_MS = 10 * 60_000;
+const CAPTURE_TIMEOUT_MESSAGE =
+  "The upload timed out. The document may have been saved. Refresh the document list before retrying.";
 
 function documentCompaniesPath(documentId: string): string {
   if (!isUuid(documentId)) {
@@ -353,6 +360,10 @@ export function createApiClient(
           signal,
           cache: "no-store",
         },
+        EXTENDED_TIMEOUT_MS,
+        input.mode === "keyword"
+          ? undefined
+          : "The search timed out. The server may still finish. Retrying can incur another provider charge.",
       );
     },
 
@@ -450,6 +461,8 @@ export function createApiClient(
         "/api/v1/documents",
         isDocumentAccepted,
         { method: "POST", body, signal },
+        EXTENDED_TIMEOUT_MS,
+        CAPTURE_TIMEOUT_MESSAGE,
       );
     },
 
@@ -467,6 +480,8 @@ export function createApiClient(
           body: JSON.stringify(input),
           signal,
         },
+        EXTENDED_TIMEOUT_MS,
+        CAPTURE_TIMEOUT_MESSAGE,
       );
     },
 
@@ -497,38 +512,52 @@ export function createApiClient(
       input: ResearchRequestInput,
       signal?: AbortSignal,
     ): AsyncGenerator<ResearchStreamEvent> {
-      let response: Response;
+      const connection = new AbortController();
+      const total = AbortSignal.timeout(RESEARCH_TOTAL_TIMEOUT_MS);
+      const signals = [connection.signal, total];
+      if (signal) signals.push(signal);
+      const combined = AbortSignal.any(signals);
+      let idleTimer: ReturnType<typeof setTimeout> | undefined;
+      function resetIdleTimer() {
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => connection.abort(), EXTENDED_TIMEOUT_MS);
+      }
+      let response: Response | undefined;
       try {
+        resetIdleTimer();
         response = await fetchImplementation("/api/v1/research-requests", {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(input),
-          signal,
+          signal: combined,
         });
-      } catch (error) {
-        if (signal?.aborted) {
-          throw error;
+        if (!response.ok) {
+          throw await requestError(
+            response,
+            `The web server did not receive a complete research response (HTTP ${response.status}). The API connection may have timed out. The server may still finish; retrying can incur another provider charge.`,
+          );
         }
-        throw new ApiTransportError(
-          "The connection to the research API failed before a response arrived. The server may still finish; retrying can incur another provider charge.",
-        );
-      }
-      if (!response.ok) {
-        throw await requestError(
-          response,
-          `The web server did not receive a complete research response (HTTP ${response.status}). The API connection may have timed out. The server may still finish; retrying can incur another provider charge.`,
-        );
-      }
-
-      try {
-        yield* decodeResearchStream(response);
+        yield* decodeResearchStream(response, resetIdleTimer);
       } catch (error) {
-        if (signal?.aborted || error instanceof ApiProtocolError) {
-          throw error;
+        signal?.throwIfAborted();
+        if (combined.aborted) {
+          throw new ApiTransportError(
+            "The research request timed out. The server may still finish; retrying can incur another provider charge.",
+          );
         }
+        if (
+          error instanceof ApiProtocolError ||
+          error instanceof ApiRequestError
+        )
+          throw error;
         throw new ApiTransportError(
-          "The connection to the research API closed before the answer finished. The server may still finish; retrying can incur another provider charge.",
+          response
+            ? "The connection to the research API closed before the answer finished. The server may still finish; retrying can incur another provider charge."
+            : "The connection to the research API failed before a response arrived. The server may still finish; retrying can incur another provider charge.",
         );
+      } finally {
+        clearTimeout(idleTimer);
+        connection.abort();
       }
     },
 
@@ -558,30 +587,36 @@ export function createApiClient(
         throw new ApiProtocolError("The source identifier is invalid.");
       }
 
-      const response = await fetchImplementation(
-        `/api/v1/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(documentVersionId)}/original`,
-        { signal, cache: "no-store" },
-      );
-      if (!response.ok) {
-        throw await requestError(response);
-      }
+      return withRequestTimeout<OriginalSource>(
+        signal,
+        EXTENDED_TIMEOUT_MS,
+        async (requestSignal) => {
+          const response = await fetchImplementation(
+            `/api/v1/documents/${encodeURIComponent(documentId)}/versions/${encodeURIComponent(documentVersionId)}/original`,
+            { signal: requestSignal, cache: "no-store" },
+          );
+          if (!response.ok) {
+            throw await requestError(response);
+          }
 
-      const mediaType = response.headers
-        .get("content-type")
-        ?.split(";", 1)[0]
-        .trim()
-        .toLowerCase();
-      if (mediaType === "application/pdf") {
-        const content = await response.blob();
-        if (content.size === 0) {
-          throw new ApiProtocolError("The source document is empty.");
-        }
-        return { kind: "PDF", content };
-      }
-      if (mediaType === "text/plain") {
-        return { kind: "TEXT", content: await response.text() };
-      }
-      throw new ApiProtocolError("The source media type is invalid.");
+          const mediaType = response.headers
+            .get("content-type")
+            ?.split(";", 1)[0]
+            .trim()
+            .toLowerCase();
+          if (mediaType === "application/pdf") {
+            const content = await response.blob();
+            if (content.size === 0) {
+              throw new ApiProtocolError("The source document is empty.");
+            }
+            return { kind: "PDF", content };
+          }
+          if (mediaType === "text/plain") {
+            return { kind: "TEXT", content: await response.text() };
+          }
+          throw new ApiProtocolError("The source media type is invalid.");
+        },
+      );
     },
   } as const;
 }

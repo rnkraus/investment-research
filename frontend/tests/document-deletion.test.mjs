@@ -48,6 +48,7 @@ function respond(payload, status = 202) {
 
 test("deletion sends only the explicit confirmed batch, without cache and with cancellation", async () => {
   const controller = new AbortController();
+  let requestSignal;
   let calls = 0;
   const client = createApiClient(async (path, init) => {
     calls += 1;
@@ -55,12 +56,15 @@ test("deletion sends only the explicit confirmed batch, without cache and with c
     assert.equal(init.method, "POST");
     assert.equal(init.cache, "no-store");
     assert.equal(init.headers["content-type"], "application/json");
-    assert.equal(init.signal, controller.signal);
+    requestSignal = init.signal;
     assert.deepEqual(JSON.parse(init.body), input);
     return respond(accepted({ dispatch_pending_document_ids: [SECOND] }));
   });
   const result = await client.deleteDocuments(input, controller.signal);
   assert.deepEqual(result.dispatch_pending_document_ids, [SECOND]);
+  assert.equal(requestSignal.aborted, false);
+  controller.abort();
+  assert.equal(requestSignal.reason, controller.signal.reason);
   assert.equal(calls, 1);
 });
 
@@ -114,16 +118,20 @@ test("deletion rejects foreign, duplicate, reordered, or inconsistent receipt ba
 
 test("receipt reads require the exact scoped ID and a coherent content-free shape", async () => {
   const controller = new AbortController();
+  let requestSignal;
   const client = createApiClient(async (path, init) => {
     assert.equal(path, `/api/v1/documents/${FIRST}/deletion`);
     assert.equal(init.cache, "no-store");
-    assert.equal(init.signal, controller.signal);
+    requestSignal = init.signal;
     return respond(receipt(FIRST, "COMPLETED"), 200);
   });
   assert.equal(
     (await client.getDocumentDeletion(FIRST, controller.signal)).state,
     "COMPLETED",
   );
+  assert.equal(requestSignal.aborted, false);
+  controller.abort();
+  assert.equal(requestSignal.reason, controller.signal.reason);
   for (const payload of [
     receipt(SECOND),
     { ...receipt(), state: "UNKNOWN" },

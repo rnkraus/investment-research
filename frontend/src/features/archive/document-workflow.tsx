@@ -12,6 +12,7 @@ import {
 import {
   ApiProtocolError,
   ApiRequestError,
+  ApiTransportError,
   apiClient,
   type DocumentAccepted,
   type DocumentCategory,
@@ -69,11 +70,8 @@ function statusStyle(state: ProcessingRunResult["state"]): string {
 }
 
 function safeErrorMessage(error: unknown): string {
-  if (error instanceof ApiRequestError) {
+  if (error instanceof ApiRequestError || error instanceof ApiTransportError) {
     return error.message;
-  }
-  if (error instanceof ApiProtocolError) {
-    return archiveCopy.errors.unexpected;
   }
   return archiveCopy.errors.unexpected;
 }
