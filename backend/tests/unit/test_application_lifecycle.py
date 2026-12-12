@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from pinecone.grpc import GrpcIndex
 from sqlalchemy import Engine
 
+from investment_research import answer_composition
 from investment_research import bootstrap as bootstrap_module
 from investment_research.bootstrap import (
     ApiContainer,
@@ -56,6 +57,7 @@ from investment_research.infrastructure.object_storage.s3 import (
 )
 from investment_research.infrastructure.openai_models import (
     RESEARCH_MODEL_PRICES,
+    answer_config_version,
     support_config_version,
 )
 from investment_research.infrastructure.operations.opentelemetry import (
@@ -598,6 +600,10 @@ def test_build_api_container_wires_m1_query_resources(
         services = container.answer_research_request_service.model_services
         assert services is not None
         assert len(services) == len(ResearchModel) ** 2
+        assert (
+            container.generate_validated_answer_service
+            is services[ResearchModel.SOL, ResearchModel.SOL]
+        )
         for (answer_model, support_model), service in services.items():
             assert (
                 service._answer_generator
@@ -617,13 +623,25 @@ def test_build_api_container_wires_m1_query_resources(
                     ResearchModel.SOL: fakes.sol_support_evaluator,
                 }[support_model]
             )
+            assert service._generation_profile.generation_config_version == answer_config_version(
+                answer_model
+            )
+            assert service._statement_support_accounting is not None
+            assert (
+                service._statement_support_accounting.configuration_version
+                == support_config_version(support_model)
+            )
+            assert service._validation_profile.validation_config_version == (
+                "m1-evidence-validation-v1"
+                if support_model is ResearchModel.TERRA
+                else f"m1-evidence-validation-v1-{support_model.name.lower()}-support"
+            )
             assert service._generation_accounting is not None
             assert service._generation_accounting.model == answer_model
             assert (
                 service._generation_accounting.cost_policy.input_micro_usd_per_million_units
                 == RESEARCH_MODEL_PRICES[answer_model].input_micro_usd_per_million_tokens
             )
-            assert service._statement_support_accounting is not None
             assert service._statement_support_accounting.model == support_model
             assert (
                 service._statement_support_accounting.cost_policy.output_micro_usd_per_million_units
@@ -707,7 +725,9 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
 ) -> None:
     fakes = install_api_provider_fakes(monkeypatch, citable_units=True)
     factory = Mock(wraps=create_answer_validation_unit_of_work_factory)
-    monkeypatch.setattr(bootstrap_module, "create_answer_validation_unit_of_work_factory", factory)
+    monkeypatch.setattr(
+        answer_composition, "create_answer_validation_unit_of_work_factory", factory
+    )
     retrieval_factory = Mock(wraps=create_research_retrieval_unit_of_work_factory)
     monkeypatch.setattr(
         bootstrap_module, "create_research_retrieval_unit_of_work_factory", retrieval_factory
@@ -870,7 +890,7 @@ def test_local_evidence_rejection_output_contains_failed_proposal_only(
         ),
     )
 
-    bootstrap_module._local_evidence_rejection_sink(ResearchModel.LUNA, ResearchModel.TERRA)(
+    answer_composition._local_evidence_rejection_sink(ResearchModel.LUNA, ResearchModel.TERRA)(
         proposal, decision
     )
 
