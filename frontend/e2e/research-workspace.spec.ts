@@ -23,8 +23,8 @@ test("Automatic search and the keyword strategy are independent request choices"
     route.fulfill({
       json: {
         provider_enabled: true,
-        generation_models: ["gpt-5.6-terra"],
-        support_models: ["gpt-5.6-terra"],
+        generation_models: ["gpt-5.6-terra", "gpt-6.2-sol"],
+        support_models: ["gpt-5.6-terra", "gpt-6.2-sol"],
         query_decomposition_enabled: true,
         automatic_query_decomposition_enabled: true,
       },
@@ -37,12 +37,14 @@ test("Automatic search and the keyword strategy are independent request choices"
     coverage: "INSUFFICIENT",
     message: "No supporting evidence found.",
   };
-  await context.route("**/api/v1/research-requests", (route) =>
-    route.fulfill({
+  let submissions = 0;
+  await context.route("**/api/v1/research-requests", (route) => {
+    submissions += 1;
+    return route.fulfill({
       contentType: "text/event-stream",
       body: `event: ${insufficient.event}\ndata: ${JSON.stringify(insufficient)}\n\n`,
-    }),
-  );
+    });
+  });
 
   await page.goto("/");
   const research = page.getByRole("region", { name: "Ask the archive" });
@@ -70,7 +72,22 @@ test("Automatic search and the keyword strategy are independent request choices"
     decompose_query: false,
     lexical_strategy: "plain_or",
   });
-  await expect(page.getByText("No supporting evidence found.")).toBeVisible();
+  const result = page.getByText("No supporting evidence found.");
+  await expect(result).toBeVisible();
+  await page.getByTestId("model-settings").locator("summary").click();
+  for (const [control, alternate] of [
+    [mode, "standard"],
+    [strategy, "weighted_or"],
+    [page.getByLabel("Answer model", { exact: true }), "gpt-5.6-terra"],
+    [page.getByLabel("Evidence-check model", { exact: true }), "gpt-5.6-terra"],
+  ] as const) {
+    const original = await control.inputValue();
+    await control.selectOption(alternate);
+    await expect(result).toHaveCount(0);
+    await control.selectOption(original);
+    await expect(result).toBeVisible();
+  }
+  expect(submissions).toBe(1);
 });
 
 test("adjacent citations stay compact and open the correct original on desktop and mobile", async ({

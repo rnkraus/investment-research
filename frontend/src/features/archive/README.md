@@ -170,8 +170,11 @@ whose statement has no citation. Resolving a citation remains a separate authori
 then does `attachCitationSource` add the exact source location to the completed UI state.
 
 The workflow hides the result, context, and preview while the question, selected document IDs,
-company, publication dates, or source attribution differ from the submitted values. It resolves
-each distinct span once per attempt, with up to four concurrent reads and a 15-second timeout per
+company, publication dates, source attribution, answer model, evidence-check model, search mode,
+or keyword strategy differ from the submitted request. Restoring those inputs shows the last
+result again without submitting another request. Document order does not affect the comparison.
+
+The workflow resolves each distinct span once per attempt, with up to four concurrent reads and a 15-second timeout per
 read. The returned span ID and viewer path must match the requested ID. A failed read leaves the
 validated statements and other citations visible. **Retry missing sources** requests only unresolved
 spans for the same answer without repeating retrieval or generation.

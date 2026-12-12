@@ -1,23 +1,27 @@
 import type {
-  ArchiveFilters,
+  ResearchRequestInput,
   EvidenceSpanResult,
   ResearchStreamEvent,
   ResearchRejectionDiagnostic,
 } from "@/lib/api/client";
 
-export function researchScopeKey(
-  question: string,
-  filters: ArchiveFilters,
-  documentIds: readonly string[] | undefined,
-): string {
+export function researchScopeKey(input: ResearchRequestInput): string {
+  const { context } = input;
   return JSON.stringify([
-    question,
-    filters.company_id,
-    filters.published_from,
-    filters.published_to,
-    filters.source_attribution,
-    filters.source_attribution_kind,
-    documentIds?.slice().sort(),
+    input.question,
+    input.generation_model,
+    input.support_model,
+    input.lexical_strategy,
+    input.decompose_query,
+    input.query_decomposition_mode,
+    input.rerank_with_luna,
+    context?.temporal_mode,
+    context?.company_id,
+    context?.published_from,
+    context?.published_to,
+    context?.source_attribution,
+    context?.source_attribution_kind,
+    context?.document_ids?.slice().sort(),
   ]);
 }
 

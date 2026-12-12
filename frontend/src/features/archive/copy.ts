@@ -238,7 +238,7 @@ export const archiveCopy = {
     },
     resultLabel: "Validated answer",
     scopeChanged:
-      "The question or source selection has changed. Submit again to see results for these inputs.",
+      "The question, sources, or research settings have changed. Restore the previous inputs to see the last result or submit a new question.",
     coverageLabel: "Evidence coverage",
     partialCoverageNote:
       "The available evidence does not fully answer the question.",
