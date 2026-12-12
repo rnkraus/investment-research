@@ -52,13 +52,20 @@ class S3Client(Protocol):
         """Delete one S3 object."""
 
 
+class ManagedS3Client(S3Client, Protocol):
+    """Client whose connection pool is owned by the creating process."""
+
+    def close(self) -> None:
+        """Release the underlying HTTP connections."""
+
+
 def create_s3_client(
     *,
     endpoint_url: str | None,
     region_name: str,
     access_key_id: str | None,
     secret_access_key: str | None,
-) -> S3Client:
+) -> ManagedS3Client:
     """Create a bounded synchronous S3 client for a local or managed endpoint."""
 
     client = boto3.client(
@@ -76,7 +83,7 @@ def create_s3_client(
             tcp_keepalive=True,
         ),
     )
-    return cast(S3Client, client)
+    return cast(ManagedS3Client, client)
 
 
 @dataclass(frozen=True, slots=True)

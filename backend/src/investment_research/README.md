@@ -100,7 +100,13 @@ flowchart TD
 The queue payload uses the versioned `ProcessingJobV1` contract rather than accepting arbitrary
 database or session objects. `WorkerProcessingJobExecutor` creates the worker container only when a
 child handles its first task, reuses process-owned resources safely, and disposes them when that
-child shuts down. Shutdown closes the Pinecone gRPC channel, OpenAI HTTP client, and database engine.
+child shuts down.
+
+Both the API and worker register cleanup immediately after acquiring each process-owned resource.
+If startup fails, the builder releases acquired resources in reverse order. On success, the
+container owns the same cleanup stack, including the S3 client when configured. Repeated calls
+to `close()` do not release resources twice.
+
 For the M1 profile, `worker.py` requires either complete indexing-provider settings or the
 credential-free test acceptance index, plus the monthly provider budget, before the worker starts
 consuming tasks. Container construction repeats this validation as a safeguard for direct callers.

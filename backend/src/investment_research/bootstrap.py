@@ -1,7 +1,8 @@
 """Process-specific composition roots for application services and adapters."""
 
-from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from collections.abc import Iterator
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass, field, replace
 from functools import partial
 
 from celery import Celery  # type: ignore[import-untyped]
@@ -227,18 +228,35 @@ class _ObjectStorageResources:
     readiness_probe: ReadinessProbe | None
 
 
-def _build_database_resources(settings: DatabaseSettings) -> _DatabaseResources:
+@contextmanager
+def _startup_resources() -> Iterator[ExitStack]:
+    """Release partial builds on failure, transferring ownership only on success."""
+
+    resources = ExitStack()
+    try:
+        yield resources
+    except BaseException:
+        resources.close()
+        raise
+
+
+def _build_database_resources(
+    settings: DatabaseSettings, resources: ExitStack
+) -> _DatabaseResources:
     """Create database resources shared by one process's application services."""
 
     get_model_metadata()
     engine = create_database_engine(settings)
+    resources.callback(engine.dispose)
     return _DatabaseResources(
         engine=engine,
         session_factory=create_session_factory(engine),
     )
 
 
-def _build_object_storage(settings: ObjectStorageSettings) -> _ObjectStorageResources:
+def _build_object_storage(
+    settings: ObjectStorageSettings, resources: ExitStack
+) -> _ObjectStorageResources:
     """Select one adapter and provider probe at the process composition boundary."""
 
     if settings.object_storage_provider == "local":
@@ -256,6 +274,7 @@ def _build_object_storage(settings: ObjectStorageSettings) -> _ObjectStorageReso
         access_key_id=s3.access_key_id.get_secret_value(),
         secret_access_key=s3.secret_access_key.get_secret_value(),
     )
+    resources.callback(client.close)
     storage = S3ObjectStorage(client=client, bucket=s3.bucket)
     return _ObjectStorageResources(
         adapter=storage,
@@ -305,28 +324,12 @@ class ApiContainer:
     answer_research_request_service: AnswerResearchRequestService
     resolve_evidence_span_service: ResolveEvidenceSpanService
 
+    _resources: ExitStack = field(repr=False, compare=False)
+
     def close(self) -> None:
         """Release process-wide resources owned by the API container."""
 
-        with ExitStack() as stack:
-            stack.callback(self.database_engine.dispose)
-            stack.callback(self.operation_tracer.close)
-            stack.callback(self.queue_application.close)
-            for resource in (
-                self.query_embedding_provider,
-                self.dense_retriever,
-                self.answer_generator_provider,
-                self.statement_support_provider,
-                self.luna_answer_generator_provider,
-                self.luna_statement_support_provider,
-                self.legacy_luna_answer_generator_provider,
-                self.legacy_luna_statement_support_provider,
-                self.sol_answer_generator_provider,
-                self.sol_statement_support_provider,
-                self.acceptance_dense_index,
-            ):
-                if resource is not None:
-                    stack.callback(resource.close)
+        self._resources.close()
 
 
 @dataclass(frozen=True, slots=True)
@@ -352,25 +355,12 @@ class WorkerContainer:
     execute_document_purge_job_service: ExecuteDocumentPurgeJobService
     execute_outbox_repair_service: ExecuteOutboxRepairService
 
+    _resources: ExitStack = field(repr=False, compare=False)
+
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
 
-        try:
-            if self.acceptance_dense_index is not None:
-                self.acceptance_dense_index.close()
-        finally:
-            try:
-                if self.dense_index_writer is not None:
-                    self.dense_index_writer.close()
-            finally:
-                try:
-                    if self.embedding_provider is not None:
-                        self.embedding_provider.close()
-                finally:
-                    try:
-                        self.operation_tracer.close()
-                    finally:
-                        self.database_engine.dispose()
+        self._resources.close()
 
 
 def build_api_container(
@@ -378,15 +368,22 @@ def build_api_container(
 ) -> ApiContainer:
     """Wire API application services without constructing parser execution."""
 
-    options = options or ApiCompositionOptions()
+    with _startup_resources() as resources:
+        return _assemble_api_container(settings, options or ApiCompositionOptions(), resources)
+
+
+def _assemble_api_container(
+    settings: ApiSettings, options: ApiCompositionOptions, resources: ExitStack
+) -> ApiContainer:
 
     processing_profile: ProcessingProfile = (
         M0_0_PROCESSING_PROFILE
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
     )
+    database = _build_database_resources(settings, resources)
     queue_application = create_celery_app(settings)
-    database = _build_database_resources(settings)
+    resources.callback(queue_application.close)
     identity_context_provider = FixedLocalIdentityContextProvider()
     processing_dispatcher = DispatchCapturedProcessingService(
         delivery_service=DrainOutboxService(
@@ -403,12 +400,13 @@ def build_api_container(
         ),
         identity_context_provider=identity_context_provider,
     )
-    object_storage = _build_object_storage(settings)
+    object_storage = _build_object_storage(settings, resources)
     operation_tracer = create_operation_tracer(
         service_name="investment-research-api",
         service_version=__version__,
         langsmith_api_key=settings.langsmith_api_key,
     )
+    resources.callback(operation_tracer.close)
     readiness_probes: list[ReadinessProbe] = [
         PostgreSQLReadinessProbe(database.engine),
         CeleryBrokerReadinessProbe(queue_application),
@@ -454,19 +452,10 @@ def build_api_container(
             ),
             tracer=operation_tracer,
         )
-        try:
-            acceptance_dense_index = DeterministicSqliteDenseIndex(
-                settings.require_acceptance_dense_index_path()
-            )
-        except Exception:
-            try:
-                queue_application.close()
-            finally:
-                try:
-                    operation_tracer.close()
-                finally:
-                    database.engine.dispose()
-            raise
+        acceptance_dense_index = DeterministicSqliteDenseIndex(
+            settings.require_acceptance_dense_index_path()
+        )
+        resources.callback(acceptance_dense_index.close)
         acceptance_embedding_provider = create_m1_acceptance_embedding_provider()
         lexical_candidate_limit = M1_LANE_CANDIDATE_LIMIT
         m1_query_retrieval = M1QueryRetrievalDependencies(
@@ -513,60 +502,49 @@ def build_api_container(
             ),
             tracer=operation_tracer,
         )
-        try:
-            query_embedding_provider = create_openai_embedding_provider(
-                api_key=provider_settings.embedding.api_key.get_secret_value(),
-                embedding_config_version=provider_settings.embedding.config_version,
-                model=provider_settings.embedding.model,
-                dimensions=provider_settings.embedding.dimensions,
-                operation_timeout_seconds=provider_settings.embedding.timeout_seconds,
+        query_embedding_provider = create_openai_embedding_provider(
+            api_key=provider_settings.embedding.api_key.get_secret_value(),
+            embedding_config_version=provider_settings.embedding.config_version,
+            model=provider_settings.embedding.model,
+            dimensions=provider_settings.embedding.dimensions,
+            operation_timeout_seconds=provider_settings.embedding.timeout_seconds,
+        )
+        resources.callback(query_embedding_provider.close)
+        dense_retriever = create_pinecone_dense_retriever(
+            api_key=provider_settings.pinecone.api_key.get_secret_value(),
+            index_host=provider_settings.pinecone.index_host,
+            operation_timeout_seconds=(provider_settings.pinecone.operation_timeout_seconds),
+        )
+        resources.callback(dense_retriever.close)
+        for model in ResearchModel:
+            generators[model] = answer_factory(
+                api_key=generation_settings.api_key.get_secret_value(),
+                model=model,
+                operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
+                max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
+                input_overhead_limit=settings.rag.generation.input_overhead_limit,
+                local_validation_output=(
+                    local_model_failure_sink("answer", model)
+                    if settings.local_model_failure_output
+                    else None
+                ),
             )
-            dense_retriever = create_pinecone_dense_retriever(
-                api_key=provider_settings.pinecone.api_key.get_secret_value(),
-                index_host=provider_settings.pinecone.index_host,
-                operation_timeout_seconds=(provider_settings.pinecone.operation_timeout_seconds),
+            resources.callback(generators[model].close)
+            evaluators[model] = create_openai_statement_support_evaluator(
+                api_key=generation_settings.api_key.get_secret_value(),
+                model=model,
+                operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
+                max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
+                local_validation_output=(
+                    local_model_failure_sink("statement_support", model)
+                    if settings.local_model_failure_output
+                    else None
+                ),
+                include_attribution_context=citable_units_enabled,
+                include_document_attribution_context=citable_units_enabled,
+                include_decision_reason=citable_units_enabled,
             )
-            for model in ResearchModel:
-                generators[model] = answer_factory(
-                    api_key=generation_settings.api_key.get_secret_value(),
-                    model=model,
-                    operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
-                    max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-                    input_overhead_limit=settings.rag.generation.input_overhead_limit,
-                    local_validation_output=(
-                        local_model_failure_sink("answer", model)
-                        if settings.local_model_failure_output
-                        else None
-                    ),
-                )
-                evaluators[model] = create_openai_statement_support_evaluator(
-                    api_key=generation_settings.api_key.get_secret_value(),
-                    model=model,
-                    operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
-                    max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-                    local_validation_output=(
-                        local_model_failure_sink("statement_support", model)
-                        if settings.local_model_failure_output
-                        else None
-                    ),
-                    include_attribution_context=citable_units_enabled,
-                    include_document_attribution_context=citable_units_enabled,
-                    include_decision_reason=citable_units_enabled,
-                )
-        except Exception:
-            with ExitStack() as stack:
-                stack.callback(database.engine.dispose)
-                stack.callback(operation_tracer.close)
-                stack.callback(queue_application.close)
-                for resource in (
-                    query_embedding_provider,
-                    dense_retriever,
-                    *generators.values(),
-                    *evaluators.values(),
-                ):
-                    if resource is not None:
-                        stack.callback(resource.close)
-            raise
+            resources.callback(evaluators[model].close)
         answer_generator_provider = generators[ResearchModel.TERRA]
         statement_support_provider = evaluators[ResearchModel.TERRA]
         luna_answer_generator_provider = generators[ResearchModel.LUNA_6]
@@ -683,6 +661,7 @@ def build_api_container(
         unit_of_work_factory=create_document_read_unit_of_work_factory(database.session_factory),
     )
     return ApiContainer(
+        _resources=resources,
         settings=settings,
         identity_context_provider=identity_context_provider,
         database_engine=database.engine,
@@ -783,17 +762,18 @@ def build_worker_container(
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
     )
-    database = _build_database_resources(settings)
-    operation_tracer = create_operation_tracer(
-        service_name="investment-research-worker",
-        service_version=__version__,
-    )
-    embedding_provider: OpenAIEmbeddingProvider | None = None
-    dense_index_writer: PineconeDenseIndexWriter | None = None
-    acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
-    provider_operation_executor: ExecuteProviderOperationService | None = None
-    try:
-        object_storage = _build_object_storage(settings)
+    with _startup_resources() as resources:
+        database = _build_database_resources(settings, resources)
+        operation_tracer = create_operation_tracer(
+            service_name="investment-research-worker",
+            service_version=__version__,
+        )
+        resources.callback(operation_tracer.close)
+        embedding_provider: OpenAIEmbeddingProvider | None = None
+        dense_index_writer: PineconeDenseIndexWriter | None = None
+        acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
+        provider_operation_executor: ExecuteProviderOperationService | None = None
+        object_storage = _build_object_storage(settings, resources)
         open_original_service = OpenOriginalService(
             object_storage=object_storage.adapter,
             unit_of_work_factory=create_document_read_unit_of_work_factory(
@@ -844,6 +824,7 @@ def build_worker_container(
                 acceptance_dense_index = DeterministicSqliteDenseIndex(
                     settings.require_acceptance_dense_index_path()
                 )
+                resources.callback(acceptance_dense_index.close)
                 active_embedding_provider = create_m1_acceptance_embedding_provider()
                 active_dense_index_writer = acceptance_dense_index
                 embedding_accounting = DocumentEmbeddingAccountingProfile(
@@ -863,11 +844,13 @@ def build_worker_container(
                     dimensions=provider_settings.embedding.dimensions,
                     operation_timeout_seconds=provider_settings.embedding.timeout_seconds,
                 )
+                resources.callback(embedding_provider.close)
                 dense_index_writer = create_pinecone_dense_index_writer(
                     api_key=provider_settings.pinecone.api_key.get_secret_value(),
                     index_host=provider_settings.pinecone.index_host,
                     operation_timeout_seconds=provider_settings.pinecone.operation_timeout_seconds,
                 )
+                resources.callback(dense_index_writer.close)
                 active_embedding_provider = embedding_provider
                 active_dense_index_writer = dense_index_writer
                 embedding_accounting = DocumentEmbeddingAccountingProfile(
@@ -903,6 +886,7 @@ def build_worker_container(
             else dense_index_writer,
         )
         return WorkerContainer(
+            _resources=resources,
             settings=settings,
             identity_context_provider=identity_context_provider,
             database_engine=database.engine,
@@ -944,21 +928,3 @@ def build_worker_container(
                 identity_context_provider=identity_context_provider,
             ),
         )
-    except Exception:
-        try:
-            if acceptance_dense_index is not None:
-                acceptance_dense_index.close()
-        finally:
-            try:
-                if dense_index_writer is not None:
-                    dense_index_writer.close()
-            finally:
-                try:
-                    if embedding_provider is not None:
-                        embedding_provider.close()
-                finally:
-                    try:
-                        operation_tracer.close()
-                    finally:
-                        database.engine.dispose()
-        raise
