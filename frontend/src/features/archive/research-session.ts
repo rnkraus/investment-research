@@ -1,8 +1,25 @@
 import type {
+  ArchiveFilters,
   EvidenceSpanResult,
   ResearchStreamEvent,
   ResearchRejectionDiagnostic,
 } from "@/lib/api/client";
+
+export function researchScopeKey(
+  question: string,
+  filters: ArchiveFilters,
+  documentIds: readonly string[] | undefined,
+): string {
+  return JSON.stringify([
+    question,
+    filters.company_id,
+    filters.published_from,
+    filters.published_to,
+    filters.source_attribution,
+    filters.source_attribution_kind,
+    documentIds?.slice().sort(),
+  ]);
+}
 
 export type ResearchSessionStatus =
   "IDLE" | "RUNNING" | "COMPLETED" | "INSUFFICIENT" | "FAILED";
@@ -354,4 +371,49 @@ export function attachCitationSource(
     throw new ResearchSequenceError();
   }
   return { ...session, statements };
+}
+
+const MAX_SOURCE_REQUESTS = 4;
+
+export async function resolveMissingCitations(
+  session: ResearchSession,
+  readSource: (id: string, signal: AbortSignal) => Promise<EvidenceSpanResult>,
+  signal: AbortSignal,
+  onUpdate: (session: ResearchSession) => void,
+) {
+  if (session.status !== "COMPLETED") throw new ResearchSequenceError();
+  const missing = new Set<string>();
+  for (const statement of session.statements) {
+    for (const citation of statement.citations) {
+      if (!citation.source) missing.add(citation.evidenceSpanId);
+    }
+  }
+
+  let current = session;
+  const pending = missing.values();
+  async function resolveNext() {
+    while (!signal.aborted) {
+      const next = pending.next();
+      if (next.done) return;
+      const id = next.value;
+      let source: EvidenceSpanResult;
+      try {
+        source = await readSource(id, signal);
+      } catch {
+        // Keep this citation unresolved for a targeted retry.
+        continue;
+      }
+      if (signal.aborted) return;
+      if (
+        source.evidence_span_id !== id ||
+        source.viewer_url !== `/sources/${id}`
+      ) {
+        continue;
+      }
+      current = attachCitationSource(current, source);
+      onUpdate(current);
+    }
+  }
+  const workers = Math.min(MAX_SOURCE_REQUESTS, missing.size);
+  await Promise.all(Array.from({ length: workers }, resolveNext));
 }

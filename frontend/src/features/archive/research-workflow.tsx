@@ -36,7 +36,8 @@ import { RetrievalContext } from "./retrieval-context";
 import { RejectionDiagnostic } from "./rejection-diagnostic";
 import {
   applyResearchEvent,
-  attachCitationSource,
+  researchScopeKey,
+  resolveMissingCitations,
   beginResearchSession,
   EMPTY_RESEARCH_SESSION,
   getResearchDisplaySteps,
@@ -98,9 +99,13 @@ export function ResearchWorkflow({
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
   );
-  const [session, setSession] = useState<ResearchSession>(
+  const [submittedScope, setSubmittedScope] = useState<string>();
+  const scope = researchScopeKey(question, filters, documentIds);
+  const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
+  const [storedSession, setSession] = useState<ResearchSession>(
     EMPTY_RESEARCH_SESSION,
   );
+  const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [modelOptions, setModelOptions] = useState<ResearchModelOptions>();
@@ -185,6 +190,50 @@ export function ResearchWorkflow({
     };
   }, []);
 
+  function startRequest() {
+    requestController.current?.abort();
+    const controller = new AbortController();
+    requestController.current = controller;
+    setIsBusy(true);
+    onBusyChange(true);
+    return controller;
+  }
+
+  function finishRequest(controller: AbortController) {
+    if (requestController.current !== controller) return;
+    requestController.current = null;
+    setIsBusy(false);
+    onBusyChange(false);
+  }
+
+  async function loadSources(completed: ResearchSession, signal: AbortSignal) {
+    await resolveMissingCitations(
+      completed,
+      async (id, requestSignal) => {
+        const source = await apiClient.resolveEvidenceSpan(
+          id,
+          AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)]),
+        );
+        return {
+          ...source,
+          viewer_url: requireLocalSourcePath(source.viewer_url),
+        };
+      },
+      signal,
+      setSession,
+    );
+  }
+
+  async function retryMissingSources() {
+    if (requestController.current || session.status !== "COMPLETED") return;
+    const controller = startRequest();
+    try {
+      await loadSources(session, controller.signal);
+    } finally {
+      finishRequest(controller);
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
@@ -196,14 +245,11 @@ export function ResearchWorkflow({
     ) {
       return;
     }
-    requestController.current?.abort();
-    const controller = new AbortController();
-    requestController.current = controller;
+    const controller = startRequest();
+    setSubmittedScope(scope);
     let currentSession = beginResearchSession();
     setSession(currentSession);
     setPreviewSource(undefined);
-    setIsBusy(true);
-    onBusyChange(true);
     setErrorMessage(undefined);
 
     try {
@@ -238,6 +284,7 @@ export function ResearchWorkflow({
         },
         controller.signal,
       )) {
+        if (controller.signal.aborted) return;
         currentSession = applyResearchEvent(currentSession, researchEvent);
         setSession(currentSession);
       }
@@ -247,25 +294,10 @@ export function ResearchWorkflow({
       }
 
       if (currentSession.status === "COMPLETED") {
-        const evidenceSpanIds = new Set(
-          currentSession.statements.flatMap((statement) =>
-            statement.citations.map((citation) => citation.evidenceSpanId),
-          ),
-        );
-        for (const evidenceSpanId of evidenceSpanIds) {
-          const source = await apiClient.resolveEvidenceSpan(
-            evidenceSpanId,
-            controller.signal,
-          );
-          currentSession = attachCitationSource(currentSession, {
-            ...source,
-            viewer_url: requireLocalSourcePath(source.viewer_url),
-          });
-          setSession(currentSession);
-        }
+        await loadSources(currentSession, controller.signal);
       }
     } catch (error) {
-      if (!(error instanceof DOMException && error.name === "AbortError")) {
+      if (!controller.signal.aborted) {
         setSession({
           ...EMPTY_RESEARCH_SESSION,
           researchRequestId: currentSession.researchRequestId,
@@ -274,14 +306,15 @@ export function ResearchWorkflow({
         setErrorMessage(safeErrorMessage(error));
       }
     } finally {
-      if (requestController.current === controller) {
-        requestController.current = null;
-        setIsBusy(false);
-        onBusyChange(false);
-      }
+      finishRequest(controller);
     }
   }
 
+  const missingSources =
+    !isBusy &&
+    session.statements.some((statement) =>
+      statement.citations.some((citation) => citation.source === undefined),
+    );
   const visibleProgressSteps = getResearchDisplaySteps(session);
   const modelSelectionReady =
     modelOptions !== undefined &&
@@ -549,7 +582,12 @@ export function ResearchWorkflow({
           </div>
         ) : null}
 
-        {errorMessage !== undefined ? (
+        {scopeChanged ? (
+          <p className="text-sm text-muted">
+            {archiveCopy.research.scopeChanged}
+          </p>
+        ) : null}
+        {!scopeChanged && errorMessage !== undefined ? (
           <p
             className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
             role="alert"
@@ -603,6 +641,15 @@ export function ResearchWorkflow({
                   {archiveCopy.research.coverageLabel}: {session.coverage}
                 </span>
               </div>
+              {missingSources && (
+                <button
+                  type="button"
+                  className="mt-3 text-sm font-semibold text-accent underline"
+                  onClick={() => void retryMissingSources()}
+                >
+                  {archiveCopy.citation.retryMissing}
+                </button>
+              )}
               {session.coverage === "PARTIAL" ? (
                 <p className="mt-4 rounded-2xl border border-warning-line bg-warning-tint px-4 py-3 text-sm text-warning">
                   {archiveCopy.research.partialCoverageNote}
@@ -635,7 +682,9 @@ export function ResearchWorkflow({
                             >
                               {source === undefined ? (
                                 <p className="text-sm text-muted">
-                                  {archiveCopy.citation.resolving}
+                                  {isBusy
+                                    ? archiveCopy.citation.resolving
+                                    : archiveCopy.citation.resolutionFailed}
                                 </p>
                               ) : (
                                 <>

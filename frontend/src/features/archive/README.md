@@ -169,6 +169,13 @@ research request, rejects duplicate or out-of-order relationships, and refuses t
 whose statement has no citation. Resolving a citation remains a separate authorized API call; only
 then does `attachCitationSource` add the exact source location to the completed UI state.
 
+The workflow hides the result, context, and preview while the question, selected document IDs,
+company, publication dates, or source attribution differ from the submitted values. It resolves
+each distinct span once per attempt, with up to four concurrent reads and a 15-second timeout per
+read. The returned span ID and viewer path must match the requested ID. A failed read leaves the
+validated statements and other citations visible. **Retry missing sources** requests only unresolved
+spans for the same answer without repeating retrieval or generation.
+
 The research question starts empty and has no fixture-example buttons. Each resolved citation in
 a validated answer shows the authorized document-version title, its UTC publication date, and the
 PDF page or text character range. The date is the publication date selected when importing the
@@ -224,6 +231,8 @@ flowchart LR
     SESSION -->|validated completion| IDS[Evidence span IDs]
     IDS --> RESOLVE[Authorized evidence endpoint]
     RESOLVE --> SAFE[Verified stable source path]
+    RESOLVE -->|unavailable or mismatched| MISSING[Source unavailable]
+    MISSING -->|retry missing sources| RESOLVE
     SAFE --> SOURCE[SourceViewer route]
     SOURCE --> ORIGINAL[Authorized immutable original]
     ORIGINAL --> LOCATOR{Locator kind}
