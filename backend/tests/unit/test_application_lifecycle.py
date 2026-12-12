@@ -17,6 +17,7 @@ from investment_research import answer_composition
 from investment_research import bootstrap as bootstrap_module
 from investment_research.bootstrap import (
     ApiContainer,
+    WorkerContainer,
     build_api_container,
     build_worker_container,
 )
@@ -154,6 +155,24 @@ class UnusedS3Client:
 
     def delete_object(self, **kwargs: object) -> Mapping[str, object]:
         raise AssertionError("container construction must not delete from S3")
+
+
+def assert_provider_budget(
+    container: ApiContainer | WorkerContainer, *, reranking_limit: int | None = None
+) -> None:
+    executor = container.provider_operation_executor
+    assert executor is not None
+    assert executor.tracer is container.operation_tracer
+    reservation = executor.reservation_service
+    assert reservation.unit_of_work_factory is executor.finalization_service.unit_of_work_factory
+    assert reservation.budget_policy.monthly_limit_micro_usd == (
+        container.settings.provider_monthly_budget_micro_usd
+    )
+    quota = reservation.reranking_quota_policy
+    assert (quota.monthly_request_limit if quota is not None else None) == reranking_limit
+    if isinstance(container, WorkerContainer):
+        assert executor.admit_attempt is None
+        assert executor.observe_completion is None
 
 
 def make_api_settings(object_storage_root: Path) -> ApiSettings:
@@ -533,10 +552,7 @@ def test_build_api_container_wires_m1_query_resources(
         assert dependencies.embedding_provider is container.query_embedding_provider
         assert dependencies.dense_retriever is container.dense_retriever
         assert dependencies.provider_operation_executor is container.provider_operation_executor
-        assert (
-            dependencies.provider_operation_executor.reservation_service.budget_policy.monthly_limit_micro_usd
-            == 5_000_000
-        )
+        assert_provider_budget(container)
         assert (
             container.retrieve_research_service._search_profile.candidate_limit
             == M1_LANE_CANDIDATE_LIMIT
@@ -672,6 +688,7 @@ def test_build_api_container_applies_local_rag_tuning(
 ) -> None:
     fakes = install_api_provider_fakes(monkeypatch, citable_units=citable_units)
     values = make_m1_api_settings(tmp_path / "objects", citable_units=citable_units).model_dump()
+    values["provider_monthly_budget_micro_usd"] = 1_234_567
     values["rag"] = {
         "retrieval": {"lexical_candidate_limit": 12, "dense_candidate_limit": 16},
         "context": {"chunk_limit": 16, "character_limit": 12_000},
@@ -714,10 +731,7 @@ def test_build_api_container_applies_local_rag_tuning(
             support_accounting = answer_service._statement_support_accounting
             assert support_accounting is not None
             assert support_accounting.input_overhead_units == 16_000
-        assert (
-            dependencies.provider_operation_executor.reservation_service.budget_policy.monthly_limit_micro_usd
-            == 5_000_000
-        )
+        assert_provider_budget(container, reranking_limit=500 if citable_units else None)
     finally:
         container.close()
 
@@ -745,10 +759,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         assert dependencies is not None
         assert dependencies.selection_profile == RrfSelectionProfile()
         assert dependencies.provider_operation_executor is container.provider_operation_executor
-        assert (
-            dependencies.provider_operation_executor.reservation_service.budget_policy.monthly_limit_micro_usd
-            == 5_000_000
-        )
+        assert_provider_budget(container, reranking_limit=500)
         factory.assert_called_once_with(
             container.session_factory, include_document_attribution=True
         )
@@ -940,6 +951,7 @@ def test_build_api_container_wires_credential_free_m1_acceptance(
 
         assert isinstance(container.acceptance_dense_index, DeterministicSqliteDenseIndex)
         assert container.acceptance_dense_index.database_path == dense_index_path
+        assert_provider_budget(container)
         assert container.query_embedding_provider is None
         assert container.dense_retriever is None
         assert container.answer_generator_provider is None
@@ -1030,10 +1042,7 @@ def test_build_worker_container_wires_only_processing_resources(
                 container.index_active_chunks_service.provider_operation_executor
                 is container.provider_operation_executor
             )
-            assert (
-                container.provider_operation_executor.reservation_service.budget_policy.monthly_limit_micro_usd
-                == 5_000_000
-            )
+            assert_provider_budget(container)
             assert (
                 container.index_processing_run_service._indexing_service
                 is container.index_active_chunks_service
@@ -1062,6 +1071,7 @@ def test_build_worker_container_wires_credential_free_m1_acceptance(
     try:
         assert isinstance(container.acceptance_dense_index, DeterministicSqliteDenseIndex)
         assert container.acceptance_dense_index.database_path == dense_index_path
+        assert_provider_budget(container)
         assert container.embedding_provider is None
         assert container.dense_index_writer is None
         assert container.provider_operation_executor is not None
