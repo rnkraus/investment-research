@@ -10,6 +10,7 @@
 | `worker.py`          | Creates the Celery worker application and executes validated processing jobs with process-owned resources.       |
 | `parser_app.py`      | Hosts the credential-free PDF parser on the private parser network.                                              |
 | `bootstrap.py`       | Separate API and worker composition roots that select concrete implementations for application-owned contracts.  |
+| `answer_composition.py` | Builds validated answer services for fixtures and provider model pairs using API-owned resources. |
 | `settings.py`        | Loads least-privilege process configuration and preserves the existing settings import path.                     |
 | `settings_models.py` | Defines immutable settings models, defaults, and validation for each process and provider role.                  |
 | `api/`               | HTTP transport models, dependencies, OpenAPI generation, and routes.                                             |
@@ -68,7 +69,7 @@ flowchart TD
     LIFE -->|shutdown| CLOSE[Close API providers, Celery, and engine pool]
 ```
 
-`main.py` and `bootstrap.py` are the outer composition layer. Module domain and application files must remain independent of this layer. Application startup must never create or mutate database schemas.
+`main.py`, `bootstrap.py`, and `answer_composition.py` form the outer composition layer. Module domain and application files must remain independent of this layer. Application startup must never create or mutate database schemas.
 
 The Celery worker is a second trusted process entry point with its own composition root:
 

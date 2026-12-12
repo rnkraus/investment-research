@@ -399,8 +399,10 @@ The evaluation CLI independently selects `--answer-policy m1` (default) or
 The recorded prompt version identifies the frozen answer/unit policy and resolves to a distinct
 model-specific generation profile. Separately, API-owned `research_profile=m1-5-citable-units`
 selects the existing RRF selector, source-unit generator, canonical document-prefix reader, and
-contextual support evaluator in `bootstrap.py`. All four generation/support model pairs share
-the unchanged monthly budget executor and retain model-specific pricing and configuration versions.
+contextual support evaluator. `bootstrap.py` owns the provider clients and passes them to
+`answer_composition.py`, which builds one service for each generation and support model pair.
+All pairs share the monthly budget executor and retain model-specific pricing and configuration
+versions. The default service is the entry for the default model in both roles.
 The provider-backed local runtime defaults to M1.5; M1 remains explicitly available for comparison
 and the credential-free adapters retain it. No public request field or browser
 policy switch is added; the source viewer still receives canonical evidence-span identities.

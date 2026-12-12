@@ -1,8 +1,5 @@
 """Process-specific composition roots for application services and adapters."""
 
-import json
-import sys
-from collections.abc import Callable
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -11,13 +8,22 @@ from celery import Celery  # type: ignore[import-untyped]
 from sqlalchemy import Engine
 
 from investment_research import __version__
+from investment_research.answer_composition import (
+    M0_0_EVIDENCE_VALIDATION_PROFILE as M0_0_EVIDENCE_VALIDATION_PROFILE,
+)
+from investment_research.answer_composition import (
+    M0_0_GENERATION_PROFILE as M0_0_GENERATION_PROFILE,
+)
+from investment_research.answer_composition import (
+    RuntimeAnswerGenerator as RuntimeAnswerGenerator,
+)
+from investment_research.answer_composition import (
+    build_answer_services,
+    local_model_failure_sink,
+)
 from investment_research.composition_options import ApiCompositionOptions
 from investment_research.infrastructure.acceptance import (
-    M1_ACCEPTANCE_GENERATION_PROFILE,
-    M1_ACCEPTANCE_SUPPORT_CONFIG_VERSION,
-    create_m1_acceptance_answer_generator,
     create_m1_acceptance_embedding_provider,
-    create_m1_acceptance_support_evaluator,
 )
 from investment_research.infrastructure.database.company_unit_of_work import (
     create_company_read_unit_of_work_factory,
@@ -48,9 +54,7 @@ from investment_research.infrastructure.database.session import (
     create_session_factory,
 )
 from investment_research.infrastructure.database.unit_of_work import (
-    create_answer_validation_unit_of_work_factory,
     create_capture_unit_of_work_factory,
-    create_citable_source_unit_of_work_factory,
     create_document_read_unit_of_work_factory,
     create_evidence_read_unit_of_work_factory,
     create_processing_read_unit_of_work_factory,
@@ -58,42 +62,21 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_provider_operation_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
-from investment_research.infrastructure.evidence.deterministic import (
-    DeterministicFixtureStatementSupportEvaluator,
-    FixtureStatementSupportRule,
-)
 from investment_research.infrastructure.evidence.openai import (
-    M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION,
-    M1_STATEMENT_SUPPORT_CONFIG_VERSION,
-    OPENAI_STATEMENT_SUPPORT_ACCOUNTING_INPUT_OVERHEAD_UNITS,
-    OPENAI_STATEMENT_SUPPORT_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-    OPENAI_STATEMENT_SUPPORT_MODEL,
-    OPENAI_STATEMENT_SUPPORT_OUTPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
     OpenAIStatementSupportEvaluator,
     create_openai_statement_support_evaluator,
 )
-from investment_research.infrastructure.generation.deterministic import (
-    M0_0_FIXTURE_ANSWER_CASE,
-    M0_0_INSUFFICIENT_MESSAGE,
-    DeterministicFixtureAnswerGenerator,
-)
 from investment_research.infrastructure.generation.openai import (
-    M1_ANSWER_GENERATION_CONFIG_VERSION,
-    M1_ANSWER_GENERATOR_VERSION,
-    M1_ANSWER_PROMPT_VERSION,
     OPENAI_ANSWER_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
     OPENAI_ANSWER_MODEL,
     OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_ANSWER_TIMEOUT_SECONDS,
-    OpenAIAnswerGenerator,
     create_openai_answer_generator,
 )
 from investment_research.infrastructure.generation.openai_citable_units import (
-    OpenAICitableUnitAnswerGenerator,
-    citable_answer_profile,
     create_openai_citable_unit_answer_generator,
 )
 from investment_research.infrastructure.generation.openai_luna_reranker import OpenAILunaReranker
@@ -111,8 +94,6 @@ from investment_research.infrastructure.object_storage.s3 import (
 )
 from investment_research.infrastructure.openai_models import (
     RESEARCH_MODEL_PRICES,
-    answer_config_version,
-    support_config_version,
 )
 from investment_research.infrastructure.operations.opentelemetry import (
     OpenTelemetryOperationTracer,
@@ -165,14 +146,6 @@ from investment_research.modules.documents.listing import ListDocumentsService
 from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
-from investment_research.modules.evidence.contracts import (
-    EvidenceValidationDecision,
-    EvidenceValidationProfile,
-)
-from investment_research.modules.evidence.ports import StatementSupportEvaluator
-from investment_research.modules.evidence.support_context import (
-    build_document_contextual_support_input,
-)
 from investment_research.modules.identity.application import (
     FixedLocalIdentityContextProvider,
     IdentityContextProvider,
@@ -197,23 +170,16 @@ from investment_research.modules.processing.contracts import ParserLimits
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.ports import DocumentParser, ProcessingDispatcher
 from investment_research.modules.research.application import (
-    AnswerGenerationAccountingProfile,
     AnswerResearchRequestService,
     GenerateValidatedAnswerService,
     M1QueryRetrievalDependencies,
     QueryEmbeddingAccountingProfile,
     RetrieveResearchService,
-    StatementSupportAccountingProfile,
 )
-from investment_research.modules.research.citable_generation import CitableGenerationInputBuilder
 from investment_research.modules.research.contracts import (
-    DEFAULT_RESEARCH_MODEL,
-    AnswerGenerationProfile,
     ResearchModel,
-    UnvalidatedGeneratedAnswer,
 )
 from investment_research.modules.research.luna_reranking import AccountedLunaReranker
-from investment_research.modules.research.ports import AnswerGenerator
 from investment_research.modules.research.query_planning import AccountedQueryPlanner
 from investment_research.modules.search.archive import (
     ArchiveSemanticRetrieval,
@@ -242,97 +208,6 @@ from investment_research.settings import (
     QueueSettings,
     WorkerSettings,
 )
-
-type RuntimeAnswerGenerator = OpenAIAnswerGenerator | OpenAICitableUnitAnswerGenerator
-
-M0_0_GENERATION_PROFILE = AnswerGenerationProfile(
-    generator_version="deterministic-fixture-v1",
-    generation_config_version="m0.0-generation-v1",
-    prompt_version="m0.0-prompt-v1",
-)
-M0_0_EVIDENCE_VALIDATION_PROFILE = EvidenceValidationProfile(
-    validation_config_version="m0.0-evidence-v1"
-)
-M1_GENERATION_PROFILE = AnswerGenerationProfile(
-    generator_version=M1_ANSWER_GENERATOR_VERSION,
-    generation_config_version=M1_ANSWER_GENERATION_CONFIG_VERSION,
-    prompt_version=M1_ANSWER_PROMPT_VERSION,
-)
-M1_EVIDENCE_VALIDATION_PROFILE = EvidenceValidationProfile(
-    validation_config_version="m1-evidence-validation-v1"
-)
-_MAX_LOCAL_MODEL_FAILURE_OUTPUT_CHARACTERS = 100_000
-
-
-def _local_model_failure_sink(role: str, model: str) -> Callable[[str], None]:
-    """Show opt-in local model text outside normal sanitized application logging."""
-
-    def emit(output_text: str) -> None:
-        maximum = _MAX_LOCAL_MODEL_FAILURE_OUTPUT_CHARACTERS
-        payload = {
-            "event": "local.model_failure_output",
-            "role": role,
-            "model": model,
-            "output_text": output_text[:maximum],
-            "truncated": len(output_text) > maximum,
-        }
-        try:
-            sys.stderr.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            sys.stderr.flush()
-        except OSError, ValueError:
-            pass
-
-    return emit
-
-
-def _local_evidence_rejection_sink(
-    answer_model: ResearchModel,
-    support_model: ResearchModel,
-) -> Callable[[UnvalidatedGeneratedAnswer, EvidenceValidationDecision], None]:
-    """Show only failed proposal parts in the opt-in local model diagnostic."""
-
-    emit = _local_model_failure_sink("evidence_validation", f"{answer_model}/{support_model}")
-
-    def report(
-        proposal: UnvalidatedGeneratedAnswer,
-        decision: EvidenceValidationDecision,
-    ) -> None:
-        failed_findings = tuple(finding for finding in decision.findings if not finding.passed)
-        rejected_ordinals = {
-            finding.statement_ordinal
-            for finding in failed_findings
-            if finding.statement_ordinal is not None
-        }
-        payload = {
-            "coverage_status": proposal.coverage_status,
-            "rendered_text": proposal.rendered_text,
-            "rejected_statements": [
-                {
-                    "ordinal": ordinal,
-                    "text": statement.text,
-                    "evidence": [
-                        {
-                            "retrieval_candidate_id": str(reference.retrieval_candidate_id),
-                            "exact_text": reference.exact_text,
-                        }
-                        for reference in statement.evidence
-                    ],
-                }
-                for ordinal, statement in enumerate(proposal.statements)
-                if ordinal in rejected_ordinals
-            ],
-            "failed_findings": [
-                {
-                    "rule": finding.rule,
-                    "statement_ordinal": finding.statement_ordinal,
-                    "reason": finding.reason,
-                }
-                for finding in failed_findings
-            ],
-        }
-        emit(json.dumps(payload, ensure_ascii=False))
-
-    return report
 
 
 @dataclass(frozen=True, slots=True)
@@ -550,22 +425,6 @@ def build_api_container(
     acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
     provider_operation_executor: ExecuteProviderOperationService | None = None
     m1_query_retrieval: M1QueryRetrievalDependencies | None = None
-    answer_generator: AnswerGenerator = DeterministicFixtureAnswerGenerator(
-        answerable_case=M0_0_FIXTURE_ANSWER_CASE,
-        insufficient_message=M0_0_INSUFFICIENT_MESSAGE,
-    )
-    support_evaluator: StatementSupportEvaluator = DeterministicFixtureStatementSupportEvaluator(
-        [
-            FixtureStatementSupportRule(
-                statement=M0_0_FIXTURE_ANSWER_CASE.statement,
-                evidence_text=M0_0_FIXTURE_ANSWER_CASE.evidence_text,
-            )
-        ]
-    )
-    generation_profile = M0_0_GENERATION_PROFILE
-    generation_accounting: AnswerGenerationAccountingProfile | None = None
-    statement_support_accounting: StatementSupportAccountingProfile | None = None
-    validation_profile = M0_0_EVIDENCE_VALIDATION_PROFILE
     lexical_candidate_limit = 10
     citable_units_enabled = settings.research_profile == "m1-5-citable-units"
     statement_evidence_limit = settings.rag.generation.statement_evidence_limit
@@ -629,31 +488,6 @@ def build_api_container(
                 ),
             ),
         )
-        answer_generator = create_m1_acceptance_answer_generator()
-        support_evaluator = create_m1_acceptance_support_evaluator()
-        generation_profile = M1_ACCEPTANCE_GENERATION_PROFILE
-        generation_accounting = AnswerGenerationAccountingProfile(
-            provider="deterministic",
-            model="deterministic-m1-acceptance-answer-v1",
-            input_overhead_units=1,
-            maximum_output_units=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=0,
-                output_micro_usd_per_million_units=0,
-            ),
-        )
-        statement_support_accounting = StatementSupportAccountingProfile(
-            provider="deterministic",
-            model="deterministic-m1-acceptance-support-v1",
-            configuration_version=M1_ACCEPTANCE_SUPPORT_CONFIG_VERSION,
-            input_overhead_units=1,
-            maximum_output_units=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=0,
-                output_micro_usd_per_million_units=0,
-            ),
-        )
-        validation_profile = M1_EVIDENCE_VALIDATION_PROFILE
     elif settings.query_providers is not None:
         provider_settings = settings.require_query_providers()
         generation_settings = settings.require_generation_provider()
@@ -700,7 +534,7 @@ def build_api_container(
                     max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
                     input_overhead_limit=settings.rag.generation.input_overhead_limit,
                     local_validation_output=(
-                        _local_model_failure_sink("answer", model)
+                        local_model_failure_sink("answer", model)
                         if settings.local_model_failure_output
                         else None
                     ),
@@ -711,7 +545,7 @@ def build_api_container(
                     operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
                     max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
                     local_validation_output=(
-                        _local_model_failure_sink("statement_support", model)
+                        local_model_failure_sink("statement_support", model)
                         if settings.local_model_failure_output
                         else None
                     ),
@@ -767,57 +601,6 @@ def build_api_container(
                     output_micro_usd_per_million_units=0,
                 ),
             ),
-        )
-        answer_generator = answer_generator_provider
-        support_evaluator = statement_support_provider
-        generation_profile = (
-            citable_answer_profile(
-                ResearchModel.TERRA, statement_evidence_limit=statement_evidence_limit
-            )
-            if citable_units_enabled
-            else M1_GENERATION_PROFILE
-        )
-        generation_accounting = AnswerGenerationAccountingProfile(
-            provider="openai",
-            model=OPENAI_ANSWER_MODEL,
-            input_overhead_units=settings.rag.generation.input_overhead_limit,
-            maximum_output_units=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=(
-                    OPENAI_ANSWER_INPUT_MICRO_USD_PER_MILLION_TOKENS
-                ),
-                output_micro_usd_per_million_units=(
-                    OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS
-                ),
-            ),
-        )
-        statement_support_accounting = StatementSupportAccountingProfile(
-            provider="openai",
-            model=OPENAI_STATEMENT_SUPPORT_MODEL,
-            configuration_version=(
-                f"{M1_STATEMENT_SUPPORT_CONFIG_VERSION}-{M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION}"
-                if citable_units_enabled
-                else M1_STATEMENT_SUPPORT_CONFIG_VERSION
-            ),
-            input_overhead_units=OPENAI_STATEMENT_SUPPORT_ACCOUNTING_INPUT_OVERHEAD_UNITS,
-            maximum_output_units=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=(
-                    OPENAI_STATEMENT_SUPPORT_INPUT_MICRO_USD_PER_MILLION_TOKENS
-                ),
-                output_micro_usd_per_million_units=(
-                    OPENAI_STATEMENT_SUPPORT_OUTPUT_MICRO_USD_PER_MILLION_TOKENS
-                ),
-            ),
-        )
-        validation_profile = (
-            EvidenceValidationProfile(
-                validation_config_version=(
-                    f"m1-5-document-attribution-batch-validation-v8-{ResearchModel.TERRA.value}"
-                )
-            )
-            if citable_units_enabled
-            else M1_EVIDENCE_VALIDATION_PROFILE
         )
     if m1_query_retrieval is not None:
         assert provider_operation_executor is not None
@@ -885,128 +668,16 @@ def build_api_container(
         expand_page_context=citable_units_enabled and options.page_expansion,
         tracer=operation_tracer,
     )
-    answer_unit_of_work_factory = create_answer_validation_unit_of_work_factory(
-        database.session_factory,
-        include_document_attribution=citable_units_enabled,
-    )
-    generation_input_builder = (
-        CitableGenerationInputBuilder(
-            create_citable_source_unit_of_work_factory(database.session_factory),
-            company_reader=company_reader,
-        )
-        if citable_units_enabled
-        else None
-    )
-    support_context_builder = (
-        build_document_contextual_support_input if citable_units_enabled else None
-    )
-    generate_validated_answer_service = GenerateValidatedAnswerService(
-        unit_of_work_factory=answer_unit_of_work_factory,
-        generation_input_builder=generation_input_builder,
-        support_context_builder=support_context_builder,
-        batch_contextual_support=citable_units_enabled,
-        answer_generator=answer_generator,
-        support_evaluator=support_evaluator,
-        generation_profile=generation_profile,
-        validation_profile=validation_profile,
-        insufficient_message=M0_0_INSUFFICIENT_MESSAGE,
-        tracer=operation_tracer,
+    answers = build_answer_services(
+        settings=settings,
+        session_factory=database.session_factory,
+        company_reader=company_reader,
+        operation_tracer=operation_tracer,
         provider_operation_executor=provider_operation_executor,
-        generation_accounting=generation_accounting,
-        statement_support_accounting=statement_support_accounting,
-        rejection_diagnostic=(
-            _local_evidence_rejection_sink(ResearchModel.TERRA, ResearchModel.TERRA)
-            if settings.local_model_failure_output and settings.query_providers is not None
-            else None
-        ),
+        generators=generators,
+        evaluators=evaluators,
+        citable_units_enabled=citable_units_enabled,
     )
-    model_services: (
-        dict[tuple[ResearchModel, ResearchModel], GenerateValidatedAnswerService] | None
-    ) = None
-    if settings.query_providers is not None:
-        assert provider_operation_executor is not None
-        model_services = {
-            (ResearchModel.TERRA, ResearchModel.TERRA): generate_validated_answer_service
-        }
-        for answer_model in ResearchModel:
-            for support_model in ResearchModel:
-                if (answer_model, support_model) == (ResearchModel.TERRA, ResearchModel.TERRA):
-                    continue
-                answer_price = RESEARCH_MODEL_PRICES[answer_model]
-                support_price = RESEARCH_MODEL_PRICES[support_model]
-                model_services[(answer_model, support_model)] = GenerateValidatedAnswerService(
-                    unit_of_work_factory=answer_unit_of_work_factory,
-                    generation_input_builder=generation_input_builder,
-                    support_context_builder=support_context_builder,
-                    batch_contextual_support=citable_units_enabled,
-                    answer_generator=generators[answer_model],
-                    support_evaluator=evaluators[support_model],
-                    generation_profile=citable_answer_profile(
-                        answer_model, statement_evidence_limit=statement_evidence_limit
-                    )
-                    if citable_units_enabled
-                    else AnswerGenerationProfile(
-                        generator_version=M1_ANSWER_GENERATOR_VERSION,
-                        generation_config_version=answer_config_version(answer_model),
-                        prompt_version=M1_ANSWER_PROMPT_VERSION,
-                    ),
-                    validation_profile=EvidenceValidationProfile(
-                        validation_config_version=(
-                            f"m1-5-document-attribution-batch-validation-v8-{support_model.value}"
-                            if citable_units_enabled
-                            else M1_EVIDENCE_VALIDATION_PROFILE.validation_config_version
-                            if support_model is ResearchModel.TERRA
-                            else f"m1-evidence-validation-v1-{support_model.name.lower()}-support"
-                        )
-                    ),
-                    insufficient_message=M0_0_INSUFFICIENT_MESSAGE,
-                    tracer=operation_tracer,
-                    provider_operation_executor=provider_operation_executor,
-                    generation_accounting=AnswerGenerationAccountingProfile(
-                        provider="openai",
-                        model=answer_model,
-                        input_overhead_units=settings.rag.generation.input_overhead_limit,
-                        maximum_output_units=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-                        cost_policy=ProviderCostPolicy(
-                            input_micro_usd_per_million_units=(
-                                answer_price.input_micro_usd_per_million_tokens
-                            ),
-                            output_micro_usd_per_million_units=(
-                                answer_price.output_micro_usd_per_million_tokens
-                            ),
-                        ),
-                    ),
-                    statement_support_accounting=StatementSupportAccountingProfile(
-                        provider="openai",
-                        model=support_model,
-                        configuration_version=(
-                            f"{support_config_version(support_model)}-"
-                            f"{M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION}"
-                            if citable_units_enabled
-                            else support_config_version(support_model)
-                        ),
-                        input_overhead_units=(
-                            OPENAI_STATEMENT_SUPPORT_ACCOUNTING_INPUT_OVERHEAD_UNITS
-                        ),
-                        maximum_output_units=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-                        cost_policy=ProviderCostPolicy(
-                            input_micro_usd_per_million_units=(
-                                support_price.input_micro_usd_per_million_tokens
-                            ),
-                            output_micro_usd_per_million_units=(
-                                support_price.output_micro_usd_per_million_tokens
-                            ),
-                        ),
-                    ),
-                    rejection_diagnostic=(
-                        _local_evidence_rejection_sink(answer_model, support_model)
-                        if settings.local_model_failure_output
-                        else None
-                    ),
-                )
-        generate_validated_answer_service = model_services[
-            (DEFAULT_RESEARCH_MODEL, DEFAULT_RESEARCH_MODEL)
-        ]
     open_original_service = OpenOriginalService(
         object_storage=object_storage.adapter,
         unit_of_work_factory=create_document_read_unit_of_work_factory(database.session_factory),
@@ -1087,11 +758,11 @@ def build_api_container(
             ),
         ),
         retrieve_research_service=retrieve_research_service,
-        generate_validated_answer_service=generate_validated_answer_service,
+        generate_validated_answer_service=answers.default,
         answer_research_request_service=AnswerResearchRequestService(
             retrieval_service=retrieve_research_service,
-            generation_service=generate_validated_answer_service,
-            model_services=model_services,
+            generation_service=answers.default,
+            model_services=answers.by_model,
             tracer=operation_tracer,
         ),
         resolve_evidence_span_service=ResolveEvidenceSpanService(
