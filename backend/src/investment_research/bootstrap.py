@@ -152,6 +152,7 @@ from investment_research.modules.identity.application import (
     IdentityContextProvider,
 )
 from investment_research.modules.operations.application import (
+    MAX_RERANKING_REQUESTS_PER_UTC_MONTH,
     ExecuteProviderOperationService,
     FinalizeProviderOperationService,
     ProviderBudgetPolicy,
@@ -251,6 +252,30 @@ def _build_database_resources(
     return _DatabaseResources(
         engine=engine,
         session_factory=create_session_factory(engine),
+    )
+
+
+def _build_provider_operation_executor(
+    *,
+    session_factory: SessionFactory,
+    tracer: OpenTelemetryOperationTracer,
+    monthly_budget_micro_usd: int,
+    reranking_quota: RerankingRequestQuotaPolicy | None = None,
+    api_options: ApiCompositionOptions | None = None,
+) -> ExecuteProviderOperationService:
+    """Use one database binding for budget reservations and finalization."""
+
+    factory = create_provider_operation_unit_of_work_factory(session_factory)
+    return ExecuteProviderOperationService(
+        reservation_service=ReserveProviderOperationService(
+            unit_of_work_factory=factory,
+            budget_policy=ProviderBudgetPolicy(monthly_limit_micro_usd=monthly_budget_micro_usd),
+            reranking_quota_policy=reranking_quota,
+        ),
+        finalization_service=FinalizeProviderOperationService(unit_of_work_factory=factory),
+        tracer=tracer,
+        admit_attempt=api_options.admit_provider_attempt if api_options else None,
+        observe_completion=api_options.observe_provider_completion if api_options else None,
     )
 
 
@@ -434,24 +459,24 @@ def _assemble_api_container(
         if citable_units_enabled
         else create_openai_answer_generator
     )
-    if settings.acceptance_dense_index_path is not None:
+    if settings.acceptance_dense_index_path is not None or settings.query_providers is not None:
         monthly_budget = settings.provider_monthly_budget_micro_usd
         assert monthly_budget is not None
-        provider_operation_unit_of_work_factory = create_provider_operation_unit_of_work_factory(
-            database.session_factory
-        )
-        provider_operation_executor = ExecuteProviderOperationService(
-            reservation_service=ReserveProviderOperationService(
-                unit_of_work_factory=provider_operation_unit_of_work_factory,
-                budget_policy=ProviderBudgetPolicy(
-                    monthly_limit_micro_usd=monthly_budget,
-                ),
-            ),
-            finalization_service=FinalizeProviderOperationService(
-                unit_of_work_factory=provider_operation_unit_of_work_factory,
-            ),
+        provider_operation_executor = _build_provider_operation_executor(
+            session_factory=database.session_factory,
             tracer=operation_tracer,
+            monthly_budget_micro_usd=monthly_budget,
+            reranking_quota=(
+                RerankingRequestQuotaPolicy(
+                    monthly_request_limit=MAX_RERANKING_REQUESTS_PER_UTC_MONTH
+                )
+                if settings.query_providers is not None and citable_units_enabled
+                else None
+            ),
+            api_options=options,
         )
+    if settings.acceptance_dense_index_path is not None:
+        assert provider_operation_executor is not None
         acceptance_dense_index = DeterministicSqliteDenseIndex(
             settings.require_acceptance_dense_index_path()
         )
@@ -480,28 +505,7 @@ def _assemble_api_container(
     elif settings.query_providers is not None:
         provider_settings = settings.require_query_providers()
         generation_settings = settings.require_generation_provider()
-        monthly_budget = settings.provider_monthly_budget_micro_usd
-        assert monthly_budget is not None
-        provider_operation_unit_of_work_factory = create_provider_operation_unit_of_work_factory(
-            database.session_factory
-        )
-        provider_operation_executor = ExecuteProviderOperationService(
-            reservation_service=ReserveProviderOperationService(
-                unit_of_work_factory=provider_operation_unit_of_work_factory,
-                budget_policy=ProviderBudgetPolicy(
-                    monthly_limit_micro_usd=monthly_budget,
-                ),
-                reranking_quota_policy=(
-                    RerankingRequestQuotaPolicy(monthly_request_limit=500)
-                    if citable_units_enabled
-                    else None
-                ),
-            ),
-            finalization_service=FinalizeProviderOperationService(
-                unit_of_work_factory=provider_operation_unit_of_work_factory,
-            ),
-            tracer=operation_tracer,
-        )
+        assert provider_operation_executor is not None
         query_embedding_provider = create_openai_embedding_provider(
             api_key=provider_settings.embedding.api_key.get_secret_value(),
             embedding_config_version=provider_settings.embedding.config_version,
@@ -580,21 +584,10 @@ def _assemble_api_container(
                 ),
             ),
         )
-    if m1_query_retrieval is not None:
-        assert provider_operation_executor is not None
-        provider_operation_executor = replace(
-            provider_operation_executor,
-            admit_attempt=options.admit_provider_attempt,
-            observe_completion=options.observe_provider_completion,
-        )
+    if m1_query_retrieval is not None and options.wrap_dense_retriever is not None:
         m1_query_retrieval = replace(
             m1_query_retrieval,
-            provider_operation_executor=provider_operation_executor,
-            dense_retriever=(
-                options.wrap_dense_retriever(m1_query_retrieval.dense_retriever)
-                if options.wrap_dense_retriever is not None
-                else m1_query_retrieval.dense_retriever
-            ),
+            dense_retriever=options.wrap_dense_retriever(m1_query_retrieval.dense_retriever),
         )
     query_planner = None
     luna_reranker = None
@@ -801,21 +794,10 @@ def build_worker_container(
         index_active_chunks_service: IndexActiveChunksService | None = None
         index_processing_run_service: IndexProcessingRunService | None = None
         if settings.processing_profile == "m1":
-            monthly_budget = settings.require_m1_processing_configuration()
-            provider_operation_unit_of_work_factory = (
-                create_provider_operation_unit_of_work_factory(database.session_factory)
-            )
-            provider_operation_executor = ExecuteProviderOperationService(
-                reservation_service=ReserveProviderOperationService(
-                    unit_of_work_factory=provider_operation_unit_of_work_factory,
-                    budget_policy=ProviderBudgetPolicy(
-                        monthly_limit_micro_usd=monthly_budget,
-                    ),
-                ),
-                finalization_service=FinalizeProviderOperationService(
-                    unit_of_work_factory=provider_operation_unit_of_work_factory,
-                ),
+            provider_operation_executor = _build_provider_operation_executor(
+                session_factory=database.session_factory,
                 tracer=operation_tracer,
+                monthly_budget_micro_usd=settings.require_m1_processing_configuration(),
             )
             active_embedding_provider: EmbeddingProvider
             active_dense_index_writer: DenseIndexWriter
