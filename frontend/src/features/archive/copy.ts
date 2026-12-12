@@ -237,6 +237,8 @@ export const archiveCopy = {
       CHECKING_EVIDENCE: "Checking the answer and its evidence…",
     },
     resultLabel: "Validated answer",
+    scopeChanged:
+      "The question or source selection has changed. Submit again to see results for these inputs.",
     coverageLabel: "Evidence coverage",
     partialCoverageNote:
       "The available evidence does not fully answer the question.",
@@ -246,6 +248,8 @@ export const archiveCopy = {
   citation: {
     conflicts: "Conflicting evidence",
     resolving: "Resolving exact source…",
+    resolutionFailed: "This source could not be loaded.",
+    retryMissing: "Retry missing sources",
     publishedLabel: "Published",
     unknownDate: "Publication date unknown",
     pageLabel: "Page",

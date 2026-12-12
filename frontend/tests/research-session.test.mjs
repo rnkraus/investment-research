@@ -7,6 +7,8 @@ import {
   attachCitationSource,
   beginResearchSession,
   getResearchDisplaySteps,
+  researchScopeKey,
+  resolveMissingCitations,
 } from "../src/features/archive/research-session.ts";
 
 const REQUEST_ID = "10000000-0000-4000-8000-000000000001";
@@ -15,6 +17,109 @@ const STATEMENT_ID = "10000000-0000-4000-8000-000000000003";
 const SPAN_ID = "10000000-0000-7000-8000-000000000004";
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000005";
 const VERSION_ID = "10000000-0000-4000-8000-000000000006";
+
+test("the result scope tracks question, filters and the set of selected documents", () => {
+  const ids = ["b", "a"];
+  const scope = researchScopeKey("Revenue?", {}, ids);
+  assert.equal(scope, researchScopeKey("Revenue?", {}, ["a", "b"]));
+  assert.deepEqual(ids, ["b", "a"]);
+  assert.notEqual(scope, researchScopeKey("Margin?", {}, ids));
+  for (const filters of [
+    { company_id: "company" },
+    { published_from: "2026-01-01" },
+    { published_to: "2026-03-31" },
+    { source_attribution: "Analyst" },
+    { source_attribution_kind: "username" },
+  ]) {
+    assert.notEqual(scope, researchScopeKey("Revenue?", filters, ids));
+  }
+  for (const selection of [undefined, [], ["a"]]) {
+    assert.notEqual(scope, researchScopeKey("Revenue?", {}, selection));
+  }
+});
+
+function citedSession(ids) {
+  return {
+    ...beginResearchSession(),
+    status: "COMPLETED",
+    statements: ids.map((evidenceSpanId, order) => ({
+      statementId: String(order),
+      order,
+      text: "Revenue increased.",
+      citations: [
+        { evidenceSpanId, relationship: "SUPPORTS", displayOrder: 0 },
+      ],
+    })),
+  };
+}
+
+function resolvedSource(id) {
+  return { evidence_span_id: id, viewer_url: `/sources/${id}` };
+}
+
+test("a failed source preserves other citations and only missing IDs are retried", async () => {
+  const { signal } = new AbortController();
+  let session = citedSession(["a", "b", "a", "c", "d"]);
+  const update = (next) => {
+    session = next;
+  };
+  const requests = [];
+  await resolveMissingCitations(
+    session,
+    async (id) => {
+      requests.push(id);
+      if (id === "b") throw new Error("Offline");
+      if (id === "c") return resolvedSource("b");
+      if (id === "d")
+        return { ...resolvedSource(id), viewer_url: "/sources/b" };
+      return resolvedSource(id);
+    },
+    signal,
+    update,
+  );
+  assert.deepEqual(requests, ["a", "b", "c", "d"]);
+  const sources = () =>
+    session.statements.map(
+      (item) => item.citations[0].source?.evidence_span_id,
+    );
+  assert.deepEqual(sources(), ["a", undefined, "a", undefined, undefined]);
+  requests.length = 0;
+  await resolveMissingCitations(
+    session,
+    async (id) => {
+      requests.push(id);
+      return resolvedSource(id);
+    },
+    signal,
+    update,
+  );
+  assert.deepEqual(requests, ["b", "c", "d"]);
+  assert.deepEqual(sources(), ["a", "b", "a", "c", "d"]);
+});
+
+test("source resolution bounds concurrency and ignores late responses after cancellation", async () => {
+  const controller = new AbortController();
+  const pending = Promise.withResolvers();
+  const started = [];
+  const updates = [];
+  const done = resolveMissingCitations(
+    citedSession(["a", "b", "c", "d", "e"]),
+    async (id, signal) => {
+      assert.equal(signal, controller.signal);
+      started.push(id);
+      await pending.promise;
+      return resolvedSource(id);
+    },
+    controller.signal,
+    (session) => updates.push(session),
+  );
+  assert.deepEqual(started, ["a", "b", "c", "d"]);
+  controller.abort();
+  pending.resolve();
+  await done;
+  assert.equal(started.length, 4);
+  assert.deepEqual(updates, []);
+});
 
 function statementEvent(requestId = REQUEST_ID) {
   return {
