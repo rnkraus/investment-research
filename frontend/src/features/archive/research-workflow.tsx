@@ -20,6 +20,7 @@ import {
   type DocumentCatalogEntry,
   type EvidenceSpanResult,
   type ResearchModelOptions,
+  type ResearchRequestInput,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
@@ -100,12 +101,9 @@ export function ResearchWorkflow({
     DEFAULT_KEYWORD_STRATEGY,
   );
   const [submittedScope, setSubmittedScope] = useState<string>();
-  const scope = researchScopeKey(question, filters, documentIds);
-  const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const [storedSession, setSession] = useState<ResearchSession>(
     EMPTY_RESEARCH_SESSION,
   );
-  const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
   const [modelOptions, setModelOptions] = useState<ResearchModelOptions>();
@@ -118,6 +116,41 @@ export function ResearchWorkflow({
   const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(true);
   const [modelOptionsFailed, setModelOptionsFailed] = useState(false);
   const [modelOptionsRequestId, setModelOptionsRequestId] = useState(0);
+
+  const input: ResearchRequestInput | undefined =
+    documentIds === undefined || modelOptions === undefined
+      ? undefined
+      : {
+          question,
+          lexical_strategy: modelOptions.provider_enabled
+            ? lexicalStrategy
+            : undefined,
+          decompose_query:
+            modelOptions.query_decomposition_enabled === true &&
+            searchMode === "decomposition",
+          query_decomposition_mode:
+            modelOptions.automatic_query_decomposition_enabled === true &&
+            searchMode === "automatic"
+              ? "auto"
+              : undefined,
+          rerank_with_luna:
+            modelOptions.luna_reranking_enabled === true &&
+            searchMode === "luna",
+          generation_model: modelOptions.provider_enabled
+            ? generationModel
+            : DEFAULT_RESEARCH_MODEL,
+          support_model: modelOptions.provider_enabled
+            ? supportModel
+            : DEFAULT_RESEARCH_MODEL,
+          context: {
+            ...filters,
+            document_ids: documentIds,
+            temporal_mode: "CURRENT",
+          },
+        };
+  const scope = input && researchScopeKey(input);
+  const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
+  const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
 
   useEffect(() => {
     if (previewSource !== undefined) {
@@ -236,15 +269,7 @@ export function ResearchWorkflow({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (
-      documentIds === undefined ||
-      modelOptions === undefined ||
-      (modelOptions.provider_enabled &&
-        (!modelOptions.generation_models.includes(generationModel) ||
-          !modelOptions.support_models.includes(supportModel)))
-    ) {
-      return;
-    }
+    if (!input || !modelSelectionReady || requestController.current) return;
     const controller = startRequest();
     setSubmittedScope(scope);
     let currentSession = beginResearchSession();
@@ -254,34 +279,7 @@ export function ResearchWorkflow({
 
     try {
       for await (const researchEvent of apiClient.streamResearch(
-        {
-          question,
-          lexical_strategy: modelOptions.provider_enabled
-            ? lexicalStrategy
-            : undefined,
-          decompose_query:
-            modelOptions.query_decomposition_enabled === true &&
-            searchMode === "decomposition",
-          query_decomposition_mode:
-            modelOptions.automatic_query_decomposition_enabled === true &&
-            searchMode === "automatic"
-              ? "auto"
-              : undefined,
-          rerank_with_luna:
-            modelOptions.luna_reranking_enabled === true &&
-            searchMode === "luna",
-          generation_model: modelOptions.provider_enabled
-            ? generationModel
-            : DEFAULT_RESEARCH_MODEL,
-          support_model: modelOptions.provider_enabled
-            ? supportModel
-            : DEFAULT_RESEARCH_MODEL,
-          context: {
-            ...filters,
-            document_ids: documentIds,
-            temporal_mode: "CURRENT",
-          },
-        },
+        input,
         controller.signal,
       )) {
         if (controller.signal.aborted) return;

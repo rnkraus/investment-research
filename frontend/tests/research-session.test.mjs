@@ -18,12 +18,26 @@ const SPAN_ID = "10000000-0000-7000-8000-000000000004";
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000005";
 const VERSION_ID = "10000000-0000-4000-8000-000000000006";
 
+const request = {
+  question: "Revenue?",
+  generation_model: "gpt-6.2-sol",
+  support_model: "gpt-6.2-sol",
+  lexical_strategy: "weighted_or",
+  decompose_query: false,
+  rerank_with_luna: false,
+  context: { document_ids: ["b", "a"], temporal_mode: "CURRENT" },
+};
+
 test("the result scope tracks question, filters and the set of selected documents", () => {
-  const ids = ["b", "a"];
-  const scope = researchScopeKey("Revenue?", {}, ids);
-  assert.equal(scope, researchScopeKey("Revenue?", {}, ["a", "b"]));
-  assert.deepEqual(ids, ["b", "a"]);
-  assert.notEqual(scope, researchScopeKey("Margin?", {}, ids));
+  const scope = researchScopeKey(request);
+  const withContext = (changes) =>
+    researchScopeKey({
+      ...request,
+      context: { ...request.context, ...changes },
+    });
+  assert.equal(scope, withContext({ document_ids: ["a", "b"] }));
+  assert.deepEqual(request.context.document_ids, ["b", "a"]);
+  assert.notEqual(scope, researchScopeKey({ ...request, question: "Margin?" }));
   for (const filters of [
     { company_id: "company" },
     { published_from: "2026-01-01" },
@@ -31,10 +45,28 @@ test("the result scope tracks question, filters and the set of selected document
     { source_attribution: "Analyst" },
     { source_attribution_kind: "username" },
   ]) {
-    assert.notEqual(scope, researchScopeKey("Revenue?", filters, ids));
+    assert.notEqual(scope, withContext(filters));
   }
   for (const selection of [undefined, [], ["a"]]) {
-    assert.notEqual(scope, researchScopeKey("Revenue?", {}, selection));
+    assert.notEqual(scope, withContext({ document_ids: selection }));
+  }
+});
+
+test("each model and search option independently changes the result scope", () => {
+  const scope = researchScopeKey(request);
+  for (const change of [
+    { generation_model: "gpt-6-luna" },
+    { support_model: "gpt-5.6-terra" },
+    { lexical_strategy: "plain_or" },
+    { decompose_query: true },
+    { query_decomposition_mode: "auto" },
+    { rerank_with_luna: true },
+  ]) {
+    assert.notEqual(
+      scope,
+      researchScopeKey({ ...request, ...change }),
+      JSON.stringify(change),
+    );
   }
 });
 
