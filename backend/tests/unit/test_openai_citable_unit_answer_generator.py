@@ -420,6 +420,9 @@ def test_request_instructions_cover_independent_claims_and_evidence_gaps() -> No
     assert "Each statement is checked independently" in instructions
     assert "subject, metric, period, and units" in instructions
     assert "Select the supporting units before composing each statement" in instructions
+    assert "For customer lists, repeat the cited name or description." in instructions
+    assert "A missing name never proves\nnondisclosure." in instructions
+    assert 'Use "unnamed", "undisclosed", or equivalents only if explicitly cited.' in instructions
     assert "does not establish an archive-wide" in instructions
     assert "cite no units" in instructions
     assert "Examples illustrate wording and coverage rules only" in instructions
@@ -816,8 +819,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v21"
-    assert "citable-units-en-v21" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v23"
+    assert "citable-units-en-v23" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 
