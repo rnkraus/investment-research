@@ -13,6 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
 from investment_research.api.contracts import (
+    RESEARCH_QUESTION_LIMIT,
     AnswerCitationEvent,
     AnswerCompletedEvent,
     AnswerInsufficientEvent,
@@ -20,6 +21,8 @@ from investment_research.api.contracts import (
     ErrorCode,
     ErrorDetail,
     ErrorResponse,
+    QuestionSpellingInput,
+    QuestionSpellingSuggestion,
     ResearchContextEvent,
     ResearchFailedEvent,
     ResearchModelOptions,
@@ -34,6 +37,7 @@ from investment_research.api.contracts import (
 )
 from investment_research.api.dependencies import (
     AnswerResearchRequestServiceDependency,
+    CompanyServiceDependency,
     ContainerDependency,
     WorkspaceContextDependency,
 )
@@ -59,9 +63,39 @@ from investment_research.modules.research.contracts import (
     ValidatedAnswerResult,
 )
 from investment_research.modules.research.domain import AnswerState
+from investment_research.modules.research.spelling import suggest_question_spelling
 
 router = APIRouter(prefix="/api/v1/research-requests", tags=["research"])
 logger = logging.getLogger(__name__)
+
+
+@router.post(
+    "/spelling-suggestion",
+    response_model=QuestionSpellingSuggestion,
+    responses={422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def suggest_spelling(
+    request: QuestionSpellingInput,
+    context: WorkspaceContextDependency,
+    companies: CompanyServiceDependency,
+) -> QuestionSpellingSuggestion:
+    """Offer a local preview without creating a research request."""
+
+    try:
+        edits = suggest_question_spelling(request.question, context=context, companies=companies)
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=503,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="spelling suggestion is unavailable",
+        ) from None
+
+    corrected_length = len(request.question) + sum(
+        len(edit.replacement) - (edit.end - edit.start) for edit in edits
+    )
+    return QuestionSpellingSuggestion(
+        edits=edits if corrected_length <= RESEARCH_QUESTION_LIMIT else ()
+    )
 
 
 @router.get("/models", response_model=ResearchModelOptions)

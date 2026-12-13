@@ -16,6 +16,7 @@ import {
   type ProcessingRunResult,
   type ResearchModel,
   type ResearchModelOptions,
+  type QuestionSpellingSuggestion,
   type EvidenceSpanResult,
   type ApiErrorCode,
 } from "./contracts.ts";
@@ -155,6 +156,46 @@ export function isResearchModelOptions(
 
 export function isNonNegativeInteger(value: unknown): value is number {
   return Number.isInteger(value) && Number(value) >= 0;
+}
+
+export function isQuestionSpellingSuggestion(
+  value: unknown,
+  question: string,
+): value is QuestionSpellingSuggestion {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).length !== 1 ||
+    !Array.isArray(value.edits) ||
+    value.edits.length > 8
+  ) {
+    return false;
+  }
+  const characters = Array.from(question);
+  let correctedLength = question.length;
+  let previousEnd = 0;
+  for (const edit of value.edits) {
+    if (
+      !isRecord(edit) ||
+      Object.keys(edit).length !== 3 ||
+      !isNonNegativeInteger(edit.start) ||
+      !isNonNegativeInteger(edit.end) ||
+      edit.start < previousEnd ||
+      edit.end <= edit.start ||
+      edit.end > characters.length ||
+      typeof edit.replacement !== "string" ||
+      edit.replacement.length > 128 ||
+      !/^[A-Za-z]+(?:'s)?$/.test(edit.replacement)
+    ) {
+      return false;
+    }
+    const original = characters.slice(edit.start, edit.end).join("");
+    if (!/^[A-Za-z]+$/.test(original) || original === edit.replacement) {
+      return false;
+    }
+    previousEnd = edit.end;
+    correctedLength += edit.replacement.length - original.length;
+  }
+  return correctedLength <= 2_000;
 }
 
 export function isDocumentAccepted(value: unknown): value is DocumentAccepted {

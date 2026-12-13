@@ -71,6 +71,7 @@ group for documents without attribution. A three-dot disclosure beside each titl
 processing status, original link, document details, and the attribution and company editors.
 Permanent deletion controls remain at the top of the sidebar.
 
+Search mode, keyword strategy, and model settings sit above the question field.
 Answer and evidence-check model choices are independent under collapsed **Model settings**;
 their current pair is visible in the summary. **Search mode** starts at **Standard** and can
 offer **Automatic**, query decomposition, or Luna reranking when the API advertises them.
@@ -84,6 +85,11 @@ The local M1.5 profile shows available
 rejection details expanded in the
 failure card and labels them as unvalidated. The collapsed **Research details** section below
 the result shows the retrieved context.
+
+**Ask the archive** checks the question for reviewed spelling errors before starting research.
+When a suggestion exists, changed words are highlighted under the question field. **Accept
+correction** or **Use original** starts one research request. Editing the input clears the
+suggestion. A missing, invalid, or timed-out preview allows the original question to proceed.
 
 When a terminal event includes provider usage, a compact line above the result shows the recorded
 generation model, tokens, and estimated USD cost when available. It labels incomplete and

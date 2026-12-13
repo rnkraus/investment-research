@@ -15,6 +15,92 @@ test.beforeEach(async ({ context }) => {
   );
 });
 
+for (const choice of [
+  "Accept correction",
+  "Use original",
+  "Edit question",
+  "Unavailable",
+] as const) {
+  test(`spelling preview sends one research request: ${choice}`, async ({
+    page,
+    context,
+  }) => {
+    const original = "Which costumers does IREN have?";
+    const corrected = "Which customers does IREN have?";
+    const checked: string[] = [];
+    const submitted: string[] = [];
+    await context.route(
+      "**/api/v1/research-requests/spelling-suggestion",
+      (route) => {
+        const { question } = route.request().postDataJSON();
+        checked.push(question);
+        if (choice === "Unavailable") return route.fulfill({ status: 503 });
+        return route.fulfill({
+          json: {
+            edits:
+              question === original
+                ? [{ start: 6, end: 15, replacement: "customers" }]
+                : [],
+          },
+        });
+      },
+    );
+    await context.route("**/api/v1/research-requests", (route) => {
+      submitted.push(route.request().postDataJSON().question);
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `event: answer.insufficient\ndata: ${JSON.stringify({
+          event: "answer.insufficient",
+          schema_version: "1.0",
+          research_request_id: "10000000-0000-4000-8000-000000000001",
+          coverage: "INSUFFICIENT",
+          message: "No supporting evidence found.",
+        })}\n\n`,
+      });
+    });
+    await page.goto("/");
+    const question = page.getByLabel("Research question");
+    const ask = page.getByRole("button", {
+      name: "Ask the archive",
+      exact: true,
+    });
+    const preview = page.getByRole("complementary", { name: "Did you mean?" });
+    await question.fill(original);
+    await ask.click();
+
+    if (choice !== "Unavailable") {
+      await expect(preview.locator("mark")).toHaveText("customers");
+      const questionBox = (await question.boundingBox())!;
+      expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(
+        questionBox.y + questionBox.height,
+      );
+      expect(submitted).toEqual([]);
+      await expect(ask).toBeDisabled();
+      if (choice === "Edit question") {
+        await question.fill(corrected);
+        await expect(preview).toHaveCount(0);
+        await ask.click();
+      } else {
+        await preview
+          .getByRole("button", { name: choice, exact: true })
+          .click();
+      }
+    }
+
+    await expect(page.getByText("No supporting evidence found.")).toBeVisible();
+    const selected =
+      choice === "Accept correction" || choice === "Edit question"
+        ? corrected
+        : original;
+    await expect(question).toHaveValue(selected);
+    await expect(preview).toHaveCount(0);
+    expect(checked).toEqual(
+      choice === "Edit question" ? [original, corrected] : [original],
+    );
+    expect(submitted).toEqual([selected]);
+  });
+}
+
 test("Automatic search and the keyword strategy are independent request choices", async ({
   page,
   context,
@@ -66,7 +152,17 @@ test("Automatic search and the keyword strategy are independent request choices"
   );
   await strategy.selectOption({ label: "Simple OR" });
   const question = "What was revenue, and why did it grow?";
-  await page.getByLabel("Research question").fill(question);
+  const questionField = research.getByLabel("Research question");
+  const questionBox = (await questionField.boundingBox())!;
+  for (const control of [
+    mode,
+    strategy,
+    research.getByTestId("model-settings"),
+  ]) {
+    const box = (await control.boundingBox())!;
+    expect(box.y + box.height).toBeLessThanOrEqual(questionBox.y);
+  }
+  await questionField.fill(question);
   const request = page.waitForRequest(
     (request) =>
       new URL(request.url()).pathname === "/api/v1/research-requests",

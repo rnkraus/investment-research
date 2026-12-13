@@ -23,6 +23,7 @@ This directory contains thin FastAPI route modules. A route owns HTTP parsing, d
 | `documents.py`  | `GET /api/v1/documents/{document_id}/versions/{version_id}/original` | Returns an authorized, integrity-checked current PDF or text original.               |
 | `processing.py` | `GET /api/v1/processing-runs/{processing_run_id}`                    | Returns one workspace-scoped run state with safe failure details.                   |
 | `research.py`   | `GET /api/v1/research-requests/models`                               | Advertises the enabled models and search options.                                   |
+| `research.py`   | `POST /api/v1/research-requests/spelling-suggestion`                  | Previews local spelling edits without starting research.                            |
 | `research.py`   | `POST /api/v1/research-requests`                                     | Streams progress, context, and a validated answer or safe terminal outcome.        |
 | `evidence.py`   | `GET /api/v1/evidence-spans/{evidence_span_id}`                      | Resolves one authorized streamed citation to its exact active source.               |
 
@@ -134,6 +135,11 @@ ordered citations and one completion event. Rejected results and full abstention
 validated statement or citation events. Local M1.5 failures can include the rejected claims, check
 reasons, and selected excerpts as diagnostics. Stream responses disable caching, content sniffing,
 and intermediary transformations so progress frames can be delivered promptly.
+
+The spelling preview uses a reviewed English typo list and scoped company lookup for names,
+tickers, and ambiguous wording. It returns up to eight code-point replacements for the exact
+input. This read-only request makes no provider calls and creates no research or billing record.
+The browser submits the chosen question separately through the normal research route.
 
 Provider-backed completion and insufficient-evidence events can include `provider_usage` for the
 same workspace and request. The summary includes reported tokens and usage-based micro-USD

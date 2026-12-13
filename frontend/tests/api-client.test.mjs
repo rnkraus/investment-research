@@ -831,6 +831,33 @@ test("streamResearch rejects invalid provider usage amounts", async () => {
   await assert.rejects(collectResearch(client), ApiProtocolError);
 });
 
+test("spelling suggestions bind safe code-point edits to the exact submitted text", async () => {
+  const question = "📈 revnue in Q3";
+  const edits = [{ start: 2, end: 8, replacement: "revenue" }];
+  const clientFor = (responseEdits) =>
+    createApiClient(async (path, init) => {
+      assert.equal(path, "/api/v1/research-requests/spelling-suggestion");
+      assert.equal(init.method, "POST");
+      assert.deepEqual(JSON.parse(init.body), { question });
+      return Response.json({ edits: responseEdits });
+    });
+
+  assert.deepEqual(await clientFor(edits).suggestQuestionSpelling(question), {
+    edits,
+  });
+  for (const invalid of [
+    [{ start: 1, end: 8, replacement: "revenue" }],
+    [{ start: 12, end: 14, replacement: "Q" }],
+    [edits[0], edits[0]],
+    [{ ...edits[0], replacement: "revenue not" }],
+  ]) {
+    await assert.rejects(
+      clientFor(invalid).suggestQuestionSpelling(question),
+      ApiProtocolError,
+    );
+  }
+});
+
 test("streamResearch sends independently selected answer and support models", async () => {
   let requestPath;
   let requestBody;

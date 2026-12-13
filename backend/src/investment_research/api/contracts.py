@@ -46,6 +46,7 @@ from investment_research.modules.research.contracts import (
     ResearchProgressStage,
 )
 from investment_research.modules.research.domain import TemporalMode
+from investment_research.modules.research.spelling import MAX_SPELLING_EDITS, QuestionSpellingEdit
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
     LexicalSearchStrategy,
@@ -59,7 +60,10 @@ LanguageCode = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"),
 ]
-Question = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2_000)]
+RESEARCH_QUESTION_LIMIT = 2_000
+Question = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=RESEARCH_QUESTION_LIMIT)
+]
 SafeMessage = Annotated[str, StringConstraints(min_length=1, max_length=500)]
 
 
@@ -246,6 +250,18 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     lexical_strategy: LexicalSearchStrategy | None = None
+
+
+class QuestionSpellingInput(StrictContract):
+    """Preserve the exact question so suggestion offsets align with its text."""
+
+    question: str = Field(strict=True, min_length=1, max_length=RESEARCH_QUESTION_LIMIT)
+
+
+class QuestionSpellingSuggestion(StrictContract):
+    """Ordered, non-overlapping edits for a single question."""
+
+    edits: tuple[QuestionSpellingEdit, ...] = Field(max_length=MAX_SPELLING_EDITS)
 
 
 class ResearchModelOptions(StrictContract):

@@ -29,6 +29,8 @@ from investment_research.api.routes.research import stream_research_events
 from investment_research.infrastructure.logging import configure_logging
 from investment_research.infrastructure.operations.opentelemetry import OpenTelemetryOperationTracer
 from investment_research.main import create_app
+from investment_research.modules.companies.application import CompanyService
+from investment_research.modules.companies.contracts import CompanyListPage, CompanyListQuery
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
     EvidenceValidationDecision,
@@ -331,6 +333,34 @@ def research_client(
 
     with TestClient(application) as client:
         yield client, fake_service
+
+
+def test_spelling_preview_uses_workspace_context_without_starting_research(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def list_companies(
+        _service: CompanyService, context: WorkspaceContext, query: CompanyListQuery
+    ) -> CompanyListPage:
+        assert context == make_context()
+        assert query.normalized_query == "reveneu"
+        return CompanyListPage(items=(), next_cursor=None)
+
+    monkeypatch.setattr(CompanyService, "list_companies", list_companies)
+    client, service = research_client
+    path = "/api/v1/research-requests/spelling-suggestion"
+
+    response = client.post(path, json={"question": "  What was reveneu?"})
+    assert response.status_code == 200
+    assert response.json() == {"edits": [{"start": 11, "end": 18, "replacement": "revenue"}]}
+    assert client.post(path, json={"question": "x" * 2_001}).status_code == 422
+    assert (
+        client.post(
+            path, json={"question": QUESTION, "workspace_id": str(WORKSPACE_ID)}
+        ).status_code
+        == 422
+    )
+    assert service.calls == []
 
 
 @pytest.mark.parametrize("fails", [False, True])

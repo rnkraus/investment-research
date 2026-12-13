@@ -21,6 +21,7 @@ import {
   type ProcessingRunResult,
   type PastedTextDocumentInput,
   type ResearchRequestInput,
+  type QuestionSpellingSuggestion,
   type ArchiveFilters,
   type DocumentListFilters,
   type ResearchModelOptions,
@@ -34,6 +35,7 @@ import {
   isUuid,
   isArchiveSearchResult,
   isResearchModelOptions,
+  isQuestionSpellingSuggestion,
   isDocumentAccepted,
   isProcessingRunResult,
   isCompanySummary,
@@ -88,6 +90,7 @@ export type {
   OriginalSource,
   PastedTextDocumentInput,
   ProcessingRunResult,
+  QuestionSpellingEdit,
   ReplaceDocumentCompaniesCommand,
   ReplaceDocumentSourceAttribution,
   ResearchModel,
@@ -505,6 +508,26 @@ export function createApiClient(
         "/api/v1/research-requests/models",
         isResearchModelOptions,
         { signal },
+      );
+    },
+
+    suggestQuestionSpelling(
+      question: string,
+      signal?: AbortSignal,
+    ): Promise<QuestionSpellingSuggestion> {
+      return requestJson(
+        fetchImplementation,
+        "/api/v1/research-requests/spelling-suggestion",
+        (value): value is QuestionSpellingSuggestion =>
+          isQuestionSpellingSuggestion(value, question),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          cache: "no-store",
+          body: JSON.stringify({ question }),
+          signal,
+        },
+        1_500,
       );
     },
 

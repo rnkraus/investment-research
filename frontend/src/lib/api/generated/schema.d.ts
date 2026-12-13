@@ -356,6 +356,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/research-requests/spelling-suggestion": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Suggest Spelling
+         * @description Offer a local preview without creating a research request.
+         */
+        readonly post: operations["suggest_spelling_api_v1_research_requests_spelling_suggestion_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/health": {
         readonly parameters: {
             readonly query?: never;
@@ -1185,6 +1205,34 @@ export interface components {
          * @enum {string}
          */
         readonly QueryDecompositionMode: "off" | "auto" | "always";
+        /**
+         * QuestionSpellingEdit
+         * @description One proposed replacement, using code-point offsets into the submitted question.
+         */
+        readonly QuestionSpellingEdit: {
+            /** End */
+            readonly end: number;
+            /** Replacement */
+            readonly replacement: string;
+            /** Start */
+            readonly start: number;
+        };
+        /**
+         * QuestionSpellingInput
+         * @description Preserve the exact question so suggestion offsets align with its text.
+         */
+        readonly QuestionSpellingInput: {
+            /** Question */
+            readonly question: string;
+        };
+        /**
+         * QuestionSpellingSuggestion
+         * @description Ordered, non-overlapping edits for a single question.
+         */
+        readonly QuestionSpellingSuggestion: {
+            /** Edits */
+            readonly edits: readonly components["schemas"]["QuestionSpellingEdit"][];
+        };
         /**
          * ReadinessResponse
          * @description Public readiness result without dependency or failure details.
@@ -2622,6 +2670,48 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ResearchModelOptions"];
+                };
+            };
+        };
+    };
+    readonly suggest_spelling_api_v1_research_requests_spelling_suggestion_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["QuestionSpellingInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["QuestionSpellingSuggestion"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Service Unavailable */
+            readonly 503: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
         };
