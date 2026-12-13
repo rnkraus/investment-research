@@ -626,8 +626,8 @@ def test_research_models_endpoint_reports_actual_runtime_availability(
     assert provider_response.status_code == 200
     assert provider_response.json() == {
         "provider_enabled": True,
-        "generation_models": ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
-        "support_models": ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
+        "generation_models": ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"],
+        "support_models": ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"],
         "query_decomposition_enabled": True,
         "automatic_query_decomposition_enabled": True,
         "luna_reranking_enabled": True,

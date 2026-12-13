@@ -2125,7 +2125,8 @@
           "gpt-5.6-terra",
           "gpt-5.6-luna",
           "gpt-6.2-sol",
-          "gpt-6-luna"
+          "gpt-6-luna",
+          "gpt-6.1-terra"
         ],
         "title": "ResearchModel",
         "type": "string"

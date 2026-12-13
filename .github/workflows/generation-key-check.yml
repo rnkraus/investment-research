@@ -53,12 +53,13 @@ jobs:
               finally:
                   connection.close()
 
-          metadata_status = request_status("GET", "/v1/models/gpt-5.6-terra")
+          model = "gpt-6.1-terra"
+          metadata_status = request_status("GET", f"/v1/models/{model}")
           print(f"Model metadata http_status={metadata_status or 'connection_or_timeout'} (informational).")
 
           # Exact question from fixtures/m1/manifest.yaml; no private archive content or tools.
           body = json.dumps({
-              "model": "gpt-5.6-terra",
+              "model": model,
               "input": "What dividend did Northstar Grid Analytics declare for FY2026?",
               "reasoning": {"effort": "none"},
               "max_output_tokens": 16,
