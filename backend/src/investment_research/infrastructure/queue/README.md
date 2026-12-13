@@ -24,8 +24,8 @@ generation-zero event. Trusted identity, readiness-before-claim, closed claim tr
 bounded private publication, and fenced receipts replace direct post-commit Celery publication.
 Expected broker failures preserve the original and the existing `CAPTURED` response. An absent
 claim is a no-op, not proof of delivery. The legacy `CeleryProcessingDispatcher` remains available
-for explicit compatibility use but is no longer the normal API capture adapter. Current purge
-delivery remains unchanged. See the [delivery guide](../../modules/delivery/README.md).
+for explicit compatibility use but is no longer the normal API capture adapter. Purge jobs use direct
+post-commit publication with bounded outbox repair for eligible pending deletions. See the [delivery guide](../../modules/delivery/README.md).
 
 The worker repair task and manual command reuse canonical bounded repair. Its single periodic
 scheduler is part of `compose.yaml` and an API startup dependency. It retains broker-only secrets,
@@ -144,13 +144,12 @@ resolves its server-controlled identity and the service reads exact cleanup targ
 state. A completed receipt makes duplicate execution a no-op; neither the broker nor its task ID
 is the authority for completion.
 
-Only `DocumentPurgePendingError` schedules automatic retries: up to four after the initial
-delivery, with exponential backoff, jitter, and a 30-second cap. Each attempt has a 300-second soft
-limit and a 330-second hard limit, below the 420-second broker visibility timeout. A soft timeout
-becomes a safe pending-cleanup error. Malformed or unauthorized jobs are not retried. Worker-loss
-redelivery is separate from the scheduled-retry count. Exhaustion never restores the source or
-claims completion; PostgreSQL retains the pending receipt for a later explicit retry. Durable
-outbox publication and periodic reconciliation remain M2 work.
+Celery schedules up to four retries for `DocumentPurgePendingError` with exponential backoff,
+jitter and a 30-second cap. Each attempt has a 300-second soft limit and a 330-second hard
+limit. Malformed or unauthorized jobs are rejected. The periodic worker and manual repair
+command can republish eligible pending work after the 420-second grace period. For tracked
+deletions, all deliveries share a durable ceiling of five automatic cleanup starts.
+Exhaustion leaves the document excluded and its receipt pending for explicit retry.
 
 Processing and purge reuse the same lazy process-local container and storage/vector clients.
 Task definitions are registered on their own Celery application rather than shared between app

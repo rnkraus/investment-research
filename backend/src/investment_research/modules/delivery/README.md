@@ -389,10 +389,18 @@ and document ID. A repeat submission reuses that receipt without resetting deliv
 The scoped foreign key survives document removal. Completion cancels the purge event and clears
 any lease in the same transaction. The deletion receipt remains authoritative for completion.
 
-Only processing events participate in the current outbox drain and repair scans. The API still
-publishes purge jobs directly after commit. A pending event alone cannot establish whether the
-broker received that publication. Periodic purge delivery requires global attempt accounting
-and isolated failure verification before activation.
+The API publishes a purge job directly after commit. The periodic worker and the manual
+repair command also consider pending deletions within the existing shared sweep budget.
+The targeted capture path remains processing-only. A pending event alone cannot establish
+whether the broker received the initial job.
+
+Repair waits 420 seconds after the most recent admission, publication or cleanup start.
+It requires a pending receipt, a matching excluded document and durable attempt accounting.
+Previously started work with an unknown start time is excluded. Each generation allows up to
+three publication claims. A published job that remains incomplete can advance to another
+generation, up to three generations total. Across all deliveries the worker allows five
+automatic cleanup starts. Confirming an exhausted pending deletion grants one additional
+start without resetting the count. Older receipts without accounting retain direct delivery.
 
 See the accepted [M2 contracts](../../../../../docs/15-m2-contracts.md) and
 [implementation plan](../../../../../docs/12-m2-implementation-plan.md). Existing backend unit and

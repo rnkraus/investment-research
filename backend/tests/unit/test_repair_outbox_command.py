@@ -178,7 +178,7 @@ def test_target_limit_is_a_completed_bounded_pass_not_a_global_drain(
 
 
 @pytest.mark.parametrize("profile_name", ["m1", "m0-regression"])
-def test_composition_shares_worker_attempt_ceiling_and_strips_database_from_publisher(
+def test_command_enables_purge_with_worker_ceiling_and_broker_only_publisher(
     monkeypatch: pytest.MonkeyPatch, profile_name: str
 ) -> None:
     settings = OutboxRepairSettings.model_validate({"processing_profile": profile_name})
@@ -190,7 +190,9 @@ def test_composition_shares_worker_attempt_ceiling_and_strips_database_from_publ
     service = repair_outbox.create_repair_service(settings, engine)
     profile = M1_PROCESSING_PROFILE if profile_name == "m1" else M0_0_PROCESSING_PROFILE
     factory.assert_called_once_with(
-        session_factory.return_value, maximum_processing_attempts=profile.maximum_attempts
+        session_factory.return_value,
+        maximum_processing_attempts=profile.maximum_attempts,
+        enable_purge_repair=True,
     )
     assert service.maximum_attempts == profile.maximum_attempts
     assert service.unit_of_work_factory is factory.return_value
