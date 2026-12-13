@@ -36,6 +36,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
 from investment_research.modules.evidence.domain import ValidationRule
+from investment_research.modules.operations.domain import ResearchUsageSummary
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
     M1_5_STATEMENT_EVIDENCE_LIMIT,
@@ -390,6 +391,9 @@ class AnswerCompletedEvent(StreamEventBase):
 
     event: Literal["answer.completed"] = "answer.completed"
     coverage: CoverageStatus
+    provider_usage: ResearchUsageSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class AnswerInsufficientEvent(StreamEventBase):
@@ -398,6 +402,9 @@ class AnswerInsufficientEvent(StreamEventBase):
     event: Literal["answer.insufficient"] = "answer.insufficient"
     coverage: Literal[CoverageStatus.INSUFFICIENT] = CoverageStatus.INSUFFICIENT
     message: SafeMessage
+    provider_usage: ResearchUsageSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
 
 class RejectedEvidenceRange(StrictContract):

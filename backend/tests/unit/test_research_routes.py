@@ -47,12 +47,14 @@ from investment_research.modules.operations.application import (
     FinalizeProviderOperationService,
     ProviderCostPolicy,
     ProviderOperationAttempt,
+    ReadResearchUsageService,
     ReserveProviderOperationService,
 )
 from investment_research.modules.operations.domain import (
     ProviderOperationErrorCode,
     ProviderOperationKind,
     ProviderUsage,
+    ResearchUsageSummary,
 )
 from investment_research.modules.research.answer_validation import (
     GenerateValidatedAnswerService,
@@ -258,6 +260,50 @@ def parse_server_sent_events(body: str) -> list[dict[str, Any]]:
         payload = json.loads(lines[1].removeprefix("data: "))
         decoded.append({"event_name": event_name, "payload": payload})
     return decoded
+
+
+@pytest.mark.parametrize("state", [AnswerState.STREAMED, AnswerState.INSUFFICIENT])
+@pytest.mark.parametrize("available", [True, False])
+def test_research_terminal_usage_is_scoped_and_best_effort(
+    state: AnswerState, available: bool
+) -> None:
+    service = FakeAnswerResearchRequestService()
+    service.result = make_result(state=state)
+    usage_service = Mock(spec=ReadResearchUsageService)
+    usage = ResearchUsageSummary(
+        generation_model="gpt-6.2-sol",
+        input_tokens=130,
+        output_tokens=0,
+        estimated_cost_micro_usd=7,
+        conservative_cost_micro_usd=20,
+        unknown_usage_attempts=1,
+    )
+    usage_service.summarize.return_value = usage
+    if not available:
+        usage_service.summarize.side_effect = SQLAlchemyError("synthetic usage read failure")
+
+    async def collect() -> str:
+        return "".join(
+            [
+                frame.decode()
+                async for frame in stream_research_events(
+                    cast(AnswerResearchRequestService, service),
+                    make_context(),
+                    ResearchRetrievalInput(question=QUESTION),
+                    None,
+                    usage_service=usage_service,
+                )
+            ]
+        )
+
+    events = parse_server_sent_events(asyncio.run(collect()))
+    expected_event = "answer.completed" if state is AnswerState.STREAMED else "answer.insufficient"
+    assert events[-1]["event_name"] == expected_event
+    assert events[-1]["payload"].get("provider_usage") == (
+        usage.model_dump() if available else None
+    )
+    assert all("provider_usage" not in event["payload"] for event in events[:-1])
+    usage_service.summarize.assert_called_once_with(make_context(), REQUEST_ID)
 
 
 @pytest.fixture

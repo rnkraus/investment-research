@@ -7,6 +7,8 @@ from contextlib import suppress
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, status
+from pydantic import ValidationError
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import StreamingResponse
 
@@ -42,6 +44,8 @@ from investment_research.api.research_diagnostics import (
 )
 from investment_research.infrastructure.logging import current_request_id
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
+from investment_research.modules.operations.application import ReadResearchUsageService
+from investment_research.modules.operations.domain import ResearchUsageSummary
 from investment_research.modules.research.application import ResearchProviderUnavailableError
 from investment_research.modules.research.citable_unit_contracts import CitableUnitLimitError
 from investment_research.modules.research.contracts import (
@@ -82,6 +86,7 @@ def build_research_stream_events(
     result: ValidatedAnswerResult,
     *,
     diagnostic: ResearchRejectionDiagnostic | None = None,
+    provider_usage: ResearchUsageSummary | None = None,
 ) -> tuple[ResearchStreamEvent, ...]:
     """Map one validated terminal aggregate to safe public stream events."""
 
@@ -93,6 +98,7 @@ def build_research_stream_events(
             AnswerInsufficientEvent(
                 research_request_id=request_id,
                 message=result.answer.rendered_text,
+                provider_usage=provider_usage,
             ),
         )
 
@@ -150,6 +156,7 @@ def build_research_stream_events(
         AnswerCompletedEvent(
             research_request_id=request_id,
             coverage=ApiCoverageStatus(result.answer.coverage_status.value),
+            provider_usage=provider_usage,
         )
     )
     return tuple(events)
@@ -173,6 +180,7 @@ async def stream_research_events(
     http_request_id: UUID | None,
     *,
     rejection_details_enabled: bool = False,
+    usage_service: ReadResearchUsageService | None = None,
 ) -> AsyncGenerator[bytes]:
     """Deliver real progress while bounded synchronous research runs in a worker thread."""
 
@@ -227,7 +235,17 @@ async def stream_research_events(
                 on_context=publish_context,
                 on_rejection=capture_rejection if rejection_details_enabled else None,
             )
-            terminal_events = build_research_stream_events(result, diagnostic=rejection_diagnostic)
+            provider_usage = None
+            if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
+                try:
+                    provider_usage = await run_in_threadpool(
+                        usage_service.summarize, context, result.answer.research_request_id
+                    )
+                except SQLAlchemyError, ValidationError:
+                    logger.warning("research.usage_summary_unavailable")
+            terminal_events = build_research_stream_events(
+                result, diagnostic=rejection_diagnostic, provider_usage=provider_usage
+            )
         except ResearchProviderUnavailableError as error:
             terminal_events = (
                 ResearchFailedEvent(
@@ -366,6 +384,7 @@ def answer_research_request(
                 container.settings.research_profile == "m1-5-citable-units"
                 or container.settings.local_model_failure_output
             ),
+            usage_service=container.research_usage_service,
         ),
         media_type="text/event-stream",
         headers={

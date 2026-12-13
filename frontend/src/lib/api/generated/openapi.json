@@ -64,6 +64,17 @@
             "title": "Event",
             "type": "string"
           },
+          "provider_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchUsageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "research_request_id": {
             "format": "uuid",
             "title": "Research Request Id",
@@ -168,6 +179,17 @@
             "minLength": 1,
             "title": "Message",
             "type": "string"
+          },
+          "provider_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchUsageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
           },
           "research_request_id": {
             "format": "uuid",
@@ -2351,6 +2373,87 @@
             "$ref": "#/components/schemas/ResearchFailedEvent"
           }
         ]
+      },
+      "ResearchUsageSummary": {
+        "additionalProperties": false,
+        "description": "Content-free provider usage for one completed research request.",
+        "properties": {
+          "conservative_cost_micro_usd": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Conservative Cost Micro Usd",
+            "type": "integer"
+          },
+          "estimated_cost_micro_usd": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Micro Usd"
+          },
+          "generation_model": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "minLength": 1,
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generation Model"
+          },
+          "input_tokens": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Tokens"
+          },
+          "output_tokens": {
+            "anyOf": [
+              {
+                "maximum": 9007199254740991,
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Tokens"
+          },
+          "unknown_usage_attempts": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "title": "Unknown Usage Attempts",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "generation_model",
+          "input_tokens",
+          "output_tokens",
+          "estimated_cost_micro_usd",
+          "conservative_cost_micro_usd",
+          "unknown_usage_attempts"
+        ],
+        "title": "ResearchUsageSummary",
+        "type": "object"
       },
       "SourceAttributionChoice": {
         "additionalProperties": false,

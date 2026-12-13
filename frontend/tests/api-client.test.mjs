@@ -751,6 +751,14 @@ test("streamResearch decodes validated events split across network chunks", asyn
       schema_version: "1.0",
       research_request_id: RESEARCH_REQUEST_ID,
       coverage: "COMPLETE",
+      provider_usage: {
+        generation_model: "gpt-6.2-sol",
+        input_tokens: 120,
+        output_tokens: 0,
+        estimated_cost_micro_usd: 0,
+        conservative_cost_micro_usd: 0,
+        unknown_usage_attempts: 0,
+      },
     },
   ].map((event) => `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`);
   const wirePayload = `: keep-alive\n\n${frames.join("")}`.replaceAll(
@@ -792,6 +800,35 @@ test("streamResearch decodes validated events split across network chunks", asyn
     ],
   );
   assert.equal(events[3].evidence_span_id, EVIDENCE_SPAN_ID);
+  assert.equal(events[4].provider_usage.output_tokens, 0);
+  assert.equal(events[4].provider_usage.estimated_cost_micro_usd, 0);
+});
+
+test("streamResearch rejects invalid provider usage amounts", async () => {
+  const event = {
+    event: "answer.completed",
+    schema_version: "1.0",
+    research_request_id: RESEARCH_REQUEST_ID,
+    coverage: "COMPLETE",
+    provider_usage: {
+      generation_model: "gpt-6.2-sol",
+      input_tokens: 120,
+      output_tokens: 10,
+      estimated_cost_micro_usd: Number.MAX_SAFE_INTEGER + 1,
+      conservative_cost_micro_usd: 0,
+      unknown_usage_attempts: 0,
+    },
+  };
+  const client = createApiClient(
+    async () =>
+      new Response(
+        `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      ),
+  );
+  await assert.rejects(collectResearch(client), ApiProtocolError);
 });
 
 test("streamResearch sends independently selected answer and support models", async () => {

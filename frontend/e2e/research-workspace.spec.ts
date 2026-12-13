@@ -36,6 +36,14 @@ test("Automatic search and the keyword strategy are independent request choices"
     research_request_id: "10000000-0000-4000-8000-000000000001",
     coverage: "INSUFFICIENT",
     message: "No supporting evidence found.",
+    provider_usage: {
+      generation_model: null,
+      input_tokens: null,
+      output_tokens: null,
+      estimated_cost_micro_usd: null,
+      conservative_cost_micro_usd: 100,
+      unknown_usage_attempts: 1,
+    },
   };
   let submissions = 0;
   await context.route("**/api/v1/research-requests", (route) => {
@@ -73,7 +81,10 @@ test("Automatic search and the keyword strategy are independent request choices"
     lexical_strategy: "plain_or",
   });
   const result = page.getByText("No supporting evidence found.");
+  const usage = page.getByText("Some usage unavailable", { exact: false });
   await expect(result).toBeVisible();
+  await expect(usage).toContainText("$0.0001 counted conservatively");
+  await expect(usage).not.toContainText("Est.");
   await page.getByTestId("model-settings").locator("summary").click();
   for (const [control, alternate] of [
     [mode, "standard"],
@@ -84,8 +95,10 @@ test("Automatic search and the keyword strategy are independent request choices"
     const original = await control.inputValue();
     await control.selectOption(alternate);
     await expect(result).toHaveCount(0);
+    await expect(usage).toHaveCount(0);
     await control.selectOption(original);
     await expect(result).toBeVisible();
+    await expect(usage).toBeVisible();
   }
   expect(submissions).toBe(1);
 });
@@ -115,7 +128,19 @@ test("adjacent citations stay compact and open the correct original on desktop a
       display_order: index,
       relationship: "SUPPORTS",
     })),
-    { ...stream, event: "answer.completed", coverage: "COMPLETE" },
+    {
+      ...stream,
+      event: "answer.completed",
+      coverage: "COMPLETE",
+      provider_usage: {
+        generation_model: "gpt-6.2-sol",
+        input_tokens: 12_480,
+        output_tokens: 842,
+        estimated_cost_micro_usd: 18_400,
+        conservative_cost_micro_usd: 0,
+        unknown_usage_attempts: 0,
+      },
+    },
   ];
   await context.route("**/api/v1/research-requests", (route) =>
     route.fulfill({
@@ -172,6 +197,11 @@ test("adjacent citations stay compact and open the correct original on desktop a
     name: "Open original source: Quarterly release · Page 2",
   });
   await expect(citation).toBeVisible();
+  await expect(
+    page.getByText("12,480 input tokens", { exact: false }),
+  ).toHaveText(
+    "GPT-6.2 Sol · 12,480 input tokens · 842 output tokens · Est. $0.0184 · Vector database query charges excluded",
+  );
   await expect(page.locator("blockquote")).toBeHidden();
   await page.getByText("Show cited text", { exact: true }).click();
   await expect(page.locator("blockquote")).toHaveText(excerpts.join(" "));
