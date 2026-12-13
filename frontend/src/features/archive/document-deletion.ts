@@ -1,7 +1,9 @@
-import type {
-  DocumentDeletionResult,
-  DocumentDeletionsAccepted,
-} from "../../lib/api/client";
+import {
+  ApiRequestError,
+  type DocumentDeletionInput,
+  type DocumentDeletionResult,
+  type DocumentDeletionsAccepted,
+} from "../../lib/api/client.ts";
 
 export interface DeletionBatch {
   readonly documentIds: readonly string[];
@@ -41,6 +43,40 @@ export function acceptDeletionBatch(
     dispatchPendingDocumentIds: accepted.dispatch_pending_document_ids,
     unavailableDocumentIds: [],
   };
+}
+
+/** Only a definitive rejection rules out admission of this submission. */
+export async function submitDeletionBatch(
+  batch: DeletionBatch,
+  client: {
+    deleteDocuments(
+      input: DocumentDeletionInput,
+      signal: AbortSignal,
+    ): Promise<DocumentDeletionsAccepted>;
+  },
+  signal: AbortSignal,
+): Promise<{
+  outcome: "accepted" | "uncertain" | "rejected";
+  batch: DeletionBatch;
+}> {
+  try {
+    const accepted = await client.deleteDocuments(
+      { document_ids: batch.documentIds, confirm_permanent: true },
+      AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    );
+    signal.throwIfAborted();
+    return { outcome: "accepted", batch: acceptDeletionBatch(batch, accepted) };
+  } catch (error) {
+    signal.throwIfAborted();
+    if (
+      error instanceof ApiRequestError &&
+      [404, 409, 422].includes(error.status)
+    ) {
+      return { outcome: "rejected", batch };
+    }
+    // A lost response or invalid receipt does not rule out a committed deletion.
+    return { outcome: "uncertain", batch };
+  }
 }
 
 export function isDeletionComplete(batch: DeletionBatch): boolean {

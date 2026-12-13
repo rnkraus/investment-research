@@ -300,6 +300,7 @@ flowchart LR
     SELECT[Explicit selected documents] --> CONFIRM[Confirm frozen ID batch]
     CONFIRM -->|cancel| SELECT
     CONFIRM -->|permanent confirmation| POST[POST confirmed deletion]
+    POST -->|404, 409, or 422| SELECT
     POST --> ACCEPTED[Canonical exclusion and receipts]
     POST -->|uncertain transport or server outcome| CHECK[Read scoped receipts]
     ACCEPTED --> CHECK
@@ -312,9 +313,10 @@ flowchart LR
     CHECK -->|every receipt completed| DONE[Show completed cleanup]
 ```
 
-The catalog and displayed research result are invalidated when a confirmed deletion is attempted
-and refreshed after the operation. This conservatively clears stale answer/citation UI even when
-the commit outcome is uncertain. `202` and successful publication never imply cleanup completion.
+The workspace hides search and research results while deletion is in progress. A definitive
+rejection (404, 409, or 422) preserves the selection, question, and results for their original
+scope. Acceptance, an uncertain outcome, or newly discovered receipts during a retry clear
+the previous results and refresh the catalog once before unlocking the workspace. `202` and successful publication never imply cleanup completion.
 After submission, one status-read round runs before releasing the submission lock. Unfinished
 batches then receive background checks with five seconds between rounds for up to five minutes.
 The monotonic tracking budget includes read latency, and its cancellation signal also bounds

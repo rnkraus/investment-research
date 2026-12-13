@@ -12,6 +12,7 @@ import {
   isDeletionComplete,
   monitorDeletionBatch,
   refreshDeletionBatch,
+  submitDeletionBatch,
   waitForDeletionCheck,
 } from "../src/features/archive/document-deletion.ts";
 
@@ -45,6 +46,57 @@ function respond(payload, status = 202) {
     headers: { "content-type": "application/json" },
   });
 }
+
+test("only explicit non-admission responses reject a deletion batch", async () => {
+  const batch = beginDeletionBatch(input.document_ids);
+  for (const status of [404, 409, 422, 500, 503, 202]) {
+    const client = createApiClient(async () => respond({}, status));
+    const result = await submitDeletionBatch(
+      batch,
+      client,
+      new AbortController().signal,
+    );
+    assert.equal(
+      result.outcome,
+      [404, 409, 422].includes(status) ? "rejected" : "uncertain",
+    );
+    assert.equal(result.batch, batch);
+  }
+});
+
+test("successful deletion retains receipts and a timeout preserves uncertain state", async () => {
+  const batch = beginDeletionBatch(input.document_ids);
+  const signal = new AbortController().signal;
+  const result = await submitDeletionBatch(
+    batch,
+    createApiClient(async () => respond(accepted())),
+    signal,
+  );
+  assert.equal(result.outcome, "accepted");
+  assert.deepEqual(result.batch.receipts, accepted().items);
+  const timeout = createApiClient(async () => {
+    throw new DOMException("deadline", "TimeoutError");
+  });
+  const retry = await submitDeletionBatch(result.batch, timeout, signal);
+  assert.equal(retry.outcome, "uncertain");
+  assert.equal(retry.batch, result.batch);
+});
+
+test("cancelling the caller does not report a server rejection", async () => {
+  const caller = new AbortController();
+  const client = createApiClient(async () => {
+    caller.abort();
+    return respond({}, 409);
+  });
+  await assert.rejects(
+    submitDeletionBatch(
+      beginDeletionBatch(input.document_ids),
+      client,
+      caller.signal,
+    ),
+    (error) => error === caller.signal.reason,
+  );
+});
 
 test("deletion sends only the explicit confirmed batch, without cache and with cancellation", async () => {
   const controller = new AbortController();
