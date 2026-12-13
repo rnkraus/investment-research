@@ -154,13 +154,22 @@ test("Automatic search and the keyword strategy are independent request choices"
   const question = "What was revenue, and why did it grow?";
   const questionField = research.getByLabel("Research question");
   const questionBox = (await questionField.boundingBox())!;
-  for (const control of [
-    mode,
-    strategy,
-    research.getByTestId("model-settings"),
-  ]) {
-    const box = (await control.boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(questionBox.y);
+  const searchRow = await Promise.all([
+    research.getByText("Search mode", { exact: true }).boundingBox(),
+    mode.boundingBox(),
+    research.getByText("Keyword strategy", { exact: true }).boundingBox(),
+    strategy.boundingBox(),
+  ]);
+  for (const [index, box] of searchRow.entries()) {
+    expect(box!.y + box!.height).toBeLessThanOrEqual(questionBox.y);
+    expect(box!.y + box!.height / 2).toBeCloseTo(
+      searchRow[0]!.y + searchRow[0]!.height / 2,
+      0,
+    );
+    if (index > 0) {
+      const previous = searchRow[index - 1]!;
+      expect(box!.x).toBeGreaterThanOrEqual(previous.x + previous.width);
+    }
   }
   await questionField.fill(question);
   const request = page.waitForRequest(
@@ -181,7 +190,6 @@ test("Automatic search and the keyword strategy are independent request choices"
   await expect(result).toBeVisible();
   await expect(usage).toContainText("$0.0001 counted conservatively");
   await expect(usage).not.toContainText("Est.");
-  await page.getByTestId("model-settings").locator("summary").click();
   for (const [control, alternate] of [
     [mode, "standard"],
     [strategy, "weighted_or"],
@@ -683,24 +691,35 @@ test("the document sidebar groups sources and shares selections across company g
   ).toBeVisible();
 });
 
-test("collapsed model settings preserve independent answer and evidence-check choices", async ({
+test("model choices sit beside submit on desktop and stay visible on mobile", async ({
   page,
 }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
-  const settings = page.getByTestId("model-settings");
-  const summary = settings.locator(":scope > summary");
+  const settings = page.getByRole("group", { name: "Model settings" });
+  const answerModel = settings.getByLabel("Answer model", { exact: true });
+  const supportModel = settings.getByLabel("Evidence-check model", {
+    exact: true,
+  });
+  const question = page.getByLabel("Research question");
+  const submit = page.getByRole("button", {
+    name: "Ask the archive",
+    exact: true,
+  });
   await expect(settings).toBeVisible();
-  await expect(settings).not.toHaveAttribute("open", "");
-  await expect(page.getByLabel("Answer model", { exact: true })).toBeHidden();
-  await summary.click();
-  await page
-    .getByLabel("Answer model", { exact: true })
-    .selectOption("gpt-6-luna");
-  await page
-    .getByLabel("Evidence-check model", { exact: true })
-    .selectOption("gpt-5.6-terra");
-  await summary.click();
-  await expect(summary).toContainText("GPT-6 Luna / GPT-5.6 Terra");
+  const questionBox = (await question.boundingBox())!;
+  const submitBox = (await submit.boundingBox())!;
+  const settingsBox = (await settings.boundingBox())!;
+  expect(settingsBox.y).toBeGreaterThanOrEqual(
+    questionBox.y + questionBox.height,
+  );
+  expect(settingsBox.x).toBeGreaterThan(submitBox.x + submitBox.width);
+  expect(settingsBox.y + settingsBox.height).toBeCloseTo(
+    submitBox.y + submitBox.height,
+    0,
+  );
+  await answerModel.selectOption("gpt-6-luna");
+  await supportModel.selectOption("gpt-5.6-terra");
   await page
     .getByRole("button", { name: "Hide documents", exact: true })
     .click();
@@ -710,13 +729,20 @@ test("collapsed model settings preserve independent answer and evidence-check ch
   await expect(
     page.getByRole("radio", { name: "All saved documents", exact: true }),
   ).toBeVisible();
-  await summary.click();
-  await expect(page.getByLabel("Answer model", { exact: true })).toHaveValue(
-    "gpt-6-luna",
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(answerModel).toBeVisible();
+  await expect(supportModel).toBeVisible();
+  const mobileQuestion = (await question.boundingBox())!;
+  const mobileSubmit = (await submit.boundingBox())!;
+  const mobileSettings = (await settings.boundingBox())!;
+  expect(mobileSettings.y).toBeGreaterThan(
+    mobileSubmit.y + mobileSubmit.height,
   );
-  await expect(
-    page.getByLabel("Evidence-check model", { exact: true }),
-  ).toHaveValue("gpt-5.6-terra");
+  expect(mobileSettings.x + mobileSettings.width).toBeLessThanOrEqual(
+    mobileQuestion.x + mobileQuestion.width,
+  );
+  await expect(answerModel).toHaveValue("gpt-6-luna");
+  await expect(supportModel).toHaveValue("gpt-5.6-terra");
 });
 
 test("desktop columns become a collapsible single-column workspace on narrow screens", async ({

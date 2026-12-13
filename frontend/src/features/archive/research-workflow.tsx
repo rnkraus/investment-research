@@ -434,6 +434,10 @@ export function ResearchWorkflow({
       statement.citations.some((citation) => citation.source === undefined),
     );
   const visibleProgressSteps = getResearchDisplaySteps(session);
+  const searchModeAvailable =
+    modelOptions?.query_decomposition_enabled ||
+    modelOptions?.automatic_query_decomposition_enabled ||
+    modelOptions?.luna_reranking_enabled;
   const modelSelectionReady =
     modelOptions !== undefined &&
     (!modelOptions.provider_enabled ||
@@ -461,77 +465,72 @@ export function ResearchWorkflow({
       </p>
 
       <form className="mt-5" onSubmit={handleSubmit}>
-        {modelOptions?.query_decomposition_enabled ||
-        modelOptions?.automatic_query_decomposition_enabled ||
-        modelOptions?.luna_reranking_enabled ? (
-          <div className="mt-4">
-            <label
-              className="block text-sm font-semibold text-ink"
-              htmlFor={searchModeId}
-            >
-              {archiveCopy.research.searchModeLabel}
-            </label>
-            <select
-              aria-describedby={
-                searchMode !== "standard" ? `${searchModeId}-hint` : undefined
-              }
-              className="mt-2 w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint sm:w-auto"
-              disabled={isBusy}
-              id={searchModeId}
-              onChange={(event) => {
-                const mode = event.target.value;
-                if (
-                  mode === "standard" ||
-                  mode === "automatic" ||
-                  mode === "decomposition" ||
-                  mode === "luna"
-                ) {
-                  setSearchMode(mode);
-                }
-              }}
-              value={searchMode}
-            >
-              <option value="standard">
-                {archiveCopy.research.standardSearch}
-              </option>
-              {modelOptions.automatic_query_decomposition_enabled ? (
-                <option value="automatic">
-                  {archiveCopy.research.automaticSearch}
-                </option>
-              ) : null}
-              {modelOptions.query_decomposition_enabled ? (
-                <option value="decomposition">
-                  {archiveCopy.research.decomposedSearch}
-                </option>
-              ) : null}
-              {modelOptions.luna_reranking_enabled ? (
-                <option value="luna">
-                  {archiveCopy.research.lunaRerankedSearch}
-                </option>
-              ) : null}
-            </select>
-            {searchMode !== "standard" ? (
-              <p
-                className="mt-1 text-xs text-muted"
-                id={`${searchModeId}-hint`}
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+          {modelOptions && searchModeAvailable ? (
+            <div className="flex max-w-full items-center gap-2">
+              <label
+                className="shrink-0 text-sm font-semibold text-muted"
+                htmlFor={searchModeId}
               >
-                {searchMode === "luna"
-                  ? archiveCopy.research.lunaRerankedSearchHint
-                  : searchMode === "automatic"
-                    ? archiveCopy.research.automaticSearchHint
-                    : archiveCopy.research.decomposedSearchHint}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-        {modelOptions?.provider_enabled ? (
-          <div className="mt-4">
+                {archiveCopy.research.searchModeLabel}
+              </label>
+              <select
+                aria-describedby={
+                  searchMode !== "standard" ? `${searchModeId}-hint` : undefined
+                }
+                className="min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+                disabled={isBusy}
+                id={searchModeId}
+                onChange={(event) => {
+                  const mode = event.target.value;
+                  if (
+                    mode === "standard" ||
+                    mode === "automatic" ||
+                    mode === "decomposition" ||
+                    mode === "luna"
+                  ) {
+                    setSearchMode(mode);
+                  }
+                }}
+                value={searchMode}
+              >
+                <option value="standard">
+                  {archiveCopy.research.standardSearch}
+                </option>
+                {modelOptions.automatic_query_decomposition_enabled ? (
+                  <option value="automatic">
+                    {archiveCopy.research.automaticSearch}
+                  </option>
+                ) : null}
+                {modelOptions.query_decomposition_enabled ? (
+                  <option value="decomposition">
+                    {archiveCopy.research.decomposedSearch}
+                  </option>
+                ) : null}
+                {modelOptions.luna_reranking_enabled ? (
+                  <option value="luna">
+                    {archiveCopy.research.lunaRerankedSearch}
+                  </option>
+                ) : null}
+              </select>
+            </div>
+          ) : null}
+          {modelOptions?.provider_enabled ? (
             <KeywordStrategySelect
               value={lexicalStrategy}
               onChange={setLexicalStrategy}
               disabled={isBusy}
             />
-          </div>
+          ) : null}
+        </div>
+        {searchModeAvailable && searchMode !== "standard" ? (
+          <p className="mt-2 text-xs text-muted" id={`${searchModeId}-hint`}>
+            {searchMode === "luna"
+              ? archiveCopy.research.lunaRerankedSearchHint
+              : searchMode === "automatic"
+                ? archiveCopy.research.automaticSearchHint
+                : archiveCopy.research.decomposedSearchHint}
+          </p>
         ) : null}
         {isLoadingModelOptions ? (
           <p className="mt-5 text-sm text-muted" role="status">
@@ -554,88 +553,6 @@ export function ResearchWorkflow({
           <p className="mt-5 text-sm text-muted">
             {archiveCopy.research.deterministicMode}
           </p>
-        ) : null}
-        {modelOptions?.provider_enabled === true ? (
-          <details
-            className="mt-4 rounded-xl border border-line p-4"
-            data-testid="model-settings"
-          >
-            <summary className="cursor-pointer text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent">
-              {archiveCopy.research.modelSettingsLabel}
-              <span className="ml-2 text-xs font-normal text-subtle">
-                {modelLabel(generationModel)} / {modelLabel(supportModel)}
-              </span>
-            </summary>
-            <fieldset className="mt-4" disabled={isBusy}>
-              <legend className="sr-only">
-                {archiveCopy.research.modelSettingsLabel}
-              </legend>
-              <div className="grid gap-5 sm:grid-cols-2">
-                <div>
-                  <label
-                    className="block text-sm font-semibold text-ink"
-                    htmlFor={generationModelId}
-                  >
-                    {archiveCopy.research.generationModelLabel}
-                  </label>
-                  <p className="mt-1 text-xs text-muted">
-                    {archiveCopy.research.generationModelHint}
-                  </p>
-                  <select
-                    className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
-                    disabled={isBusy}
-                    id={generationModelId}
-                    onChange={(event) => {
-                      const selected = modelOptions.generation_models.find(
-                        (model) => model === event.target.value,
-                      );
-                      if (selected !== undefined) {
-                        setGenerationModel(selected);
-                      }
-                    }}
-                    value={generationModel}
-                  >
-                    {modelOptions.generation_models.map((model) => (
-                      <option key={model} value={model}>
-                        {modelLabel(model)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label
-                    className="block text-sm font-semibold text-ink"
-                    htmlFor={supportModelId}
-                  >
-                    {archiveCopy.research.supportModelLabel}
-                  </label>
-                  <p className="mt-1 text-xs text-muted">
-                    {archiveCopy.research.supportModelHint}
-                  </p>
-                  <select
-                    className="mt-2 block w-full rounded-xl border border-line-strong bg-surface px-3 py-2 text-sm text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
-                    disabled={isBusy}
-                    id={supportModelId}
-                    onChange={(event) => {
-                      const selected = modelOptions.support_models.find(
-                        (model) => model === event.target.value,
-                      );
-                      if (selected !== undefined) {
-                        setSupportModel(selected);
-                      }
-                    }}
-                    value={supportModel}
-                  >
-                    {modelOptions.support_models.map((model) => (
-                      <option key={model} value={model}>
-                        {modelLabel(model)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </fieldset>
-          </details>
         ) : null}
         <label
           className="mt-5 block text-sm font-semibold text-ink"
@@ -697,20 +614,94 @@ export function ResearchWorkflow({
             </div>
           </aside>
         )}
-        <button
-          className="mt-5 inline-flex items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
-          disabled={
-            isBusy ||
-            !modelSelectionReady ||
-            documentIds === undefined ||
-            spellingPreview !== undefined
-          }
-          type="submit"
-        >
-          {isBusy
-            ? archiveCopy.research.submitBusy
-            : archiveCopy.research.submitIdle}
-        </button>
+        <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+          <button
+            className="inline-flex items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
+            disabled={
+              isBusy ||
+              !modelSelectionReady ||
+              documentIds === undefined ||
+              spellingPreview !== undefined
+            }
+            type="submit"
+          >
+            {isBusy
+              ? archiveCopy.research.submitBusy
+              : archiveCopy.research.submitIdle}
+          </button>
+          {modelOptions?.provider_enabled ? (
+            <fieldset
+              className="ml-auto grid w-full min-w-0 max-w-sm grid-cols-2 gap-3"
+              disabled={isBusy}
+            >
+              <legend className="sr-only">
+                {archiveCopy.research.modelSettingsLabel}
+              </legend>
+              <div className="min-w-0">
+                <label
+                  className="block text-xs font-semibold text-muted"
+                  htmlFor={generationModelId}
+                >
+                  {archiveCopy.research.generationModelLabel}
+                </label>
+                <p className="sr-only" id={`${generationModelId}-hint`}>
+                  {archiveCopy.research.generationModelHint}
+                </p>
+                <select
+                  aria-describedby={`${generationModelId}-hint`}
+                  className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
+                  id={generationModelId}
+                  onChange={(event) => {
+                    const selected = modelOptions.generation_models.find(
+                      (model) => model === event.target.value,
+                    );
+                    if (selected !== undefined) {
+                      setGenerationModel(selected);
+                    }
+                  }}
+                  value={generationModel}
+                >
+                  {modelOptions.generation_models.map((model) => (
+                    <option key={model} value={model}>
+                      {modelLabel(model)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="min-w-0">
+                <label
+                  className="block text-xs font-semibold text-muted"
+                  htmlFor={supportModelId}
+                >
+                  {archiveCopy.research.supportModelLabel}
+                </label>
+                <p className="sr-only" id={`${supportModelId}-hint`}>
+                  {archiveCopy.research.supportModelHint}
+                </p>
+                <select
+                  aria-describedby={`${supportModelId}-hint`}
+                  className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
+                  id={supportModelId}
+                  onChange={(event) => {
+                    const selected = modelOptions.support_models.find(
+                      (model) => model === event.target.value,
+                    );
+                    if (selected !== undefined) {
+                      setSupportModel(selected);
+                    }
+                  }}
+                  value={supportModel}
+                >
+                  {modelOptions.support_models.map((model) => (
+                    <option key={model} value={model}>
+                      {modelLabel(model)}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </fieldset>
+          ) : null}
+        </div>
       </form>
 
       <div aria-live="polite" className="mt-7">
