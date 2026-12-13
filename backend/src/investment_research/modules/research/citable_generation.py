@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.application import ValidateGeneratedAnswerService
 from investment_research.modules.evidence.ports import CanonicalEvidenceSourceReader
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -87,7 +88,12 @@ class CitableGenerationInputBuilder:
                     or canonical.chunk_text != selected.text
                 ):
                     raise CitableUnitError("selected source does not match canonical state")
-                report_title = None
+                report_title = (
+                    canonical.document_title
+                    if canonical.document_category is not None
+                    and canonical.source_locator_kind is SourceLocatorKind.PDF_PAGE
+                    else None
+                )
                 if requested_report is not None and company_documents is not None:
                     if (
                         canonical.document_id not in company_documents
