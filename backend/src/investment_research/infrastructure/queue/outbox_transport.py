@@ -12,6 +12,7 @@ from redis.exceptions import AuthenticationError, AuthorizationError, RedisError
 from investment_research.infrastructure.queue.celery import (
     PROCESS_DOCUMENT_TASK_NAME,
     PROCESSING_QUEUE_NAME,
+    PURGE_DOCUMENT_TASK_NAME,
     REPAIR_OUTBOX_TASK_NAME,
     create_celery_app,
 )
@@ -19,6 +20,7 @@ from investment_research.modules.delivery.contracts import (
     OUTBOX_REPAIR_INTERVAL_SECONDS,
     OutboxRepairTickV1,
 )
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.settings_models import QueueSettings
 
@@ -35,7 +37,7 @@ class BrokerOperation(BaseModel):
     broker_url: SecretStr
     runtime_location: Literal["host", "container"]
     deadline: float = Field(gt=0, allow_inf_nan=False)
-    job: ProcessingJobV1 | None = None
+    job: ProcessingJobV1 | DocumentPurgeJobV1 | None = None
 
     @model_validator(mode="after")
     def require_publish_job(self) -> Self:
@@ -69,7 +71,9 @@ def execute_operation(request: BrokerOperation) -> int:
                 return TRANSPORT_UNAVAILABLE
             if request.job is not None:
                 application.send_task(
-                    PROCESS_DOCUMENT_TASK_NAME,
+                    PURGE_DOCUMENT_TASK_NAME
+                    if isinstance(request.job, DocumentPurgeJobV1)
+                    else PROCESS_DOCUMENT_TASK_NAME,
                     kwargs={"payload": request.job.model_dump(mode="json")},
                     task_id=request.job.idempotency_key,
                     queue=PROCESSING_QUEUE_NAME,

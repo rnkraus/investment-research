@@ -14,6 +14,7 @@ from sqlalchemy import Engine
 
 from investment_research.infrastructure.queue.celery import REPAIR_OUTBOX_TASK_NAME
 from investment_research.modules.delivery.application import DrainStopReason, OutboxDrainResult
+from investment_research.modules.delivery.domain import OutboxState
 from investment_research.modules.processing.domain import ProcessingState
 from scripts import verify_queue_recovery
 from scripts.compose_health import ComposeHealthVerificationError
@@ -110,6 +111,9 @@ def prepare_deterministic_runtime(
     engine = Mock(spec=Engine)
     states: list[ProcessingState] = []
     events: list[str] = []
+    monkeypatch.setattr(
+        verify_queue_recovery, "verify_purge_recovery", lambda *_: events.append("purge-counts")
+    )
     monkeypatch.setattr(
         verify_queue_recovery,
         "find_docker_executable",
@@ -244,6 +248,7 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
         "verify-purge",
         "verify-output",
         "verify-purge",
+        "purge-counts",
         "verify-repair-tick",
         "verify-purge",
         "verify-purge",
@@ -270,6 +275,9 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
     )
     assert commands["Recover retained fixture and lost outbox publications"][-1] == "recover-loss"
     expired_command = commands["Verify live-fence rejection and expired-execution repair"]
+    purge_command = commands["Purge the isolated expired-execution fixture"]
+    assert purge_command[-2:] == ("/verification-expired-execution.py", str(DOCUMENT_ID))
+    assert "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1" in purge_command
     assert expired_command[-1] == "/verification-expired-execution.py"
     assert "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1" in expired_command
     assert (
@@ -447,3 +455,24 @@ def test_unrelated_task_completion_cannot_confirm_the_repair_tick(
         verify_queue_recovery.wait_for_repair_tick(
             ["docker", "compose"], "expected-id", environment={}
         )
+
+
+@pytest.mark.parametrize("starts, claims", [(2, 1), (1, 1), (3, 1), (2, 2)])
+def test_purge_recovery_requires_exact_accounting(
+    monkeypatch: pytest.MonkeyPatch, starts: int, claims: int
+) -> None:
+    session = Mock()
+    session.get.return_value = SimpleNamespace(attempt_count=starts, manual_retry_pending=False)
+    session.scalars.return_value.all.return_value = [
+        SimpleNamespace(state=OutboxState.CANCELLED, attempt_count=claims, lease_id=None)
+    ]
+    factory = Mock()
+    factory.return_value.__enter__ = Mock(return_value=session)
+    factory.return_value.__exit__ = Mock(return_value=False)
+    monkeypatch.setattr(verify_queue_recovery, "Session", factory)
+    engine = Mock(spec=Engine)
+    if (starts, claims) == (2, 1):
+        verify_queue_recovery.verify_purge_recovery(engine, DOCUMENT_ID)
+    else:
+        with pytest.raises(verify_queue_recovery.QueueRecoveryVerificationError):
+            verify_queue_recovery.verify_purge_recovery(engine, DOCUMENT_ID)

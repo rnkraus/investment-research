@@ -8,10 +8,14 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from pydantic import SecretStr
 from redis import Redis
 from sqlalchemy import select
 
 from investment_research.bootstrap import ApiContainer, build_api_container
+from investment_research.infrastructure.database.document_deletion import (
+    create_document_deletion_unit_of_work_factory,
+)
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -20,12 +24,18 @@ from investment_research.infrastructure.database.unit_of_work import (
 )
 from investment_research.infrastructure.queue.celery import PROCESSING_QUEUE_NAME
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
-from investment_research.modules.delivery.application import DrainOutboxService, utc_now
+from investment_research.modules.delivery.application import (
+    DrainOutboxService,
+    DrainStopReason,
+    utc_now,
+)
 from investment_research.modules.delivery.domain import OUTBOX_UNSTARTED_GRACE_SECONDS, OutboxEvent
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.delivery.repair import RepairOutboxService
 from investment_research.modules.documents.application import CaptureDocumentService
 from investment_research.modules.documents.contracts import PdfCaptureInput
+from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
+from investment_research.modules.documents.persistence import DocumentPurgeAttemptsRow, DocumentRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
 from investment_research.modules.processing.contracts import ProcessingJobV1
@@ -157,7 +167,61 @@ def verify(container: ApiContainer) -> None:
     print("Expired execution repaired without resetting its fence, attempts, or prior receipt.")
 
 
-def main() -> int:
+def verify_abandoned_purge(container: ApiContainer, document_id: UUID) -> None:
+    """Simulate loss immediately after a committed cleanup start, before any store calls."""
+    context = container.identity_context_provider.resolve()
+    with container.session_factory() as session:
+        target = session.scalars(
+            select(DocumentRow.id).where(DocumentRow.workspace_id == context.workspace_id)
+        ).one()
+        if target != document_id:
+            raise RuntimeError("unexpected synthetic document")
+    deletion = create_document_deletion_unit_of_work_factory(container.session_factory)
+    with deletion() as work:
+        work.deletions.request(
+            context, DeleteDocumentsCommand(document_ids=(document_id,)), utc_now()
+        )
+    with deletion() as work:
+        work.deletions.load_manifest(context, document_id)
+        work.deletions.reserve_purge_attempt(context, document_id)
+    with container.session_factory() as session:
+        attempts = session.get(DocumentPurgeAttemptsRow, (context.workspace_id, document_id))
+        assert attempts is not None and attempts.attempt_count == 1
+        assert attempts.last_started_at is not None
+        due = attempts.last_started_at + timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
+
+    maximum = M0_0_PROCESSING_PROFILE.maximum_attempts
+    factory = create_outbox_delivery_unit_of_work_factory(
+        container.session_factory,
+        maximum_processing_attempts=maximum,
+        enable_purge_repair=True,
+    )
+    publisher = BoundedCeleryOutboxPublisher(
+        QueueSettings(
+            runtime_location="container",
+            redis_url=container.settings.redis_url,
+        )
+    )
+    early = RepairOutboxService(
+        factory, publisher, maximum, clock=lambda: due - timedelta(microseconds=1)
+    )
+    assert early.repair(context).delivery.published == 0
+    unavailable = BoundedCeleryOutboxPublisher(
+        QueueSettings(
+            runtime_location="container",
+            redis_url=SecretStr("redis://:synthetic-probe@redis:1/0"),
+        )
+    )
+    outage = RepairOutboxService(factory, unavailable, maximum, clock=lambda: due).repair(context)
+    assert outage.delivery.stop_reason is DrainStopReason.BROKER_UNAVAILABLE
+    assert outage.delivery.claimed == 0
+    recovery = RepairOutboxService(factory, publisher, maximum, clock=lambda: due)
+    # The real worker can finish and cancel the claim before the publisher records its receipt.
+    assert recovery.repair(context).delivery.claimed == 1
+    assert recovery.repair(context).delivery.claimed == 0
+
+
+def main(purge_id: UUID | None = None) -> int:
     if os.environ.get(VERIFICATION_FLAG) != "1":
         print("Explicit isolated queue verification is required.", file=sys.stderr)
         return 2
@@ -171,11 +235,16 @@ def main() -> int:
         return 2
     container = build_api_container(settings)
     try:
-        verify(container)
+        if purge_id is None:
+            verify(container)
+        else:
+            verify_abandoned_purge(container, purge_id)
     finally:
         container.close()
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if len(sys.argv) > 2:
+        raise SystemExit(2)
+    raise SystemExit(main(UUID(sys.argv[1]) if len(sys.argv) == 2 else None))

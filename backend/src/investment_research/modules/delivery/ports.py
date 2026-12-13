@@ -4,11 +4,12 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from investment_research.modules.delivery.budget import OUTBOX_SWEEP_MAX_TARGETS
 from investment_research.modules.delivery.domain import DeliveryErrorCategory, OutboxEvent
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
 
@@ -41,6 +42,12 @@ class OutboxPublisher(Protocol):
 
     def publish(self, job: ProcessingJobV1, *, timeout_seconds: float) -> None:
         """Publish once without hidden retries, or raise a safe application-owned error."""
+
+
+@runtime_checkable
+class PurgePublisher(Protocol):
+    def publish_purge(self, job: DocumentPurgeJobV1, *, timeout_seconds: float) -> None:
+        """Publish one pending deletion identity under the shared broker deadline."""
 
 
 class OutboxRepairJobExecutor(Protocol):

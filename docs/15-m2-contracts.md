@@ -535,7 +535,14 @@ calls. Five starts across all deliveries exhaust automatic execution. Confirming
 target again after exhaustion permits one more start. Multiple confirmations before consumption
 do not accumulate, and the total count never resets. A delayed job for the same target can consume
 this permission. Earlier receipts have unknown usage and retain the original delivery path.
-Periodic purge dispatch remains disabled pending the delivery and failure gates in section 6.
+Revision `0026_purge_start` records the most recent start with the reservation. A positive
+count without a known start time excludes the target from periodic repair. The isolated repair
+path waits 420 seconds after admission, the latest publication and the latest start, whichever
+is most recent. This exceeds the 330-second worker hard limit. Only the latest generation
+of a pending deletion with a matching excluded document can be claimed. A publication receipt
+allows another generation after the grace period within the shared delivery bounds. Neither
+publication nor recovery resets the execution count. Periodic purge dispatch remains disabled
+in the normal runtime pending the delivery and failure gates in section 6.
 
 ## 8. Migration and verification gate
 
