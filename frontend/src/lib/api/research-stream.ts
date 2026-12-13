@@ -23,6 +23,7 @@ const RESEARCH_EVENTS = new Set([
   "answer.insufficient",
   "research.failed",
 ]);
+const MAX_CONTEXT_CHUNKS = 32;
 
 function isRetrievalContextSource(
   value: unknown,
@@ -198,7 +199,7 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
           ].includes(key),
         ) &&
         Array.isArray(sources) &&
-        sources.length <= 32 &&
+        sources.length <= MAX_CONTEXT_CHUNKS &&
         sources.every(isRetrievalContextSource) &&
         sources.reduce(
           (total, source) => total + Array.from(source.text).length,
@@ -230,7 +231,11 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
         isUuid(value.statement_id) &&
         isUuid(value.evidence_span_id) &&
         ["SUPPORTS", "CONFLICTS"].includes(String(value.relationship)) &&
-        isNonNegativeInteger(value.display_order)
+        isNonNegativeInteger(value.display_order) &&
+        (value.retrieval_rank == null ||
+          (isNonNegativeInteger(value.retrieval_rank) &&
+            value.retrieval_rank >= 1 &&
+            value.retrieval_rank <= MAX_CONTEXT_CHUNKS))
       );
     case "answer.completed":
       return (

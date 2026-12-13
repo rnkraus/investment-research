@@ -485,10 +485,16 @@ def test_rejection_details_are_visible_for_rejected_source_id_answers(
         assert "diagnostic" not in terminal
 
 
+@pytest.mark.parametrize("retrieval_rank", [None, 8])
 def test_research_route_streams_only_validated_statement_and_citation(
     research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+    retrieval_rank: int | None,
 ) -> None:
     client, service = research_client
+    if retrieval_rank is not None:
+        service.result = service.result.model_copy(
+            update={"citation_context_ranks": {RELATIONSHIP_ID: retrieval_rank}}
+        )
 
     response = client.post(
         "/api/v1/research-requests",
@@ -507,6 +513,10 @@ def test_research_route_streams_only_validated_statement_and_citation(
     ]
     assert events[0]["payload"]["text"] == STATEMENT
     assert events[1]["payload"]["evidence_span_id"] == str(SPAN_ID)
+    if retrieval_rank is None:
+        assert "retrieval_rank" not in events[1]["payload"]
+    else:
+        assert events[1]["payload"]["retrieval_rank"] == retrieval_rank
     assert events[2]["payload"]["coverage"] == "COMPLETE"
     assert all(event["payload"]["research_request_id"] == str(REQUEST_ID) for event in events)
     assert "workspace" not in response.text

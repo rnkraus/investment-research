@@ -745,6 +745,7 @@ test("streamResearch decodes validated events split across network chunks", asyn
       evidence_span_id: EVIDENCE_SPAN_ID,
       relationship: "SUPPORTS",
       display_order: 0,
+      retrieval_rank: 8,
     },
     {
       event: "answer.completed",
@@ -800,6 +801,7 @@ test("streamResearch decodes validated events split across network chunks", asyn
     ],
   );
   assert.equal(events[3].evidence_span_id, EVIDENCE_SPAN_ID);
+  assert.equal(events[3].retrieval_rank, 8);
   assert.equal(events[4].provider_usage.output_tokens, 0);
   assert.equal(events[4].provider_usage.estimated_cost_micro_usd, 0);
 });

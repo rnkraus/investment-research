@@ -729,12 +729,29 @@ def test_support_provider_failure_persists_no_partial_answer_content() -> None:
 
 def test_valid_answer_persists_only_validated_content_in_one_unit_of_work() -> None:
     unit_of_work = RecordingAnswerValidationUnitOfWork()
+    canonical_span_id = UUID(int=203)
+    unit_of_work.evidence_mock.get_or_add_span.side_effect = lambda _context, span: span.model_copy(
+        update={"id": canonical_span_id}
+    )
     service, generator = make_service(unit_of_work, make_answer_proposal())
     progress_stages: list[str] = []
+    retrieval = make_retrieval_result()
+    other_candidate = retrieval.candidates[0].model_copy(
+        update={"id": UUID(int=201), "chunk_id": UUID(int=202), "rank": 2}
+    )
+    other_source = retrieval.sources[0].model_copy(
+        update={"retrieval_candidate_id": other_candidate.id, "chunk_id": other_candidate.chunk_id}
+    )
+    retrieval = ResearchRetrievalResult(
+        request=retrieval.request,
+        retrieval_run=retrieval.retrieval_run,
+        candidates=(*retrieval.candidates, other_candidate),
+        sources=(other_source, *retrieval.sources),
+    )
 
     result = service.generate(
         make_context(),
-        make_retrieval_result(),
+        retrieval,
         progress=lambda request_id, stage: progress_stages.append(f"{request_id}:{stage}"),
     )
 
@@ -745,7 +762,7 @@ def test_valid_answer_persists_only_validated_content_in_one_unit_of_work() -> N
     ]
     assert generator.transaction_was_open is False
     assert unit_of_work.enter_count == 2
-    assert generator.calls[0].sources[0].text == SOURCE_TEXT
+    assert generator.calls[0].sources[1].text == SOURCE_TEXT
     assert unit_of_work.committed is True
     assert unit_of_work.rolled_back is False
     assert unit_of_work.flush_count == 1
@@ -758,6 +775,8 @@ def test_valid_answer_persists_only_validated_content_in_one_unit_of_work() -> N
     assert len(result.evidence_spans) == 1
     assert result.evidence_spans[0].exact_text == EVIDENCE_TEXT
     assert len(result.statement_evidence) == 1
+    assert result.statement_evidence[0].evidence_span_id == canonical_span_id
+    assert result.citation_context_ranks == {result.statement_evidence[0].id: 2}
     assert all(validation.passed for validation in result.validations)
 
     states = [
