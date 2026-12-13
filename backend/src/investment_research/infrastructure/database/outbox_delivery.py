@@ -237,6 +237,7 @@ class SqlAlchemyOutboxDeliveryRepository:
         target = self._session.execute(
             select(OutboxEventRow.target_id, OutboxEventRow.kind, OutboxEventRow.generation).where(
                 OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
                 OutboxEventRow.event_id == event_id,
             )
         ).one_or_none()
@@ -379,6 +380,7 @@ class SqlAlchemyOutboxDeliveryRepository:
             )
             .where(
                 OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
                 allowed,
                 ~has_newer,
                 or_(
@@ -484,6 +486,7 @@ class SqlAlchemyOutboxDeliveryRepository:
             select(OutboxEventRow)
             .where(
                 OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
                 OutboxEventRow.event_id == event_id,
                 OutboxEventRow.state == OutboxState.CLAIMED,
                 OutboxEventRow.lease_id == lease_id,

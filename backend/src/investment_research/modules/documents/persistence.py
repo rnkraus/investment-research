@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     ColumnElement,
     DateTime,
@@ -28,6 +29,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.documents.deletion_contracts import (
+    PURGE_MAX_AUTOMATIC_ATTEMPTS,
     DocumentDeletionReceipt,
     DocumentDeletionState,
 )
@@ -226,6 +228,39 @@ class DocumentDeletionRow(Base):
             requested_at=self.requested_at,
             completed_at=self.completed_at,
         )
+
+
+class DocumentPurgeAttemptsRow(Base):
+    """Count external cleanup starts across deliveries, independent of publication attempts."""
+
+    __tablename__ = "document_purge_attempts"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_id"],
+            ["document_deletions.workspace_id", "document_deletions.document_id"],
+            name="fk_purge_attempts_receipt",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("attempt_count >= 0", name="nonnegative_count"),
+        CheckConstraint(
+            f"NOT manual_retry_pending OR attempt_count >= {PURGE_MAX_AUTOMATIC_ATTEMPTS}",
+            name="manual_after_exhaustion",
+        ),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    attempt_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    manual_retry_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+
+    def reserve(self) -> bool:
+        """Consume one automatic slot or a single confirmed retry under the row lock."""
+
+        if self.attempt_count >= PURGE_MAX_AUTOMATIC_ATTEMPTS and not self.manual_retry_pending:
+            return False
+        self.manual_retry_pending = False
+        self.attempt_count += 1
+        return True
 
 
 class DocumentVersionRow(Base):

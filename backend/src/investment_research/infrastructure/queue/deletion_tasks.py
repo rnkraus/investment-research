@@ -7,14 +7,18 @@ from celery.exceptions import SoftTimeLimitExceeded  # type: ignore[import-untyp
 from pydantic import ValidationError
 
 from investment_research.infrastructure.queue.celery import PURGE_DOCUMENT_TASK_NAME
-from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
+from investment_research.modules.documents.deletion_contracts import (
+    PURGE_MAX_AUTOMATIC_ATTEMPTS,
+    DocumentPurgeJobV1,
+)
 from investment_research.modules.documents.deletion_ports import (
     DocumentDeletionUnavailableError,
+    DocumentPurgeExhaustedError,
     DocumentPurgeJobExecutor,
     DocumentPurgePendingError,
 )
 
-PURGE_TASK_MAX_RETRIES = 4
+PURGE_TASK_MAX_RETRIES = PURGE_MAX_AUTOMATIC_ATTEMPTS - 1
 PURGE_TASK_MAX_BACKOFF_SECONDS = 30
 PURGE_TASK_SOFT_TIME_LIMIT_SECONDS = 300
 PURGE_TASK_TIME_LIMIT_SECONDS = 330
@@ -58,6 +62,7 @@ def register_document_purge_tasks(application: Celery, executor: DocumentPurgeJo
         throws=(
             DocumentPurgePendingError,
             DocumentDeletionUnavailableError,
+            DocumentPurgeExhaustedError,
             InvalidDocumentPurgePayloadError,
         ),
         typing=True,

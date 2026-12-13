@@ -381,9 +381,18 @@ running the scheduler nor acknowledging publication proves business completion. 
 provider keys, schema, RAG settings, or paid test calls are required. The legacy direct processing
 publisher is not the normal API path; duplicate delivery remains safe under the execution lease.
 
-`PROCESS_DOCUMENT` is the only currently enabled outbox kind. `PURGE_DOCUMENT` remains the reserved
-M2 Step 6 extension; current purge tasks still use their existing delivery adapter. Retry/history,
-source versions, historical reads, and capture-key tombstones retain their owning M2 steps.
+## Permanent deletion intent
+
+Migration `0024_purge_outbox` enables storage of `PURGE_DOCUMENT` alongside `PROCESS_DOCUMENT`.
+The admission transaction writes generation zero for each new deletion receipt, keyed by workspace
+and document ID. A repeat submission reuses that receipt without resetting delivery history.
+The scoped foreign key survives document removal. Completion cancels the purge event and clears
+any lease in the same transaction. The deletion receipt remains authoritative for completion.
+
+Only processing events participate in the current outbox drain and repair scans. The API still
+publishes purge jobs directly after commit. A pending event alone cannot establish whether the
+broker received that publication. Periodic purge delivery requires global attempt accounting
+and isolated failure verification before activation.
 
 See the accepted [M2 contracts](../../../../../docs/15-m2-contracts.md) and
 [implementation plan](../../../../../docs/12-m2-implementation-plan.md). Existing backend unit and

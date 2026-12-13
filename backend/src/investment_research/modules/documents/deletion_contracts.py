@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 DOCUMENT_DELETION_LIMIT = 100
+PURGE_MAX_AUTOMATIC_ATTEMPTS = 5
 DOCUMENT_PURGE_JOB_SCHEMA_VERSION: Literal["document-purge-job.v1"] = "document-purge-job.v1"
 
 

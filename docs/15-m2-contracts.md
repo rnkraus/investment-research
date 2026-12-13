@@ -344,8 +344,8 @@ not scheduled recovery or business-work completion. Existing cooperative work/ti
 bookkeeping rules are unchanged. A broker-only scheduler, operator command, normal capture outbox
 activation, full Step 1 gate, and public application deployment remain outside this block.
 
-Only `PROCESS_DOCUMENT` is currently enabled in persistence; the reserved `PURGE_DOCUMENT` kind
-belongs to Step 6. The existing direct Celery publication still runs after commit and does not
+At this Step 1 checkpoint, persistence supported only `PROCESS_DOCUMENT`. Step 6 reserves
+`PURGE_DOCUMENT` for deletion delivery. The existing direct Celery publication still runs after commit and does not
 record outbox receipts. Explicit repair ticks are registered in the worker; normal automatic
 dispatch, scheduler, periodic repair, stage retry APIs, request replay/tombstones, and new
 version/history endpoints remain pending.
@@ -523,6 +523,19 @@ relation, and complete affected answer. Cancel or detach content-free delivery/i
 records so delayed tasks cannot recreate removed rows. Preserve detached costs and minimal receipts;
 retain only ADR-0021's approved content-free replay tombstones after content purge. A completed
 purge still requires exact external absence plus atomic canonical removal, not a broker receipt.
+
+### Step 6 storage checkpoint
+
+Revision `0024_purge_outbox` records generation-zero intent for newly admitted deletions.
+The workspace and document identify the retained deletion receipt. Completion cancels delivery
+intent atomically. No legacy deletion is enqueued during upgrade. Direct post-commit publication
+and explicit retry remain in use. Revision `0025_purge_attempts` counts cleanup starts separately
+from publication claims. For each new deletion the worker commits its reservation before external
+calls. Five starts across all deliveries exhaust automatic execution. Confirming the same pending
+target again after exhaustion permits one more start. Multiple confirmations before consumption
+do not accumulate, and the total count never resets. A delayed job for the same target can consume
+this permission. Earlier receipts have unknown usage and retain the original delivery path.
+Periodic purge dispatch remains disabled pending the delivery and failure gates in section 6.
 
 ## 8. Migration and verification gate
 

@@ -9,10 +9,15 @@ from sqlalchemy.orm import Session
 from investment_research.modules.delivery.domain import (
     DeliveryErrorCategory,
     OutboxEvent,
+    OutboxKind,
     OutboxState,
 )
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.delivery.ports import OutboxScopeError
+from investment_research.modules.documents.deletion_contracts import (
+    DocumentDeletionReceipt,
+    DocumentDeletionState,
+)
 from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -36,7 +41,11 @@ class SqlAlchemyOutboxRepository:
 
     def add_processing_event(self, context: WorkspaceContext, event: OutboxEvent) -> OutboxEvent:
         event = OutboxEvent.model_validate(event.model_dump())
-        if event.workspace_id != context.workspace_id or event.state is not OutboxState.PENDING:
+        if (
+            event.workspace_id != context.workspace_id
+            or event.kind is not OutboxKind.PROCESS_DOCUMENT
+            or event.state is not OutboxState.PENDING
+        ):
             raise OutboxScopeError("processing delivery intent is unavailable")
         self._session.flush()
         eligible = self._session.scalar(
@@ -79,6 +88,40 @@ class SqlAlchemyOutboxRepository:
         if existing is None:
             raise OutboxScopeError("processing delivery intent is unavailable")
         return existing
+
+    def stage_purge(self, context: WorkspaceContext, receipt: DocumentDeletionReceipt) -> None:
+        """Stage a new receipt's intent under the deletion transaction's document lock."""
+
+        if (
+            receipt.workspace_id != context.workspace_id
+            or receipt.state is not DocumentDeletionState.PENDING
+        ):
+            raise OutboxScopeError("purge delivery intent is unavailable")
+        event = OutboxEvent.for_purge(
+            workspace_id=context.workspace_id,
+            document_id=receipt.document_id,
+            created_at=receipt.requested_at,
+        )
+        self._session.add(OutboxEventRow(**event.model_dump(), purge_document_id=event.target_id))
+
+    def cancel_purge_events(self, context: WorkspaceContext, document_id: UUID) -> None:
+        """Fence delayed publishers when canonical cleanup completes."""
+
+        self._session.execute(
+            update(OutboxEventRow)
+            .where(
+                OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PURGE_DOCUMENT,
+                OutboxEventRow.purge_document_id == document_id,
+            )
+            .values(
+                state=OutboxState.CANCELLED,
+                next_attempt_at=None,
+                lease_id=None,
+                lease_expires_at=None,
+                last_error_category=DeliveryErrorCategory.SOURCE_INELIGIBLE,
+            )
+        )
 
     def cancel_processing_events(
         self, context: WorkspaceContext, processing_run_ids: tuple[UUID, ...]

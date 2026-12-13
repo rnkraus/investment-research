@@ -31,6 +31,10 @@ class DocumentPurgePendingError(RuntimeError):
     """Keep durable intent pending when external absence cannot yet be confirmed."""
 
 
+class DocumentPurgeExhaustedError(RuntimeError):
+    """Stop automatic retries until the user explicitly confirms another attempt."""
+
+
 class DocumentPurgeDispatchError(RuntimeError):
     """Keep committed deletion intent when the broker cannot accept its delivery."""
 
@@ -86,6 +90,9 @@ class DocumentDeletionRepository(Protocol):
 
     def load_manifest(self, context: WorkspaceContext, document_id: UUID) -> DocumentPurgeManifest:
         """Resolve all versions and runs of one pending document from canonical state."""
+
+    def reserve_purge_attempt(self, context: WorkspaceContext, document_id: UUID) -> None:
+        """Reserve under the manifest lock or raise DocumentPurgeExhaustedError."""
 
     def complete(
         self, context: WorkspaceContext, document_id: UUID, completed_at: datetime

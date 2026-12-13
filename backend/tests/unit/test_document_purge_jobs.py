@@ -40,6 +40,7 @@ from investment_research.modules.documents.deletion_contracts import (
 from investment_research.modules.documents.deletion_ports import (
     DocumentDeletionUnavailableError,
     DocumentPurgeDispatchError,
+    DocumentPurgeExhaustedError,
     DocumentPurgePendingError,
 )
 from investment_research.modules.identity.application import FixedLocalIdentityContextProvider
@@ -184,10 +185,15 @@ def test_registration_executes_duplicates_and_limits_pending_retries() -> None:
         application.close()
 
 
-@pytest.mark.parametrize("invalid_payload", [False, True])
-def test_invalid_or_unavailable_jobs_are_not_retried(invalid_payload: bool) -> None:
+@pytest.mark.parametrize("case", ["invalid", "unavailable", "exhausted"])
+def test_invalid_unavailable_or_exhausted_jobs_are_not_retried(case: str) -> None:
+    invalid_payload = case == "invalid"
     application = Celery("document-purge-invalid-task-test", broker="memory://")
-    executor = RecordingPurgeExecutor(error=DocumentDeletionUnavailableError("unavailable"))
+    executor = RecordingPurgeExecutor(
+        error=DocumentPurgeExhaustedError("exhausted")
+        if case == "exhausted"
+        else DocumentDeletionUnavailableError("unavailable")
+    )
     try:
         register_document_purge_tasks(application, executor)
         application.conf.task_always_eager = True
