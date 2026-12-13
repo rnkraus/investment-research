@@ -97,6 +97,23 @@ def test_catalog_is_detached_and_preserves_selected_canonical_text() -> None:
     assert request.catalog.sources[0].block == scope.block
 
 
+@pytest.mark.parametrize("category", ["earnings_brief", "transcript"])
+def test_categorized_pdf_exposes_its_archive_title_without_a_report_filter(
+    category: str,
+) -> None:
+    scope = make_scope()
+    assert scope.canonical is not None
+    scope.canonical = scope.canonical.model_copy(
+        update={"document_title": "Cedar Archive Title", "document_category": category}
+    )
+
+    request = CitableGenerationInputBuilder(scope.open).build(
+        make_context(), make_retrieval_result()
+    )
+
+    assert request.catalog.sources[0].report_title == "Cedar Archive Title"
+
+
 @pytest.mark.parametrize(
     ("title", "company_matches", "named_owner", "source_request", "expected"),
     [
