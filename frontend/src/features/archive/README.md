@@ -71,9 +71,9 @@ group for documents without attribution. A three-dot disclosure beside each titl
 processing status, original link, document details, and the attribution and company editors.
 Permanent deletion controls remain at the top of the sidebar.
 
-Search mode, keyword strategy, and model settings sit above the question field.
-Answer and evidence-check model choices are independent under collapsed **Model settings**;
-their current pair is visible in the summary. **Search mode** starts at **Standard** and can
+Search mode and keyword strategy share a row above the question when space allows.
+The independent answer and evidence-check model choices are visible below the question, beside
+**Ask the archive** on wider layouts. **Search mode** starts at **Standard** and can
 offer **Automatic**, query decomposition, or Luna reranking when the API advertises them.
 Automatic lets the backend decide whether to add targeted searches. Progress, validated
 results, and safe failures remain in the main area. Validated citations display the source
@@ -105,7 +105,7 @@ flowchart TD
     ARCHIVE --> SIDEBAR[Collapsible document selection and deletion]
     ARCHIVE --> RESEARCH[Scope, question, progress, and validated answer]
     SIDEBAR -->|Explicit selected IDs| RESEARCH
-    RESEARCH --> MODELS[Collapsed independent model settings]
+    RESEARCH --> MODELS[Independent model choices beside submit]
     RESEARCH --> DETAILS[Collapsed research details]
     DETAILS --> CONTEXT[Retrieved context]
     RESEARCH --> FAILURE[Safe failure card]
