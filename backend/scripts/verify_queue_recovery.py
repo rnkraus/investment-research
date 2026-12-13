@@ -17,9 +17,12 @@ from sqlalchemy import URL, Engine, create_engine, func, select, update
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.queue.celery import REPAIR_OUTBOX_TASK_NAME
+from investment_research.modules.delivery.domain import OutboxKind, OutboxState
+from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.deletion_contracts import DocumentDeletionState
 from investment_research.modules.documents.persistence import (
     DocumentDeletionRow,
+    DocumentPurgeAttemptsRow,
     DocumentRow,
     DocumentVersionRow,
     OriginalArtifactRow,
@@ -600,6 +603,31 @@ def wait_for_document_purge(engine: Engine, document_id: UUID) -> None:
     raise QueueRecoveryVerificationError("document purge did not complete before timeout")
 
 
+def verify_purge_recovery(engine: Engine, document_id: UUID) -> None:
+    """One abandoned start and one successful worker, with only one repair publication."""
+    with Session(engine) as session:
+        attempts = session.get(
+            DocumentPurgeAttemptsRow, (LOCAL_DEVELOPMENT_WORKSPACE_ID, document_id)
+        )
+        events = session.scalars(
+            select(OutboxEventRow).where(
+                OutboxEventRow.workspace_id == LOCAL_DEVELOPMENT_WORKSPACE_ID,
+                OutboxEventRow.kind == OutboxKind.PURGE_DOCUMENT,
+                OutboxEventRow.target_id == document_id,
+            )
+        ).all()
+        if (
+            attempts is None
+            or attempts.attempt_count != 2
+            or attempts.manual_retry_pending
+            or len(events) != 1
+            or events[0].state is not OutboxState.CANCELLED
+            or events[0].attempt_count != 1
+            or events[0].lease_id is not None
+        ):
+            raise QueueRecoveryVerificationError("unexpected purge recovery accounting")
+
+
 def wait_for_repair_tick(
     compose_command: Sequence[str], task_id: str, *, environment: Mapping[str, str]
 ) -> None:
@@ -878,13 +906,18 @@ def verify_queue_recovery() -> int:
                     f"{REPOSITORY_ROOT / 'config' / 'rag.toml'}:/config/rag.toml:ro",
                     "--env",
                     "INVESTMENT_RESEARCH_API_HOST=0.0.0.0",
+                    "--volume",
+                    f"{EXPIRED_EXECUTION_PROBE}:/verification-expired-execution.py:ro",
+                    "--env",
+                    "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1",
                     "worker",
-                    "-c",
-                    PURGE_PROBE_CODE,
+                    "/verification-expired-execution.py",
+                    str(expired_document_id),
                 ],
                 environment=compose_environment,
             )
             wait_for_document_purge(engine, expired_document_id)
+            verify_purge_recovery(engine, expired_document_id)
             repair_task_id = f"outbox-repair-probe:{run_id}"
             run_command(
                 "Publish one explicit repair tick after synthetic cleanup",

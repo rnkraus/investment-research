@@ -17,6 +17,7 @@ from investment_research.modules.delivery.domain import (
     OUTBOX_MAX_RETRY_DELAY_SECONDS,
     DeliveryErrorCategory,
     OutboxEvent,
+    OutboxKind,
     OutboxState,
 )
 from investment_research.modules.delivery.ports import (
@@ -24,7 +25,9 @@ from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
     OutboxPublisher,
+    PurgePublisher,
 )
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
 
@@ -134,15 +137,24 @@ class DrainOutboxService:
                 reason = DrainStopReason.DEADLINE
                 break
             try:
-                publication_deadline = budget.monotonic_now() + min(
-                    OUTBOX_BROKER_OPERATION_SECONDS, remaining
-                )
-                self.publisher.publish(
-                    ProcessingJobV1.create(
-                        workspace_id=context.workspace_id, processing_run_id=event.target_id
-                    ),
-                    timeout_seconds=min(OUTBOX_BROKER_OPERATION_SECONDS, remaining),
-                )
+                timeout = min(OUTBOX_BROKER_OPERATION_SECONDS, remaining)
+                publication_deadline = budget.monotonic_now() + timeout
+                if event.kind is OutboxKind.PURGE_DOCUMENT:
+                    if not isinstance(self.publisher, PurgePublisher):
+                        raise OutboxPublicationInvalidError("purge publisher unavailable")
+                    self.publisher.publish_purge(
+                        DocumentPurgeJobV1.create(
+                            workspace_id=context.workspace_id, document_id=event.target_id
+                        ),
+                        timeout_seconds=timeout,
+                    )
+                else:
+                    self.publisher.publish(
+                        ProcessingJobV1.create(
+                            workspace_id=context.workspace_id, processing_run_id=event.target_id
+                        ),
+                        timeout_seconds=timeout,
+                    )
                 if budget.monotonic_now() >= publication_deadline:
                     raise OutboxPublicationUnavailableError("publication deadline exceeded")
             except OutboxPublicationUnavailableError:

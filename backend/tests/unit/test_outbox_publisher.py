@@ -13,13 +13,18 @@ from pydantic import SecretStr, ValidationError
 from redis.exceptions import AuthenticationError
 
 from investment_research.infrastructure.queue import outbox, outbox_transport
-from investment_research.infrastructure.queue.celery import REPAIR_OUTBOX_TASK_NAME
+from investment_research.infrastructure.queue.celery import (
+    PROCESS_DOCUMENT_TASK_NAME,
+    PURGE_DOCUMENT_TASK_NAME,
+    REPAIR_OUTBOX_TASK_NAME,
+)
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
 from investment_research.infrastructure.queue.outbox_transport import BrokerOperation
 from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
 )
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.settings_models import QueueSettings
 
@@ -176,8 +181,29 @@ def test_real_slow_helper_is_terminated(monkeypatch: pytest.MonkeyPatch) -> None
     assert children and children[0].poll() is not None
 
 
+def test_purge_publisher_checks_identity_before_starting_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    popen, process = install_process_mock(monkeypatch)
+    job = DocumentPurgeJobV1.create(workspace_id=uuid4(), document_id=uuid4())
+    with pytest.raises(OutboxPublicationInvalidError):
+        make_publisher().publish_purge(
+            job.model_copy(update={"document_id": uuid4()}), timeout_seconds=5
+        )
+    popen.assert_not_called()
+    make_publisher().publish_purge(job, timeout_seconds=5)
+    assert (
+        BrokerOperation.model_validate_json(
+            process.communicate.call_args_list[0].kwargs["input"]
+        ).job
+        == job
+    )
+
+
+@pytest.mark.parametrize("purge", [False, True])
 def test_transport_uses_one_connection_and_disables_celery_retries(
     monkeypatch: pytest.MonkeyPatch,
+    purge: bool,
 ) -> None:
     application = Mock()
     application.__enter__ = Mock(return_value=application)
@@ -186,7 +212,11 @@ def test_transport_uses_one_connection_and_disables_celery_retries(
     application.connection_for_write.return_value.__enter__ = Mock(return_value=connection)
     application.connection_for_write.return_value.__exit__ = Mock(return_value=False)
     monkeypatch.setattr(outbox_transport, "create_celery_app", Mock(return_value=application))
-    job = make_job()
+    job = (
+        DocumentPurgeJobV1.create(workspace_id=uuid4(), document_id=uuid4())
+        if purge
+        else make_job()
+    )
     request = BrokerOperation(
         operation="publish",
         broker_url=SecretStr(SYNTHETIC_BROKER_URL),
@@ -196,6 +226,10 @@ def test_transport_uses_one_connection_and_disables_celery_retries(
     )
     assert outbox_transport.execute_operation(request) == 0
     application.send_task.assert_called_once()
+    assert application.send_task.call_args.args == (
+        PURGE_DOCUMENT_TASK_NAME if purge else PROCESS_DOCUMENT_TASK_NAME,
+    )
+    assert application.send_task.call_args.kwargs["task_id"] == job.idempotency_key
     arguments = application.send_task.call_args.kwargs
     assert arguments["connection"] is connection
     assert arguments["retry"] is False

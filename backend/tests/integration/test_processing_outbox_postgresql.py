@@ -27,7 +27,12 @@ from investment_research.infrastructure.database.session import (
     create_session_factory,
     transactional_session,
 )
-from investment_research.modules.delivery.domain import OutboxEvent, OutboxState
+from investment_research.modules.delivery.domain import (
+    OUTBOX_UNSTARTED_GRACE_SECONDS,
+    DeliveryErrorCategory,
+    OutboxEvent,
+    OutboxState,
+)
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.delivery.ports import OutboxScopeError
 from investment_research.modules.documents.deletion_contracts import (
@@ -37,6 +42,7 @@ from investment_research.modules.documents.deletion_contracts import (
 from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import (
     DocumentDeletionRow,
+    DocumentPurgeAttemptsRow,
     DocumentRow,
     DocumentVersionRow,
     OriginalArtifactRow,
@@ -312,3 +318,109 @@ def test_purge_intent_failure_rolls_back_exclusion_and_receipt(
         document = session.scalar(select(DocumentRow).where(DocumentRow.id == result.document_id))
         assert document is not None and document.lifecycle_state is DocumentLifecycleState.ACTIVE
         assert session.get(DocumentDeletionRow, (context.workspace_id, result.document_id)) is None
+
+
+@pytest.mark.parametrize("starts", [0, 1, 5])
+def test_purge_repair_is_scoped_delayed_and_fenced(
+    integration_database_engine: Engine, tmp_path: Path, starts: int
+) -> None:
+    engine = integration_database_engine
+    context = create_workspace(engine)
+    other = create_workspace(engine)
+    result = make_capture_service(engine, tmp_path / "objects").capture_pdf(
+        context, make_capture_input(), BytesIO(PDF_CONTENT)
+    )
+    sessions = create_session_factory(engine)
+    requested = CAPTURED_AT + timedelta(days=1)
+    due = requested + timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
+    with transactional_session(sessions) as session:
+        deletion = PostgresDocumentDeletionRepository(session)
+        deletion.request(
+            context, DeleteDocumentsCommand(document_ids=(result.document_id,)), requested
+        )
+    with transactional_session(sessions) as session:
+        # Drain the obsolete capture intent independently of the purge.
+        delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+        early = delivery.claim_next_due(context, now=due - timedelta(microseconds=1))
+        assert early is None or early.state is OutboxState.CANCELLED
+        assert delivery.claim_next_due(other, now=due) is None
+        if starts:
+            deletion = PostgresDocumentDeletionRepository(session)
+            deletion.load_manifest(context, result.document_id)
+            for _ in range(starts):
+                deletion.reserve_purge_attempt(context, result.document_id)
+            attempts = session.get(
+                DocumentPurgeAttemptsRow, (context.workspace_id, result.document_id)
+            )
+            assert attempts is not None and attempts.last_started_at is not None
+            attempts.last_started_at = due
+    grace = timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
+    with transactional_session(sessions) as session:
+        assert (
+            SqlAlchemyOutboxDeliveryRepository(session).claim_next_due(context, now=due + grace)
+            is None
+        )
+        if starts:
+            due += grace
+            delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+            assert delivery.claim_next_due(context, now=due - timedelta(microseconds=1)) is None
+    with transactional_session(sessions) as session:
+        event = SqlAlchemyOutboxDeliveryRepository(
+            session, enable_purge_repair=True
+        ).claim_next_due(context, now=due)
+        if starts == 5:
+            assert event is not None and event.state is OutboxState.BLOCKED
+            return
+        assert event is not None and event.target_id == result.document_id
+        assert event.lease_id is not None
+        with transactional_session(sessions) as concurrent:
+            assert (
+                SqlAlchemyOutboxDeliveryRepository(
+                    concurrent, enable_purge_repair=True
+                ).claim_next_due(context, now=due)
+                is None
+            )
+    with transactional_session(sessions) as session:
+        delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+        assert delivery.record_failure(
+            context,
+            event_id=event.event_id,
+            lease_id=event.lease_id,
+            now=due,
+            category=DeliveryErrorCategory.DEPENDENCY_UNAVAILABLE,
+            retry_delay_seconds=1,
+        )
+    retry_at = due + timedelta(seconds=1)
+    with transactional_session(sessions) as session:
+        delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+        assert delivery.claim_next_due(context, now=due) is None
+        retry = delivery.claim_next_due(context, now=retry_at)
+        assert retry is not None and retry.lease_id is not None and retry.attempt_count == 2
+        assert not delivery.record_published(
+            context, event_id=event.event_id, lease_id=event.lease_id, now=retry_at
+        )
+        assert delivery.record_published(
+            context, event_id=retry.event_id, lease_id=retry.lease_id, now=retry_at
+        )
+        assert delivery.claim_next_due(context, now=retry_at) is None
+
+    for generation in (1, 2):
+        retry_at += grace
+        with transactional_session(sessions) as session:
+            delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+            assert (
+                delivery.claim_next_due(context, now=retry_at - timedelta(microseconds=1)) is None
+            )
+            successor = delivery.claim_next_due(context, now=retry_at)
+            assert successor is not None and successor.generation == generation
+            assert successor.target_id == result.document_id and successor.lease_id is not None
+            assert delivery.record_published(
+                context, event_id=successor.event_id, lease_id=successor.lease_id, now=retry_at
+            )
+    with transactional_session(sessions) as session:
+        delivery = SqlAlchemyOutboxDeliveryRepository(session, enable_purge_repair=True)
+        blocked = delivery.claim_next_due(context, now=retry_at + grace)
+        assert blocked is not None and blocked.state is OutboxState.BLOCKED
+        assert delivery.claim_next_due(context, now=retry_at + grace) is None
+        attempts = session.get(DocumentPurgeAttemptsRow, (context.workspace_id, result.document_id))
+        assert attempts is not None and attempts.attempt_count == starts

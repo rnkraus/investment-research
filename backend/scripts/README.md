@@ -341,9 +341,15 @@ test-only lease, removes its one queued message, and proves repair cannot bypass
 After actual UTC expiry within a bounded monotonic wait, the coordinator must prepare/publish one
 new generation without changing the processing lease, attempt count, or old receipt. Repeated
 repair is a no-op. The resumed real worker must reclaim on attempt two and produce exactly one
-expected output before the second source is permanently purged. This phase arranges abandoned
-execution; the first phase retains the actual worker-child crash test. Normal lease policy is
-unchanged. The helper is not an operator command and is mounted read-only only into its probe.
+expected output. The first phase retains the actual worker-child crash test.
+
+For the second purge the same guarded helper requires the exact synthetic document ID. It
+commits one cleanup reservation and simulates worker loss before any external call. A test clock
+checks the 420-second boundary. An unavailable Redis port must leave the publication unclaimed.
+The probe then enables purge repair in its own transaction factory and sends the job through
+the isolated Redis broker. After real worker cleanup the verifier requires two execution starts,
+one publication claim and a cancelled outbox event with no active lease. The helper is mounted
+read-only in the probe. Normal worker settings and scheduling remain unchanged.
 
 After both purges, the verifier explicitly publishes one `outbox-repair-tick.v1` through Redis.
 It requires successful completion of that exact registered worker task ID and checks that the

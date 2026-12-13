@@ -182,7 +182,11 @@ def test_five_starts_exhaust_the_allowance_and_one_manual_retry_does_not_reset_i
     for count in range(1, 6):
         assert attempts.reserve()
         assert attempts.attempt_count == count
+        assert attempts.last_started_at is not None
+        assert attempts.last_started_at.tzinfo == UTC
+    last_start = attempts.last_started_at
     assert not attempts.reserve()
+    assert attempts.last_started_at == last_start
     attempts.manual_retry_pending = True
     assert attempts.reserve()
     assert attempts.attempt_count == 6

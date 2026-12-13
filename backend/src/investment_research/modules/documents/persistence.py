@@ -1,6 +1,6 @@
 """SQLAlchemy mappings and scoped repository for archive documents."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid4
 
@@ -252,6 +252,7 @@ class DocumentPurgeAttemptsRow(Base):
     document_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
     attempt_count: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
     manual_retry_pending: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    last_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     def reserve(self) -> bool:
         """Consume one automatic slot or a single confirmed retry under the row lock."""
@@ -260,6 +261,7 @@ class DocumentPurgeAttemptsRow(Base):
             return False
         self.manual_retry_pending = False
         self.attempt_count += 1
+        self.last_started_at = datetime.now(UTC)
         return True
 
 

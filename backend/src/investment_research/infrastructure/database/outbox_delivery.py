@@ -3,7 +3,7 @@
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -23,8 +23,17 @@ from investment_research.modules.delivery.ports import (
     OUTBOX_RECOVERY_MAX_TARGETS,
     ExpiredOutboxCandidate,
 )
+from investment_research.modules.documents.deletion_contracts import (
+    PURGE_MAX_AUTOMATIC_ATTEMPTS,
+    DocumentDeletionState,
+)
 from investment_research.modules.documents.domain import DocumentLifecycleState
-from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
+from investment_research.modules.documents.persistence import (
+    DocumentDeletionRow,
+    DocumentPurgeAttemptsRow,
+    DocumentRow,
+    DocumentVersionRow,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.persistence import ProcessingRunRow
@@ -33,10 +42,17 @@ from investment_research.modules.processing.persistence import ProcessingRunRow
 class SqlAlchemyOutboxDeliveryRepository:
     """Never commit, contact the broker, or change processing execution attempts here."""
 
-    def __init__(self, session: Session, *, maximum_processing_attempts: int | None = None) -> None:
+    def __init__(
+        self,
+        session: Session,
+        *,
+        maximum_processing_attempts: int | None = None,
+        enable_purge_repair: bool = False,
+    ) -> None:
         if maximum_processing_attempts is not None and maximum_processing_attempts < 1:
             raise ValueError("maximum_processing_attempts must be positive")
         self._session = session
+        self._enable_purge_repair = enable_purge_repair
         self._maximum_processing_attempts = maximum_processing_attempts
 
     def list_unstarted_candidates(
@@ -94,17 +110,6 @@ class SqlAlchemyOutboxDeliveryRepository:
 
         validate_target_limit(limit)
         now = self._aware_time(now)
-        newer = aliased(OutboxEventRow)
-        has_newer = (
-            select(newer.event_id)
-            .where(
-                newer.workspace_id == OutboxEventRow.workspace_id,
-                newer.kind == OutboxEventRow.kind,
-                newer.target_id == OutboxEventRow.target_id,
-                newer.generation > OutboxEventRow.generation,
-            )
-            .exists()
-        )
         return (
             select(OutboxEventRow.event_id)
             .join(
@@ -137,7 +142,7 @@ class SqlAlchemyOutboxDeliveryRepository:
                 OutboxEventRow.published_at
                 <= now - timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS),
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
-                ~has_newer,
+                self._latest_generation(),
             )
             .order_by(OutboxEventRow.published_at, OutboxEventRow.event_id)
             .limit(limit)
@@ -335,7 +340,128 @@ class SqlAlchemyOutboxDeliveryRepository:
     def claim_next_due(self, context: WorkspaceContext, *, now: datetime) -> OutboxEvent | None:
         """Lock at most one due row; cancelled/blocked outcomes also consume one scan slot."""
 
+        now = self._aware_time(now)
+        if self._enable_purge_repair:
+            purge = self._claim_due_purge(context, now=now)
+            if purge is not None:
+                return purge
         return self._claim_due(context, now=now)
+
+    @staticmethod
+    def _due(now: datetime) -> ColumnElement[bool]:
+        return or_(
+            and_(
+                OutboxEventRow.state.in_([OutboxState.PENDING, OutboxState.RETRY_WAIT]),
+                OutboxEventRow.next_attempt_at <= now,
+            ),
+            and_(
+                OutboxEventRow.state == OutboxState.CLAIMED,
+                OutboxEventRow.lease_expires_at <= now,
+            ),
+        )
+
+    @staticmethod
+    def _latest_generation() -> ColumnElement[bool]:
+        newer = aliased(OutboxEventRow)
+        return ~(
+            select(newer.event_id)
+            .where(
+                newer.workspace_id == OutboxEventRow.workspace_id,
+                newer.kind == OutboxEventRow.kind,
+                newer.target_id == OutboxEventRow.target_id,
+                newer.generation > OutboxEventRow.generation,
+            )
+            .exists()
+        )
+
+    def _claim_due_purge(self, context: WorkspaceContext, *, now: datetime) -> OutboxEvent | None:
+        """Wait a full visibility interval after direct delivery, publication and cleanup starts."""
+        cutoff = now - timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
+        candidate = self._session.execute(
+            select(OutboxEventRow, DocumentPurgeAttemptsRow)
+            .join(
+                DocumentRow,
+                and_(
+                    DocumentRow.workspace_id == OutboxEventRow.workspace_id,
+                    DocumentRow.id == OutboxEventRow.purge_document_id,
+                ),
+            )
+            .join(
+                DocumentDeletionRow,
+                and_(
+                    DocumentDeletionRow.workspace_id == OutboxEventRow.workspace_id,
+                    DocumentDeletionRow.document_id == OutboxEventRow.purge_document_id,
+                ),
+            )
+            .join(
+                DocumentPurgeAttemptsRow,
+                and_(
+                    DocumentPurgeAttemptsRow.workspace_id == OutboxEventRow.workspace_id,
+                    DocumentPurgeAttemptsRow.document_id == OutboxEventRow.purge_document_id,
+                ),
+            )
+            .where(
+                OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PURGE_DOCUMENT,
+                self._latest_generation(),
+                OutboxEventRow.created_at <= cutoff,
+                DocumentRow.lifecycle_state == DocumentLifecycleState.PURGE_PENDING,
+                DocumentDeletionRow.state == DocumentDeletionState.PENDING,
+                or_(
+                    DocumentPurgeAttemptsRow.attempt_count == 0,
+                    DocumentPurgeAttemptsRow.last_started_at <= cutoff,
+                ),
+                or_(
+                    self._due(now),
+                    and_(
+                        OutboxEventRow.state == OutboxState.PUBLISHED,
+                        OutboxEventRow.published_at <= cutoff,
+                    ),
+                ),
+            )
+            .order_by(
+                func.coalesce(
+                    OutboxEventRow.next_attempt_at,
+                    OutboxEventRow.lease_expires_at,
+                    OutboxEventRow.published_at,
+                ),
+                OutboxEventRow.event_id,
+            )
+            .limit(1)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if candidate is None:
+            return None
+        row: OutboxEventRow
+        attempts: DocumentPurgeAttemptsRow
+        row, attempts = candidate
+        event = row.to_domain()
+        exhausted = attempts.attempt_count >= PURGE_MAX_AUTOMATIC_ATTEMPTS
+        if event.state is OutboxState.PUBLISHED:
+            if exhausted or event.generation == OUTBOX_MAX_GENERATIONS - 1:
+                blocked = event.block_exhausted_recovery(now=now)
+                self._store(row, blocked)
+                return blocked
+            successor = event.redeliver_unstarted(now=now)
+            # A concurrent snapshot may have selected the same historical receipt.
+            # Only the transaction that creates its successor can claim it.
+            created = self._session.scalar(
+                insert(OutboxEventRow)
+                .values(**successor.model_dump(), purge_document_id=event.target_id)
+                .on_conflict_do_nothing(
+                    index_elements=["workspace_id", "kind", "target_id", "generation"]
+                )
+                .returning(OutboxEventRow)
+            )
+            if created is None:
+                return None
+            row = created
+        elif exhausted:
+            blocked = event.block_exhausted_target(now=now)
+            self._store(row, blocked)
+            return blocked
+        return self._reserve(row, now=now)
 
     def claim_due_event(
         self, context: WorkspaceContext, *, event_id: UUID, now: datetime
@@ -357,17 +483,6 @@ class SqlAlchemyOutboxDeliveryRepository:
         allowed = or_(OutboxEventRow.generation == 0, ~unfinished)
         if self._maximum_processing_attempts is not None:
             allowed = or_(allowed, ProcessingRunRow.lease_expires_at <= now)
-        newer = aliased(OutboxEventRow)
-        has_newer = (
-            select(newer.event_id)
-            .where(
-                newer.workspace_id == OutboxEventRow.workspace_id,
-                newer.kind == OutboxEventRow.kind,
-                newer.target_id == OutboxEventRow.target_id,
-                newer.generation > OutboxEventRow.generation,
-            )
-            .exists()
-        )
         statement = (
             select(OutboxEventRow, ProcessingRunRow)
             .join(
@@ -382,17 +497,8 @@ class SqlAlchemyOutboxDeliveryRepository:
                 OutboxEventRow.workspace_id == context.workspace_id,
                 OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
                 allowed,
-                ~has_newer,
-                or_(
-                    and_(
-                        OutboxEventRow.state.in_([OutboxState.PENDING, OutboxState.RETRY_WAIT]),
-                        OutboxEventRow.next_attempt_at <= now,
-                    ),
-                    and_(
-                        OutboxEventRow.state == OutboxState.CLAIMED,
-                        OutboxEventRow.lease_expires_at <= now,
-                    ),
-                ),
+                self._latest_generation(),
+                self._due(now),
             )
             .order_by(
                 func.coalesce(OutboxEventRow.next_attempt_at, OutboxEventRow.lease_expires_at),
@@ -437,11 +543,17 @@ class SqlAlchemyOutboxDeliveryRepository:
                     result = event.block_exhausted_target(now=now)
                     self._store(row, result)
                     return result
-            result = (
-                event.block_expired_final_claim(now=now)
-                if event.attempt_count == OUTBOX_MAX_ATTEMPTS
-                else event.claim(lease_id=uuid4(), claimed_at=now)
-            )
+            return self._reserve(row, now=now)
+        self._store(row, result)
+        return result
+
+    def _reserve(self, row: OutboxEventRow, *, now: datetime) -> OutboxEvent:
+        event = row.to_domain()
+        result = (
+            event.block_expired_final_claim(now=now)
+            if event.attempt_count == OUTBOX_MAX_ATTEMPTS
+            else event.claim(lease_id=uuid4(), claimed_at=now)
+        )
         self._store(row, result)
         return result
 
@@ -486,7 +598,6 @@ class SqlAlchemyOutboxDeliveryRepository:
             select(OutboxEventRow)
             .where(
                 OutboxEventRow.workspace_id == context.workspace_id,
-                OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
                 OutboxEventRow.event_id == event_id,
                 OutboxEventRow.state == OutboxState.CLAIMED,
                 OutboxEventRow.lease_id == lease_id,
@@ -499,7 +610,10 @@ class SqlAlchemyOutboxDeliveryRepository:
         event = row.to_domain()
         # Publication can have started the worker already; CAPTURED is intentionally
         # not required for a receipt. The worker still enforces execution eligibility.
-        if not self._eligible(context, event, require_captured=False):
+        # Purge completion cancels the very same locked event and clears its lease.
+        if event.kind is OutboxKind.PROCESS_DOCUMENT and not self._eligible(
+            context, event, require_captured=False
+        ):
             self._store(row, event.cancel())
             return False
         result = (

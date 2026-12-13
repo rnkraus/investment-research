@@ -17,6 +17,7 @@ from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
 )
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
 from tests.unit.test_outbox_contracts import NOW
 
@@ -230,3 +231,27 @@ def test_programming_and_commit_errors_are_not_classified_as_broker_outages() ->
         harness.service.drain(harness.context)
     harness.publisher.publish.assert_called_once()
     harness.repository.record_failure.assert_not_called()
+
+
+def test_unstarted_purge_recovers_after_outage_without_processing_dispatch() -> None:
+    harness = Harness()
+    event = OutboxEvent.for_purge(
+        workspace_id=harness.context.workspace_id, document_id=uuid4(), created_at=NOW
+    ).claim(lease_id=uuid4(), claimed_at=NOW)
+    harness.repository.claim_next_due.side_effect = [event, None]
+    harness.publisher.is_ready.side_effect = [False, True, True]
+    harness.publisher.publish_purge = Mock(side_effect=harness.publish)
+    assert harness.service.drain(harness.context).stop_reason is DrainStopReason.BROKER_UNAVAILABLE
+    harness.repository.claim_next_due.assert_not_called()
+    result = harness.service.drain(harness.context)
+    assert result.claimed == result.published == 1
+    harness.publisher.publish.assert_not_called()
+    harness.publisher.publish_purge.assert_called_once_with(
+        DocumentPurgeJobV1.create(
+            workspace_id=harness.context.workspace_id, document_id=event.target_id
+        ),
+        timeout_seconds=5,
+    )
+    harness.repository.record_published.assert_called_once_with(
+        harness.context, event_id=event.event_id, lease_id=event.lease_id, now=NOW
+    )

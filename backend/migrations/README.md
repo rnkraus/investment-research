@@ -14,7 +14,8 @@ backend/
     └── versions/
         ├── 0001_m0_0_schema.py
         ├── ...
-        └── 0025_purge_attempts.py
+        ├── 0025_purge_attempts.py
+        └── 0026_purge_start.py
 ```
 
 | Path | Responsibility |
@@ -110,3 +111,7 @@ including cancelled history. Run the normal Alembic upgrade before starting the 
 Revision `0025_purge_attempts` tracks cleanup starts and a single pending manual retry for each
 new deletion. Existing receipts retain their previous behavior because their historical attempt
 counts are unknown. Downgrade refuses to drop the table while any attempt record exists.
+
+Revision `0026_purge_start` records the latest cleanup start in the same transaction as the
+attempt counter. Existing rows keep a null timestamp. A positive count without a known start
+time cannot authorize automatic recovery. Downgrade refuses to discard recorded start times.

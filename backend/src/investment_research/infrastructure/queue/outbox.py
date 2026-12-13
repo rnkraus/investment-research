@@ -21,6 +21,7 @@ from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
 )
+from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.settings_models import QueueSettings
 
@@ -47,10 +48,17 @@ class BoundedCeleryOutboxPublisher:
             ) from None
         self._operate("publish", job, timeout_seconds=timeout_seconds)
 
+    def publish_purge(self, job: DocumentPurgeJobV1, *, timeout_seconds: float) -> None:
+        try:
+            job = DocumentPurgeJobV1.model_validate(job.model_dump())
+        except ValidationError:
+            raise OutboxPublicationInvalidError("purge publication contract is invalid") from None
+        self._operate("publish", job, timeout_seconds=timeout_seconds)
+
     def _operate(
         self,
         operation: Literal["probe", "publish", "repair_tick"],
-        job: ProcessingJobV1 | None,
+        job: ProcessingJobV1 | DocumentPurgeJobV1 | None,
         *,
         timeout_seconds: float,
     ) -> None:

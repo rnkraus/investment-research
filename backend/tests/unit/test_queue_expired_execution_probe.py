@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
+from uuid import uuid4
 
 import pytest
 
@@ -14,6 +15,7 @@ def test_unapproved_probe_does_not_load_settings(monkeypatch: pytest.MonkeyPatch
     load = Mock()
     monkeypatch.setattr(probe, "load_api_settings", load)
     assert probe.main() == 2
+    assert probe.main(uuid4()) == 2
     load.assert_not_called()
 
 
@@ -39,7 +41,7 @@ def test_nonisolated_profile_cannot_build_resources(
     build = Mock()
     monkeypatch.setattr(probe, "load_api_settings", load)
     monkeypatch.setattr(probe, "build_api_container", build)
-    assert probe.main() == 2
+    assert probe.main(uuid4()) == 2
     load.assert_called_once_with(env_file=None)
     build.assert_not_called()
 
@@ -102,3 +104,19 @@ def test_expiry_wait_cannot_hang_if_utc_clock_stops() -> None:
             sleep=advance,
         )
     assert elapsed == probe.WAIT_SECONDS
+
+
+def test_purge_probe_rejects_an_unexpected_document_before_admission(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    container = Mock()
+    session = Mock()
+    session.scalars.return_value.one.return_value = uuid4()
+    container.session_factory.return_value.__enter__ = Mock(return_value=session)
+    container.session_factory.return_value.__exit__ = Mock(return_value=False)
+    container.identity_context_provider.resolve.return_value.workspace_id = uuid4()
+    deletion = Mock()
+    monkeypatch.setattr(probe, "create_document_deletion_unit_of_work_factory", deletion)
+    with pytest.raises(RuntimeError, match="unexpected synthetic document"):
+        probe.verify_abandoned_purge(container, uuid4())
+    deletion.assert_not_called()
