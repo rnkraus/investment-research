@@ -24,6 +24,7 @@ from investment_research.modules.operations.application import (
     ProviderRequestQuotaUnavailableError,
     ProviderUsageCostExceededReservationError,
     ProviderUsageExceededReservationError,
+    ReadResearchUsageService,
     RerankingRequestQuotaPolicy,
     ReserveProviderOperationService,
 )
@@ -35,6 +36,7 @@ from investment_research.modules.operations.domain import (
     ProviderOperationScopeError,
     ProviderOperationState,
     ProviderUsage,
+    ResearchUsageSummary,
 )
 from investment_research.modules.operations.ports import (
     OperationSpan,
@@ -142,6 +144,118 @@ def make_started_operation(
         reserved_cost_micro_usd=reserved_cost_micro_usd,
         started_at=started_at,
         trace_id="1" * 32,
+    )
+
+
+def test_research_usage_separates_measured_units_and_retry_reservations() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    start = make_started_operation(reserved_cost_micro_usd=500)
+    completed = ProviderOperation.model_validate(
+        {
+            **start.model_dump(),
+            "state": ProviderOperationState.SUCCEEDED,
+            "actual_cost_micro_usd": 7,
+            "input_units": 300,
+            "output_units": 0,
+            "completed_at": COMPLETED_AT,
+            "duration_ms": 125,
+        }
+    )
+    failed = ProviderOperation.model_validate(
+        {
+            **start.model_dump(),
+            "operation": ProviderOperationKind.ANSWER_GENERATION,
+            "model": "gpt-6.2-sol",
+            "state": ProviderOperationState.FAILED,
+            "actual_cost_micro_usd": 500,
+            "safe_error_code": ProviderOperationErrorCode.TIMEOUT,
+            "completed_at": COMPLETED_AT,
+            "duration_ms": 125,
+        }
+    )
+    uow.repository_mock.list_by_correlation_id.return_value = (
+        completed,
+        completed.model_copy(
+            update={
+                "operation": ProviderOperationKind.STATEMENT_SUPPORT,
+                "model": "gpt-6-luna",
+                "input_units": 50,
+                "output_units": 4,
+                "actual_cost_micro_usd": 11,
+            }
+        ),
+        completed.model_copy(
+            update={
+                "operation": ProviderOperationKind.RERANKING,
+                "provider": "pinecone",
+                "input_units": 9,
+                "actual_cost_micro_usd": 5,
+            }
+        ),
+        failed,
+        completed.model_copy(
+            update={
+                "operation": ProviderOperationKind.ANSWER_GENERATION,
+                "model": "gpt-6.2-sol",
+                "input_units": 700,
+                "output_units": 100,
+                "actual_cost_micro_usd": 20,
+            }
+        ),
+        completed.model_copy(update={"workspace_id": FOREIGN_WORKSPACE_ID}),
+        completed.model_copy(update={"research_request_id": CORRELATION_ID}),
+        completed.model_copy(update={"research_request_id": None, "owner_deleted": True}),
+    )
+
+    assert service.summarize(make_context(), REQUEST_ID) == ResearchUsageSummary(
+        generation_model="gpt-6.2-sol",
+        input_tokens=1050,
+        output_tokens=104,
+        estimated_cost_micro_usd=43,
+        conservative_cost_micro_usd=500,
+        unknown_usage_attempts=1,
+    )
+    uow.repository_mock.list_by_correlation_id.assert_called_once_with(make_context(), REQUEST_ID)
+
+
+def test_research_usage_distinguishes_unavailable_and_zero_measurements() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    uow.repository_mock.list_by_correlation_id.return_value = ()
+    assert service.summarize(make_context(), REQUEST_ID) is None
+
+    start = make_started_operation(reserved_cost_micro_usd=5)
+    uow.repository_mock.list_by_correlation_id.return_value = (start,)
+    assert service.summarize(make_context(), REQUEST_ID) == ResearchUsageSummary(
+        generation_model=None,
+        input_tokens=None,
+        output_tokens=None,
+        estimated_cost_micro_usd=None,
+        conservative_cost_micro_usd=5,
+        unknown_usage_attempts=1,
+    )
+
+    uow.repository_mock.list_by_correlation_id.return_value = (
+        ProviderOperation.model_validate(
+            {
+                **start.model_dump(),
+                "state": ProviderOperationState.SUCCEEDED,
+                "actual_cost_micro_usd": 0,
+                "input_units": 0,
+                "output_units": 0,
+                "completed_at": COMPLETED_AT,
+                "duration_ms": 125,
+            }
+        ),
+    )
+    assert service.summarize(make_context(), REQUEST_ID) == ResearchUsageSummary(
+        generation_model=None,
+        input_tokens=0,
+        output_tokens=0,
+        estimated_cost_micro_usd=0,
+        conservative_cost_micro_usd=0,
+        unknown_usage_attempts=0,
     )
 
 

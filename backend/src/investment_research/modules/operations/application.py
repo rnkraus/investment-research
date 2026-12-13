@@ -10,12 +10,14 @@ from uuid import UUID, uuid4
 
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import (
+    TOKEN_USAGE_PROVIDERS,
     ProviderOperation,
     ProviderOperationErrorCode,
     ProviderOperationKind,
     ProviderOperationScopeError,
     ProviderOperationState,
     ProviderUsage,
+    ResearchUsageSummary,
 )
 from investment_research.modules.operations.ports import (
     OperationSpan,
@@ -100,6 +102,65 @@ class ProviderUsageExceededReservationError(RuntimeError):
 
 class ProviderUsageCostExceededReservationError(ProviderUsageExceededReservationError):
     """Reject provider usage whose calculated cost exceeds its committed reservation."""
+
+
+@dataclass(frozen=True, slots=True)
+class ReadResearchUsageService:
+    """Summarize only ledger attempts owned by the completed workspace request."""
+
+    unit_of_work_factory: ProviderOperationUnitOfWorkFactory
+
+    def summarize(
+        self, context: WorkspaceContext, research_request_id: UUID
+    ) -> ResearchUsageSummary | None:
+        with self.unit_of_work_factory() as unit_of_work:
+            attempts = unit_of_work.provider_operations.list_by_correlation_id(
+                context, research_request_id
+            )
+        # Research calls use the request ID for correlation. Require its canonical ownership too.
+        owned_attempts = tuple(
+            attempt
+            for attempt in attempts
+            if attempt.workspace_id == context.workspace_id
+            and attempt.research_request_id == research_request_id
+        )
+        if not owned_attempts:
+            return None
+
+        generation_model: str | None = None
+        input_tokens: int | None = None
+        output_tokens: int | None = None
+        estimated_cost: int | None = None
+        conservative_cost = 0
+        unknown_usage_attempts = 0
+        for attempt in owned_attempts:
+            if attempt.state is not ProviderOperationState.SUCCEEDED:
+                unknown_usage_attempts += 1
+                conservative_cost += (
+                    attempt.reserved_cost_micro_usd
+                    if attempt.actual_cost_micro_usd is None
+                    else attempt.actual_cost_micro_usd
+                )
+                continue
+            if attempt.operation is ProviderOperationKind.ANSWER_GENERATION:
+                generation_model = attempt.model
+            if attempt.input_units is None or attempt.output_units is None:
+                unknown_usage_attempts += 1
+                continue
+            assert attempt.actual_cost_micro_usd is not None
+            estimated_cost = (estimated_cost or 0) + attempt.actual_cost_micro_usd
+            if attempt.provider in TOKEN_USAGE_PROVIDERS:
+                input_tokens = (input_tokens or 0) + attempt.input_units
+                output_tokens = (output_tokens or 0) + attempt.output_units
+
+        return ResearchUsageSummary(
+            generation_model=generation_model,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            estimated_cost_micro_usd=estimated_cost,
+            conservative_cost_micro_usd=conservative_cost,
+            unknown_usage_attempts=unknown_usage_attempts,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -343,7 +404,7 @@ class ExecuteProviderOperationService:
         }
         # OpenAI usage is reported in tokens for all supported operations.
         # Pinecone reranking reports its own billing units.
-        reports_tokens = attempt.provider == "openai"
+        reports_tokens = attempt.provider in TOKEN_USAGE_PROVIDERS
         if reports_tokens:
             span_attributes.update(
                 {

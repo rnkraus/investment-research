@@ -157,6 +157,7 @@ from investment_research.modules.operations.application import (
     FinalizeProviderOperationService,
     ProviderBudgetPolicy,
     ProviderCostPolicy,
+    ReadResearchUsageService,
     RerankingRequestQuotaPolicy,
     ReserveProviderOperationService,
 )
@@ -347,6 +348,7 @@ class ApiContainer:
     retrieve_research_service: RetrieveResearchService
     generate_validated_answer_service: GenerateValidatedAnswerService
     answer_research_request_service: AnswerResearchRequestService
+    research_usage_service: ReadResearchUsageService | None
     resolve_evidence_span_service: ResolveEvidenceSpanService
 
     _resources: ExitStack = field(repr=False, compare=False)
@@ -736,6 +738,13 @@ def _assemble_api_container(
             generation_service=answers.default,
             model_services=answers.by_model,
             tracer=operation_tracer,
+        ),
+        research_usage_service=(
+            ReadResearchUsageService(
+                create_provider_operation_unit_of_work_factory(database.session_factory)
+            )
+            if answers.by_model is not None
+            else None
         ),
         resolve_evidence_span_service=ResolveEvidenceSpanService(
             create_evidence_read_unit_of_work_factory(database.session_factory)

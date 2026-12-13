@@ -67,6 +67,8 @@ export type ResearchModel = components["schemas"]["ResearchModel"];
 export type ResearchModelOptions =
   components["schemas"]["ResearchModelOptions"];
 export type ResearchStreamEvent = components["schemas"]["ResearchStreamEvent"];
+export type ResearchUsageSummary =
+  components["schemas"]["ResearchUsageSummary"];
 export type ResearchRejectionDiagnostic =
   components["schemas"]["ResearchRejectionDiagnostic"];
 export type RetrievalContextSource =

@@ -95,6 +95,12 @@ export interface ResearchSession {
   readonly message?: string;
   readonly statements: readonly ResearchStatement[];
   readonly rejectionDiagnostic?: ResearchRejectionDiagnostic;
+  readonly providerUsage?: NonNullable<
+    Extract<
+      ResearchStreamEvent,
+      { readonly event: "answer.completed" }
+    >["provider_usage"]
+  >;
   readonly retrievalContext?: Extract<
     ResearchStreamEvent,
     { readonly event: "research.context" }
@@ -302,6 +308,7 @@ export function applyResearchEvent(
         researchRequestId,
         stage: undefined,
         coverage: event.coverage,
+        providerUsage: event.provider_usage ?? undefined,
       };
     case "answer.insufficient":
       if (session.statements.length > 0) {
@@ -313,6 +320,7 @@ export function applyResearchEvent(
         researchRequestId,
         stage: undefined,
         message: event.message,
+        providerUsage: event.provider_usage ?? undefined,
       };
     case "research.failed":
       if (session.statements.length > 0) {

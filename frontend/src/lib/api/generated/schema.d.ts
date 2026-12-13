@@ -446,6 +446,8 @@ export interface components {
              * @enum {string}
              */
             readonly event: "answer.completed";
+            /** @default null */
+            readonly provider_usage: components["schemas"]["ResearchUsageSummary"] | null;
             /**
              * Research Request Id
              * Format: uuid
@@ -515,6 +517,8 @@ export interface components {
             readonly event: "answer.insufficient";
             /** Message */
             readonly message: string;
+            /** @default null */
+            readonly provider_usage: components["schemas"]["ResearchUsageSummary"] | null;
             /**
              * Research Request Id
              * Format: uuid
@@ -1445,6 +1449,24 @@ export interface components {
             readonly support_model: components["schemas"]["ResearchModel"];
         };
         readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchFailedEvent"];
+        /**
+         * ResearchUsageSummary
+         * @description Content-free provider usage for one completed research request.
+         */
+        readonly ResearchUsageSummary: {
+            /** Conservative Cost Micro Usd */
+            readonly conservative_cost_micro_usd: number;
+            /** Estimated Cost Micro Usd */
+            readonly estimated_cost_micro_usd: number | null;
+            /** Generation Model */
+            readonly generation_model: string | null;
+            /** Input Tokens */
+            readonly input_tokens: number | null;
+            /** Output Tokens */
+            readonly output_tokens: number | null;
+            /** Unknown Usage Attempts */
+            readonly unknown_usage_attempts: number;
+        };
         /** SourceAttributionChoice */
         readonly SourceAttributionChoice: {
             /**

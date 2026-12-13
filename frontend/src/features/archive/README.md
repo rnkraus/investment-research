@@ -85,6 +85,10 @@ rejection details expanded in the
 failure card and labels them as unvalidated. The collapsed **Research details** section below
 the result shows the retrieved context.
 
+When a terminal event includes provider usage, a compact line above the result shows the recorded
+generation model, tokens, and estimated USD cost when available. It labels incomplete and
+conservatively accounted usage. The line follows the same request and scope as the answer.
+
 ```mermaid
 flowchart TD
     PAGE[Home page] --> WORKSPACE[ResearchWorkspace]

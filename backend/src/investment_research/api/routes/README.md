@@ -135,6 +135,12 @@ validated statement or citation events. Local M1.5 failures can include the reje
 reasons, and selected excerpts as diagnostics. Stream responses disable caching, content sniffing,
 and intermediary transformations so progress frames can be delivered promptly.
 
+Provider-backed completion and insufficient-evidence events can include `provider_usage` for the
+same workspace and request. The summary includes reported tokens and usage-based micro-USD
+estimates across attempts. It separates conservatively accounted amounts and flags unknown usage.
+Vector database query charges are outside this ledger summary. An unavailable summary is omitted
+and the answer still streams.
+
 ```mermaid
 flowchart LR
     REQUEST[Evidence span GET] --> CONTEXT[Resolve trusted context]

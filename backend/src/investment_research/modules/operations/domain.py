@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Final, Self
 from uuid import UUID
 
 from pydantic import (
@@ -45,6 +45,8 @@ TraceId = Annotated[
 MicroUsd = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
 UsageUnits = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
 DurationMilliseconds = Annotated[int, Field(ge=0, le=9_223_372_036_854_775_807)]
+TOKEN_USAGE_PROVIDERS: Final = frozenset({"openai"})
+PublicUsageAmount = Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740_991)]
 
 
 class ProviderOperationKind(StrEnum):
@@ -112,6 +114,19 @@ class ProviderCostSummary(BaseModel):
         """Return committed actual cost plus reservations that are still active."""
 
         return self.actual_cost_micro_usd + self.active_reserved_cost_micro_usd
+
+
+class ResearchUsageSummary(BaseModel):
+    """Content-free provider usage for one completed research request."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    generation_model: ProviderIdentifier | None
+    input_tokens: PublicUsageAmount | None
+    output_tokens: PublicUsageAmount | None
+    estimated_cost_micro_usd: PublicUsageAmount | None
+    conservative_cost_micro_usd: PublicUsageAmount
+    unknown_usage_attempts: PublicUsageAmount
 
 
 class ProviderUsage(BaseModel):

@@ -1,6 +1,7 @@
 import {
   type ResearchStreamEvent,
   type ResearchRejectionDiagnostic,
+  type ResearchUsageSummary,
   type RetrievalContextSource,
 } from "./contracts.ts";
 import {
@@ -152,6 +153,27 @@ function isRejectionDiagnostic(
   );
 }
 
+function isUsageAmount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isResearchUsageSummary(value: unknown): value is ResearchUsageSummary {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === 6 &&
+    (value.generation_model === null ||
+      (typeof value.generation_model === "string" &&
+        /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value.generation_model))) &&
+    ((value.input_tokens === null && value.output_tokens === null) ||
+      (isUsageAmount(value.input_tokens) &&
+        isUsageAmount(value.output_tokens))) &&
+    (value.estimated_cost_micro_usd === null ||
+      isUsageAmount(value.estimated_cost_micro_usd)) &&
+    isUsageAmount(value.conservative_cost_micro_usd) &&
+    isUsageAmount(value.unknown_usage_attempts)
+  );
+}
+
 function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
   if (
     !isRecord(value) ||
@@ -211,12 +233,19 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
         isNonNegativeInteger(value.display_order)
       );
     case "answer.completed":
-      return ["COMPLETE", "PARTIAL", "INSUFFICIENT", "CONFLICTING"].includes(
-        String(value.coverage),
+      return (
+        ["COMPLETE", "PARTIAL", "INSUFFICIENT", "CONFLICTING"].includes(
+          String(value.coverage),
+        ) &&
+        (value.provider_usage == null ||
+          isResearchUsageSummary(value.provider_usage))
       );
     case "answer.insufficient":
       return (
-        value.coverage === "INSUFFICIENT" && isNonEmptyString(value.message)
+        value.coverage === "INSUFFICIENT" &&
+        isNonEmptyString(value.message) &&
+        (value.provider_usage == null ||
+          isResearchUsageSummary(value.provider_usage))
       );
     case "research.failed":
       return (

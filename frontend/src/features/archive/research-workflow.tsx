@@ -74,8 +74,49 @@ const MODEL_LABELS: Record<ResearchModel, string> = {
   "gpt-6.2-sol": archiveCopy.research.solModel,
 };
 
-function modelLabel(model: ResearchModel): string {
-  return MODEL_LABELS[model];
+function modelLabel(model: string): string {
+  return (
+    Object.entries(MODEL_LABELS).find(([id]) => id === model)?.[1] ?? model
+  );
+}
+
+const tokenFormat = new Intl.NumberFormat("en-US");
+const costFormat = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 4,
+  maximumFractionDigits: 6,
+});
+
+function ResearchUsageLine({
+  usage,
+}: {
+  usage: NonNullable<ResearchSession["providerUsage"]>;
+}) {
+  const details: string[] = [];
+  if (usage.generation_model !== null) {
+    details.push(modelLabel(usage.generation_model));
+  }
+  if (usage.input_tokens !== null && usage.output_tokens !== null) {
+    details.push(`${tokenFormat.format(usage.input_tokens)} input tokens`);
+    details.push(`${tokenFormat.format(usage.output_tokens)} output tokens`);
+  }
+  if (usage.estimated_cost_micro_usd !== null) {
+    details.push(
+      `Est. ${costFormat.format(usage.estimated_cost_micro_usd / 1_000_000)}`,
+    );
+  }
+  if (usage.conservative_cost_micro_usd > 0) {
+    details.push(
+      `${costFormat.format(usage.conservative_cost_micro_usd / 1_000_000)} counted conservatively`,
+    );
+  }
+  if (usage.unknown_usage_attempts > 0) {
+    details.push("Some usage unavailable");
+  }
+  details.push("Vector database query charges excluded");
+
+  return <p className="mb-2 text-xs text-muted">{details.join(" · ")}</p>;
 }
 
 export function ResearchWorkflow({
@@ -596,6 +637,9 @@ export function ResearchWorkflow({
 
         {session.status === "INSUFFICIENT" ? (
           <article className="rounded-2xl border border-warning-line bg-warning-tint p-5 text-warning">
+            {session.providerUsage !== undefined && (
+              <ResearchUsageLine usage={session.providerUsage} />
+            )}
             <h3 className="font-semibold">
               {archiveCopy.research.insufficientLabel}
             </h3>
@@ -629,6 +673,9 @@ export function ResearchWorkflow({
             }
           >
             <article className="min-w-0">
+              {session.providerUsage !== undefined && (
+                <ResearchUsageLine usage={session.providerUsage} />
+              )}
               <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
                 <h3 className="text-lg font-semibold text-ink">
                   {archiveCopy.research.resultLabel}
