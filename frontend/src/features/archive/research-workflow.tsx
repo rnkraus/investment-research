@@ -848,6 +848,23 @@ export function ResearchWorkflow({
                                 : undefined;
                           const isSupporting =
                             citation.relationship === "SUPPORTS";
+                          const ranks = Array.from(
+                            new Set(
+                              [citation, ...following].flatMap(
+                                ({ retrievalRank }) =>
+                                  retrievalRank === undefined
+                                    ? []
+                                    : [retrievalRank],
+                              ),
+                            ),
+                          ).sort((left, right) => left - right);
+                          const rankLabel =
+                            ranks.length === 0
+                              ? undefined
+                              : `${ranks.length === 1 ? archiveCopy.citation.retrievalRank : archiveCopy.citation.retrievalRanks} #${ranks.join(", #")}`;
+                          const rankId = rankLabel
+                            ? `citation-rank-${statement.statementId}-${citation.evidenceSpanId}`
+                            : undefined;
                           return (
                             <li
                               className="rounded-xl border border-line bg-canvas px-3 py-2.5"
@@ -862,6 +879,7 @@ export function ResearchWorkflow({
                               ) : (
                                 <>
                                   <a
+                                    aria-describedby={rankId}
                                     aria-label={`${archiveCopy.citation.openOriginal}: ${source.document_title} · ${location}`}
                                     className="flex items-start justify-between gap-2 rounded-sm text-sm font-semibold text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
                                     href={source.viewer_url}
@@ -874,8 +892,18 @@ export function ResearchWorkflow({
                                     <span className="wrap-anywhere">
                                       {source.document_title}
                                     </span>
-                                    <span className="shrink-0 rounded bg-accent-tint px-2 py-0.5 text-xs">
-                                      {location}
+                                    <span className="flex max-w-[50%] shrink-0 flex-col items-end gap-1 text-right">
+                                      <span className="rounded bg-accent-tint px-2 py-0.5 text-xs">
+                                        {location}
+                                      </span>
+                                      {rankLabel && (
+                                        <span
+                                          className="text-xs font-medium text-subtle"
+                                          id={rankId}
+                                        >
+                                          {rankLabel}
+                                        </span>
+                                      )}
                                     </span>
                                   </a>
                                   <details className="mt-2 text-xs text-subtle">

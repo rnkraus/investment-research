@@ -182,6 +182,7 @@ def build_research_stream_events(
                 evidence_span_id=relationship.evidence_span_id,
                 relationship=ApiEvidenceRelationship(relationship.relationship.value),
                 display_order=relationship.display_order,
+                retrieval_rank=result.citation_context_ranks.get(relationship.id),
             )
             for relationship in relationships_by_statement[statement.id]
         )

@@ -518,6 +518,7 @@ class GenerateValidatedAnswerService:
                 answer=answer,
                 decision=decision,
                 completed_at=completed_at,
+                generation_input=generation_input,
             )
             if not unit_of_work.research.update_answer(context, result.answer):
                 raise RuntimeError("answer disappeared before its terminal transition")
@@ -682,6 +683,7 @@ class GenerateValidatedAnswerService:
             evidence_spans=tuple(canonical_by_proposed_id.values()),
             statement_evidence=relationships,
             validations=result.validations,
+            citation_context_ranks=result.citation_context_ranks,
         )
 
     def prepare_generation_input(
@@ -747,6 +749,7 @@ class GenerateValidatedAnswerService:
         answer: Answer,
         decision: EvidenceValidationDecision,
         completed_at: datetime,
+        generation_input: AnswerGenerationInput,
     ) -> ValidatedAnswerResult:
         """Map one safe decision to canonical domain records with server-generated IDs."""
 
@@ -755,6 +758,11 @@ class GenerateValidatedAnswerService:
         spans_by_key: dict[tuple[UUID, UUID, int, int], EvidenceSpan] = {}
         relationships: list[StatementEvidence] = []
         statement_ids_by_ordinal: dict[int, UUID] = {}
+        context_ranks = {
+            source.retrieval_candidate_id: rank
+            for rank, source in enumerate(generation_input.sources, start=1)
+        }
+        citation_context_ranks: dict[UUID, int] = {}
 
         for proposal in decision.statements:
             statement_id = self._identifier_factory()
@@ -796,17 +804,19 @@ class GenerateValidatedAnswerService:
                         created_at=completed_at,
                     )
                     spans_by_key[span_key] = span
-                relationships.append(
-                    StatementEvidence(
-                        id=self._identifier_factory(),
-                        workspace_id=answer.workspace_id,
-                        answer_statement_id=statement_id,
-                        evidence_span_id=span.id,
-                        relationship=EvidenceRelationship.SUPPORTS,
-                        display_order=display_order,
-                        created_at=completed_at,
-                    )
+                relationship = StatementEvidence(
+                    id=self._identifier_factory(),
+                    workspace_id=answer.workspace_id,
+                    answer_statement_id=statement_id,
+                    evidence_span_id=span.id,
+                    relationship=EvidenceRelationship.SUPPORTS,
+                    display_order=display_order,
+                    created_at=completed_at,
                 )
+                relationships.append(relationship)
+                rank = context_ranks.get(reference.retrieval_candidate_id)
+                if rank is not None:
+                    citation_context_ranks[relationship.id] = rank
 
         validations = self._build_validation_records(
             answer_id=answer.id,
@@ -821,6 +831,7 @@ class GenerateValidatedAnswerService:
             evidence_spans=tuple(spans_by_key.values()),
             statement_evidence=tuple(relationships),
             validations=validations,
+            citation_context_ranks=citation_context_ranks,
         )
 
     def _terminal_answer(

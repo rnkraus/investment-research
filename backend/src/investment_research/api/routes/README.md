@@ -131,7 +131,9 @@ flowchart LR
 The research route accepts a question and optional document and temporal filters. Workspace
 identity comes from trusted request context. The stream can emit progress and `research.context`
 with selected passages before validation. Validated answers emit each statement followed by its
-ordered citations and one completion event. Rejected results and full abstentions have no
+ordered citations and one completion event. A citation can include its one-based
+`retrieval_rank` in the final context sent to the answer model for that request.
+Rejected results and full abstentions have no
 validated statement or citation events. Local M1.5 failures can include the rejected claims, check
 reasons, and selected excerpts as diagnostics. Stream responses disable caching, content sniffing,
 and intermediary transformations so progress frames can be delivered promptly.

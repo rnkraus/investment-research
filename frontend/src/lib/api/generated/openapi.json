@@ -29,6 +29,21 @@
             "title": "Research Request Id",
             "type": "string"
           },
+          "retrieval_rank": {
+            "anyOf": [
+              {
+                "maximum": 32,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "One-based position in this request's final generation context",
+            "title": "Retrieval Rank"
+          },
           "schema_version": {
             "const": "1.0",
             "default": "1.0",

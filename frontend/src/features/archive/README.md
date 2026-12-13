@@ -191,7 +191,9 @@ spans for the same answer without repeating retrieval or generation.
 
 The research question starts empty and has no fixture-example buttons. Each resolved citation in
 a validated answer shows the authorized document-version title, its UTC publication date, and the
-PDF page or text character range. The date is the publication date selected when importing the
+PDF page or text character range. When present, the citation event's retrieval rank appears below
+the location. Grouped citations list the distinct positions they cite in the final answer context.
+The date is the publication date selected when importing the
 source, not the upload timestamp; missing dates are labeled "Publication date unknown". These
 fields come from the evidence endpoint rather than the current catalog page.
 

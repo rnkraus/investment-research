@@ -41,6 +41,7 @@ from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationSource,
+    FinalContextRank,
     QueryDecompositionSelection,
     ResearchModel,
     ResearchProgressStage,
@@ -391,6 +392,11 @@ class AnswerCitationEvent(StreamEventBase):
     evidence_span_id: UUID
     relationship: EvidenceRelationship
     display_order: int = Field(ge=0)
+    retrieval_rank: FinalContextRank | None = Field(
+        default=None,
+        description="One-based position in this request's final generation context",
+        exclude_if=lambda value: value is None,
+    )
 
 
 class CoverageStatus(StrEnum):

@@ -223,6 +223,7 @@ test("adjacent citations stay compact and open the correct original on desktop a
       evidence_span_id: identifier(10 + index),
       display_order: index,
       relationship: "SUPPORTS",
+      retrieval_rank: index === 0 ? 8 : 2,
     })),
     {
       ...stream,
@@ -293,6 +294,16 @@ test("adjacent citations stay compact and open the correct original on desktop a
     name: "Open original source: Quarterly release · Page 2",
   });
   await expect(citation).toBeVisible();
+  await expect(citation).toHaveAccessibleDescription("Retrieval ranks #2, #8");
+  const pageBadge = citation.getByText("Page 2", { exact: true });
+  const rankLabel = citation.getByText("Retrieval ranks #2, #8", {
+    exact: true,
+  });
+  await expect(rankLabel).toBeVisible();
+  expect((await rankLabel.boundingBox())!.y).toBeGreaterThanOrEqual(
+    (await pageBadge.boundingBox())!.y +
+      (await pageBadge.boundingBox())!.height,
+  );
   await expect(
     page.getByText("12,480 input tokens", { exact: false }),
   ).toHaveText(

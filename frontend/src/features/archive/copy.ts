@@ -257,6 +257,8 @@ export const archiveCopy = {
     unknownDate: "Publication date unknown",
     pageLabel: "Page",
     textRangeLabel: "Characters",
+    retrievalRank: "Retrieval rank",
+    retrievalRanks: "Retrieval ranks",
     openOriginal: "Open original source",
     showCitedText: "Show cited text",
     individualCitations: "Individual citations",

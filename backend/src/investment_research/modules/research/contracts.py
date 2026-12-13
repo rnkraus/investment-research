@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -41,6 +41,7 @@ M1_GENERATED_STATEMENT_LIMIT = 8
 M1_STATEMENT_EVIDENCE_LIMIT = 2
 M1_5_STATEMENT_EVIDENCE_LIMIT = 10
 M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT = 5
+FinalContextRank = Annotated[int, Field(ge=1, le=MAX_CONTEXT_CHUNKS)]
 
 
 class ResearchModel(StrEnum):
@@ -425,6 +426,10 @@ class ValidatedAnswerResult(ImmutableResearchContract):
     evidence_spans: tuple[EvidenceSpan, ...]
     statement_evidence: tuple[StatementEvidence, ...]
     validations: tuple[AnswerValidation, ...] = Field(min_length=1)
+    citation_context_ranks: dict[UUID, FinalContextRank] = Field(
+        default_factory=dict,
+        description="Request-local final context positions keyed by statement evidence ID",
+    )
 
     @model_validator(mode="after")
     def require_terminal_aggregate_shape(self) -> Self:
@@ -464,6 +469,10 @@ class ValidatedAnswerResult(ImmutableResearchContract):
             for relationship in self.statement_evidence
         ):
             raise ValueError("statement evidence does not belong to the answer result")
+        if self.citation_context_ranks.keys() - {
+            relationship.id for relationship in self.statement_evidence
+        }:
+            raise ValueError("citation context rank does not belong to the answer result")
         if any(
             validation.answer_statement_id is not None
             and validation.answer_statement_id not in statement_ids

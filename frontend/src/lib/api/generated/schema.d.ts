@@ -444,6 +444,12 @@ export interface components {
              */
             readonly research_request_id: string;
             /**
+             * Retrieval Rank
+             * @description One-based position in this request's final generation context
+             * @default null
+             */
+            readonly retrieval_rank: number | null;
+            /**
              * Schema Version
              * @default 1.0
              * @constant

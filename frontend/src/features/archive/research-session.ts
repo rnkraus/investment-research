@@ -76,6 +76,7 @@ export interface ResearchCitation {
   readonly evidenceSpanId: string;
   readonly relationship: "SUPPORTS" | "CONFLICTS";
   readonly displayOrder: number;
+  readonly retrievalRank?: number;
   readonly source?: EvidenceSpanResult;
 }
 
@@ -235,6 +236,7 @@ function addCitation(
           evidenceSpanId: event.evidence_span_id,
           relationship: event.relationship,
           displayOrder: event.display_order,
+          retrievalRank: event.retrieval_rank ?? undefined,
         },
       ].sort((left, right) => left.displayOrder - right.displayOrder),
     };
