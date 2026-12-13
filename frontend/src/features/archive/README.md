@@ -350,7 +350,7 @@ work. A pending batch stays visible until confirmed complete rather than being s
 Usage accounting, exported copies, provider-held copies, and backups are not claimed erased.
 
 In provider mode, the form independently selects the answer and evidence-check models from the
-backend-advertised choices. Both default to GPT-6.2 Sol, with GPT-5.6 Terra and GPT-6 Luna also
+backend-advertised choices. Both default to GPT-6.2 Sol, with GPT-6.1 Terra and GPT-6 Luna also
 available. In deterministic mode, the paid-model controls are absent. An unavailable or invalid
 choices response disables submission. The UI never treats streamed partial text as a usable answer.
 After a validated terminal event, each unique evidence span is resolved through the

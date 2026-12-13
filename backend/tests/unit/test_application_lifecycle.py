@@ -270,6 +270,8 @@ class ApiProviderFakes:
     legacy_luna_support_evaluator: Mock
     sol_answer_generator: Mock
     sol_support_evaluator: Mock
+    terra_6_1_answer_generator: Mock
+    terra_6_1_support_evaluator: Mock
     embedding_factory: Mock
     dense_factory: Mock
     answer_factory: Mock
@@ -295,6 +297,8 @@ def install_api_provider_fakes(
     legacy_luna_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     sol_answer_generator = create_autospec(generator_type, instance=True)
     sol_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
+    terra_6_1_answer_generator = create_autospec(generator_type, instance=True)
+    terra_6_1_support_evaluator = create_autospec(OpenAIStatementSupportEvaluator, instance=True)
     embedding_factory = Mock(return_value=embedding_provider)
     dense_factory = Mock(return_value=dense_retriever)
     answer_factory = Mock(
@@ -303,6 +307,7 @@ def install_api_provider_fakes(
             legacy_luna_answer_generator,
             sol_answer_generator,
             luna_answer_generator,
+            terra_6_1_answer_generator,
         )
     )
     support_factory = Mock(
@@ -311,6 +316,7 @@ def install_api_provider_fakes(
             legacy_luna_support_evaluator,
             sol_support_evaluator,
             luna_support_evaluator,
+            terra_6_1_support_evaluator,
         )
     )
     monkeypatch.setattr(
@@ -355,6 +361,8 @@ def install_api_provider_fakes(
         legacy_luna_support_evaluator=legacy_luna_support_evaluator,
         sol_answer_generator=sol_answer_generator,
         sol_support_evaluator=sol_support_evaluator,
+        terra_6_1_answer_generator=terra_6_1_answer_generator,
+        terra_6_1_support_evaluator=terra_6_1_support_evaluator,
         embedding_factory=embedding_factory,
         dense_factory=dense_factory,
         answer_factory=answer_factory,
@@ -631,6 +639,7 @@ def test_build_api_container_wires_m1_query_resources(
                     ResearchModel.LUNA: fakes.legacy_luna_answer_generator,
                     ResearchModel.LUNA_6: fakes.luna_answer_generator,
                     ResearchModel.SOL: fakes.sol_answer_generator,
+                    ResearchModel.TERRA_6_1: fakes.terra_6_1_answer_generator,
                 }[answer_model]
             )
             assert (
@@ -640,6 +649,7 @@ def test_build_api_container_wires_m1_query_resources(
                     ResearchModel.LUNA: fakes.legacy_luna_support_evaluator,
                     ResearchModel.LUNA_6: fakes.luna_support_evaluator,
                     ResearchModel.SOL: fakes.sol_support_evaluator,
+                    ResearchModel.TERRA_6_1: fakes.terra_6_1_support_evaluator,
                 }[support_model]
             )
             assert service._generation_profile.generation_config_version == answer_config_version(
@@ -780,6 +790,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
                     ResearchModel.LUNA: fakes.legacy_luna_answer_generator,
                     ResearchModel.LUNA_6: fakes.luna_answer_generator,
                     ResearchModel.SOL: fakes.sol_answer_generator,
+                    ResearchModel.TERRA_6_1: fakes.terra_6_1_answer_generator,
                 }[answer_model]
             )
             assert (
@@ -789,6 +800,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
                     ResearchModel.LUNA: fakes.legacy_luna_support_evaluator,
                     ResearchModel.LUNA_6: fakes.luna_support_evaluator,
                     ResearchModel.SOL: fakes.sol_support_evaluator,
+                    ResearchModel.TERRA_6_1: fakes.terra_6_1_support_evaluator,
                 }[support_model]
             )
             assert service._provider_operation_executor is container.provider_operation_executor
@@ -1389,6 +1401,8 @@ def test_api_releases_providers_when_answer_composition_fails(
         fakes.legacy_luna_support_evaluator,
         fakes.sol_answer_generator,
         fakes.sol_support_evaluator,
+        fakes.terra_6_1_answer_generator,
+        fakes.terra_6_1_support_evaluator,
     ):
         provider.close.assert_called_once_with()
 

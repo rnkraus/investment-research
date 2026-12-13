@@ -8,8 +8,8 @@ test.beforeEach(async ({ context }) => {
     route.fulfill({
       json: {
         provider_enabled: true,
-        generation_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
-        support_models: ["gpt-5.6-terra", "gpt-6-luna", "gpt-6.2-sol"],
+        generation_models: ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"],
+        support_models: ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"],
       },
     }),
   );
@@ -109,8 +109,8 @@ test("Automatic search and the keyword strategy are independent request choices"
     route.fulfill({
       json: {
         provider_enabled: true,
-        generation_models: ["gpt-5.6-terra", "gpt-6.2-sol"],
-        support_models: ["gpt-5.6-terra", "gpt-6.2-sol"],
+        generation_models: ["gpt-6.1-terra", "gpt-6.2-sol"],
+        support_models: ["gpt-6.1-terra", "gpt-6.2-sol"],
         query_decomposition_enabled: true,
         automatic_query_decomposition_enabled: true,
       },
@@ -193,8 +193,8 @@ test("Automatic search and the keyword strategy are independent request choices"
   for (const [control, alternate] of [
     [mode, "standard"],
     [strategy, "weighted_or"],
-    [page.getByLabel("Answer model", { exact: true }), "gpt-5.6-terra"],
-    [page.getByLabel("Evidence-check model", { exact: true }), "gpt-5.6-terra"],
+    [page.getByLabel("Answer model", { exact: true }), "gpt-6.1-terra"],
+    [page.getByLabel("Evidence-check model", { exact: true }), "gpt-6.1-terra"],
   ] as const) {
     const original = await control.inputValue();
     await control.selectOption(alternate);
@@ -719,7 +719,7 @@ test("model choices sit beside submit on desktop and stay visible on mobile", as
     0,
   );
   await answerModel.selectOption("gpt-6-luna");
-  await supportModel.selectOption("gpt-5.6-terra");
+  await supportModel.selectOption({ label: "GPT-6.1 Terra" });
   await page
     .getByRole("button", { name: "Hide documents", exact: true })
     .click();
@@ -742,7 +742,7 @@ test("model choices sit beside submit on desktop and stay visible on mobile", as
     mobileQuestion.x + mobileQuestion.width,
   );
   await expect(answerModel).toHaveValue("gpt-6-luna");
-  await expect(supportModel).toHaveValue("gpt-5.6-terra");
+  await expect(supportModel).toHaveValue("gpt-6.1-terra");
 });
 
 test("desktop columns become a collapsible single-column workspace on narrow screens", async ({

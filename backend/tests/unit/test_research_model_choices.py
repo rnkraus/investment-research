@@ -28,6 +28,14 @@ def test_unknown_research_model_is_rejected(field: str) -> None:
 
 def test_approved_models_have_distinct_prices_and_configuration_versions() -> None:
     assert set(RESEARCH_MODEL_PRICES) == set(ResearchModel)
+    assert (
+        RESEARCH_MODEL_PRICES[ResearchModel.TERRA_6_1].input_micro_usd_per_million_tokens
+        == 1_000_000
+    )
+    assert (
+        RESEARCH_MODEL_PRICES[ResearchModel.TERRA_6_1].output_micro_usd_per_million_tokens
+        == 5_000_000
+    )
     assert RESEARCH_MODEL_PRICES[ResearchModel.LUNA].input_micro_usd_per_million_tokens == 200_000
     assert (
         RESEARCH_MODEL_PRICES[ResearchModel.LUNA].output_micro_usd_per_million_tokens == 1_200_000
