@@ -1,8 +1,14 @@
-import { expect, test, type BrowserContext } from "@playwright/test";
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 
 const FIRST = "10000000-0000-4000-8000-000000000001";
 const SECOND = "10000000-0000-4000-8000-000000000002";
 const VERSION = "10000000-0000-4000-8000-000000000099";
+
+function deletionRejection(page: Page) {
+  return page
+    .getByRole("alert")
+    .filter({ hasText: "The server rejected this batch." });
+}
 
 function document(
   id: string,
@@ -335,9 +341,7 @@ for (const status of [404, 409, 422, 500]) {
       await expect(ask).toBeEnabled();
       await expect(result).toHaveCount(0);
     } else {
-      await expect(page.getByRole("alert")).toContainText(
-        "The server rejected this batch.",
-      );
+      await expect(deletionRejection(page)).toBeVisible();
       await expect(selected).toBeChecked();
       await expect(question).toHaveValue(prompt);
       await expect(result).toBeVisible();
@@ -374,9 +378,7 @@ test("a Text extracted source that is still being indexed is rejected without cl
   await page
     .getByRole("button", { name: "Permanently delete", exact: true })
     .click();
-  const rejection = page
-    .getByRole("alert")
-    .filter({ hasText: "The server rejected this batch." });
+  const rejection = deletionRejection(page);
   await expect(rejection).toHaveCount(1);
   await expect(rejection).toContainText("Processing may still be in progress");
   await expect(
