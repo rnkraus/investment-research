@@ -19,6 +19,7 @@ import {
   type ResearchModel,
   type DocumentCatalogEntry,
   type EvidenceSpanResult,
+  type QuestionSpellingEdit,
   type ResearchModelOptions,
   type ResearchRequestInput,
   type LexicalSearchStrategy,
@@ -119,6 +120,34 @@ function ResearchUsageLine({
   return <p className="mb-2 text-xs text-muted">{details.join(" · ")}</p>;
 }
 
+function spellingSegments(
+  question: string,
+  edits: readonly QuestionSpellingEdit[],
+) {
+  const characters = Array.from(question);
+  const segments: { start: number; text: string; changed: boolean }[] = [];
+  let start = 0;
+  for (const edit of edits) {
+    if (edit.start > start) {
+      segments.push({
+        start,
+        text: characters.slice(start, edit.start).join(""),
+        changed: false,
+      });
+    }
+    segments.push({ start: edit.start, text: edit.replacement, changed: true });
+    start = edit.end;
+  }
+  if (start < characters.length) {
+    segments.push({
+      start,
+      text: characters.slice(start).join(""),
+      changed: false,
+    });
+  }
+  return segments;
+}
+
 export function ResearchWorkflow({
   documents = [],
   documentIds,
@@ -126,6 +155,7 @@ export function ResearchWorkflow({
   onBusyChange,
 }: ResearchWorkflowProps) {
   const questionInputId = useId();
+  const spellingHeadingId = useId();
   const searchModeId = useId();
   const generationModelId = useId();
   const supportModelId = useId();
@@ -133,8 +163,11 @@ export function ResearchWorkflow({
   const requestController = useRef<AbortController | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const previewTrigger = useRef<HTMLAnchorElement>(null);
+  const acceptSpellingButton = useRef<HTMLButtonElement>(null);
   const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
   const [question, setQuestion] = useState<string>("");
+  const [spellingEdits, setSpellingEdits] =
+    useState<readonly QuestionSpellingEdit[]>();
   const [searchMode, setSearchMode] = useState<
     "standard" | "automatic" | "decomposition" | "luna"
   >("standard");
@@ -192,6 +225,14 @@ export function ResearchWorkflow({
   const scope = input && researchScopeKey(input);
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
+  const spellingPreview =
+    spellingEdits && spellingSegments(question, spellingEdits);
+
+  useEffect(() => {
+    if (spellingEdits) {
+      acceptSpellingButton.current?.focus();
+    }
+  }, [spellingEdits]);
 
   useEffect(() => {
     if (previewSource !== undefined) {
@@ -308,11 +349,11 @@ export function ResearchWorkflow({
     }
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!input || !modelSelectionReady || requestController.current) return;
-    const controller = startRequest();
-    setSubmittedScope(scope);
+  async function runResearch(
+    researchInput: ResearchRequestInput,
+    controller: AbortController,
+  ) {
+    setSubmittedScope(researchScopeKey(researchInput));
     let currentSession = beginResearchSession();
     setSession(currentSession);
     setPreviewSource(undefined);
@@ -320,7 +361,7 @@ export function ResearchWorkflow({
 
     try {
       for await (const researchEvent of apiClient.streamResearch(
-        input,
+        researchInput,
         controller.signal,
       )) {
         if (controller.signal.aborted) return;
@@ -347,6 +388,44 @@ export function ResearchWorkflow({
     } finally {
       finishRequest(controller);
     }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (
+      !input ||
+      !modelSelectionReady ||
+      requestController.current ||
+      spellingEdits
+    )
+      return;
+    const controller = startRequest();
+    const suggestion = await apiClient
+      .suggestQuestionSpelling(input.question, controller.signal)
+      .catch(() => undefined);
+    if (controller.signal.aborted) return;
+    if (suggestion && suggestion.edits.length > 0) {
+      setSpellingEdits(suggestion.edits);
+      finishRequest(controller);
+      return;
+    }
+    await runResearch(input, controller);
+  }
+
+  function chooseSpelling(accept: boolean) {
+    if (
+      !input ||
+      !modelSelectionReady ||
+      requestController.current ||
+      !spellingPreview
+    )
+      return;
+    const chosen = accept
+      ? spellingPreview.map((part) => part.text).join("")
+      : input.question;
+    setSpellingEdits(undefined);
+    setQuestion(chosen);
+    void runResearch({ ...input, question: chosen }, startRequest());
   }
 
   const missingSources =
@@ -382,22 +461,6 @@ export function ResearchWorkflow({
       </p>
 
       <form className="mt-5" onSubmit={handleSubmit}>
-        <label
-          className="block text-sm font-semibold text-ink"
-          htmlFor={questionInputId}
-        >
-          {archiveCopy.research.questionLabel}
-        </label>
-        <textarea
-          className="mt-2 block min-h-28 w-full resize-y rounded-xl border border-line-strong bg-canvas px-4 py-3 text-base leading-7 text-ink outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent-tint"
-          disabled={isBusy}
-          id={questionInputId}
-          maxLength={2_000}
-          onChange={(event) => setQuestion(event.target.value)}
-          placeholder={archiveCopy.research.questionPlaceholder}
-          required
-          value={question}
-        />
         {modelOptions?.query_decomposition_enabled ||
         modelOptions?.automatic_query_decomposition_enabled ||
         modelOptions?.luna_reranking_enabled ? (
@@ -574,9 +637,74 @@ export function ResearchWorkflow({
             </fieldset>
           </details>
         ) : null}
+        <label
+          className="mt-5 block text-sm font-semibold text-ink"
+          htmlFor={questionInputId}
+        >
+          {archiveCopy.research.questionLabel}
+        </label>
+        <textarea
+          className="mt-2 block min-h-28 w-full resize-y rounded-xl border border-line-strong bg-canvas px-4 py-3 text-base leading-7 text-ink outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent-tint"
+          disabled={isBusy}
+          id={questionInputId}
+          maxLength={2_000}
+          onChange={(event) => {
+            setSpellingEdits(undefined);
+            setQuestion(event.target.value);
+          }}
+          placeholder={archiveCopy.research.questionPlaceholder}
+          required
+          value={question}
+        />
+        {spellingPreview && (
+          <aside
+            aria-labelledby={spellingHeadingId}
+            className="mt-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink"
+          >
+            <h3 id={spellingHeadingId} className="font-semibold">
+              {archiveCopy.research.spellingHeading}
+            </h3>
+            <p className="mt-2 whitespace-pre-wrap">
+              {spellingPreview.map(({ start, text, changed }) =>
+                changed ? (
+                  <mark
+                    key={start}
+                    className="rounded bg-accent-tint px-0.5 text-ink"
+                  >
+                    {text}
+                  </mark>
+                ) : (
+                  <span key={start}>{text}</span>
+                ),
+              )}
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                className="rounded-lg bg-accent-solid px-3 py-1.5 font-semibold text-on-accent"
+                onClick={() => chooseSpelling(true)}
+                ref={acceptSpellingButton}
+                type="button"
+              >
+                {archiveCopy.research.acceptSpelling}
+              </button>
+              <button
+                className="rounded-lg border border-line-strong px-3 py-1.5 font-semibold text-muted"
+                onClick={() => chooseSpelling(false)}
+                type="button"
+              >
+                {archiveCopy.research.rejectSpelling}
+              </button>
+            </div>
+          </aside>
+        )}
         <button
           className="mt-5 inline-flex items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
-          disabled={isBusy || !modelSelectionReady || documentIds === undefined}
+          disabled={
+            isBusy ||
+            !modelSelectionReady ||
+            documentIds === undefined ||
+            spellingPreview !== undefined
+          }
           type="submit"
         >
           {isBusy

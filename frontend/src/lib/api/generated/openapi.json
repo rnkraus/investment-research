@@ -1749,6 +1749,71 @@
         "title": "QueryDecompositionMode",
         "type": "string"
       },
+      "QuestionSpellingEdit": {
+        "additionalProperties": false,
+        "description": "One proposed replacement, using code-point offsets into the submitted question.",
+        "properties": {
+          "end": {
+            "exclusiveMinimum": 0.0,
+            "title": "End",
+            "type": "integer"
+          },
+          "replacement": {
+            "maxLength": 128,
+            "pattern": "^[A-Za-z]+(?:'s)?$",
+            "title": "Replacement",
+            "type": "string"
+          },
+          "start": {
+            "minimum": 0.0,
+            "title": "Start",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "start",
+          "end",
+          "replacement"
+        ],
+        "title": "QuestionSpellingEdit",
+        "type": "object"
+      },
+      "QuestionSpellingInput": {
+        "additionalProperties": false,
+        "description": "Preserve the exact question so suggestion offsets align with its text.",
+        "properties": {
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "title": "QuestionSpellingInput",
+        "type": "object"
+      },
+      "QuestionSpellingSuggestion": {
+        "additionalProperties": false,
+        "description": "Ordered, non-overlapping edits for a single question.",
+        "properties": {
+          "edits": {
+            "items": {
+              "$ref": "#/components/schemas/QuestionSpellingEdit"
+            },
+            "maxItems": 8,
+            "title": "Edits",
+            "type": "array"
+          }
+        },
+        "required": [
+          "edits"
+        ],
+        "title": "QuestionSpellingSuggestion",
+        "type": "object"
+      },
       "ReadinessResponse": {
         "description": "Public readiness result without dependency or failure details.",
         "properties": {
@@ -4244,6 +4309,58 @@
           }
         },
         "summary": "Get Research Models",
+        "tags": [
+          "research"
+        ]
+      }
+    },
+    "/api/v1/research-requests/spelling-suggestion": {
+      "post": {
+        "description": "Offer a local preview without creating a research request.",
+        "operationId": "suggest_spelling_api_v1_research_requests_spelling_suggestion_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuestionSpellingInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuestionSpellingSuggestion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        },
+        "summary": "Suggest Spelling",
         "tags": [
           "research"
         ]
