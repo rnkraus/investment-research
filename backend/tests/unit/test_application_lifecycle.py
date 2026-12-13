@@ -1140,7 +1140,7 @@ def test_build_worker_container_supports_credential_free_m0_regression(
 
 
 @pytest.mark.parametrize("regression", [False, True])
-def test_worker_repair_uses_the_existing_identity_and_matching_processing_ceiling(
+def test_worker_repair_enables_purge_with_existing_identity_and_processing_ceiling(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, regression: bool
 ) -> None:
     settings = make_m1_acceptance_worker_settings(tmp_path / "objects", tmp_path / "dense.sqlite3")
@@ -1163,7 +1163,9 @@ def test_worker_repair_uses_the_existing_identity_and_matching_processing_ceilin
         assert service.identity_context_provider is container.identity_context_provider
         assert service.repair_service.maximum_attempts == profile.maximum_attempts
         factory.assert_called_once_with(
-            container.session_factory, maximum_processing_attempts=profile.maximum_attempts
+            container.session_factory,
+            maximum_processing_attempts=profile.maximum_attempts,
+            enable_purge_repair=True,
         )
         publisher = service.repair_service.publisher
         assert isinstance(publisher, BoundedCeleryOutboxPublisher)

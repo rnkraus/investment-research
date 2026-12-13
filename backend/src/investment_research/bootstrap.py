@@ -898,6 +898,7 @@ def build_worker_container(
                     unit_of_work_factory=create_outbox_delivery_unit_of_work_factory(
                         database.session_factory,
                         maximum_processing_attempts=processing_profile.maximum_attempts,
+                        enable_purge_repair=True,
                     ),
                     publisher=BoundedCeleryOutboxPublisher(
                         QueueSettings(

@@ -42,7 +42,9 @@ def create_repair_service(settings: OutboxRepairSettings, engine: Engine) -> Rep
     )
     return RepairOutboxService(
         unit_of_work_factory=create_outbox_delivery_unit_of_work_factory(
-            create_session_factory(engine), maximum_processing_attempts=profile.maximum_attempts
+            create_session_factory(engine),
+            maximum_processing_attempts=profile.maximum_attempts,
+            enable_purge_repair=True,
         ),
         publisher=BoundedCeleryOutboxPublisher(
             QueueSettings(runtime_location=settings.runtime_location, redis_url=settings.redis_url)

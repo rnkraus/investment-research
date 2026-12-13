@@ -1092,7 +1092,12 @@ confirmed bulk deletion and honest pending/completed status, including bounded r
 same-batch retry. The owner confirms working website compatibility at M1.5 closeout; live Pinecone
 deletion verification remains pending. Page-reload discovery of older deletion batches is not
 implemented. The general website confirmation is not an independent deletion-store verification.
-This does not complete M2's durable outbox or periodic reconciliation work.
+Revisions `0024` through `0026` add durable deletion intent, cleanup attempt accounting and
+the most recent execution start. The owner confirmed successful isolated PostgreSQL and
+queue-recovery checks on `2e73d2d` before activation. The periodic worker and manual repair
+command now recover eligible pending deletions within the shared sweep budget. The isolated
+queue probe simulates an abandoned cleanup reservation and verifies real worker completion.
+The activation wiring is covered by unit tests for both processing profiles.
 
 ## 6. Final M2 acceptance and review
 
