@@ -68,6 +68,21 @@ async function mockArchive(
   );
 }
 
+async function mockResearch(context: BrowserContext) {
+  await context.route("**/api/v1/research-requests", (route) =>
+    route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: answer.insufficient\ndata: ${JSON.stringify({
+        event: "answer.insufficient",
+        schema_version: "1.0",
+        research_request_id: VERSION,
+        coverage: "INSUFFICIENT",
+        message: "No answer in this synthetic test.",
+      })}\n\n`,
+    }),
+  );
+}
+
 test("the deletion warning is available from the sidebar info button", async ({
   page,
   context,
@@ -108,18 +123,7 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
   let complete = false;
   let submissions = 0;
   await mockArchive(context, () => admitted);
-  await context.route("**/api/v1/research-requests", (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      body: `event: answer.insufficient\ndata: ${JSON.stringify({
-        event: "answer.insufficient",
-        schema_version: "1.0",
-        research_request_id: VERSION,
-        coverage: "INSUFFICIENT",
-        message: "No answer in this synthetic test.",
-      })}\n\n`,
-    }),
-  );
+  await mockResearch(context);
   await context.route("**/api/v1/documents/deletions", (route) => {
     expect(route.request().method()).toBe("POST");
     expect(route.request().postDataJSON()).toEqual({
@@ -280,6 +284,65 @@ for (const state of ["CAPTURED", "LEXICAL_READY"] as const) {
       page.getByText("Confirmed cleanup: 1 / 1", { exact: true }),
     ).toBeVisible();
     expect(submissions).toBe(1);
+  });
+}
+
+for (const status of [404, 409, 422, 500]) {
+  test(`deletion HTTP ${status} preserves the result only on definite rejection`, async ({
+    page,
+    context,
+  }) => {
+    await mockArchive(context, () => false);
+    await mockResearch(context);
+    await context.route("**/api/v1/documents/deletions", (route) =>
+      route.fulfill({ status }),
+    );
+    let checks = 0;
+    await context.route("**/api/v1/documents/*/deletion", (route) => {
+      checks++;
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto("/");
+    const selected = page.getByRole("checkbox", {
+      name: "Select document: Synthetic searchable source",
+      exact: true,
+    });
+    await selected.check();
+    const question = page.getByLabel("Research question");
+    const prompt = "What does this source say?";
+    await question.fill(prompt);
+    const ask = page.getByRole("button", {
+      name: "Ask the archive",
+      exact: true,
+    });
+    await ask.click();
+    const result = page.getByText("No answer in this synthetic test.");
+    await expect(result).toBeVisible();
+    await page
+      .getByRole("button", { name: "Delete selected", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Permanently delete", exact: true })
+      .click();
+    if (status === 500) {
+      await expect(
+        page.getByText(/Status updates automatically every five seconds/),
+      ).toBeVisible();
+      expect(checks).toBeGreaterThan(0);
+      await expect(selected).not.toBeChecked();
+      await selected.check();
+      await question.fill(prompt);
+      await expect(ask).toBeEnabled();
+      await expect(result).toHaveCount(0);
+    } else {
+      await expect(page.getByRole("alert")).toContainText(
+        "The server rejected this batch.",
+      );
+      await expect(selected).toBeChecked();
+      await expect(question).toHaveValue(prompt);
+      await expect(result).toBeVisible();
+      expect(checks).toBe(0);
+    }
   });
 }
 

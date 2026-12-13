@@ -2,15 +2,11 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 
-import {
-  ApiRequestError,
-  apiClient,
-  type DocumentCatalogEntry,
-} from "@/lib/api/client";
+import { apiClient, type DocumentCatalogEntry } from "@/lib/api/client";
 
 import { archiveCopy } from "./copy";
 import {
-  acceptDeletionBatch,
+  submitDeletionBatch,
   beginDeletionBatch,
   isDeletionComplete,
   monitorDeletionBatch,
@@ -88,7 +84,7 @@ export function DocumentDeletionPanel({
     setRejected(false);
     setConfirmation(null);
     setBatch(current);
-    if (submit) onArchiveChanged();
+    let archiveMayHaveChanged = false;
     let nextTrackingBatch: DeletionBatch | null = null;
     try {
       let updated = current;
@@ -101,32 +97,24 @@ export function DocumentDeletionPanel({
             controller.signal,
           );
           setBatch(updated);
+          // A retry can uncover a previously unconfirmed deletion.
+          archiveMayHaveChanged =
+            updated.receipts.length > current.receipts.length;
         }
         if (!isDeletionComplete(updated)) {
-          try {
-            const accepted = await apiClient.deleteDocuments(
-              {
-                document_ids: updated.documentIds,
-                confirm_permanent: true,
-              },
-              AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
-            );
-            controller.signal.throwIfAborted();
-            updated = acceptDeletionBatch(updated, accepted);
-            setBatch(updated);
-          } catch (error) {
-            controller.signal.throwIfAborted();
-            if (
-              error instanceof ApiRequestError &&
-              [404, 409, 422].includes(error.status)
-            ) {
-              setRejected(true);
-              setBatch(updated.receipts.length > 0 ? updated : null);
-              return;
-            }
-            // Transport, schema, and 5xx failures leave the commit outcome uncertain.
-            // Read surviving receipts instead of claiming the operation rolled back.
+          const submission = await submitDeletionBatch(
+            updated,
+            apiClient,
+            controller.signal,
+          );
+          if (submission.outcome === "rejected") {
+            setRejected(true);
+            setBatch(updated.receipts.length > 0 ? updated : null);
+            return;
           }
+          archiveMayHaveChanged = true;
+          updated = submission.batch;
+          setBatch(updated);
         }
       }
       updated = await refreshDeletionBatch(
@@ -141,7 +129,7 @@ export function DocumentDeletionPanel({
       // Keep the last confirmed snapshots; cancellation or failed reads are not completion.
     } finally {
       if (!controller.signal.aborted) {
-        if (submit) onArchiveChanged();
+        if (archiveMayHaveChanged) onArchiveChanged();
         setBusy(false);
         if (submit) onBusyChange(false);
         operation.current = null;
@@ -296,9 +284,11 @@ export function DocumentDeletionPanel({
                 {archiveCopy.deletion.dispatchPending}
               </p>
             ) : null}
-            <p className="mt-2 text-xs text-subtle">
-              {archiveCopy.deletion.clearedAnswer}
-            </p>
+            {!busy && !rejected ? (
+              <p className="mt-2 text-xs text-subtle">
+                {archiveCopy.deletion.clearedAnswer}
+              </p>
+            ) : null}
             {!complete ? (
               <p className="mt-2 text-xs text-subtle">
                 {archiveCopy.deletion.trackingLifetime}

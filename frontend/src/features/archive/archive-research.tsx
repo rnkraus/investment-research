@@ -570,7 +570,7 @@ export function ArchiveResearch({
           </div>
           <section
             aria-labelledby="search-heading"
-            hidden={workspaceView !== "search"}
+            hidden={workspaceView !== "search" || isDeleting}
             className="pt-6"
           >
             <h2
