@@ -657,6 +657,64 @@ Require tool allowlists, workspace enforcement, step/time/token/cost budgets, ch
 
 ## 15. Immediate next actions
 
+### Stability closeout (2026-12-13)
+
+[PR #94](https://github.com/rnkraus/investment-research/pull/94) merged after all seven jobs passed
+on `7213273` in both push and pull-request CI. The
+[pull-request run](https://github.com/rnkraus/investment-research/actions/runs/49051271908) covers
+backend and frontend checks, schema migration and PostgreSQL integration, images, SeaweedFS,
+queue recovery, and both isolated runtime journeys, including Chromium. This closes the CI check
+for the stability work. Use the existing checks for future focused fixes. Prefer feature delivery
+and its verification over another broad refactoring phase.
+
+The queue gate exercises real worker completion after an abandoned synthetic purge. Unit tests
+cover activation of periodic and manual repair in both processing profiles. A pending purge driven
+end to end by each normal entry point and live Pinecone deletion are separate outstanding Step 6
+checks. Keep them under the [M2 deletion gate](./12-m2-implementation-plan.md#step-6--permanent-local-deletion-and-bounded-purge).
+Review dependency and container advisories separately. The M3 exit gate still needs a reviewed
+fixture matrix for company assignment, combined filters, exact ticker and title lookup, lexical
+passages, semantic paraphrases, and original navigation.
+
+### Bounded research UX work
+
+After the stability closeout, plan two local research work blocks in this order. Review each
+block's verification before approving the next one. Then resume
+[M2 Step 2](./12-m2-implementation-plan.md#step-2--processing-stages-attempts-and-safe-retry-controls).
+The M2, M3, and M4 release gates continue to apply.
+
+**Block 1 — Token usage and estimated cost.** Reuse the provider-operation ledger and sum
+workspace-scoped attempts for one research request, including retries. Use the recorded integer
+micro-USD amounts to preserve the pricing applied at execution. Keep provider-reported token
+counts separate from other units. Distinguish usage-based estimates from failed calls accounted
+at their reservation and operations without known usage. Extend the typed research result with
+an optional summary.
+Run backend and contract checks before wiring the frontend. Show a compact secondary line above
+the answer with the actual generation model, recorded input and output tokens, and estimated USD
+cost. Add a per-operation breakdown only when it clarifies mixed models or partial data.
+
+**Acceptance:** Mixed models, retries, unknown usage, and recorded zero usage have distinct and
+correct totals. Another workspace or request cannot contribute data. The browser only displays
+the summary attached to the current result. Partial accounting and unmetered operations are
+labeled, and absent data has no fabricated total. Verify the backend aggregation, generated
+contract, and visible result with deterministic tests.
+
+**Block 2 — Confirmable spelling suggestions.** Start with a deterministic local comparison
+of common errors, valid words used in the wrong context, and correct financial questions. Use
+reviewed vocabulary and scope-aware signals only when they produce a clear candidate. Compare
+quality, latency, cost, and privacy before proposing any provider-backed extension. Define a
+typed, validated suggestion contract and cover it in backend and CI tests before adding the UI.
+Highlight changed words and offer **Accept correction** and **Use original**. Submit the chosen
+question through the existing pipeline.
+
+**Acceptance:** A clear typo yields one reviewable proposal. Correct or ambiguous queries and
+unavailable checking can proceed with the original question. Preserve company names and tickers,
+financial acronyms, numbers, currencies, percentages, reporting periods, comparisons, negations,
+and restrictions. Editing the input invalidates a stale suggestion. Either decision sends exactly
+one research request. The local path uses no provider budget. A later paid variant would require
+separate approval and a defined ledger and cost-summary treatment, including discarded proposals.
+
+### Compatibility and milestone boundaries
+
 1. Preserve M2 Step 1's implemented bounded recovery, exhaustion closure, worker task, manual command,
    and separate scheduler implementation under `15-m2-contracts.md` and ADR-0010. Details and local
    acceptance are recorded in the M2 plan. Do not reset execution/provider attempts or revive
