@@ -102,8 +102,9 @@ class PurgeDocumentService:
                 return receipt
             manifest = unit_of_work.deletions.load_manifest(context, document_id)
 
-        if manifest.workspace_id != context.workspace_id or manifest.document_id != document_id:
-            raise DocumentDeletionUnavailableError("document deletion is unavailable")
+            if manifest.workspace_id != context.workspace_id or manifest.document_id != document_id:
+                raise DocumentDeletionUnavailableError("document deletion is unavailable")
+            unit_of_work.deletions.reserve_purge_attempt(context, document_id)
 
         # No database transaction or connection is held during provider requests.
         try:

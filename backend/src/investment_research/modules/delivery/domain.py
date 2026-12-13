@@ -22,6 +22,7 @@ class OutboxTransitionError(ValueError):
 
 class OutboxKind(StrEnum):
     PROCESS_DOCUMENT = "PROCESS_DOCUMENT"
+    PURGE_DOCUMENT = "PURGE_DOCUMENT"
 
 
 class OutboxState(StrEnum):
@@ -146,6 +147,19 @@ class OutboxEvent(BaseModel):
             workspace_id=workspace_id,
             kind=OutboxKind.PROCESS_DOCUMENT,
             target_id=processing_run_id,
+            created_at=created_at,
+            next_attempt_at=created_at,
+        )
+
+    @classmethod
+    def for_purge(cls, *, workspace_id: UUID, document_id: UUID, created_at: datetime) -> Self:
+        """Bind generation zero to the permanent deletion receipt, never to a run."""
+
+        return cls(
+            event_id=outbox_event_id(workspace_id, OutboxKind.PURGE_DOCUMENT, document_id, 0),
+            workspace_id=workspace_id,
+            kind=OutboxKind.PURGE_DOCUMENT,
+            target_id=document_id,
             created_at=created_at,
             next_attempt_at=created_at,
         )

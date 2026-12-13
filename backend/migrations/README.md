@@ -14,7 +14,7 @@ backend/
     └── versions/
         ├── 0001_m0_0_schema.py
         ├── ...
-        └── 0023_source_username.py
+        └── 0025_purge_attempts.py
 ```
 
 | Path | Responsibility |
@@ -98,6 +98,15 @@ Downgrade refuses to discard the operation kind while archive embedding records 
 
 Revisions `0020_document_source_attribution` and `0021_source_attribution_edits` add optional
 source attribution and store owner corrections separately from the captured versions. Revision
-`0022_query_planning` admits query-planning operations to the provider cost ledger. The current
-head, `0023_source_username`, renames the username column in both attribution tables and preserves
+`0022_query_planning` admits query-planning operations to the provider cost ledger. Revision
+`0023_source_username` renames the username column in both attribution tables and preserves
 the existing values. Its downgrade restores the prior column name.
+
+Revision `0024_purge_outbox` binds new purge events to existing workspace-scoped deletion
+receipts. Upgrade leaves earlier receipts and processing events unchanged. It neither creates
+jobs for historical requests nor contacts the broker. Downgrade refuses to discard purge events,
+including cancelled history. Run the normal Alembic upgrade before starting the new API and worker.
+
+Revision `0025_purge_attempts` tracks cleanup starts and a single pending manual retry for each
+new deletion. Existing receipts retain their previous behavior because their historical attempt
+counts are unknown. Downgrade refuses to drop the table while any attempt record exists.

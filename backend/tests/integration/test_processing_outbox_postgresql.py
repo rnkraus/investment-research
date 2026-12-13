@@ -19,6 +19,9 @@ from investment_research.infrastructure.database.document_deletion import (
     PostgresDocumentDeletionRepository,
 )
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
+from investment_research.infrastructure.database.outbox_delivery import (
+    SqlAlchemyOutboxDeliveryRepository,
+)
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     create_session_factory,
@@ -27,8 +30,13 @@ from investment_research.infrastructure.database.session import (
 from investment_research.modules.delivery.domain import OutboxEvent, OutboxState
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.delivery.ports import OutboxScopeError
-from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
+from investment_research.modules.documents.deletion_contracts import (
+    DeleteDocumentsCommand,
+    DocumentDeletionReceipt,
+)
+from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import (
+    DocumentDeletionRow,
     DocumentRow,
     DocumentVersionRow,
     OriginalArtifactRow,
@@ -206,11 +214,26 @@ def test_canonical_purge_detaches_outbox_and_preserves_publication_history(
                 )
             )
     purge_at = CAPTURED_AT + timedelta(days=1)
+    command = DeleteDocumentsCommand(document_ids=(result.document_id,))
+    purge = OutboxEvent.for_purge(
+        workspace_id=context.workspace_id, document_id=result.document_id, created_at=purge_at
+    )
+    for requested in (purge_at, purge_at + timedelta(seconds=1)):
+        with transactional_session(sessions) as session:
+            PostgresDocumentDeletionRepository(session).request(context, command, requested)
+    other = create_workspace(engine)
     with transactional_session(sessions) as session:
-        repository = PostgresDocumentDeletionRepository(session)
-        repository.request(
-            context, DeleteDocumentsCommand(document_ids=(result.document_id,)), purge_at
+        outbox = SqlAlchemyOutboxRepository(session)
+        assert outbox.get_by_id(context, purge.event_id) == purge
+        assert outbox.get_by_id(other, purge.event_id) is None
+        delivery = SqlAlchemyOutboxDeliveryRepository(session)
+        assert delivery.claim_due_event(context, event_id=purge.event_id, now=purge_at) is None
+    with pytest.raises(IntegrityError), transactional_session(sessions) as session:
+        foreign = OutboxEvent.for_purge(
+            workspace_id=other.workspace_id, document_id=result.document_id, created_at=purge_at
         )
+        session.add(OutboxEventRow(**foreign.model_dump(), purge_document_id=result.document_id))
+        session.flush()
     with pytest.raises(OutboxScopeError), transactional_session(sessions) as session:
         SqlAlchemyOutboxRepository(session).add_processing_event(context, event)
     with transactional_session(sessions) as session:
@@ -225,6 +248,9 @@ def test_canonical_purge_detaches_outbox_and_preserves_publication_history(
         assert row.processing_run_id is None
         assert row.published_at == published_at
         assert row.target_id == result.processing_run_id
+        assert (
+            SqlAlchemyOutboxRepository(session).get_by_id(context, purge.event_id) == purge.cancel()
+        )
         assert session.get(ProcessingRunRow, result.processing_run_id) is None
 
 
@@ -255,3 +281,34 @@ def test_database_enforces_outbox_invariants(
             .where(OutboxEventRow.target_id == result.processing_run_id)
             .values(**changes)
         )
+
+
+def test_purge_intent_failure_rolls_back_exclusion_and_receipt(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = integration_database_engine
+    context = create_workspace(engine)
+    result = make_capture_service(engine, tmp_path / "objects").capture_pdf(
+        context, make_capture_input(), BytesIO(PDF_CONTENT)
+    )
+    sessions = create_session_factory(engine)
+
+    def fail_stage(
+        self: SqlAlchemyOutboxRepository,
+        context: WorkspaceContext,
+        receipt: DocumentDeletionReceipt,
+    ) -> None:
+        raise RuntimeError("synthetic purge intent failure")
+
+    monkeypatch.setattr(SqlAlchemyOutboxRepository, "stage_purge", fail_stage)
+    with (
+        pytest.raises(RuntimeError, match="synthetic purge intent failure"),
+        transactional_session(sessions) as session,
+    ):
+        PostgresDocumentDeletionRepository(session).request(
+            context, DeleteDocumentsCommand(document_ids=(result.document_id,)), CAPTURED_AT
+        )
+    with sessions() as session:
+        document = session.scalar(select(DocumentRow).where(DocumentRow.id == result.document_id))
+        assert document is not None and document.lifecycle_state is DocumentLifecycleState.ACTIVE
+        assert session.get(DocumentDeletionRow, (context.workspace_id, result.document_id)) is None

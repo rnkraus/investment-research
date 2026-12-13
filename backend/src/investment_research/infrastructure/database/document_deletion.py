@@ -15,8 +15,8 @@ from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
 )
-from investment_research.modules.delivery.ports import OutboxRepository
 from investment_research.modules.documents.deletion_contracts import (
+    PURGE_MAX_AUTOMATIC_ATTEMPTS,
     DeleteDocumentsCommand,
     DocumentDeletionReceipt,
     DocumentDeletionState,
@@ -25,6 +25,7 @@ from investment_research.modules.documents.deletion_ports import (
     DocumentDeletionBusyError,
     DocumentDeletionUnavailableError,
     DocumentDeletionUnitOfWorkFactory,
+    DocumentPurgeExhaustedError,
     DocumentPurgeManifest,
     DocumentPurgePendingError,
 )
@@ -33,6 +34,7 @@ from investment_research.modules.documents.persistence import (
     DocumentCompanyRevisionRow,
     DocumentCompanyRow,
     DocumentDeletionRow,
+    DocumentPurgeAttemptsRow,
     DocumentRow,
     DocumentVersionRow,
     OriginalArtifactRow,
@@ -68,7 +70,7 @@ class PostgresDocumentDeletionRepository:
 
     def __init__(self, session: Session) -> None:
         self._session = session
-        self._outbox: OutboxRepository = SqlAlchemyOutboxRepository(session)
+        self._outbox = SqlAlchemyOutboxRepository(session)
 
     def request(
         self, context: WorkspaceContext, command: DeleteDocumentsCommand, requested_at: datetime
@@ -126,6 +128,7 @@ class PostgresDocumentDeletionRepository:
         if busy is not None:
             raise DocumentDeletionBusyError("finish document processing before deletion")
 
+        new_receipts: list[DocumentDeletionReceipt] = []
         # Validate the entire batch before changing a single target.
         if any(
             document.lifecycle_state is not DocumentLifecycleState.ACTIVE
@@ -133,6 +136,23 @@ class PostgresDocumentDeletionRepository:
             if document_id not in receipts
         ):
             raise DocumentPurgePendingError("document deletion state is inconsistent")
+        # Only an explicit resubmission can grant one non-stacking retry. The
+        # document locks above serialize this with manifest preparation and completion.
+        retry_ids = [
+            item.document_id
+            for item in receipts.values()
+            if item.state is DocumentDeletionState.PENDING and item.document_id in documents
+        ]
+        if retry_ids:
+            self._session.execute(
+                update(DocumentPurgeAttemptsRow)
+                .where(
+                    DocumentPurgeAttemptsRow.workspace_id == context.workspace_id,
+                    DocumentPurgeAttemptsRow.document_id.in_(retry_ids),
+                    DocumentPurgeAttemptsRow.attempt_count >= PURGE_MAX_AUTOMATIC_ATTEMPTS,
+                )
+                .values(manual_retry_pending=True)
+            )
         for document_id in command.document_ids:
             if document_id in receipts:
                 continue
@@ -144,10 +164,19 @@ class PostgresDocumentDeletionRepository:
                 requested_at=requested_at,
             )
             # Validate timestamps before staging the irreversible transition.
-            receipt.to_contract()
+            new_receipts.append(receipt.to_contract())
             receipts[document_id] = receipt
             self._session.add(receipt)
             document.lifecycle_state = DocumentLifecycleState.PURGE_PENDING
+        # Flush the FK targets first; both writes commit or roll back together.
+        self._session.flush()
+        for pending in new_receipts:
+            self._outbox.stage_purge(context, pending)
+            self._session.add(
+                DocumentPurgeAttemptsRow(
+                    workspace_id=context.workspace_id, document_id=pending.document_id
+                )
+            )
         self._session.flush()
         return tuple(receipts[item].to_contract() for item in command.document_ids)
 
@@ -218,6 +247,16 @@ class PostgresDocumentDeletionRepository:
             original_keys=keys,
             vector_ids=vectors,
         )
+
+    def reserve_purge_attempt(self, context: WorkspaceContext, document_id: UUID) -> None:
+        """Charge one start before releasing the document lock acquired by load_manifest."""
+
+        attempts = self._session.get(
+            DocumentPurgeAttemptsRow, (context.workspace_id, document_id), with_for_update=True
+        )
+        # Legacy receipts have no trustworthy count and keep their original delivery path.
+        if attempts is not None and not attempts.reserve():
+            raise DocumentPurgeExhaustedError("automatic purge attempts exhausted")
 
     def complete(
         self, context: WorkspaceContext, document_id: UUID, completed_at: datetime
@@ -310,6 +349,16 @@ class PostgresDocumentDeletionRepository:
             )
             .execution_options(synchronize_session=False)
         )
+        self._session.execute(
+            update(DocumentPurgeAttemptsRow)
+            .where(
+                DocumentPurgeAttemptsRow.workspace_id == context.workspace_id,
+                DocumentPurgeAttemptsRow.document_id == document_id,
+                DocumentPurgeAttemptsRow.manual_retry_pending.is_(True),
+            )
+            .values(manual_retry_pending=False)
+        )
+        self._outbox.cancel_purge_events(context, document_id)
         receipt.state = DocumentDeletionState.COMPLETED
         receipt.completed_at = completed_at
         result = receipt.to_contract()

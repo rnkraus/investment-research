@@ -12,9 +12,6 @@ from sqlalchemy import Engine, create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 
-from investment_research.infrastructure.database.document_deletion import (
-    PostgresDocumentDeletionRepository,
-)
 from investment_research.infrastructure.database.session import (
     create_session_factory,
     transactional_session,
@@ -22,7 +19,6 @@ from investment_research.infrastructure.database.session import (
 from investment_research.infrastructure.health import REQUIRED_DATABASE_REVISIONS
 from investment_research.modules.delivery.domain import DeliveryErrorCategory, OutboxEvent
 from investment_research.modules.delivery.persistence import OutboxEventRow
-from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
@@ -62,11 +58,23 @@ def seed_legacy_run(
         add_legacy_document_capture(session, source)
         SqlAlchemyProcessingRepository(session).add_run(source.context, source.processing_run)
     if excluded:
-        with transactional_session(create_session_factory(engine)) as session:
-            PostgresDocumentDeletionRepository(session).request(
-                source.context,
-                DeleteDocumentsCommand(document_ids=(source.document.id,)),
-                FIXTURE_TIME + timedelta(days=1),
+        # Revision 0012 predates the outbox. Seed its exclusion and receipt together.
+        target = {"workspace_id": source.context.workspace_id, "document_id": source.document.id}
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "UPDATE documents SET lifecycle_state = 'PURGE_PENDING' "
+                    "WHERE workspace_id = :workspace_id AND id = :document_id"
+                ),
+                target,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO document_deletions "
+                    "(workspace_id, document_id, state, requested_at) "
+                    "VALUES (:workspace_id, :document_id, 'PENDING', :requested_at)"
+                ),
+                {**target, "requested_at": FIXTURE_TIME + timedelta(days=1)},
             )
     return source
 
@@ -159,9 +167,17 @@ def test_exhaustion_migration_preserves_receipts_and_refuses_lossy_downgrade(
             .record_publication(lease_id=token, completed_at=created_at)
         )
         sessions = create_session_factory(engine)
-        with sessions.begin() as session:
-            session.add(
-                OutboxEventRow(**published.model_dump(), processing_run_id=published.target_id)
+        # Seed only the columns present in 0013, independent of the current ORM mapping.
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO outbox_events "
+                    "(event_id, workspace_id, schema_version, kind, target_id, processing_run_id, "
+                    "generation, created_at, state, attempt_count, published_at) "
+                    "VALUES (:event_id, :workspace_id, :schema_version, :kind, :target_id, "
+                    ":target_id, :generation, :created_at, :state, :attempt_count, :published_at)"
+                ),
+                published.model_dump(exclude_none=True),
             )
         command.upgrade(config, "head")
         command.check(config)

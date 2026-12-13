@@ -108,3 +108,20 @@ def test_retry_wait_requires_remaining_attempts(attempt_count: int) -> None:
                 "last_error_category": DeliveryErrorCategory.DEPENDENCY_UNAVAILABLE,
             }
         )
+
+
+def test_purge_identity_is_stable_and_distinct_from_processing_the_same_id() -> None:
+    processing = make_event()
+    purge = OutboxEvent.for_purge(
+        workspace_id=processing.workspace_id, document_id=processing.target_id, created_at=NOW
+    )
+    assert purge.kind is OutboxKind.PURGE_DOCUMENT
+    assert purge.event_id != processing.event_id
+    assert purge.event_id == outbox_event_id(
+        processing.workspace_id, OutboxKind.PURGE_DOCUMENT, processing.target_id, 0
+    )
+    assert purge.state is OutboxState.PENDING
+    assert purge.next_attempt_at == NOW
+    assert purge.attempt_count == 0
+    with pytest.raises(ValidationError):
+        OutboxEvent.model_validate(purge.model_dump() | {"kind": OutboxKind.PROCESS_DOCUMENT})

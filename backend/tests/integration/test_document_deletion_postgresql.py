@@ -6,6 +6,7 @@ from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from uuid import UUID, uuid4
 
 import pytest
@@ -33,11 +34,13 @@ from investment_research.modules.documents.deletion_contracts import (
 from investment_research.modules.documents.deletion_ports import (
     DocumentDeletionBusyError,
     DocumentDeletionUnavailableError,
+    DocumentPurgeExhaustedError,
     DocumentPurgePendingError,
 )
 from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import (
     DocumentDeletionRow,
+    DocumentPurgeAttemptsRow,
     DocumentRow,
     DocumentVersionRow,
     OriginalArtifactRow,
@@ -695,6 +698,63 @@ def test_external_failure_keeps_all_canonical_data_pending_for_retry(
         source.context, source.document.id
     )
     assert completed.state is DocumentDeletionState.COMPLETED
+
+
+def test_purge_attempts_survive_worker_recreation_and_serialize_the_last_slot(
+    integration_database_engine: Engine,
+) -> None:
+    source = persist_unclaimed_source(integration_database_engine)
+    context = source.context
+    document_id = source.document.id
+    sessions = create_session_factory(integration_database_engine)
+    factory = create_document_deletion_unit_of_work_factory(sessions)
+    request = RequestDocumentDeletionService(factory)
+    command = DeleteDocumentsCommand(document_ids=(document_id,))
+    pending = request.request(context, command)
+    calls: list[str] = []
+
+    class FailingStorage:
+        def delete_original(self, context: WorkspaceContext, storage_key: str) -> None:
+            calls.append(storage_key)
+            raise ObjectStorageError("synthetic outage")
+
+    def attempt() -> None:
+        PurgeDocumentService(factory, FailingStorage()).purge(context, document_id)
+
+    for _ in range(4):
+        with pytest.raises(DocumentPurgePendingError):
+            attempt()
+    assert request.request(context, command) == pending
+    barrier = Barrier(2)
+
+    def compete() -> str:
+        barrier.wait(timeout=5)
+        try:
+            attempt()
+        except DocumentPurgePendingError:
+            return "started"
+        except DocumentPurgeExhaustedError:
+            return "blocked"
+        raise AssertionError("an unavailable store cannot complete cleanup")
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(compete) for _ in range(2)]
+        assert sorted(future.result(timeout=10) for future in futures) == ["blocked", "started"]
+    assert len(calls) == 5
+    for _ in range(2):
+        assert request.request(context, command) == pending
+    with pytest.raises(DocumentPurgePendingError):
+        attempt()
+    with pytest.raises(DocumentPurgeExhaustedError):
+        attempt()
+    assert len(calls) == 6
+    with sessions() as session:
+        key = (context.workspace_id, document_id)
+        attempts = session.get(DocumentPurgeAttemptsRow, key)
+        assert attempts is not None and attempts.attempt_count == 6
+        assert not attempts.manual_retry_pending
+        receipt = session.get(DocumentDeletionRow, key)
+        assert receipt is not None and receipt.state is DocumentDeletionState.PENDING
 
 
 def test_manifest_covers_noncurrent_versions_and_every_dense_run(

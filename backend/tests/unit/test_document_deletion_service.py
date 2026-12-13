@@ -23,10 +23,12 @@ from investment_research.modules.documents.deletion_ports import (
     DocumentDeletionRepository,
     DocumentDeletionUnavailableError,
     DocumentDeletionUnitOfWork,
+    DocumentPurgeExhaustedError,
     DocumentPurgeManifest,
     DocumentPurgePendingError,
     OriginalPurger,
 )
+from investment_research.modules.documents.persistence import DocumentPurgeAttemptsRow
 from investment_research.modules.documents.ports import ObjectStorageError
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.search.application import dense_vector_id
@@ -92,6 +94,7 @@ def test_purge_keeps_provider_calls_outside_transactions_and_batches_vectors() -
 
     def outside_transaction(*_: object) -> None:
         assert not factory.active
+        repository.reserve_purge_attempt.assert_called_once_with(context, document_id)
 
     originals.delete_original.side_effect = outside_transaction
     vectors.delete_vectors.side_effect = outside_transaction
@@ -159,6 +162,7 @@ def test_completed_and_unavailable_targets_never_call_external_providers() -> No
         service.purge(context, document_id)
     originals.delete_original.assert_not_called()
     repository.load_manifest.assert_not_called()
+    repository.reserve_purge_attempt.assert_not_called()
     repository.complete.assert_not_called()
 
 
@@ -171,3 +175,44 @@ def test_request_admission_has_no_external_provider_collaborators() -> None:
         context, command
     )
     repository.request.assert_called_once_with(context, command, NOW)
+
+
+def test_five_starts_exhaust_the_allowance_and_one_manual_retry_does_not_reset_it() -> None:
+    attempts = DocumentPurgeAttemptsRow(attempt_count=0, manual_retry_pending=False)
+    for count in range(1, 6):
+        assert attempts.reserve()
+        assert attempts.attempt_count == count
+    assert not attempts.reserve()
+    attempts.manual_retry_pending = True
+    assert attempts.reserve()
+    assert attempts.attempt_count == 6
+    assert not attempts.manual_retry_pending
+    assert not attempts.reserve()
+
+
+def test_exhausted_attempts_stop_before_any_external_work() -> None:
+    context = WorkspaceContext(user_id=uuid4(), workspace_id=uuid4())
+    document_id = uuid4()
+    repository = create_autospec(DocumentDeletionRepository, instance=True)
+    repository.get_receipt.return_value = DocumentDeletionReceipt(
+        workspace_id=context.workspace_id,
+        document_id=document_id,
+        state=DocumentDeletionState.PENDING,
+        requested_at=NOW,
+    )
+    repository.load_manifest.return_value = DocumentPurgeManifest(
+        workspace_id=context.workspace_id,
+        document_id=document_id,
+        original_keys=(f"workspaces/{context.workspace_id}/originals/one.pdf",),
+        vector_ids=(dense_vector_id(context, chunk_id=uuid4(), embedding_config_version="v1"),),
+    )
+    repository.reserve_purge_attempt.side_effect = DocumentPurgeExhaustedError("exhausted")
+    originals = create_autospec(OriginalPurger, instance=True)
+    vectors = create_autospec(DenseVectorPurger, instance=True)
+    with pytest.raises(DocumentPurgeExhaustedError):
+        PurgeDocumentService(RecordingUnitOfWork(repository), originals, vectors).purge(
+            context, document_id
+        )
+    vectors.delete_vectors.assert_not_called()
+    originals.delete_original.assert_not_called()
+    repository.complete.assert_not_called()
