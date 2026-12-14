@@ -334,6 +334,59 @@ The initial local check scored all required markers in the pilot's three answer 
 confirmed that the two U03 recordings used identical selected passages. This is a check of the
 offline workflow, not a fresh quality measurement or a rerun of the earlier live evaluation.
 
+## Whole-archive retrieval benchmark
+
+From `backend/`, run `uv run --offline --no-sync python -m scripts.retrieval_benchmark`.
+This scores the two local December 3 recordings named in
+[`BASELINE`](../backend/scripts/retrieval_benchmark.py). Their snapshots and frozen catalogs
+are ignored local inputs. A clean clone alone cannot reproduce the numbers. No live search,
+generation, provider request or archive write occurs.
+
+The first digit of a case key identifies the catalog, so `2A27` means A27 in catalog 2.
+The scorer checks both catalog hashes, whole-archive scope, common corpus identity, completed
+retrieval observations and final contexts bounded by eight chunks and 24,000 characters.
+Pass `--baseline FIRST SECOND` to replace the two run directories and
+`--candidate FIRST SECOND` to measure gains and losses against them, in catalog order.
+Paths are repository-relative under `outputs/`. For a changed archive, collect both arms
+on the same new corpus. Keep models, filters and settings fixed except for the tested variable.
+The existing paired comparison rejects differences in corpus, catalog, selection keys or stage.
+
+### Frozen baseline, scored December 14, 2026
+
+Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per
+group, including known failures. It overlaps the full set and cannot serve as a blind test.
+
+| Group | Cases | All targets found | Targets in RRF | Before preflight | Final targets |
+|---|---:|---:|---:|---:|---:|
+| Full set | 200 | 165/181 | 215 | 220 | 220/240 |
+| Financial facts | 5 | 5/5 | 5 | 5 | 5/5 |
+| Demand and outlook | 5 | 5/5 | 4 | 5 | 5/5 |
+| Risks and constraints | 5 | 5/5 | 5 | 7 | 7/7 |
+| Adjacent page probes | 5 | 0/5 | 8 | 3 | 3/10 |
+| Comparisons | 5 | 5/5 | 8 | 10 | 10/10 |
+| Insufficient evidence | 5 | Manual | — | — | — |
+
+Final recall is the number of unique catalog targets matched across all answerable cases
+divided by their total. Matching uses the frozen source, location, markers and any encoded
+alternatives. A target counts once even if multiple chunks match. RRF includes every recorded
+fusion rank. Structured additions may supply targets beyond this pool. The 19 negative controls
+require manual review. Passage relevance is not exhaustively labeled, so precision and correct
+abstention cannot be inferred. The median recorded context used 8 chunks and 15,614 characters.
+Median historical elapsed time was 5,616 ms. Recorded model estimates totaled USD 0.000200,
+excluding Pinecone charges.
+
+The [second catalog review](second-whole-archive-retrieval-100.md) accepted equivalent
+passages for all eight incomplete cases, yielding 90/90 versus 82/90 under the frozen markers.
+Keep this judgment separate from the automatic score. In particular, a missing marker does
+not establish missing evidence.
+
+Seven missed targets had a selected passage one page away in the same source. Four were
+already in RRF (1A26, 1A33, 2A27, 2A35). Two in 2A54 were on the previous page and one in
+2A76 on the following page outside recorded RRF. Count each target once across directions.
+These are opportunities to inspect, not proof of continuity. Before changing selection,
+review topic and speaker boundaries, verify the actual needed spans on unseen transcripts,
+and examine every displaced target. Use the SpaceX example only as a known regression case.
+
 ## Recorded evaluations
 
 - [Expanded archive evaluation](expanded-archive-evaluation.md) summarizes the recorded retrieval,
