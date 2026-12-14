@@ -484,10 +484,12 @@ def test_focused_prompt_preserves_qualifications_and_needed_attribution(
     assert 'keep "growth doubling" if the baseline is unknown' in instructions
     assert "Use the report title or period to select\nthe source" in instructions
     assert "Repeat it in the claim only if needed for the answer" in instructions
-    assert "Attribute earnings releases to the release and transcripts to the transcript" in (
-        instructions
-    )
-    assert "Name a speaker from those sources only if asked about the speaker" in instructions
+    assert "For releases and transcripts, use the document as the subject" in instructions
+    assert '"The earnings release reports ..."' in instructions
+    assert 'Avoid "the company said" or "management said"' in instructions
+    assert "Name a speaker only if asked about the speaker and supported" in instructions
+    assert 'For "here", "that means", or similar' in instructions
+    assert "resolves the reference too, or use self-contained evidence" in instructions
     assert "Do not borrow a time qualifier from the question or another fact" in instructions
     assert "Keep relative timing anchored to its source event" in instructions
     assert "Select only needed units" in instructions
@@ -823,8 +825,8 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v24"
-    assert "citable-units-en-v24" in profile.generation_config_version
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v25"
+    assert "citable-units-en-v25" in profile.generation_config_version
     assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
 
 

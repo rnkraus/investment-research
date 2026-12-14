@@ -139,14 +139,15 @@ generation provider. Research and the evaluation budget wrapper both preflight b
 model spend. An empty catalog takes the insufficient-result path without generation or support.
 
 `citable_answer_profile` pairs the compact v4 generator with the
-`m1-5-citable-units-en-answer-prompt-v24` prompt. The generation configuration identifies the
+`m1-5-citable-units-en-answer-prompt-v25` prompt. The generation configuration identifies the
 selected model, low reasoning effort, and prompt revision. A non-default evidence limit adds an
 `-evidence-N` suffix. Historical source-unit and prompt comparisons retain the versions recorded in
 the [RAG quality plan](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use
-document attribution with the supplied archive title. Speaker names are included when requested
-and supported by the evidence. Customer lists keep the names or
+document attribution with the supplied archive title. The document is the grammatical subject.
+Speaker names require a user request and evidence. A selected quote with a reference such as
+"that means" needs a cited unit that resolves it. Customer lists keep the names or
 descriptions in the cited evidence and require explicit support for disclosure claims such as
 "unnamed". An absent name supplies no such support. Four unrelated synthetic examples show
 financial claims, unsupported inference, partial coverage, and conflicting reports; their facts
