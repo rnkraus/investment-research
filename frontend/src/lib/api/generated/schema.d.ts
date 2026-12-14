@@ -1392,6 +1392,10 @@ export interface components {
             readonly automatic_query_decomposition_enabled: boolean;
             /** Generation Models */
             readonly generation_models: readonly components["schemas"]["ResearchModel"][];
+            /** Luna Monthly Limit */
+            readonly luna_monthly_limit?: number | null;
+            /** Luna Monthly Used */
+            readonly luna_monthly_used?: number | null;
             /**
              * Luna Reranking Enabled
              * @default false
@@ -1432,7 +1436,7 @@ export interface components {
              * Stage
              * @enum {string}
              */
-            readonly stage: "EMBEDDING_QUESTION" | "SEARCHING_SOURCES" | "SELECTING_PASSAGES" | "GENERATING_ANSWER" | "VALIDATING_EVIDENCE" | "SAVING_RESULT";
+            readonly stage: "EMBEDDING_QUESTION" | "SEARCHING_SOURCES" | "SELECTING_PASSAGES" | "LUNA_FALLBACK" | "GENERATING_ANSWER" | "VALIDATING_EVIDENCE" | "SAVING_RESULT";
         };
         /**
          * ResearchRejectionDiagnostic
@@ -1491,6 +1495,8 @@ export interface components {
             /** @default gpt-6.2-sol */
             readonly generation_model: components["schemas"]["ResearchModel"];
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
+            /** Luna Strategy */
+            readonly luna_strategy?: ("listwise" | "pointwise") | null;
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
             /** Question */
             readonly question: string;

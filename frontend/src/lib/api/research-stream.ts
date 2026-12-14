@@ -216,6 +216,7 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
         "EMBEDDING_QUESTION",
         "SEARCHING_SOURCES",
         "SELECTING_PASSAGES",
+        "LUNA_FALLBACK",
         "GENERATING_ANSWER",
         "VALIDATING_EVIDENCE",
         "SAVING_RESULT",

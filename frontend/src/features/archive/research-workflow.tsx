@@ -170,7 +170,7 @@ export function ResearchWorkflow({
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
   const [searchMode, setSearchMode] = useState<
-    "standard" | "automatic" | "decomposition" | "luna"
+    "standard" | "automatic" | "decomposition" | "luna" | "pointwise"
   >("standard");
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
@@ -210,7 +210,12 @@ export function ResearchWorkflow({
               : undefined,
           rerank_with_luna:
             modelOptions.luna_reranking_enabled === true &&
-            searchMode === "luna",
+            (searchMode === "luna" || searchMode === "pointwise"),
+          luna_strategy:
+            modelOptions.luna_reranking_enabled === true &&
+            searchMode === "pointwise"
+              ? "pointwise"
+              : undefined,
           generation_model: modelOptions.provider_enabled
             ? generationModel
             : DEFAULT_RESEARCH_MODEL,
@@ -388,6 +393,9 @@ export function ResearchWorkflow({
       }
     } finally {
       finishRequest(controller);
+      if (researchInput.rerank_with_luna && !controller.signal.aborted) {
+        setModelOptionsRequestId((value) => value + 1);
+      }
     }
   }
 
@@ -488,7 +496,8 @@ export function ResearchWorkflow({
                     mode === "standard" ||
                     mode === "automatic" ||
                     mode === "decomposition" ||
-                    mode === "luna"
+                    mode === "luna" ||
+                    mode === "pointwise"
                   ) {
                     setSearchMode(mode);
                   }
@@ -509,9 +518,14 @@ export function ResearchWorkflow({
                   </option>
                 ) : null}
                 {modelOptions.luna_reranking_enabled ? (
-                  <option value="luna">
-                    {archiveCopy.research.lunaRerankedSearch}
-                  </option>
+                  <>
+                    <option value="luna">
+                      {archiveCopy.research.lunaRerankedSearch}
+                    </option>
+                    <option value="pointwise">
+                      {archiveCopy.research.pointwiseSearch}
+                    </option>
+                  </>
                 ) : null}
               </select>
             </div>
@@ -524,13 +538,37 @@ export function ResearchWorkflow({
             />
           ) : null}
         </div>
+        {(searchMode === "luna" || searchMode === "pointwise") &&
+        modelOptions?.luna_monthly_used != null &&
+        modelOptions.luna_monthly_limit != null ? (
+          <p className="mt-2 text-xs text-muted">
+            Luna calls this month (UTC) · {modelOptions.luna_monthly_used} of{" "}
+            {modelOptions.luna_monthly_limit} used ·{" "}
+            {Math.max(
+              0,
+              modelOptions.luna_monthly_limit - modelOptions.luna_monthly_used,
+            )}{" "}
+            remaining
+            {modelOptions.luna_monthly_used >= modelOptions.luna_monthly_limit
+              ? " · Monthly limit reached. New searches will use standard selection."
+              : null}
+          </p>
+        ) : null}
+        {session.progressStages.includes("LUNA_FALLBACK") ? (
+          <p role="status" className="mt-2 text-xs">
+            Luna reranking was unavailable. This search used standard passage
+            selection.
+          </p>
+        ) : null}
         {searchModeAvailable && searchMode !== "standard" ? (
           <p className="mt-2 text-xs text-muted" id={`${searchModeId}-hint`}>
-            {searchMode === "luna"
-              ? archiveCopy.research.lunaRerankedSearchHint
-              : searchMode === "automatic"
-                ? archiveCopy.research.automaticSearchHint
-                : archiveCopy.research.decomposedSearchHint}
+            {searchMode === "pointwise"
+              ? archiveCopy.research.pointwiseHint
+              : searchMode === "luna"
+                ? archiveCopy.research.lunaRerankedSearchHint
+                : searchMode === "automatic"
+                  ? archiveCopy.research.automaticSearchHint
+                  : archiveCopy.research.decomposedSearchHint}
           </p>
         ) : null}
         {isLoadingModelOptions ? (
