@@ -50,11 +50,11 @@ M1_STATEMENT_SUPPORT_PROMPT_VERSION = "m1-statement-support-prompt-v1"
 LOCAL_STATEMENT_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-support-reason-prompt-v1"
 M1_5_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-attribution-support-prompt-v1"
 M1_5_LOCAL_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-attribution-support-reason-v1"
-M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v8"
+M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v9"
 M1_5_LOCAL_DOCUMENT_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = (
-    "m1-5-local-document-attribution-support-reason-v8"
+    "m1-5-local-document-attribution-support-reason-v9"
 )
-M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v8"
+M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v9"
 
 _TRANSIENT_STATUS_CODES = frozenset({408, 409, 429})
 _STATEMENT_SUPPORT_CRITERIA = """\
@@ -113,12 +113,18 @@ Use the context ONLY for the explicit, unambiguous reporting
 company/subject, report title, and publication date. Do not require these inside the factual quote.
 An organization mentioned in the header is not necessarily the reporting company. A report's
 identity does not identify an individual speaker or make an analyst's words the company's own.
+For a statement framed as what a named release, report, or transcript states, accept document
+attribution when the paired attribution context identifies that document and its factual quotes
+support the claim. Do not require a speaker name or job title for document attribution.
+Resolve pronouns such as "we" only when the quoted text and paired same-document context make
+the referent clear. If the statement claims that a particular person spoke or represented a
+company, that attribution still requires evidence.
 Quotes from different blocks with the same document_id AND document_version_id may jointly
 identify that report and support its claims. Never transfer attribution across document versions
 or different documents. A later section's explicit different attribution or an ambiguous
 multi-report document overrides a general header: return false if the relationship is unclear.
 The text_source_author field names the archived author of the paired text source only. It can
-support who reported a quote. The exact text must establish the speaker and what they said.
+support who reported a quote. Require exact evidence for any speaker attribution claimed.
 When transcript_turn is present, its role applies only to the paired exact_text. A question
 is context, not factual evidence. Use speaker_label only for the explicit attribution of its
 paired answer passage. A name alone does not establish a job title. question_excerpt may clarify
