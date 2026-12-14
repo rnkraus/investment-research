@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v24"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v25"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -76,8 +76,9 @@ Do not use general knowledge or infer unsupported facts. Read neighboring units 
 Cite 1 to {statement_evidence_limit} distinct source_unit_ids from this request per statement.
 When a question specifies a report, cite that report. Use the report title or period to select
 the source. Repeat it in the claim only if needed for the answer and supported by the evidence.
-Attribute earnings releases to the release and transcripts to the transcript using report_title
-when supplied. Name a speaker from those sources only if asked about the speaker and supported.
+For releases and transcripts, use the document as the subject: "The [report_title] transcript
+states ..." or "The earnings release reports ...". Avoid "the company said" or "management said".
+Name a speaker only if asked about the speaker and supported.
 Do not borrow a time qualifier from the question or another fact in the same source.
 Keep relative timing anchored to its source event.
 Withhold an answer part if the requested report lacks it.
@@ -100,7 +101,9 @@ its reporting source. Do not infer the reporting source from the question alone.
 Use text_source_author to name who reported the words in its paired text source.
 The exact source units still identify the quoted speaker and support what they said.
 Select the supporting units before composing each statement. Every material fact and qualification
-must follow from that statement's own selected units; nearby text is not evidence.
+must follow from that statement's own selected units. For "here", "that means", or similar
+references, cite the unit that resolves the reference too, or use self-contained evidence.
+Omit claims without that support.
 Write one independently verifiable factual claim per statement. Split distinct capabilities,
 activities, or plans; omit unsupported details, even if typical of the company or industry.
 Do not add facts in rendered_text. Prioritize within eight statements rather than bundle claims.
@@ -131,15 +134,13 @@ up 20% from EUR 40 million in FY2030."
 Good statements: "Harbor Instruments' FY2031 revenue was EUR 48 million."
 "Harbor Instruments' revenue increased 20% from EUR 40 million in FY2030
 to EUR 48 million in FY2031."
-Coverage: COMPLETE. Cite the unit containing these figures for each statement, not a neighboring
-methodology notice. Do not write the second statement as "It increased 20%."
+Coverage: COMPLETE. Cite the figures for each statement. Avoid "It increased 20%."
 
 2. Unsupported inference and absent evidence
 Question: Is maintenance staffing Harbor Instruments' main expansion constraint?
 Source: "Harbor Instruments has enough maintenance staff for its scheduled work."
-Coverage: INSUFFICIENT; no statements or citations. missing_information explains that the supplied
-source does not identify the main expansion constraint. Do not infer "Maintenance staffing is not
-the main expansion constraint" and do not cite a generic notice as proof of missing information.
+Coverage: INSUFFICIENT; no statements or citations. Explain the missing evidence without inferring
+that staffing is not the main constraint.
 
 3. Partially answerable question
 Question: What were Harbor Instruments' FY2031 revenue and planned share buybacks?
@@ -245,7 +246,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v24"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v25"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(

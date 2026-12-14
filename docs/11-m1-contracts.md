@@ -519,13 +519,14 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v24` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v25` preserves ID selection and server-resolved original text.
 It preserves relative timing tied to the source event, such as the quarter underway at the time
 of an earnings call. An explicitly requested exact period still requires evidence.
 It preserves source terms whose paraphrase could change a claim and requires a cited basis
 for numerical conversions.
-Statements from earnings releases and transcripts default to attribution to the document and
-use its archive title when supplied. A speaker is named when requested and supported.
+Statements from earnings releases and transcripts use the document as the subject and use its
+archive title when supplied. A speaker is named when requested and supported. Quotes with a
+reference such as "here" need a cited unit that resolves the reference.
 Customer lists keep the customer names or descriptions supplied by the cited units. Disclosure
 claims such as "unnamed" require an explicit statement in the cited evidence. A missing name
 alone does not support a disclosure claim.
