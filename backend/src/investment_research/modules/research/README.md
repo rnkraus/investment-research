@@ -244,10 +244,18 @@ Selection versions end in `v20` for page and company-priority context selection,
 Luna reranking. Text-only neighbor selection remains `v2`. Canonical validation and persistence
 continue to accept the historical selector versions.
 
-The optional Luna reranker starts with the standard context and adds the top 20 fused
+The default listwise Luna reranker starts with the standard context and adds the top 20 fused
 candidates, up to 24 unique chunks. If the serialized request exceeds 52,000 UTF-8 bytes, it
 removes the lowest-ranked extra candidates until the request fits. The entire standard context
 stays available for ranking. If the request still cannot fit, the standard context is used.
+
+With `rerank_with_luna=true` and `luna_strategy="pointwise"`, Luna grades the full
+deduplicated fused pool plus standard passages in up to four separately accounted calls.
+Each group holds up to 20 passages and 52,000 serialized UTF-8 bytes. Groups are planned
+before the first call. Scores range from 0 to 3. Higher scores come first, ties preserve
+input order, and there is no minimum score. Selection skips passages that exceed the
+remaining character budget and respects the chunk limit. If planning or any group fails,
+the entire standard selection stays in use. Earlier calls can still incur costs.
 
 An explicit observation date in the question is preserved in lexical query refinements and
 required for added neighbor text. The v9 answer prompt applies date-precision guidance to

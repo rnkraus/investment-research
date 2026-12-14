@@ -508,9 +508,12 @@ Category edits update the logical document and retain its original, current vers
   RRF positions. All eligible documents can still contribute evidence. An explicit company
   filter takes precedence.
 - The local provider-backed research UI offers experimental Luna reranking as an explicit search
-  mode. It sends at most 24 canonical passages to the configured OpenAI provider for ID-only
+  mode. Listwise reranking sends at most 24 canonical passages to the configured OpenAI provider for ID-only
   selection before answer generation, including passages selected by the standard search.
-  One call is accounted against the existing monthly budget and a 500-attempt workspace cap.
+  One call is accounted against the existing monthly budget and a configurable workspace cap
+  of 5,000 attempts per UTC month (`retrieval.luna_monthly_request_limit` in `config/rag.toml`).
+  The experimental pointwise option scores the full pool in up to four calls against the
+  same limits. It retains the existing context budgets.
   An unavailable, invalid, or over-budget ranking leaves the standard selection in use.
 - If the selected hybrid context exceeds a source-unit budget, answer preparation removes
   the lowest-ranked passage and rechecks the remaining canonical sources locally before

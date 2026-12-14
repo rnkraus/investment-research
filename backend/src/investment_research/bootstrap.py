@@ -152,7 +152,6 @@ from investment_research.modules.identity.application import (
     IdentityContextProvider,
 )
 from investment_research.modules.operations.application import (
-    MAX_RERANKING_REQUESTS_PER_UTC_MONTH,
     ExecuteProviderOperationService,
     FinalizeProviderOperationService,
     ProviderBudgetPolicy,
@@ -470,7 +469,7 @@ def _assemble_api_container(
             monthly_budget_micro_usd=monthly_budget,
             reranking_quota=(
                 RerankingRequestQuotaPolicy(
-                    monthly_request_limit=MAX_RERANKING_REQUESTS_PER_UTC_MONTH
+                    monthly_request_limit=settings.rag.retrieval.luna_monthly_request_limit
                 )
                 if settings.query_providers is not None and citable_units_enabled
                 else None
@@ -607,10 +606,12 @@ def _assemble_api_container(
         )
         assert luna_answer_generator_provider is not None
         luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6]
+        luna_adapter = OpenAILunaReranker(
+            luna_answer_generator_provider.client, ResearchModel.LUNA_6
+        )
         luna_reranker = AccountedLunaReranker(
-            provider=OpenAILunaReranker(
-                luna_answer_generator_provider.client, ResearchModel.LUNA_6
-            ),
+            provider=luna_adapter,
+            grade_provider=luna_adapter.grade,
             executor=provider_operation_executor,
             model=ResearchModel.LUNA_6,
             cost_policy=ProviderCostPolicy(

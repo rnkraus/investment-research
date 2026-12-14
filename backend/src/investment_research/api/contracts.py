@@ -250,7 +250,14 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     generation_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
+    luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+
+    @model_validator(mode="after")
+    def require_luna_for_strategy(self) -> Self:
+        if self.luna_strategy is not None and not self.rerank_with_luna:
+            raise ValueError("A Luna strategy requires Luna reranking")
+        return self
 
 
 class QuestionSpellingInput(StrictContract):
@@ -274,6 +281,8 @@ class ResearchModelOptions(StrictContract):
     query_decomposition_enabled: bool = False
     automatic_query_decomposition_enabled: bool = False
     luna_reranking_enabled: bool = False
+    luna_monthly_used: int | None = None
+    luna_monthly_limit: int | None = None
 
 
 class EvidenceRelationship(StrEnum):

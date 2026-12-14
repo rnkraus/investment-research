@@ -70,6 +70,7 @@ ResearchProgressStage = Literal[
     "EMBEDDING_QUESTION",
     "SEARCHING_SOURCES",
     "SELECTING_PASSAGES",
+    "LUNA_FALLBACK",
     "GENERATING_ANSWER",
     "VALIDATING_EVIDENCE",
     "SAVING_RESULT",
@@ -124,7 +125,14 @@ class ResearchRetrievalInput(
     generation_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
+    luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+
+    @model_validator(mode="after")
+    def require_luna_for_strategy(self) -> Self:
+        if self.luna_strategy is not None and not self.rerank_with_luna:
+            raise ValueError("A Luna strategy requires Luna reranking")
+        return self
 
     @field_validator("question")
     @classmethod
