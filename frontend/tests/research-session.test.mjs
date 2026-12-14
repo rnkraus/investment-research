@@ -70,6 +70,14 @@ test("each model and search option independently changes the result scope", () =
   }
 });
 
+test("pointwise results have a separate scope from listwise results", () => {
+  const luna = { ...request, rerank_with_luna: true };
+  assert.notEqual(
+    researchScopeKey(luna),
+    researchScopeKey({ ...luna, luna_strategy: "pointwise" }),
+  );
+});
+
 function citedSession(ids) {
   return {
     ...beginResearchSession(),

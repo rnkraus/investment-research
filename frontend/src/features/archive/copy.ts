@@ -206,9 +206,12 @@ export const archiveCopy = {
     standardSearch: "Standard",
     automaticSearch: "Automatic",
     decomposedSearch: "Query decomposition (experimental)",
+    pointwiseSearch: "Luna pointwise (experimental)",
+    pointwiseHint:
+      "Scores each passage in the full candidate pool in up to four paid Luna calls. Uses the standard selection if scoring fails.",
     lunaRerankedSearch: "Luna reranking (experimental)",
     lunaRerankedSearchHint:
-      "Sends retrieved passages to GPT-5.6 Luna for selection before answering. Uses the standard selection if reranking is unavailable.",
+      "Sends retrieved passages to Luna for selection before answering. Uses the standard selection if reranking is unavailable.",
     decomposedSearchHint:
       "An extra model call can add up to two keyword searches for multi-part questions.",
     automaticSearchHint:

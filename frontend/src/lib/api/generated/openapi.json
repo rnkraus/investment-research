@@ -2147,6 +2147,28 @@
             "title": "Generation Models",
             "type": "array"
           },
+          "luna_monthly_limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Luna Monthly Limit"
+          },
+          "luna_monthly_used": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Luna Monthly Used"
+          },
           "luna_reranking_enabled": {
             "default": false,
             "title": "Luna Reranking Enabled",
@@ -2203,6 +2225,7 @@
               "EMBEDDING_QUESTION",
               "SEARCHING_SOURCES",
               "SELECTING_PASSAGES",
+              "LUNA_FALLBACK",
               "GENERATING_ANSWER",
               "VALIDATING_EVIDENCE",
               "SAVING_RESULT"
@@ -2385,6 +2408,21 @@
                 "type": "null"
               }
             ]
+          },
+          "luna_strategy": {
+            "anyOf": [
+              {
+                "enum": [
+                  "listwise",
+                  "pointwise"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Luna Strategy"
           },
           "query_decomposition_mode": {
             "anyOf": [
