@@ -122,6 +122,16 @@ def selection(
     )
 
 
+def failure_types(error: BaseException) -> list[str]:
+    """Keep only exception class names, never provider messages or request payloads."""
+    names: list[str] = []
+    current: BaseException | None = error
+    while current is not None and len(names) < 6:
+        names.append(type(current).__name__)
+        current = current.__cause__
+    return names
+
+
 def collect_case(
     container: ApiContainer,
     resolved: ResolvedEvaluationProfile,
@@ -130,6 +140,8 @@ def collect_case(
     repetition: int,
     *,
     include_passages: bool = False,
+    diagnose_failure: bool = False,
+    pointwise: bool = False,
 ) -> tuple[RecordedSelection | None, dict[str, object]]:
     profile = resolved.profile
     context = container.identity_context_provider.resolve()
@@ -146,6 +158,7 @@ def collect_case(
         decompose_query=profile.retrieval.decompose_query,
         query_decomposition_mode=profile.retrieval.query_decomposition_mode,
         rerank_with_luna=profile.reranking.strategy == "luna",
+        luna_strategy="pointwise" if pointwise else None,
     )
     selected: RecordedSelection | None = None
     prepared_input: AnswerGenerationInput | None = None
@@ -193,6 +206,8 @@ def collect_case(
     except Exception as error:
         # Never print provider response bodies, connection URLs, credentials or exception messages.
         record.update(status="failed", exception_type=type(error).__name__)
+        if diagnose_failure:
+            record["failure_types"] = failure_types(error)
     record["elapsed_ms"] = round((monotonic() - started) * 1_000)
     if selected is not None:
         assert prepared_input is not None

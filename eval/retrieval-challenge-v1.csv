@@ -1,0 +1,51 @@
+id,category,question,review_status
+C01,indirect,What did Alphabet say in Q3 2026 that would help an investor distinguish people trying AI Search from people making it a habit?,pending
+C02,indirect,Where did Meta say its own products were already earning a return on its AI spending in Q3 2026?,pending
+C03,indirect,What signs did AMD give in Q3 2026 that customers were moving beyond testing its accelerators?,pending
+C04,indirect,"In ASML's Q3 2026 discussion, how far ahead could management actually see what customers would need?",pending
+C05,indirect,What did CoreWeave say in Q2 2026 about how much business came from customers coming back for more?,pending
+C06,indirect,What evidence did NVIDIA offer in Q3 FY2027 that older generations of its hardware were still economically useful?,pending
+C07,indirect,How did Microsoft describe getting more useful work out of equipment it already owned in Q1 FY2027?,pending
+C08,indirect,"In Q4 FY2026, what did Micron say about how much room it had to switch production between different kinds of memory?",pending
+C09,indirect,What did Dell's Q2 FY2027 commentary suggest customers bought alongside the servers themselves?,pending
+C10,indirect,"In the Q3 2026 webcast, what did SpaceX say about reaching customers beyond the footprint of conventional mobile networks?",pending
+C11,page_boundary_probe,"In Alphabet's Q3 2026 call, what concern prompted the discussion of AI search monetization, and what qualification did management give in its reply?",pending
+C12,page_boundary_probe,"In AMD's Q3 2026 call, what did management mean by a rack-scale solution, and which parts of the system did it include?",pending
+C13,page_boundary_probe,"In ASML's Q3 2026 results discussion, what customer behavior was management referring to when explaining the timing of orders?",pending
+C14,page_boundary_probe,"In CoreWeave's Q2 2026 call, what distinction did management draw between securing a site and making it ready for customers?",pending
+C15,page_boundary_probe,"In Meta's Q3 2026 call, what was the question behind management's comments on the useful life of its hardware, and how did it respond?",pending
+C16,page_boundary_probe,"In Micron's Q4 FY2026 prepared remarks, what manufacturing changes did the company link to its expectations for future bit output?",pending
+C17,page_boundary_probe,"In NVIDIA's Q3 FY2027 call, what comparison was management making when it discussed the cost of generating tokens, and what assumptions went with it?",pending
+C18,page_boundary_probe,"In the SpaceX Q2 2026 transcript, which operational milestone was management discussing when it explained what still had to happen before the next flight?",pending
+C19,page_boundary_probe,"In Microsoft's Q1 FY2027 call, what did management include in its discussion of short-lived assets, and why did that distinction matter for spending?",pending
+C20,page_boundary_probe,"In Dell's Q2 FY2027 call, what concern about AI server margins did an analyst raise, and how did management address it?",pending
+C21,demand_constraints,"In Q3 2026, what did Alphabet say it could have sold more of if it had additional capacity?",pending
+C22,demand_constraints,What did Microsoft identify in Q1 FY2027 as limiting how quickly Azure customers could start using new capacity?,pending
+C23,demand_constraints,"What did Micron say in Q4 FY2026 about customer requests it could not fully satisfy, and for which products?",pending
+C24,demand_constraints,"In Q3 2026, which parts of the supply chain did AMD say had to keep pace with its accelerator rollout?",pending
+C25,demand_constraints,What did ASML say in Q3 2026 about whether customers would be ready to install machines as quickly as it could ship them?,pending
+C26,multi_part,"What drove Meta's Q3 2026 ad revenue growth, and how did management separate the effects of ad volume and pricing?",pending
+C27,multi_part,"In Q2 2026, how did CoreWeave describe the time between signing a contract and earning revenue, and who bore costs in the meantime?",pending
+C28,multi_part,"In Q3 FY2027, what did NVIDIA say about the pace of new product launches and how customers could move between generations?",pending
+C29,multi_part,"How did SpaceX explain the economics of reusing launch hardware in Q3 2026, and what did it identify as limiting reuse?",pending
+C30,multi_part,What did Microsoft say in Q1 FY2027 about adoption of paid Copilot seats and usage by people who already had access?,pending
+C31,comparison,How did Alphabet in Q3 2026 and Microsoft in Q1 FY2027 explain the trade-off between supplying their own AI products and serving cloud customers?,pending
+C32,comparison,How did AMD in Q3 2026 and NVIDIA in Q3 FY2027 describe the role of software in winning inference workloads?,pending
+C33,comparison,How did Meta and Alphabet each connect better recommendations to advertising performance in Q3 2026?,pending
+C34,comparison,How did Dell in Q2 FY2027 and CoreWeave in Q2 2026 describe the financial commitments they sought from AI customers?,pending
+C35,comparison,How did Micron in Q4 FY2026 and ASML in Q3 2026 describe the time it takes for new investment to translate into additional output?,pending
+C36,change_or_conflict,"Did Alphabet's explanation of the effect of AI answers on search advertising change between Q1 and Q3 2026, or did the two accounts agree?",pending
+C37,change_or_conflict,Did AMD change the timeline it gave for its next rack-scale AI system between Q1 and Q3 2026? Separate delivery dates from revenue timing.,pending
+C38,change_or_conflict,"Did NVIDIA's Q2 and Q3 FY2027 comments describe a different outlook for sales to China, or were they discussing different regulatory assumptions?",pending
+C39,change_or_conflict,Did Micron's assessment of conventional DRAM availability change between its Q3 and Q4 FY2026 prepared remarks?,pending
+C40,change_or_conflict,How consistent were SpaceX's Q2 and Q3 2026 statements about the timetable for direct-to-cell service? Distinguish testing from commercial availability.,pending
+C41,indirect_risk,What did Meta say in Q3 2026 that could explain why expenses might keep rising even if new equipment purchases slowed?,pending
+C42,indirect_risk,What did Dell disclose in Q2 FY2027 that could make a strong quarter for server shipments a weak quarter for cash generation?,pending
+C43,indirect_risk,Which terms of CoreWeave's financing arrangements in Q2 2026 could make its cash obligations rise before a customer starts paying?,pending
+C44,indirect_risk,"In Q3 2026, what did ASML say about the effect on reported profitability if it sold a different mix of machines than planned?",pending
+C45,indirect_risk,What did Alphabet disclose in Q3 2026 about obligations for infrastructure that had yet to appear as operating costs?,pending
+C46,insufficient_evidence_probe,What exact dollar amount did Alphabet report spending on electricity for AI Overviews alone in Q3 2026?,pending
+C47,insufficient_evidence_probe,What exact percentage of Microsoft Copilot paid seats went unused for the entire first quarter of FY2027?,pending
+C48,insufficient_evidence_probe,"What was the median purchase price paid by individual customers for a single NVIDIA accelerator in Q3 FY2027, net of rebates?",pending
+C49,insufficient_evidence_probe,How many minutes of downtime did each individual CoreWeave data center experience in Q2 2026?,pending
+C50,insufficient_evidence_probe,What exact share of Meta's Q3 2026 advertising revenue came from ads shown immediately after an AI-generated video?,pending
