@@ -515,3 +515,51 @@ separate checks.
 
 The [44-case comparison](lexical-strategy-comparison.md) adds Simple OR and measures archive
 latency and final RAG evidence coverage on the later reviewed catalog.
+
+## Exploratory query expansion pilot
+
+The seven cases in [query-expansion-pilot.csv](query-expansion-pilot.csv) are selected
+difficult cases from [retrieval-challenge-v1.csv](retrieval-challenge-v1.csv). They are
+development examples with unverified answerability. Keep them separate from a held-out
+quality gate. The manual expansions were written after inspecting prior results.
+
+Run from `backend/`. Preview the paid experiments without provider calls:
+
+```sh
+uv run python -m scripts.expansion_pointwise
+uv run python -m scripts.expansion_de
+```
+
+The first preview needs all 21 saved archive lists under `outputs/expansion-pilot/`.
+Use the following live commands only with a reviewed public or synthetic archive.
+The manual collector uses the local API on port 8000 and can issue 21 billable hybrid
+searches. The other two commands use the development Compose stack.
+
+```sh
+uv run python -m scripts.expansion_pilot --collect-missing --confirm-public-synthetic
+uv run python -m scripts.expansion_pointwise --execute --confirm-public-synthetic
+uv run python -m scripts.expansion_de --execute --confirm-public-synthetic
+```
+
+- The manual collector fuses 20-hit lists with equal-weight RRF (k=60), breaks ties
+  by chunk ID and writes comparison files. Without flags it reuses saved lists and
+  regenerates those summaries. Use an empty pilot directory for a different corpus.
+- Pointwise compares Q0 to Q0 plus both manual queries. Its journal checks the input
+  signature and replays completed selections on resume. Pending reservations count
+  toward the USD 0.20 cap. Partial scores never substitute for a completed trial.
+- The automated run uses fresh Q0 results. D sees only the question. E sees the same
+  question and up to four Q0 excerpts of 600 characters each. Each planner produces
+  zero to two keyword and semantic query pairs. Both arms retain Q0. Each run creates
+  a new timestamped directory under `outputs/` and has a USD 0.80 reservation cap.
+  Pinecone fees are outside the model caps. A new run starts a new budget.
+- The pointwise CSV reports reranking cost and latency only. See `usage.json` for
+  automated run accounting and the per-arm JSON files for queries and candidate lists.
+  The experiment stops before answer preflight, generation and verification.
+
+On December 14, 2026 the automated pilot selected 16, 17 and 21 passages from
+target titles for Q0, D and E respectively. A title match is a diagnostic only.
+Manual review found partial support for the SpaceX reuse question in D and E,
+and no fully supported answer across the seven questions. Several premises could
+not be verified in the reviewed reports. Keep expansion experimental. For the next
+comparison freeze independently verified evidence and judge new passages separately
+from the reranker's own grades. Do not commit provider journals or source passages.
