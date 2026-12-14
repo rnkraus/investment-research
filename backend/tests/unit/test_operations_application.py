@@ -407,14 +407,14 @@ def test_reservation_rejects_foreign_scope_before_opening_transaction() -> None:
     assert unit_of_work.enter_count == 0
 
 
-@pytest.mark.parametrize("limit", [0, 1, 500])
+@pytest.mark.parametrize("limit", [0, 1, 500, 5000])
 def test_reranking_quota_accepts_explicit_bounded_request_limits(limit: int) -> None:
     assert RerankingRequestQuotaPolicy(limit).monthly_request_limit == limit
 
 
-@pytest.mark.parametrize("limit", [-1, 501, True, 1.5, "50"])
+@pytest.mark.parametrize("limit", [-1, 5001, True, 1.5, "50"])
 def test_reranking_quota_rejects_invalid_or_unapproved_limits(limit: object) -> None:
-    with pytest.raises(ValueError, match="integer from 0 to 500"):
+    with pytest.raises(ValueError, match="integer from 0 to 5000"):
         RerankingRequestQuotaPolicy(cast(int, limit))
 
 
@@ -1119,3 +1119,23 @@ def test_reranking_budget_rejection_prevents_provider_call() -> None:
 
     provider_call.assert_not_called()
     finalization.finalize.assert_not_called()
+
+
+def test_reranking_usage_reads_current_workspace_month_without_reserving() -> None:
+    uow = RecordingUnitOfWork()
+    uow.repository_mock.count_operations.return_value = 502
+    service = replace(
+        make_reservation_service(uow), reranking_quota_policy=RerankingRequestQuotaPolicy(5000)
+    )
+    assert service.reranking_usage(make_context(), datetime(2026, 12, 31, tzinfo=UTC)) == (
+        502,
+        5000,
+    )
+    assert uow.repository_mock.method_calls == [
+        call.count_operations(
+            make_context(),
+            operation=ProviderOperationKind.RERANKING,
+            started_at_from=datetime(2026, 12, 1, tzinfo=UTC),
+            started_at_before=datetime(2027, 1, 1, tzinfo=UTC),
+        )
+    ]

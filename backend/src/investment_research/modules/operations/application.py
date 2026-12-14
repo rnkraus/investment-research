@@ -29,7 +29,7 @@ from investment_research.modules.operations.ports import (
 
 MAX_MICRO_USD: Final = 9_223_372_036_854_775_807
 MICRO_USD_RATE_DENOMINATOR: Final = 1_000_000
-MAX_RERANKING_REQUESTS_PER_UTC_MONTH: Final = 500
+MAX_RERANKING_REQUESTS_PER_UTC_MONTH: Final = 5000
 
 type OperationClock = Callable[[], datetime]
 type MonotonicClock = Callable[[], float]
@@ -227,7 +227,7 @@ class RerankingRequestQuotaPolicy:
             or not isinstance(self.monthly_request_limit, int)
             or not 0 <= self.monthly_request_limit <= MAX_RERANKING_REQUESTS_PER_UTC_MONTH
         ):
-            raise ValueError("local reranking request quota must be an integer from 0 to 500")
+            raise ValueError("local reranking request quota must be an integer from 0 to 5000")
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,6 +278,20 @@ class ReserveProviderOperationService:
     unit_of_work_factory: ProviderOperationUnitOfWorkFactory
     budget_policy: ProviderBudgetPolicy
     reranking_quota_policy: RerankingRequestQuotaPolicy | None = None
+
+    def reranking_usage(self, context: WorkspaceContext, now: datetime) -> tuple[int, int] | None:
+        policy = self.reranking_quota_policy
+        if policy is None:
+            return None
+        start, end = _utc_month_window(now)
+        with self.unit_of_work_factory() as uow:
+            used = uow.provider_operations.count_operations(
+                context,
+                operation=ProviderOperationKind.RERANKING,
+                started_at_from=start,
+                started_at_before=end,
+            )
+        return used, policy.monthly_request_limit
 
     def reserve(
         self,
