@@ -129,7 +129,9 @@ class FakeAnswerResearchRequestService:
         self.calls: list[tuple[WorkspaceContext, ResearchRetrievalInput]] = []
         self.model_services: dict[tuple[ResearchModel, ResearchModel], object] | None = None
         self.retrieval_service = SimpleNamespace(
-            query_decomposition_enabled=False, luna_reranking_enabled=False
+            query_decomposition_enabled=False,
+            luna_reranking_enabled=False,
+            luna_usage=lambda _: None,
         )
 
     def answer(
@@ -614,6 +616,8 @@ def test_research_models_endpoint_reports_actual_runtime_availability(
         "query_decomposition_enabled": False,
         "automatic_query_decomposition_enabled": False,
         "luna_reranking_enabled": False,
+        "luna_monthly_used": None,
+        "luna_monthly_limit": None,
     }
 
     service.model_services = {
@@ -621,6 +625,7 @@ def test_research_models_endpoint_reports_actual_runtime_availability(
     }
     service.retrieval_service.query_decomposition_enabled = True
     service.retrieval_service.luna_reranking_enabled = True
+    service.retrieval_service.luna_usage = lambda _: (17, 5000)
     provider_response = client.get("/api/v1/research-requests/models")
 
     assert provider_response.status_code == 200
@@ -631,6 +636,8 @@ def test_research_models_endpoint_reports_actual_runtime_availability(
         "query_decomposition_enabled": True,
         "automatic_query_decomposition_enabled": True,
         "luna_reranking_enabled": True,
+        "luna_monthly_used": 17,
+        "luna_monthly_limit": 5000,
     }
 
 

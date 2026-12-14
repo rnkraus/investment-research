@@ -66,6 +66,7 @@ from investment_research.modules.search.domain import (
     RetrievalRun,
 )
 from investment_research.modules.search.fusion_contracts import (
+    LUNA_POINTWISE_SELECTOR_VERSION,
     LUNA_RERANK_SELECTOR_VERSION,
     RrfSelectionProfile,
 )
@@ -193,6 +194,12 @@ class RetrieveResearchService:
     def query_decomposition_enabled(self) -> bool:
         return self._m1_query_retrieval is not None and self._query_planner is not None
 
+    def luna_usage(self, context: WorkspaceContext) -> tuple[int, int] | None:
+        if not self.luna_reranking_enabled or self._luna_reranker is None:
+            return None
+        executor = self._luna_reranker.executor
+        return executor.reservation_service.reranking_usage(context, executor.clock())
+
     @property
     def luna_reranking_enabled(self) -> bool:
         return (
@@ -263,6 +270,7 @@ class RetrieveResearchService:
                     progress=progress,
                     decomposition_mode=mode,
                     rerank_with_luna=retrieval_input.rerank_with_luna,
+                    pointwise=retrieval_input.luna_strategy == "pointwise",
                     span=span,
                 )
             else:
@@ -398,6 +406,7 @@ class RetrieveResearchService:
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
         decomposition_mode: QueryDecompositionMode,
         rerank_with_luna: bool,
+        pointwise: bool,
         span: OperationSpan | None,
     ) -> ResearchRetrievalResult:
         """Run external query providers first, then commit canonical selection atomically."""
@@ -549,12 +558,13 @@ class RetrieveResearchService:
                     dense_snapshot,
                 )
             pool = {item.chunk_id: item for item in baseline.candidates}
-            for candidate in self._context_selector.fuse(
+            fused = self._context_selector.fuse(
                 lexical_hits=lexical_snapshot, dense_hits=dense_snapshot
-            )[:20]:
+            )
+            for candidate in fused if pointwise else fused[:20]:
                 hit = candidate.hit
                 origin = candidate.contributions[0]
-                if hit.chunk_id not in pool and len(pool) < LUNA_RERANK_POOL_LIMIT:
+                if hit.chunk_id not in pool and (pointwise or len(pool) < LUNA_RERANK_POOL_LIMIT):
                     pool[hit.chunk_id] = SelectedRetrievalCandidate(
                         **hit.model_dump(), origin=origin.origin, rank=origin.rank, selection_rank=1
                     )
@@ -562,15 +572,27 @@ class RetrieveResearchService:
             ranked_pool = tuple(
                 sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
             )
-            luna_selection = self._luna_reranker.select(
-                context,
-                request.id,
-                request.question,
-                ranked_pool,
-                protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
-                chunk_limit=baseline.chunk_limit,
-                character_limit=profile.context_character_limit,
-            )
+            if pointwise:
+                luna_selection = self._luna_reranker.pointwise(
+                    context,
+                    request.id,
+                    request.question,
+                    ranked_pool,
+                    chunk_limit=baseline.chunk_limit,
+                    character_limit=profile.context_character_limit,
+                )
+            else:
+                luna_selection = self._luna_reranker.select(
+                    context,
+                    request.id,
+                    request.question,
+                    ranked_pool,
+                    protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
+                    chunk_limit=baseline.chunk_limit,
+                    character_limit=profile.context_character_limit,
+                )
+            if luna_selection is None and progress is not None:
+                progress(request.id, "LUNA_FALLBACK")
 
         with self._unit_of_work_factory() as unit_of_work:
             lexical_hits = self._search_lexical(
@@ -634,7 +656,11 @@ class RetrieveResearchService:
                     ):
                         raise ResearchProviderUnavailableError(request.id, retriable=False)
                     selected_candidates = luna_selection
-                    selector_version = LUNA_RERANK_SELECTOR_VERSION
+                    selector_version = (
+                        LUNA_POINTWISE_SELECTOR_VERSION
+                        if pointwise
+                        else LUNA_RERANK_SELECTOR_VERSION
+                    )
                 selected_candidates, structured_hits = self._number_structured(selected_candidates)
             completed_at = self._aware_utc_now()
             run = RetrievalRun(

@@ -43,6 +43,7 @@ from investment_research.modules.research.contracts import (
 from investment_research.modules.research.luna_reranking import (
     AccountedLunaReranker,
     ListwiseRanking,
+    PointwiseGrades,
 )
 from investment_research.modules.research.ports import (
     ResearchRepository,
@@ -1969,3 +1970,57 @@ def test_luna_selects_from_rrf_and_page_hits_with_baseline_fallback(
     else:
         provider.assert_called_once()
         assert provider.call_args.args[1:] == (expected_pool_size, 2)
+
+
+@pytest.mark.parametrize("valid", [True, False])
+def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) -> None:
+    lexical = tuple(
+        make_lexical_hit().model_copy(update={"chunk_id": UUID(int=500 + i)}) for i in range(20)
+    )
+    last = make_qualified_dense_hit(
+        chunk_id=UUID(int=999), page_number=19, text="late evidence", raw_score=0.1
+    )
+    dense_hits = (
+        *tuple(last.model_copy(update={"chunk_id": UUID(int=700 + i)}) for i in range(19)),
+        last,
+    )
+    uow = RecordingUnitOfWork(lexical_hits=lexical, dense_hits=dense_hits)
+    embedding, dense = make_provider_mocks()
+    usage = ProviderUsage(input_units=100, output_units=10)
+    grade = Mock(
+        side_effect=[
+            PointwiseGrades((0, 3) + (0,) * 18, usage),
+            PointwiseGrades((0,) * 19 + ((3,) if valid else (4,)), usage),
+        ]
+    )
+    executor = make_provider_operation_executor()
+    reranker = AccountedLunaReranker(
+        Mock(), executor, "gpt-6-luna", ProviderCostPolicy(100000, 500000), grade
+    )
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        lexical_limit=20,
+        dense_limit=20,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        luna_reranker=reranker,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=1500 + i) for i in range(40))),
+    )
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What is the result?", rerank_with_luna=True, luna_strategy="pointwise"
+        ),
+    )
+    assert grade.call_count == 2
+    assert executor.execute.call_count == 2
+    assert [s.chunk_id for s in result.sources] == (
+        [dense_hits[0].chunk_id, last.chunk_id]
+        if valid
+        else [lexical[0].chunk_id, dense_hits[0].chunk_id]
+    )
+    assert result.retrieval_run.selector_config_version == (
+        "m1-5-rrf-page-luna-pointwise-v1" if valid else PAGE_SELECTOR_VERSION
+    )

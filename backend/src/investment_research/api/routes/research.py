@@ -100,13 +100,17 @@ def suggest_spelling(
 
 @router.get("/models", response_model=ResearchModelOptions)
 def get_research_models(
+    context: WorkspaceContextDependency,
     service: AnswerResearchRequestServiceDependency,
 ) -> ResearchModelOptions:
     """Advertise only model choices backed by the active provider runtime."""
 
     model_services = service.model_services
     available_models = SELECTABLE_RESEARCH_MODELS if model_services is not None else ()
+    usage = service.retrieval_service.luna_usage(context)
     return ResearchModelOptions(
+        luna_monthly_used=usage[0] if usage else None,
+        luna_monthly_limit=usage[1] if usage else None,
         provider_enabled=model_services is not None,
         generation_models=available_models,
         support_models=available_models,
@@ -407,6 +411,7 @@ def answer_research_request(
         decompose_query=request.decompose_query,
         query_decomposition_mode=request.query_decomposition_mode,
         rerank_with_luna=request.rerank_with_luna,
+        luna_strategy=request.luna_strategy,
         lexical_strategy=request.lexical_strategy,
     )
     return StreamingResponse(

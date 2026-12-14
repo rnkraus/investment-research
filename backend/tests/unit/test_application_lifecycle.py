@@ -741,7 +741,7 @@ def test_build_api_container_applies_local_rag_tuning(
             support_accounting = answer_service._statement_support_accounting
             assert support_accounting is not None
             assert support_accounting.input_overhead_units == 16_000
-        assert_provider_budget(container, reranking_limit=500 if citable_units else None)
+        assert_provider_budget(container, reranking_limit=5000 if citable_units else None)
     finally:
         container.close()
 
@@ -769,7 +769,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         assert dependencies is not None
         assert dependencies.selection_profile == RrfSelectionProfile()
         assert dependencies.provider_operation_executor is container.provider_operation_executor
-        assert_provider_budget(container, reranking_limit=500)
+        assert_provider_budget(container, reranking_limit=5000)
         factory.assert_called_once_with(
             container.session_factory, include_document_attribution=True
         )

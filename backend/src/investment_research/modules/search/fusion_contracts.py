@@ -19,6 +19,7 @@ from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 RRF_CONFIG_VERSION: Final = "m1-5-rrf-k60-v1"
 RRF_RANK_CONSTANT: Final = 60
 LUNA_RERANK_SELECTOR_VERSION: Final = "m1-5-rrf-page-luna-v23"
+LUNA_POINTWISE_SELECTOR_VERSION: Final = "m1-5-rrf-page-luna-pointwise-v1"
 LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-page-luna-v1",
@@ -44,6 +45,7 @@ LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-page-luna-v21",
         "m1-5-rrf-page-luna-v22",
         LUNA_RERANK_SELECTOR_VERSION,
+        LUNA_POINTWISE_SELECTOR_VERSION,
     }
 )
 COMPANY_PAGE_RRF_SELECTOR_VERSION: Final = "m1-5-rrf-page-company-priority-v21"

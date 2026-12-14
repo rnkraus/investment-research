@@ -70,12 +70,53 @@ def _fit_reranking_input(
     return None
 
 
+POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-v1"
+MAX_GROUPS = 4
+GROUP_SIZE = 20
+
+
+@dataclass(frozen=True, slots=True)
+class PointwiseGrades:
+    scores: tuple[int, ...]
+    usage: ProviderUsage
+
+
+def _groups(
+    question: str, candidates: tuple[SelectedRetrievalCandidate, ...]
+) -> list[tuple[str, int]]:
+    """Plan all calls before spending. Never silently omit a candidate."""
+    groups: list[tuple[str, int]] = []
+    start = 0
+    while start < len(candidates):
+        if len(groups) == MAX_GROUPS:
+            return []
+        for end in range(min(start + GROUP_SIZE, len(candidates)), start, -1):
+            payload = json.dumps(
+                {
+                    "question": question,
+                    "passages": [
+                        {"id": i, "page": c.page_number, "text": c.text}
+                        for i, c in enumerate(candidates[start:end])
+                    ],
+                },
+                ensure_ascii=False,
+            )
+            if len(payload.encode()) <= LUNA_RERANK_MAX_INPUT_BYTES:
+                groups.append((payload, end - start))
+                start = end
+                break
+        else:
+            return []
+    return groups
+
+
 @dataclass(frozen=True, slots=True)
 class AccountedLunaReranker:
     provider: Callable[[str, int, int], ListwiseRanking]
     executor: ExecuteProviderOperationService
     model: str
     cost_policy: ProviderCostPolicy
+    grade_provider: Callable[[str, int], PointwiseGrades] | None = None
 
     def select(
         self,
@@ -141,3 +182,69 @@ class AccountedLunaReranker:
             candidates[rank - 1].model_copy(update={"selection_rank": position})
             for position, rank in enumerate(result.ids, 1)
         )
+
+    def pointwise(
+        self,
+        context: WorkspaceContext,
+        request_id: UUID,
+        question: str,
+        candidates: tuple[SelectedRetrievalCandidate, ...],
+        *,
+        chunk_limit: int,
+        character_limit: int,
+    ) -> tuple[SelectedRetrievalCandidate, ...] | None:
+        """Grade every group or fall back atomically. Input order breaks score ties."""
+        provider = self.grade_provider
+        if provider is None or len(candidates) < 2:
+            return None
+        scores: list[int] = []
+        for payload, count in _groups(question, candidates):
+
+            def grade(data: str = payload, n: int = count) -> PointwiseGrades:
+                result = provider(data, n)
+                if len(result.scores) != n or any(
+                    type(v) is not int or not 0 <= v <= 3 for v in result.scores
+                ):
+                    raise LunaRerankingUnavailableError("invalid pointwise grades")
+                return result
+
+            try:
+                result = self.executor.execute(
+                    context,
+                    ProviderOperationAttempt(
+                        correlation_id=request_id,
+                        research_request_id=request_id,
+                        processing_run_id=None,
+                        operation=ProviderOperationKind.RERANKING,
+                        provider="openai",
+                        model=self.model,
+                        configuration_version=POINTWISE_CONFIG,
+                        maximum_usage=ProviderUsage(
+                            input_units=len(payload.encode()) + 4096, output_units=512
+                        ),
+                        cost_policy=self.cost_policy,
+                    ),
+                    grade,
+                    lambda item: item.usage,
+                    lambda _: ProviderOperationErrorCode.UNAVAILABLE,
+                )
+            except (
+                LunaRerankingUnavailableError,
+                ProviderBudgetExceededError,
+                ProviderRequestQuotaUnavailableError,
+                ProviderUsageExceededReservationError,
+            ):
+                return None
+            scores.extend(result.scores)
+        if not scores:
+            return None
+        selected: list[SelectedRetrievalCandidate] = []
+        for index in sorted(range(len(scores)), key=lambda i: -scores[i]):
+            candidate = candidates[index]
+            if len(candidate.text) > character_limit:
+                continue
+            character_limit -= len(candidate.text)
+            selected.append(candidate.model_copy(update={"selection_rank": len(selected) + 1}))
+            if len(selected) == chunk_limit:
+                break
+        return tuple(selected) or None
