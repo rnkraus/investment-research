@@ -70,7 +70,11 @@ def test_preview_inherits_shared_settings_and_uses_no_environment_network_or_wri
     assert result["case_ids"] == ["A05", "A06", "A09", "U03"]
     assert result["planned_research_evaluations"] == 4
     assert result["effective_rag_settings"] == {
-        "retrieval": {"lexical_candidate_limit": 20, "dense_candidate_limit": 20},
+        "retrieval": {
+            "luna_monthly_request_limit": 5000,
+            "lexical_candidate_limit": 20,
+            "dense_candidate_limit": 20,
+        },
         "context": {"chunk_limit": 8, "character_limit": 24_000},
         "generation": {"input_overhead_limit": 18_000, "statement_evidence_limit": EVIDENCE_LIMIT},
     }
@@ -156,7 +160,11 @@ def test_explicit_rag_overrides_do_not_modify_the_shared_config(
     write_toml(path, values)
     result = planner.build_preview(path)
     assert result["effective_rag_settings"] == {
-        "retrieval": {"lexical_candidate_limit": 10, "dense_candidate_limit": 20},
+        "retrieval": {
+            "luna_monthly_request_limit": 5000,
+            "lexical_candidate_limit": 10,
+            "dense_candidate_limit": 20,
+        },
         "context": {"chunk_limit": 4, "character_limit": 8_000},
         "generation": {"input_overhead_limit": 16_000, "statement_evidence_limit": EVIDENCE_LIMIT},
     }

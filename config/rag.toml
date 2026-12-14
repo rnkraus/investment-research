@@ -3,6 +3,7 @@
 # docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml restart api
 # Candidate limits apply separately before fusion; they are not final context sizes.
 [retrieval]
+luna_monthly_request_limit = 5000 # 0..5000 per workspace, resets each UTC month
 lexical_candidate_limit = 20 # 1..20: keyword-search candidates
 dense_candidate_limit = 20 # 1..20: vector-search candidates
 

@@ -29,6 +29,7 @@ class StrictRagSettings(BaseModel):
 class RetrievalTuning(StrictRagSettings):
     """Bound each lane independently before deduplication and context selection."""
 
+    luna_monthly_request_limit: int = Field(default=5000, ge=0, le=5000)
     lexical_candidate_limit: int = Field(default=M1_LANE_CANDIDATE_LIMIT, ge=1, le=20)
     dense_candidate_limit: int = Field(default=M1_LANE_CANDIDATE_LIMIT, ge=1, le=20)
 
