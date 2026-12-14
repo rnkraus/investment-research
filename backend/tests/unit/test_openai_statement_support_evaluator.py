@@ -401,7 +401,10 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
     assert call["instructions"] == openai_module._document_attribution_instructions(
         explanations=False
     )
-    assert "make an analyst's words the company's own" in call["instructions"]
+    instructions = call["instructions"]
+    assert "make an analyst's words the company's own" in instructions
+    assert "Do not require a speaker name or job title for document attribution" in instructions
+    assert 'Resolve pronouns such as "we" only when' in instructions
     assert len(cast(str, call["input"]).encode("utf-8")) <= len(
         request.model_dump_json().encode("utf-8")
     )

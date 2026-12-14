@@ -111,7 +111,9 @@ and releases content only when the complete aggregate passes.
 The M1.5 source-ID API uses `evaluate_contextual_batch` for all eligible statements in one
 request, with their own exact quotes and document context. It requires one judgment and
 bounded reason per submitted ordinal. Missing, repeated, or unexpected ordinals invalidate
-the batch. The same-document context can identify the company, report, or date. Each other
+the batch. The same-document context can identify the company, report, or date. Document
+attribution needs a matching report and supporting quotes. A speaker name is only required
+for claims about a specific speaker, and ambiguous pronouns still need evidence. Each other
 factual detail requires exact quoted support. Standalone M1.5 evaluation retains individual
 `attribution` and `document_attribution` options.
 For recognized observation-date questions, the API also supplies the original bounded question.
