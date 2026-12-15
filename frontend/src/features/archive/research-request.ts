@@ -64,6 +64,7 @@ export function buildResearchRequestInput(
   const { searchMode } = choices;
   return {
     question: choices.question,
+    mode: "answer",
     lexical_strategy: options.provider_enabled
       ? choices.lexicalStrategy
       : undefined,

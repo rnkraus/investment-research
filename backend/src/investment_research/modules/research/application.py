@@ -42,6 +42,7 @@ from investment_research.modules.research.ports import (
     AnswerGenerationProviderTransientError,
 )
 from investment_research.modules.research.research_context import BuildResearchContextService
+from investment_research.modules.research.research_output import PrepareResearchOutputService
 from investment_research.modules.research.retrieval import (
     M1QueryRetrievalDependencies as M1QueryRetrievalDependencies,
 )
@@ -75,6 +76,14 @@ class AnswerResearchRequestService:
             retrieval_service=self.retrieval_service,
             generation_service=self.generation_service,
             model_services=self.model_services,
+        )
+
+    @property
+    def output_service(self) -> PrepareResearchOutputService:
+        """Return prompt export and sources-only over this service's exact context builder."""
+
+        return PrepareResearchOutputService(
+            context_service=self.context_service, tracer=self.tracer
         )
 
     def answer(

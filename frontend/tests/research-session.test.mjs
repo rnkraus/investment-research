@@ -396,6 +396,20 @@ test("selected context rejects duplicate, foreign-request, and late events", () 
   );
 });
 
+test("an answer session rejects prompt-export and sources-only events", () => {
+  for (const event of ["research.sources", "research.prompt_export"]) {
+    assert.throws(
+      () =>
+        applyResearchEvent(beginResearchSession(), {
+          schema_version: "1.0",
+          research_request_id: REQUEST_ID,
+          event,
+        }),
+      ResearchSequenceError,
+    );
+  }
+});
+
 test("a context-limit failure stops progress and preserves the actionable website message", () => {
   const message =
     "Retrieved sources exceed the current research limits. Try a more focused question or select a single document.";

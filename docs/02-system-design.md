@@ -235,10 +235,14 @@ evidence span.
   offline mocked-transport test fails if the rendered body ever differs from what the SDK sends.
   The body carries no credentials, headers, host, or timeout. Generators that cannot render a
   request export `None`.
-- **Empty context.** When no eligible source survives, the answer path reports an insufficient
-  answer without calling the provider. Prompt export mirrors that: `exact_api_request` and its
-  estimate are `None`, `NO_ELIGIBLE_SOURCES` is kept, and the chat-ready prompt states the
-  evidence gap.
+- **Empty context.** Prompt export mirrors whatever the answer path would do for the same input,
+  and `NO_ELIGIBLE_SOURCES` is always kept with the chat-ready prompt stating the evidence gap.
+  - Current citable-unit path (an input builder is configured): with no eligible source the
+    answer path reports an insufficient answer without calling the provider, so
+    `exact_api_request` and its estimate are `None`.
+  - Legacy M1 path (no input builder): the answer path still calls the generator with an empty
+    source list and lets the model report insufficiency, so the export contains that exact
+    request with an empty `sources` array.
 - **Chat-ready prompt** (`chat-ready-research-prompt-v1`). Deterministic Markdown with the
   question, citation rules, evidence gaps, and one section per source. Headings and labels are
   generated only from application-owned values (rank, identifiers, page, date); the question,
@@ -254,9 +258,10 @@ evidence span.
   roadmap P3.1 and P3.4).
 - **Costs.** These modes add no model cost. The retrieval costs already incurred for the
   request (embedding and reranking operations) come from the recorded provider operations
-  (`ReadResearchUsageService`). The API attaches them to the export and sources-only stream
-  events, and the frontend shows them; unknown costs are labeled, never shown as zero. Until
-  that API step lands, the application service returns no cost figures.
+  (`ReadResearchUsageService`). The API attaches them to the terminal export and sources-only
+  stream events as `retrieval_usage` (`RECORDED`, `NONE_RECORDED`, or `UNAVAILABLE`); unknown
+  costs are labeled, never shown as zero. The stream contract is in
+  [M1 contracts](./11-m1-contracts.md).
 
 ### Initial retrieval strategy
 

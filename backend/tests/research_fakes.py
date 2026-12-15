@@ -1,6 +1,6 @@
 """Shared synthetic research doubles for context-builder and answer-path seam tests."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -17,6 +17,7 @@ from investment_research.modules.research.contracts import (
     PreparedGenerationInput,
     ResearchContext,
     ResearchContextFallback,
+    ResearchProgressStage,
     ResearchRetrievalInput,
     ResearchRetrievalResult,
 )
@@ -120,8 +121,12 @@ class StaticRetrievalService:
         self,
         context: WorkspaceContext,
         retrieval_input: ResearchRetrievalInput,
+        *,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
     ) -> ResearchRetrievalResult:
         self.calls.append((context, retrieval_input))
+        if progress is not None:
+            progress(self.result.request.id, "SEARCHING_SOURCES")
         return self.result
 
 

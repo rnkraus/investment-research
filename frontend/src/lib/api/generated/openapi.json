@@ -1577,6 +1577,36 @@
         "title": "EvidenceTextPassageLocator",
         "type": "object"
       },
+      "ExactAnswerRequest": {
+        "additionalProperties": false,
+        "description": "Provider request body the answer call would send, without credentials or transport.",
+        "properties": {
+          "api": {
+            "const": "responses",
+            "title": "Api",
+            "type": "string"
+          },
+          "body": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/JsonValue"
+            },
+            "title": "Body",
+            "type": "object"
+          },
+          "provider": {
+            "const": "openai",
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "api",
+          "body"
+        ],
+        "title": "ExactAnswerRequest",
+        "type": "object"
+      },
       "HealthResponse": {
         "description": "Public health response without dependency or credential details.",
         "properties": {
@@ -1602,6 +1632,7 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "JsonValue": {},
       "LexicalSearchStrategy": {
         "enum": [
           "websearch",
@@ -2071,6 +2102,83 @@
         "title": "ResearchContextEvent",
         "type": "object"
       },
+      "ResearchContextFallback": {
+        "description": "Explicit reasons why the final context differs from the requested best case.",
+        "enum": [
+          "LUNA_RERANKING_UNAVAILABLE",
+          "SOURCES_TRIMMED_TO_BUDGET",
+          "NO_ELIGIBLE_SOURCES"
+        ],
+        "title": "ResearchContextFallback",
+        "type": "string"
+      },
+      "ResearchContextSummary": {
+        "additionalProperties": false,
+        "description": "Final context, with canonical source text, for prompt export and sources-only output.\n\nIt contains archive passages and document titles: never log or trace it, and send it only\nto the requesting workspace's client.",
+        "properties": {
+          "context_character_limit": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Character Limit"
+          },
+          "context_chunk_limit": {
+            "anyOf": [
+              {
+                "maximum": 32,
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Context Chunk Limit"
+          },
+          "fallback_reasons": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ResearchContextFallback"
+            },
+            "title": "Fallback Reasons",
+            "type": "array"
+          },
+          "research_request_id": {
+            "format": "uuid",
+            "title": "Research Request Id",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/ResearchSourceHit"
+            },
+            "maxItems": 32,
+            "title": "Sources",
+            "type": "array"
+          },
+          "trimmed_source_count": {
+            "maximum": 32,
+            "minimum": 0,
+            "title": "Trimmed Source Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "research_request_id",
+          "sources",
+          "trimmed_source_count"
+        ],
+        "title": "ResearchContextSummary",
+        "type": "object"
+      },
       "ResearchFailedEvent": {
         "additionalProperties": false,
         "description": "Terminal event for a safely reported research failure.",
@@ -2199,6 +2307,16 @@
         "title": "ResearchModelOptions",
         "type": "object"
       },
+      "ResearchOutputMode": {
+        "description": "What the client receives from one research request built on the shared context.",
+        "enum": [
+          "answer",
+          "prompt_export",
+          "sources_only"
+        ],
+        "title": "ResearchOutputMode",
+        "type": "string"
+      },
       "ResearchProgressEvent": {
         "additionalProperties": false,
         "description": "Progress emitted before validated answer content exists.",
@@ -2239,6 +2357,115 @@
           "stage"
         ],
         "title": "ResearchProgressEvent",
+        "type": "object"
+      },
+      "ResearchPromptExport": {
+        "additionalProperties": false,
+        "description": "Exported prompts for use outside the archive; carries no verification status.",
+        "properties": {
+          "chat_prompt": {
+            "minLength": 1,
+            "title": "Chat Prompt",
+            "type": "string"
+          },
+          "chat_prompt_estimated_tokens": {
+            "minimum": 0,
+            "title": "Chat Prompt Estimated Tokens",
+            "type": "integer"
+          },
+          "chat_prompt_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Chat Prompt Version",
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ResearchContextSummary"
+          },
+          "exact_api_request": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExactAnswerRequest"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "exact_api_request_estimated_tokens": {
+            "anyOf": [
+              {
+                "minimum": 0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Exact Api Request Estimated Tokens"
+          }
+        },
+        "required": [
+          "context",
+          "exact_api_request",
+          "chat_prompt",
+          "chat_prompt_version",
+          "chat_prompt_estimated_tokens"
+        ],
+        "title": "ResearchPromptExport",
+        "type": "object"
+      },
+      "ResearchPromptExportEvent": {
+        "additionalProperties": false,
+        "description": "Terminal prompt-export event; answers produced from it are not archive-verified.",
+        "properties": {
+          "event": {
+            "const": "research.prompt_export",
+            "default": "research.prompt_export",
+            "title": "Event",
+            "type": "string"
+          },
+          "export": {
+            "$ref": "#/components/schemas/ResearchPromptExport"
+          },
+          "research_request_id": {
+            "format": "uuid",
+            "title": "Research Request Id",
+            "type": "string"
+          },
+          "retrieval_usage": {
+            "$ref": "#/components/schemas/RetrievalUsage"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "skipped_steps": {
+            "default": [
+              "ANSWER_GENERATION",
+              "EVIDENCE_VALIDATION"
+            ],
+            "items": {
+              "enum": [
+                "ANSWER_GENERATION",
+                "EVIDENCE_VALIDATION"
+              ],
+              "type": "string"
+            },
+            "title": "Skipped Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "research_request_id",
+          "export",
+          "retrieval_usage"
+        ],
+        "title": "ResearchPromptExportEvent",
         "type": "object"
       },
       "ResearchRejectionDiagnostic": {
@@ -2424,6 +2651,11 @@
             ],
             "title": "Luna Strategy"
           },
+          "mode": {
+            "$ref": "#/components/schemas/ResearchOutputMode",
+            "default": "answer",
+            "description": "answer streams a validated answer; prompt_export and sources_only stop after the shared research context and never generate or validate an answer"
+          },
           "query_decomposition_mode": {
             "anyOf": [
               {
@@ -2456,6 +2688,159 @@
         "title": "ResearchRequestInput",
         "type": "object"
       },
+      "ResearchSourceHit": {
+        "additionalProperties": false,
+        "description": "One final-context passage with canonical display metadata; a search hit, not evidence.",
+        "properties": {
+          "chunk_id": {
+            "format": "uuid",
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Document Title"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "origin": {
+            "$ref": "#/components/schemas/RetrievalOrigin"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page Number"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Published At"
+          },
+          "rank": {
+            "maximum": 32,
+            "minimum": 1,
+            "title": "Rank",
+            "type": "integer"
+          },
+          "retrieval_candidate_id": {
+            "format": "uuid",
+            "title": "Retrieval Candidate Id",
+            "type": "string"
+          },
+          "source_locator_kind": {
+            "$ref": "#/components/schemas/SourceLocatorKind"
+          },
+          "structure_block_id": {
+            "format": "uuid",
+            "title": "Structure Block Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rank",
+          "retrieval_candidate_id",
+          "chunk_id",
+          "document_id",
+          "document_version_id",
+          "structure_block_id",
+          "source_locator_kind",
+          "text",
+          "origin"
+        ],
+        "title": "ResearchSourceHit",
+        "type": "object"
+      },
+      "ResearchSourcesEvent": {
+        "additionalProperties": false,
+        "description": "Terminal sources-only event: ranked search hits, not confirmed evidence.",
+        "properties": {
+          "context": {
+            "$ref": "#/components/schemas/ResearchContextSummary"
+          },
+          "event": {
+            "const": "research.sources",
+            "default": "research.sources",
+            "title": "Event",
+            "type": "string"
+          },
+          "research_request_id": {
+            "format": "uuid",
+            "title": "Research Request Id",
+            "type": "string"
+          },
+          "retrieval_usage": {
+            "$ref": "#/components/schemas/RetrievalUsage"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "skipped_steps": {
+            "default": [
+              "ANSWER_GENERATION",
+              "EVIDENCE_VALIDATION"
+            ],
+            "items": {
+              "enum": [
+                "ANSWER_GENERATION",
+                "EVIDENCE_VALIDATION"
+              ],
+              "type": "string"
+            },
+            "title": "Skipped Steps",
+            "type": "array"
+          }
+        },
+        "required": [
+          "research_request_id",
+          "context",
+          "retrieval_usage"
+        ],
+        "title": "ResearchSourcesEvent",
+        "type": "object"
+      },
       "ResearchStreamEvent": {
         "discriminator": {
           "mapping": {
@@ -2465,7 +2850,9 @@
             "answer.statement": "#/components/schemas/AnswerStatementEvent",
             "research.context": "#/components/schemas/ResearchContextEvent",
             "research.failed": "#/components/schemas/ResearchFailedEvent",
-            "research.progress": "#/components/schemas/ResearchProgressEvent"
+            "research.progress": "#/components/schemas/ResearchProgressEvent",
+            "research.prompt_export": "#/components/schemas/ResearchPromptExportEvent",
+            "research.sources": "#/components/schemas/ResearchSourcesEvent"
           },
           "propertyName": "event"
         },
@@ -2487,6 +2874,12 @@
           },
           {
             "$ref": "#/components/schemas/AnswerInsufficientEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ResearchSourcesEvent"
+          },
+          {
+            "$ref": "#/components/schemas/ResearchPromptExportEvent"
           },
           {
             "$ref": "#/components/schemas/ResearchFailedEvent"
@@ -2573,6 +2966,51 @@
         ],
         "title": "ResearchUsageSummary",
         "type": "object"
+      },
+      "RetrievalOrigin": {
+        "description": "Candidate-producing routes in the target retrieval pipeline.",
+        "enum": [
+          "LEXICAL",
+          "DENSE",
+          "STRUCTURED"
+        ],
+        "title": "RetrievalOrigin",
+        "type": "string"
+      },
+      "RetrievalUsage": {
+        "additionalProperties": false,
+        "description": "Provider usage recorded for retrieval before an output mode stopped.\n\nRECORDED carries the ledger summary, whose unknown attempts stay labeled. NONE_RECORDED means\nno external provider call was recorded for the request. UNAVAILABLE means the costs could not\nbe read and are unknown, never zero.",
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/RetrievalUsageStatus"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchUsageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "RetrievalUsage",
+        "type": "object"
+      },
+      "RetrievalUsageStatus": {
+        "description": "Whether the retrieval costs already incurred by a request are known.",
+        "enum": [
+          "RECORDED",
+          "NONE_RECORDED",
+          "UNAVAILABLE"
+        ],
+        "title": "RetrievalUsageStatus",
+        "type": "string"
       },
       "SourceAttributionChoice": {
         "additionalProperties": false,
@@ -4296,7 +4734,7 @@
     },
     "/api/v1/research-requests": {
       "post": {
-        "description": "Stream selected source context separately from fully validated answer content.",
+        "description": "Stream one research request in the requested output mode.",
         "operationId": "answer_research_request_api_v1_research_requests_post",
         "requestBody": {
           "content": {
@@ -4317,7 +4755,7 @@
                 }
               }
             },
-            "description": "Selected retrieval context and validated research answer events"
+            "description": "Progress plus, by mode: selected context and validated answer events (answer), one research.prompt_export event (prompt_export), or one research.sources event (sources_only)"
           },
           "422": {
             "content": {

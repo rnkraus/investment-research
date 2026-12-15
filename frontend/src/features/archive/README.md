@@ -182,7 +182,8 @@ flowchart LR
 
 `research-session.ts` has no React or network dependency. It keeps streamed events tied to one
 research request, rejects duplicate or out-of-order relationships, and refuses to complete an answer
-whose statement has no citation. Resolving a citation remains a separate authorized API call; only
+whose statement has no citation. The website always requests `mode: "answer"`, so the reducer
+rejects `research.prompt_export` and `research.sources` events. Resolving a citation remains a separate authorized API call; only
 then does `attachCitationSource` add the exact source location to the completed UI state.
 
 The workflow hides the result, context, and preview while the question, selected document IDs,

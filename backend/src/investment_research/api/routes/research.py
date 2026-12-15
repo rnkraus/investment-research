@@ -1,9 +1,10 @@
-"""HTTP endpoint for validated evidence-grounded research answers."""
+"""HTTP endpoint for research answers, prompt exports, and sources-only results."""
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
+from typing import Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, status
@@ -27,9 +28,13 @@ from investment_research.api.contracts import (
     ResearchFailedEvent,
     ResearchModelOptions,
     ResearchProgressEvent,
+    ResearchPromptExportEvent,
     ResearchRejectionDiagnostic,
     ResearchRequestInput,
+    ResearchSourcesEvent,
     ResearchStreamEvent,
+    RetrievalUsage,
+    RetrievalUsageStatus,
 )
 from investment_research.api.contracts import CoverageStatus as ApiCoverageStatus
 from investment_research.api.contracts import (
@@ -48,6 +53,7 @@ from investment_research.api.research_diagnostics import (
 )
 from investment_research.infrastructure.logging import current_request_id
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
+from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import ReadResearchUsageService
 from investment_research.modules.operations.domain import ResearchUsageSummary
 from investment_research.modules.research.application import ResearchProviderUnavailableError
@@ -57,12 +63,14 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationSource,
     QueryDecompositionMode,
+    ResearchOutputMode,
     ResearchProgressStage,
     ResearchRetrievalInput,
     UnvalidatedGeneratedAnswer,
     ValidatedAnswerResult,
 )
 from investment_research.modules.research.domain import AnswerState
+from investment_research.modules.research.errors import ResearchSourceIneligibleError
 from investment_research.modules.research.spelling import suggest_question_spelling
 
 router = APIRouter(prefix="/api/v1/research-requests", tags=["research"])
@@ -212,6 +220,135 @@ def encode_server_sent_event(event: ResearchStreamEvent) -> bytes:
     return f"event: {event.event}\ndata: {event.model_dump_json(exclude=exclude)}\n\n".encode()
 
 
+class _ResearchEventChannel:
+    """Queue events from the worker thread and remember the request they belong to."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop) -> None:
+        self._loop = loop
+        self.queue: asyncio.Queue[ResearchStreamEvent | None] = asyncio.Queue()
+        self.research_request_id: UUID | None = None
+
+    def publish(self, event: ResearchStreamEvent) -> None:
+        """Hand one event to the event loop from any thread."""
+
+        self.research_request_id = event.research_request_id
+        # The client may disconnect while a bounded provider call is still running.
+        with suppress(RuntimeError):
+            self._loop.call_soon_threadsafe(self.queue.put_nowait, event)
+
+    def progress(self, request_id: UUID, stage: ResearchProgressStage) -> None:
+        """Publish one real progress stage."""
+
+        self.publish(ResearchProgressEvent(research_request_id=request_id, stage=stage))
+
+
+def _failure_events(
+    error: Exception, research_request_id: UUID | None, http_request_id: UUID | None
+) -> tuple[ResearchStreamEvent, ...]:
+    """Map a failure after the stream started to one safe terminal event."""
+
+    request_id = research_request_id or uuid4()
+    if isinstance(error, ResearchProviderUnavailableError):
+        return (
+            ResearchFailedEvent(
+                research_request_id=error.research_request_id,
+                error=ErrorDetail(
+                    code=ErrorCode.PROVIDER_UNAVAILABLE,
+                    message="research provider is unavailable",
+                    request_id=http_request_id,
+                ),
+                retriable=error.retriable,
+            ),
+        )
+    if isinstance(error, CitableUnitLimitError):
+        details = error.details
+        logger.warning(
+            "research.context_limit.exceeded",
+            extra={
+                "exception_type": type(error).__name__,
+                "request_id": http_request_id,
+                "limit_kind": details.kind if details is not None else None,
+                "observed_value": details.observed if details is not None else None,
+                "limit_value": details.limit if details is not None else None,
+            },
+        )
+        return (
+            ResearchFailedEvent(
+                research_request_id=request_id,
+                error=ErrorDetail(
+                    code=ErrorCode.RESEARCH_CONTEXT_LIMIT,
+                    message=(
+                        "Retrieved sources exceed the current research limits. "
+                        "Try a more focused question or select a single document."
+                    ),
+                    request_id=http_request_id,
+                ),
+                retriable=False,
+            ),
+        )
+    if isinstance(error, ResearchSourceIneligibleError):
+        logger.warning(
+            "research.source_ineligible",
+            extra={"exception_type": type(error).__name__, "request_id": http_request_id},
+        )
+        return (
+            ResearchFailedEvent(
+                research_request_id=request_id,
+                error=ErrorDetail(
+                    code=ErrorCode.CONFLICT,
+                    message="Archive sources changed during the request. Retry the request.",
+                    request_id=http_request_id,
+                ),
+                retriable=True,
+            ),
+        )
+    # An SSE response has already started; report a safe terminal event.
+    logger.error(
+        "research.stream.failed",
+        extra={"exception_type": type(error).__name__, "request_id": http_request_id},
+    )
+    return (
+        ResearchFailedEvent(
+            research_request_id=request_id,
+            error=ErrorDetail(
+                code=ErrorCode.INTERNAL_ERROR,
+                message="research request could not be completed",
+                request_id=http_request_id,
+            ),
+            retriable=False,
+        ),
+    )
+
+
+async def _stream_channel(
+    channel: _ResearchEventChannel,
+    produce: Callable[[], Awaitable[tuple[ResearchStreamEvent, ...]]],
+    http_request_id: UUID | None,
+) -> AsyncGenerator[bytes]:
+    """Run one producer and stream its events with keep-alives and a safe terminal failure."""
+
+    async def run() -> None:
+        try:
+            terminal_events = await produce()
+        except Exception as error:
+            terminal_events = _failure_events(error, channel.research_request_id, http_request_id)
+        for event in terminal_events:
+            await channel.queue.put(event)
+        await channel.queue.put(None)
+
+    async with asyncio.TaskGroup() as group:
+        group.create_task(run())
+        while True:
+            try:
+                event = await asyncio.wait_for(channel.queue.get(), timeout=10)
+            except TimeoutError:
+                yield b": keep-alive\n\n"
+                continue
+            if event is None:
+                break
+            yield encode_server_sent_event(event)
+
+
 async def stream_research_events(
     service: AnswerResearchRequestServiceDependency,
     context: WorkspaceContextDependency,
@@ -223,33 +360,20 @@ async def stream_research_events(
 ) -> AsyncGenerator[bytes]:
     """Deliver real progress while bounded synchronous research runs in a worker thread."""
 
-    loop = asyncio.get_running_loop()
-    events: asyncio.Queue[ResearchStreamEvent | None] = asyncio.Queue()
-    research_request_id: UUID | None = None
+    channel = _ResearchEventChannel(asyncio.get_running_loop())
     selected_sources: tuple[AnswerGenerationSource, ...] = ()
     rejection_diagnostic: ResearchRejectionDiagnostic | None = None
 
-    def publish_progress(request_id: UUID, stage: ResearchProgressStage) -> None:
-        nonlocal research_request_id
-        research_request_id = request_id
-        # The client may disconnect while a bounded provider call is still running.
-        with suppress(RuntimeError):
-            loop.call_soon_threadsafe(
-                events.put_nowait,
-                ResearchProgressEvent(research_request_id=request_id, stage=stage),
-            )
-
     def publish_context(generation_input: AnswerGenerationInput) -> None:
-        nonlocal research_request_id, selected_sources
-        research_request_id = generation_input.research_request_id
+        nonlocal selected_sources
         selected_sources = generation_input.sources
-        event = ResearchContextEvent(
-            research_request_id=research_request_id,
-            sources=generation_input.sources,
-        )
         # Send only to this request's browser; never log the selected source text.
-        with suppress(RuntimeError):
-            loop.call_soon_threadsafe(events.put_nowait, event)
+        channel.publish(
+            ResearchContextEvent(
+                research_request_id=generation_input.research_request_id,
+                sources=generation_input.sources,
+            )
+        )
 
     def capture_rejection(
         proposal: UnvalidatedGeneratedAnswer,
@@ -264,97 +388,90 @@ async def stream_research_events(
             support_model=retrieval_input.support_model,
         )
 
-    async def run_research() -> None:
-        try:
-            result = await run_in_threadpool(
-                service.answer,
-                context,
-                retrieval_input,
-                progress=publish_progress,
-                on_context=publish_context,
-                on_rejection=capture_rejection if rejection_details_enabled else None,
-            )
-            provider_usage = None
-            if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
-                try:
-                    provider_usage = await run_in_threadpool(
-                        usage_service.summarize, context, result.answer.research_request_id
-                    )
-                except SQLAlchemyError, ValidationError:
-                    logger.warning("research.usage_summary_unavailable")
-            terminal_events = build_research_stream_events(
-                result, diagnostic=rejection_diagnostic, provider_usage=provider_usage
-            )
-        except ResearchProviderUnavailableError as error:
-            terminal_events = (
-                ResearchFailedEvent(
-                    research_request_id=error.research_request_id,
-                    error=ErrorDetail(
-                        code=ErrorCode.PROVIDER_UNAVAILABLE,
-                        message="research provider is unavailable",
-                        request_id=http_request_id,
-                    ),
-                    retriable=error.retriable,
-                ),
-            )
-        except CitableUnitLimitError as error:
-            details = error.details
-            logger.warning(
-                "research.context_limit.exceeded",
-                extra={
-                    "exception_type": type(error).__name__,
-                    "request_id": http_request_id,
-                    "limit_kind": details.kind if details is not None else None,
-                    "observed_value": details.observed if details is not None else None,
-                    "limit_value": details.limit if details is not None else None,
-                },
-            )
-            terminal_events = (
-                ResearchFailedEvent(
-                    research_request_id=research_request_id or uuid4(),
-                    error=ErrorDetail(
-                        code=ErrorCode.RESEARCH_CONTEXT_LIMIT,
-                        message=(
-                            "Retrieved sources exceed the current research limits. "
-                            "Try a more focused question or select a single document."
-                        ),
-                        request_id=http_request_id,
-                    ),
-                    retriable=False,
-                ),
-            )
-        except Exception as error:
-            # An SSE response has already started; report a safe terminal event.
-            logger.error(
-                "research.stream.failed",
-                extra={"exception_type": type(error).__name__, "request_id": http_request_id},
-            )
-            terminal_events = (
-                ResearchFailedEvent(
-                    research_request_id=research_request_id or uuid4(),
-                    error=ErrorDetail(
-                        code=ErrorCode.INTERNAL_ERROR,
-                        message="research request could not be completed",
-                        request_id=http_request_id,
-                    ),
-                    retriable=False,
-                ),
-            )
-        for event in terminal_events:
-            await events.put(event)
-        await events.put(None)
-
-    async with asyncio.TaskGroup() as group:
-        group.create_task(run_research())
-        while True:
+    async def produce() -> tuple[ResearchStreamEvent, ...]:
+        result = await run_in_threadpool(
+            service.answer,
+            context,
+            retrieval_input,
+            progress=channel.progress,
+            on_context=publish_context,
+            on_rejection=capture_rejection if rejection_details_enabled else None,
+        )
+        provider_usage = None
+        if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
             try:
-                event = await asyncio.wait_for(events.get(), timeout=10)
-            except TimeoutError:
-                yield b": keep-alive\n\n"
-                continue
-            if event is None:
-                break
-            yield encode_server_sent_event(event)
+                provider_usage = await run_in_threadpool(
+                    usage_service.summarize, context, result.answer.research_request_id
+                )
+            except SQLAlchemyError, ValidationError:
+                logger.warning("research.usage_summary_unavailable")
+        return build_research_stream_events(
+            result, diagnostic=rejection_diagnostic, provider_usage=provider_usage
+        )
+
+    async for frame in _stream_channel(channel, produce, http_request_id):
+        yield frame
+
+
+async def _retrieval_usage(
+    usage_service: ReadResearchUsageService | None,
+    context: WorkspaceContext,
+    research_request_id: UUID,
+) -> RetrievalUsage:
+    """Label retrieval costs as recorded, none recorded, or unknown; never guess zero."""
+
+    if usage_service is None:
+        return RetrievalUsage(status=RetrievalUsageStatus.UNAVAILABLE)
+    try:
+        summary = await run_in_threadpool(usage_service.summarize, context, research_request_id)
+    except SQLAlchemyError, ValidationError:
+        logger.warning("research.usage_summary_unavailable")
+        return RetrievalUsage(status=RetrievalUsageStatus.UNAVAILABLE)
+    if summary is None:
+        return RetrievalUsage(status=RetrievalUsageStatus.NONE_RECORDED)
+    return RetrievalUsage(status=RetrievalUsageStatus.RECORDED, summary=summary)
+
+
+async def stream_research_output_events(
+    service: AnswerResearchRequestServiceDependency,
+    context: WorkspaceContextDependency,
+    retrieval_input: ResearchRetrievalInput,
+    http_request_id: UUID | None,
+    *,
+    mode: Literal[ResearchOutputMode.PROMPT_EXPORT, ResearchOutputMode.SOURCES_ONLY],
+    usage_service: ReadResearchUsageService | None = None,
+) -> AsyncGenerator[bytes]:
+    """Stream progress and one terminal prompt-export or sources-only event, without answering."""
+
+    channel = _ResearchEventChannel(asyncio.get_running_loop())
+    outputs = service.output_service
+
+    async def produce() -> tuple[ResearchStreamEvent, ...]:
+        if mode is ResearchOutputMode.PROMPT_EXPORT:
+            export = await run_in_threadpool(
+                outputs.export_prompt, context, retrieval_input, progress=channel.progress
+            )
+            request_id = export.context.research_request_id
+            usage = await _retrieval_usage(usage_service, context, request_id)
+            return (
+                ResearchPromptExportEvent(
+                    research_request_id=request_id, export=export, retrieval_usage=usage
+                ),
+            )
+        summary = await run_in_threadpool(
+            outputs.sources_only, context, retrieval_input, progress=channel.progress
+        )
+        usage = await _retrieval_usage(usage_service, context, summary.research_request_id)
+        return (
+            ResearchSourcesEvent(
+                research_request_id=summary.research_request_id,
+                context=summary,
+                retrieval_usage=usage,
+            ),
+        )
+
+    async for frame in _stream_channel(channel, produce, http_request_id):
+        yield frame
 
 
 @router.post(
@@ -367,7 +484,11 @@ async def stream_research_events(
                     "schema": {"$ref": "#/components/schemas/ResearchStreamEvent"},
                 }
             },
-            "description": "Selected retrieval context and validated research answer events",
+            "description": (
+                "Progress plus, by mode: selected context and validated answer events (answer), "
+                "one research.prompt_export event (prompt_export), or one research.sources "
+                "event (sources_only)"
+            ),
         },
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ErrorResponse},
         status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
@@ -379,7 +500,7 @@ def answer_research_request(
     context: WorkspaceContextDependency,
     container: ContainerDependency,
 ) -> StreamingResponse:
-    """Stream selected source context separately from fully validated answer content."""
+    """Stream one research request in the requested output mode."""
 
     if (
         request.effective_query_decomposition_mode is QueryDecompositionMode.ALWAYS
@@ -414,7 +535,7 @@ def answer_research_request(
         luna_strategy=request.luna_strategy,
         lexical_strategy=request.lexical_strategy,
     )
-    return StreamingResponse(
+    events = (
         stream_research_events(
             service,
             context,
@@ -425,7 +546,19 @@ def answer_research_request(
                 or container.settings.local_model_failure_output
             ),
             usage_service=container.research_usage_service,
-        ),
+        )
+        if request.mode is ResearchOutputMode.ANSWER
+        else stream_research_output_events(
+            service,
+            context,
+            retrieval_input,
+            current_request_id(),
+            mode=request.mode,
+            usage_service=container.research_usage_service,
+        )
+    )
+    return StreamingResponse(
+        events,
         media_type="text/event-stream",
         headers={
             "cache-control": "private, no-store, no-transform",

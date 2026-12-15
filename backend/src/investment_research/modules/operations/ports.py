@@ -30,7 +30,9 @@ type OperationSpanName = Literal[
     "research.context",
     "research.generate",
     "research.plan_query",
+    "research.prompt_export",
     "research.retrieve",
+    "research.sources_only",
     "search.rerank",
     "search.rrf",
 ]
@@ -51,7 +53,9 @@ APPROVED_OPERATION_SPAN_NAMES: frozenset[OperationSpanName] = frozenset(
         "research.context",
         "research.generate",
         "research.plan_query",
+        "research.prompt_export",
         "research.retrieve",
+        "research.sources_only",
         "search.rerank",
         "search.rrf",
     }
