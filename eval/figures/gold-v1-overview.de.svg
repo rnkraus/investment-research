@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="616" viewBox="0 0 1000 616" role="img" aria-labelledby="title">
+<title id="title">Welche Suche fand alle erforderlichen Belege?</title>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="0" y="0" width="1000.00" height="616" rx="4" fill="#f5f8fb"/>
+<text x="26" y="34" font-size="17" font-weight="700" fill="#08665c">03   /   GOLD V1   ·   50 NEUE FRAGEN</text>
+<text x="26" y="73" font-size="27" font-weight="700" fill="#193348">Welche Suche fand alle erforderlichen Belege?</text>
+<text x="26" y="105" font-size="17" font-weight="500" fill="#193348">35 Entwicklungsfragen vor und nach manueller Belegprüfung · 10 Reservefragen mit festen Kriterien</text>
+<text x="26" y="151" font-size="18" font-weight="700" fill="#193348">Suchverfahren</text>
+<text x="344" y="151" font-size="18" font-weight="700" fill="#193348">Ursprünglich</text>
+<text x="563" y="151" font-size="18" font-weight="700" fill="#193348">Nach Prüfung</text>
+<text x="782" y="151" font-size="18" font-weight="700" fill="#193348">Reserve</text>
+<text x="26" y="191" font-size="16" font-weight="500" fill="#193348">Hybrid Search</text>
+<rect x="344" y="175" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="175" width="93.57" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="191" font-size="17" font-weight="700" fill="#193348">25/35</text>
+<rect x="563" y="175" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="175" width="97.31" height="19" rx="4" fill="#007565"/>
+<text x="703" y="191" font-size="17" font-weight="700" fill="#193348">26/35</text>
+<rect x="782" y="175" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="782" y="175" width="65.50" height="19" rx="4" fill="#17618a"/>
+<text x="922" y="191" font-size="17" font-weight="700" fill="#193348">5/10</text>
+<text x="26" y="233" font-size="16" font-weight="500" fill="#193348">Query Decomposition (Auto)</text>
+<rect x="344" y="217" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="217" width="93.57" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="233" font-size="17" font-weight="700" fill="#193348">25/35</text>
+<rect x="563" y="217" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="217" width="97.31" height="19" rx="4" fill="#007565"/>
+<text x="703" y="233" font-size="17" font-weight="700" fill="#193348">26/35</text>
+<text x="782" y="233" font-size="16" font-weight="400" fill="#566878">Nicht getestet</text>
+<text x="26" y="275" font-size="16" font-weight="500" fill="#193348">Query Decomposition (Always)</text>
+<rect x="344" y="259" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="259" width="86.09" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="275" font-size="17" font-weight="700" fill="#193348">23/35</text>
+<rect x="563" y="259" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="259" width="93.57" height="19" rx="4" fill="#007565"/>
+<text x="703" y="275" font-size="17" font-weight="700" fill="#193348">25/35</text>
+<text x="782" y="275" font-size="16" font-weight="400" fill="#566878">Nicht getestet</text>
+<text x="26" y="317" font-size="16" font-weight="500" fill="#193348">Query Expansion</text>
+<rect x="344" y="301" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="301" width="97.31" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="317" font-size="17" font-weight="700" fill="#193348">26/35</text>
+<rect x="563" y="301" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="301" width="101.06" height="19" rx="4" fill="#007565"/>
+<text x="703" y="317" font-size="17" font-weight="700" fill="#193348">27/35</text>
+<text x="782" y="317" font-size="16" font-weight="400" fill="#566878">Nicht getestet</text>
+<path d="M24 331H971" stroke="#bcceda"/>
+<text x="26" y="359" font-size="16" font-weight="500" fill="#193348">Hybrid Search + Luna</text>
+<rect x="344" y="343" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="343" width="112.29" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="359" font-size="17" font-weight="700" fill="#193348">30/35</text>
+<rect x="563" y="343" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="343" width="119.77" height="19" rx="4" fill="#007565"/>
+<text x="703" y="359" font-size="17" font-weight="700" fill="#193348">32/35</text>
+<rect x="782" y="343" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="782" y="343" width="117.90" height="19" rx="4" fill="#17618a"/>
+<text x="922" y="359" font-size="17" font-weight="700" fill="#193348">9/10</text>
+<text x="26" y="401" font-size="16" font-weight="500" fill="#193348">Query Decomposition (Auto) + Luna</text>
+<rect x="344" y="385" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="385" width="112.29" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="401" font-size="17" font-weight="700" fill="#193348">30/35</text>
+<rect x="563" y="385" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="385" width="116.03" height="19" rx="4" fill="#007565"/>
+<text x="703" y="401" font-size="17" font-weight="700" fill="#193348">31/35</text>
+<text x="782" y="401" font-size="16" font-weight="400" fill="#566878">Nicht getestet</text>
+<rect x="16" y="417" width="968" height="39" rx="4" fill="#dff1ed"/>
+<text x="26" y="443" font-size="16" font-weight="700" fill="#193348">Query Expansion + Luna</text>
+<rect x="344" y="427" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="344" y="427" width="119.77" height="19" rx="4" fill="#17618a"/>
+<text x="484" y="443" font-size="17" font-weight="700" fill="#193348">32/35</text>
+<rect x="563" y="427" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="563" y="427" width="131.00" height="19" rx="4" fill="#007565"/>
+<text x="703" y="443" font-size="17" font-weight="700" fill="#193348">35/35</text>
+<rect x="782" y="427" width="131.00" height="19" rx="4" fill="#d6e0e9"/>
+<rect x="782" y="427" width="131.00" height="19" rx="4" fill="#17618a"/>
+<text x="922" y="443" font-size="17" font-weight="700" fill="#193348">10/10</text>
+<text x="26" y="490" font-size="16" font-weight="500" fill="#193348">Die mittlere Spalte zählt vier weitere gleichwertige Belegstellen aus denselben Suchergebnissen.</text>
+<rect x="20" y="514" width="960.00" height="85" rx="4" fill="#e6edf4"/>
+<text x="36" y="548" font-size="19" font-weight="700" fill="#193348">Separater Antworttest · 5/5 korrekte Enthaltungen</text>
+<text x="36" y="578" font-size="16" font-weight="500" fill="#193348">Hybridsuche mit Luna und Sol erkannte in allen fünf Fällen die fehlende Evidenz.</text>
+</g></svg>

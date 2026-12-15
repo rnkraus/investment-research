@@ -68,8 +68,27 @@ and document type.
 
 ## Evaluation and observability
 
-The answer evaluation covered **200 cases** across two catalogs. These batches show the
-progress from the Terra pilot to live runs with Sol.
+| Sequence | Test | Key question |
+| --- | --- | --- |
+| 01 · By Dec 8 | 200 cases | Were answers and abstentions justified? |
+| 02 · Dec 14 | 50 new questions | Did search find at least one useful passage? |
+| 03 · Dec 14–15 | Gold v1 · 50 more new questions | Did the final context contain all required evidence? |
+
+### 01 · Checking answer quality · through December 8, 2026
+
+![Sol passed 99 of 106 evidence checks on the first attempt. The full review including retests recorded 181 accepted answers and 19 correct abstentions.](eval/figures/answer-quality.svg)
+
+**Why did the checker reject answers?** In one margin comparison, the figures were
+correct but the cited rows did not establish the requested GAAP basis. Once the
+selector prioritized rows explicitly labeled GAAP, the comparison passed.
+
+The **200 reviewed cases** include 153 end-to-end app runs and 47 live model tests
+using saved passages. A full run on a single revision remains open.
+
+<details>
+<summary>First attempts by model and test group</summary>
+
+The batches used different questions and review criteria.
 
 | Evaluation stage | First-pass result |
 | --- | ---: |
@@ -79,18 +98,93 @@ progress from the Terra pilot to live runs with Sol.
 | Sol for both roles, next three live batches | 21/21, 20/20, and 16/20 validated |
 | Sol for both roles, 25 additional questions | 24/25 validated |
 
-Across the five Sol/Sol live batches, **99 of 106 questions (93.4%)** passed the application's
-evidence checks on the first attempt. We investigated failures, addressed the issues, and
-retested the affected questions. In the latest reviewed results across revisions and retests,
-**200 of 200 cases met their expected outcome**. That includes **181 accepted answers** and
-**19 expected abstentions**. The latest outcomes come from 153 end-to-end app executions and
-47 live model evaluations using saved retrieval contexts. A full run on a single revision
-remains open.
+</details>
 
 One standard hybrid retrieval run searched **131 document versions** across the whole archive
 with Luna reranking disabled. The final context covered all originally marked evidence in **82
 of 90** answerable cases. With reviewed equivalent passages, coverage reached **90 of 90**.
 Both scores describe the same run on a catalog used during tuning.
+
+### 02 · Why we expanded reranking · December 14, 2026
+
+We designed [50 new, deliberately challenging questions](eval/retrieval-challenge-v1.csv)
+to stress-test retrieval without a verified answer key. Some questions used
+indirect phrasing. Others required comparisons across companies or quarters.
+Five asked for details we suspected the archive might lack.
+
+A relevant passage may use different terms or address only part of a complex
+question, which can lower its rank. **48 of 155 matches graded useful (31%)
+ranked outside the top 20.** For six questions, every useful match fell below
+that cutoff. The 31% figure describes this test set. We did not measure how
+often this happens with typical user questions.
+
+![48 of 155 useful matches ranked outside the top 20. The earlier reranker missed 45 of them. Luna Pointwise scores the full candidate pool.](eval/figures/challenge-before-after.svg)
+
+Luna Pointwise scores each candidate individually without running another search.
+We repeated the same questions without generating answers. A separate model
+graded the passages each method selected.
+
+| Questions with at least one … | Hybrid search without Luna | Earlier Luna reranker | Luna Pointwise |
+| --- | ---: | ---: | ---: |
+| useful passage | 31/50 | 35/50 | **38/50** |
+| direct passage supporting part of the question | 17/50 | 22/50 | **26/50** |
+
+A [follow-up source check](eval/retrieval-experiments-2026-12.md#seven-mode-source-check)
+found support for 34 of the 38 positive Pointwise cases. We knew the model grades
+during that review. It remained unclear which questions the archive could answer.
+For the next experiment, Gold v1, we defined the reference evidence in advance.
+
+### 03 · Gold v1 with 50 more new questions · December 14–15, 2026
+
+For Gold v1, we wrote **50 new questions** based on previously reviewed passages.
+This set was separate from the 50 questions in Experiment 02.
+Of the **38 development questions**, 35 were answerable. Of the **12 holdout questions**,
+ten were answerable. The other five probed potential evidence gaps. Gold v1 tested retrieval only.
+
+All seven variants start with **Hybrid Search**. The app runs keyword and
+vector searches on the original question and combines the two rankings.
+
+| Method | What changes in retrieval? |
+| --- | --- |
+| **Query Decomposition (Auto)** | When the app detects multiple search goals, such as demand and supply bottlenecks, the planner can add a separate keyword search for each goal. |
+| **Query Decomposition (Always)** | The planner checks every question for possible subquestions, including simple fact lookups. As in Auto, vector search uses only the original question. |
+| **Query Expansion** | The planner adds up to two alternative queries. For example, a question about demand might prompt a search for customers renting compute capacity. Each new query runs through both keyword and vector search. |
+| **+ Luna** | Luna Pointwise scores individual passages and reorders them by relevance without running another search. |
+
+![Query Expansion + Luna covered 32/35 before review, 35/35 after review and 10/10 on the holdout.](eval/figures/gold-v1-overview.svg)
+
+**Luna delivered the largest gain.** Under the original rules, reranking raised complete coverage from
+25 to 30 questions. Additional searches with Luna reached 32. Automatic
+decomposition left coverage unchanged both with and without Luna. Calling the
+decomposition planner for every question reduced coverage from 25 to 23.
+
+**Follow-up evidence review.** Three development contexts contained equivalent
+evidence. Accepting four additional passages raised coverage for additional searches
+with Luna from **32/35 to 35/35**. Reviewing the winning method first may favor it.
+The middle column shows the revised scores. Holdout scoring stayed fixed.
+
+#### Where did we lose evidence, and what changed?
+
+**For four of the five incomplete holdout cases, search had already found the evidence.**
+The passages dropped out when the app selected up to eight passages for the answer model.
+The earlier Luna mode supplemented the standard selection only from the top 20 fused
+results. The new Pointwise mode scores every unique candidate before the app assembles
+the context. In A34, a passage at **rank 33 moved to third place** in the final context.
+Pointwise recovered all four cases within the same eight-passage, 24,000-character limit.
+
+**For the fifth question (A07), the evidence was missing from the candidate pool.**
+Experimental query expansion added keyword and vector searches that brought the
+passage to rank 13 in the combined results. Luna placed it second in the final
+context. Query expansion is currently integrated only in the benchmark.
+
+**Separate answer test · 5/5 correct abstentions.** The app reported insufficient
+evidence for all five questions as expected. This test used hybrid search with
+Luna Pointwise and GPT-6.2 Sol for generation and evidence checking. Query
+expansion was off. The five outcomes are excluded from retrieval coverage.
+
+[Experiment history, costs and results](eval/retrieval-experiments-2026-12.md)
+
+### Observability
 
 OpenTelemetry traces show retrieval, generation, and evidence-check duration and model usage.
 The optional LangSmith export carries technical telemetry only. Local evaluation reports show

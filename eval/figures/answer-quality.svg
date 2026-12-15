@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="402" viewBox="0 0 960 402" role="img" aria-labelledby="title desc">
+<title id="title">93.4% passed the evidence check on the first attempt</title>
+<desc id="desc">99 of 106 Sol cases passed immediately. The full 200-case review spans revisions and retests.</desc>
+<g font-family="Arial, Helvetica, sans-serif">
+<rect x="0" y="0" width="960" height="402" rx="16" fill="#f5f8fb"/>
+<text x="28" y="36" font-size="17" font-weight="700" fill="#08665c">01   /   FIRST ATTEMPT   ·   106 QUESTIONS</text>
+<text x="28" y="76" font-size="27" font-weight="700" fill="#193348">93.4% passed the evidence check on the first attempt</text>
+<text x="28" y="108" font-size="18" font-weight="400" fill="#193348">Across five live batches, GPT-6.2 Sol generated answers and checked the supporting evidence.</text>
+<rect x="28" y="131" width="841.5" height="26" rx="0" fill="#00685f"/>
+<rect x="28" y="177" width="15" height="15" rx="3" fill="#00685f"/>
+<text x="51" y="191" font-size="17" font-weight="600" fill="#193348">99 passed</text>
+<rect x="869.5" y="131" width="51.0" height="26" rx="0" fill="#bd5422"/>
+<rect x="295" y="177" width="15" height="15" rx="3" fill="#bd5422"/>
+<text x="318" y="191" font-size="17" font-weight="600" fill="#193348">6 rejected by the checker</text>
+<rect x="920.5" y="131" width="8.5" height="26" rx="0" fill="#586b89"/>
+<rect x="637" y="177" width="15" height="15" rx="3" fill="#586b89"/>
+<text x="660" y="191" font-size="17" font-weight="600" fill="#193348">1 stopped by the run budget</text>
+<rect x="28" y="216" width="904" height="1" rx="0" fill="#c7d7e3"/>
+<text x="28" y="250" font-size="17" font-weight="700" fill="#08665c">FULL REVIEW   ·   200 CASES INCLUDING RETESTS</text>
+<rect x="28" y="269" width="448" height="65" rx="9" fill="#e1eeef"/>
+<text x="44" y="311" font-size="28" font-weight="700" fill="#075e56">181/181</text>
+<text x="173" y="309" font-size="18" font-weight="600" fill="#193348">accepted answers</text>
+<rect x="484" y="269" width="448" height="65" rx="9" fill="#e1eeef"/>
+<text x="500" y="311" font-size="28" font-weight="700" fill="#075e56">19/19</text>
+<text x="629" y="309" font-size="18" font-weight="600" fill="#193348">correct abstentions</text>
+<text x="28" y="371" font-size="17" font-weight="400" fill="#193348">Each case uses its latest reviewed outcome. The 200 results span multiple software revisions.</text>
+</g></svg>
