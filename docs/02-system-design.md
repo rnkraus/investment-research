@@ -177,6 +177,23 @@ flowchart LR
     VAL --> OUT[Stream validated answer and citations]
 ```
 
+### Shared research context
+
+One application service, `BuildResearchContextService`
+([`research_context.py`](../backend/src/investment_research/modules/research/research_context.py)),
+produces the final research context before any output mode acts on it. It selects the
+generation service for the requested model pair, persists one retrieval result, and fits its
+eligible sources to that generator's local budget without a provider call. The resulting
+`ResearchContext` holds the retrieval result, the budget-fitted generation input, the number of
+ranked sources the budget removed, the chunk and character limits recorded by the retrieval run,
+and explicit fallback reasons (`LUNA_RERANKING_UNAVAILABLE`, `SOURCES_TRIMMED_TO_BUDGET`,
+`NO_ELIGIBLE_SOURCES`). Fallback reasons are derived from persisted selection records and the
+budget result; they are not stored separately.
+
+Answer generation consumes this context unchanged. Prompt export and sources-only (roadmap
+P2.1 and P2.2) must consume the same context rather than repeat retrieval, reranking,
+eligibility, or budget logic.
+
 ### Initial retrieval strategy
 
 - Route structured aggregation and metadata lookup to PostgreSQL.

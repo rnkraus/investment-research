@@ -317,6 +317,58 @@ class AnswerGenerationInput(ImmutableResearchContract):
         return value
 
 
+class ResearchContextFallback(StrEnum):
+    """Explicit reasons why the final context differs from the requested best case."""
+
+    LUNA_RERANKING_UNAVAILABLE = "LUNA_RERANKING_UNAVAILABLE"
+    SOURCES_TRIMMED_TO_BUDGET = "SOURCES_TRIMMED_TO_BUDGET"
+    NO_ELIGIBLE_SOURCES = "NO_ELIGIBLE_SOURCES"
+
+
+class PreparedGenerationInput(ImmutableResearchContract):
+    """Budget-fitted generation input and how many ranked sources the budget removed."""
+
+    generation_input: AnswerGenerationInput
+    trimmed_source_count: int = Field(ge=0, le=MAX_CONTEXT_CHUNKS)
+
+
+class ResearchContext(ImmutableResearchContract):
+    """Final eligible research context shared by every output mode."""
+
+    retrieval_result: ResearchRetrievalResult
+    generation_input: AnswerGenerationInput
+    trimmed_source_count: int = Field(ge=0, le=MAX_CONTEXT_CHUNKS)
+    fallback_reasons: tuple[ResearchContextFallback, ...] = ()
+
+    @property
+    def context_chunk_limit(self) -> int | None:
+        """Return the chunk budget recorded by the canonical retrieval run."""
+
+        return self.retrieval_result.retrieval_run.context_chunk_limit
+
+    @property
+    def context_character_limit(self) -> int | None:
+        """Return the character budget recorded by the canonical retrieval run."""
+
+        return self.retrieval_result.retrieval_run.context_character_limit
+
+    @model_validator(mode="after")
+    def require_context_from_the_retrieval_result(self) -> Self:
+        """Keep generation input bound to the request and its persisted sources."""
+
+        if self.generation_input.research_request_id != self.retrieval_result.request.id:
+            raise ValueError("generation input does not belong to the research request")
+        retrieved = {source.retrieval_candidate_id for source in self.retrieval_result.sources}
+        if any(
+            source.retrieval_candidate_id not in retrieved
+            for source in self.generation_input.sources
+        ):
+            raise ValueError("generation input contains a source outside the retrieval result")
+        if len(set(self.fallback_reasons)) != len(self.fallback_reasons):
+            raise ValueError("fallback reasons must be unique")
+        return self
+
+
 class UnvalidatedEvidenceReference(ImmutableResearchContract):
     """Generator-proposed exact text range inside one retrieved candidate."""
 
