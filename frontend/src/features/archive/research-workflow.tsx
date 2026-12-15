@@ -16,37 +16,45 @@ import {
   apiClient,
   requireLocalSourcePath,
   type ArchiveFilters,
-  type ResearchModel,
   type DocumentCatalogEntry,
   type EvidenceSpanResult,
   type QuestionSpellingEdit,
-  type ResearchModelOptions,
   type ResearchRequestInput,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
-import { formatSourceAttribution } from "./source-attribution";
-
 import { groupAdjacentCitations } from "./citation-groups";
+import { CitationPreview } from "./citation-preview";
 import { archiveCopy } from "./copy";
 import {
   DEFAULT_KEYWORD_STRATEGY,
   KeywordStrategySelect,
 } from "./keyword-strategy-select";
-import { formatPublicationDate } from "./publication-date";
 import { RetrievalContext } from "./retrieval-context";
 import { RejectionDiagnostic } from "./rejection-diagnostic";
+import { ResearchCitationItem } from "./research-citation";
+import { ResearchModelSettings } from "./research-model-settings";
+import { ResearchProgress } from "./research-progress";
+import {
+  acceptedSpelling,
+  buildResearchRequestInput,
+  formatResearchUsage,
+  isLunaSearchMode,
+  isModelSelectionReady,
+  isSearchMode,
+  spellingSegments,
+  type SearchMode,
+} from "./research-request";
 import {
   applyResearchEvent,
   researchScopeKey,
   resolveMissingCitations,
   beginResearchSession,
   EMPTY_RESEARCH_SESSION,
-  getResearchDisplaySteps,
   ResearchSequenceError,
   type ResearchSession,
 } from "./research-session";
-import { SourceViewer } from "./source-viewer";
+import { useResearchModelOptions } from "./use-research-model-options";
 
 interface ResearchWorkflowProps {
   readonly documents?: readonly DocumentCatalogEntry[];
@@ -67,86 +75,14 @@ function safeErrorMessage(error: unknown): string {
   return archiveCopy.errors.unexpected;
 }
 
-const DEFAULT_RESEARCH_MODEL: ResearchModel = "gpt-6.2-sol";
-const MODEL_LABELS: Record<ResearchModel, string> = {
-  "gpt-5.6-terra": archiveCopy.research.legacyTerraModel,
-  "gpt-5.6-luna": archiveCopy.research.legacyLunaModel,
-  "gpt-6-luna": archiveCopy.research.lunaModel,
-  "gpt-6.1-terra": archiveCopy.research.terraModel,
-  "gpt-6.2-sol": archiveCopy.research.solModel,
-};
-
-function modelLabel(model: string): string {
-  return (
-    Object.entries(MODEL_LABELS).find(([id]) => id === model)?.[1] ?? model
-  );
-}
-
-const tokenFormat = new Intl.NumberFormat("en-US");
-const costFormat = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 4,
-  maximumFractionDigits: 6,
-});
-
 function ResearchUsageLine({
   usage,
 }: {
   usage: NonNullable<ResearchSession["providerUsage"]>;
 }) {
-  const details: string[] = [];
-  if (usage.generation_model !== null) {
-    details.push(modelLabel(usage.generation_model));
-  }
-  if (usage.input_tokens !== null && usage.output_tokens !== null) {
-    details.push(`${tokenFormat.format(usage.input_tokens)} input tokens`);
-    details.push(`${tokenFormat.format(usage.output_tokens)} output tokens`);
-  }
-  if (usage.estimated_cost_micro_usd !== null) {
-    details.push(
-      `Est. ${costFormat.format(usage.estimated_cost_micro_usd / 1_000_000)}`,
-    );
-  }
-  if (usage.conservative_cost_micro_usd > 0) {
-    details.push(
-      `${costFormat.format(usage.conservative_cost_micro_usd / 1_000_000)} counted conservatively`,
-    );
-  }
-  if (usage.unknown_usage_attempts > 0) {
-    details.push("Some usage unavailable");
-  }
-  details.push("Vector database query charges excluded");
-
-  return <p className="mb-2 text-xs text-muted">{details.join(" · ")}</p>;
-}
-
-function spellingSegments(
-  question: string,
-  edits: readonly QuestionSpellingEdit[],
-) {
-  const characters = Array.from(question);
-  const segments: { start: number; text: string; changed: boolean }[] = [];
-  let start = 0;
-  for (const edit of edits) {
-    if (edit.start > start) {
-      segments.push({
-        start,
-        text: characters.slice(start, edit.start).join(""),
-        changed: false,
-      });
-    }
-    segments.push({ start: edit.start, text: edit.replacement, changed: true });
-    start = edit.end;
-  }
-  if (start < characters.length) {
-    segments.push({
-      start,
-      text: characters.slice(start).join(""),
-      changed: false,
-    });
-  }
-  return segments;
+  return (
+    <p className="mb-2 text-xs text-muted">{formatResearchUsage(usage)}</p>
+  );
 }
 
 export function ResearchWorkflow({
@@ -158,9 +94,6 @@ export function ResearchWorkflow({
   const questionInputId = useId();
   const spellingHeadingId = useId();
   const searchModeId = useId();
-  const generationModelId = useId();
-  const supportModelId = useId();
-  const previewId = useId();
   const requestController = useRef<AbortController | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const previewTrigger = useRef<HTMLAnchorElement>(null);
@@ -169,9 +102,7 @@ export function ResearchWorkflow({
   const [question, setQuestion] = useState<string>("");
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
-  const [searchMode, setSearchMode] = useState<
-    "standard" | "automatic" | "decomposition" | "luna" | "pointwise"
-  >("standard");
+  const [searchMode, setSearchMode] = useState<SearchMode>("standard");
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
   );
@@ -181,53 +112,30 @@ export function ResearchWorkflow({
   );
   const [isBusy, setIsBusy] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string>();
-  const [modelOptions, setModelOptions] = useState<ResearchModelOptions>();
-  const [generationModel, setGenerationModel] = useState<ResearchModel>(
-    DEFAULT_RESEARCH_MODEL,
-  );
-  const [supportModel, setSupportModel] = useState<ResearchModel>(
-    DEFAULT_RESEARCH_MODEL,
-  );
-  const [isLoadingModelOptions, setIsLoadingModelOptions] = useState(true);
-  const [modelOptionsFailed, setModelOptionsFailed] = useState(false);
-  const [modelOptionsRequestId, setModelOptionsRequestId] = useState(0);
+  const {
+    modelOptions,
+    generationModel,
+    setGenerationModel,
+    supportModel,
+    setSupportModel,
+    isLoading: isLoadingModelOptions,
+    failed: modelOptionsFailed,
+    refresh: refreshModelOptions,
+    retry: retryModelOptions,
+  } = useResearchModelOptions();
 
-  const input: ResearchRequestInput | undefined =
-    documentIds === undefined || modelOptions === undefined
-      ? undefined
-      : {
-          question,
-          lexical_strategy: modelOptions.provider_enabled
-            ? lexicalStrategy
-            : undefined,
-          decompose_query:
-            modelOptions.query_decomposition_enabled === true &&
-            searchMode === "decomposition",
-          query_decomposition_mode:
-            modelOptions.automatic_query_decomposition_enabled === true &&
-            searchMode === "automatic"
-              ? "auto"
-              : undefined,
-          rerank_with_luna:
-            modelOptions.luna_reranking_enabled === true &&
-            (searchMode === "luna" || searchMode === "pointwise"),
-          luna_strategy:
-            modelOptions.luna_reranking_enabled === true &&
-            searchMode === "pointwise"
-              ? "pointwise"
-              : undefined,
-          generation_model: modelOptions.provider_enabled
-            ? generationModel
-            : DEFAULT_RESEARCH_MODEL,
-          support_model: modelOptions.provider_enabled
-            ? supportModel
-            : DEFAULT_RESEARCH_MODEL,
-          context: {
-            ...filters,
-            document_ids: documentIds,
-            temporal_mode: "CURRENT",
-          },
-        };
+  const input = buildResearchRequestInput(
+    {
+      question,
+      searchMode,
+      lexicalStrategy,
+      generationModel,
+      supportModel,
+      filters,
+      documentIds,
+    },
+    modelOptions,
+  );
   const scope = input && researchScopeKey(input);
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
@@ -271,37 +179,6 @@ export function ResearchWorkflow({
     setPreviewSource(undefined);
     previewTrigger.current?.focus();
   }
-
-  useEffect(() => {
-    const controller = new AbortController();
-    void apiClient
-      .getResearchModelOptions(controller.signal)
-      .then((options) => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        setModelOptions(options);
-        setGenerationModel((current) =>
-          options.generation_models.includes(current)
-            ? current
-            : (options.generation_models[0] ?? DEFAULT_RESEARCH_MODEL),
-        );
-        setSupportModel((current) =>
-          options.support_models.includes(current)
-            ? current
-            : (options.support_models[0] ?? DEFAULT_RESEARCH_MODEL),
-        );
-        setIsLoadingModelOptions(false);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) {
-          return;
-        }
-        setModelOptionsFailed(true);
-        setIsLoadingModelOptions(false);
-      });
-    return () => controller.abort();
-  }, [modelOptionsRequestId]);
 
   useEffect(() => {
     return () => {
@@ -394,7 +271,7 @@ export function ResearchWorkflow({
     } finally {
       finishRequest(controller);
       if (researchInput.rerank_with_luna && !controller.signal.aborted) {
-        setModelOptionsRequestId((value) => value + 1);
+        refreshModelOptions();
       }
     }
   }
@@ -429,9 +306,7 @@ export function ResearchWorkflow({
       !spellingPreview
     )
       return;
-    const chosen = accept
-      ? spellingPreview.map((part) => part.text).join("")
-      : input.question;
+    const chosen = accept ? acceptedSpelling(spellingPreview) : input.question;
     setSpellingEdits(undefined);
     setQuestion(chosen);
     void runResearch({ ...input, question: chosen }, startRequest());
@@ -442,23 +317,15 @@ export function ResearchWorkflow({
     session.statements.some((statement) =>
       statement.citations.some((citation) => citation.source === undefined),
     );
-  const visibleProgressSteps = getResearchDisplaySteps(session);
   const searchModeAvailable =
     modelOptions?.query_decomposition_enabled ||
     modelOptions?.automatic_query_decomposition_enabled ||
     modelOptions?.luna_reranking_enabled;
-  const modelSelectionReady =
-    modelOptions !== undefined &&
-    (!modelOptions.provider_enabled ||
-      (modelOptions.generation_models.includes(generationModel) &&
-        modelOptions.support_models.includes(supportModel)));
-
-  function retryModelOptions() {
-    setModelOptions(undefined);
-    setModelOptionsFailed(false);
-    setIsLoadingModelOptions(true);
-    setModelOptionsRequestId((current) => current + 1);
-  }
+  const modelSelectionReady = isModelSelectionReady(
+    modelOptions,
+    generationModel,
+    supportModel,
+  );
 
   return (
     <section aria-labelledby="research-heading" className="pt-6">
@@ -492,13 +359,7 @@ export function ResearchWorkflow({
                 id={searchModeId}
                 onChange={(event) => {
                   const mode = event.target.value;
-                  if (
-                    mode === "standard" ||
-                    mode === "automatic" ||
-                    mode === "decomposition" ||
-                    mode === "luna" ||
-                    mode === "pointwise"
-                  ) {
+                  if (isSearchMode(mode)) {
                     setSearchMode(mode);
                   }
                 }}
@@ -538,7 +399,7 @@ export function ResearchWorkflow({
             />
           ) : null}
         </div>
-        {(searchMode === "luna" || searchMode === "pointwise") &&
+        {isLunaSearchMode(searchMode) &&
         modelOptions?.luna_monthly_used != null &&
         modelOptions.luna_monthly_limit != null ? (
           <p className="mt-2 text-xs text-muted">
@@ -669,114 +530,22 @@ export function ResearchWorkflow({
               : archiveCopy.research.submitIdle}
           </button>
           {modelOptions?.provider_enabled ? (
-            <fieldset
-              className="ml-auto grid w-full min-w-0 max-w-sm grid-cols-2 gap-3"
+            <ResearchModelSettings
               disabled={isBusy}
-            >
-              <legend className="sr-only">
-                {archiveCopy.research.modelSettingsLabel}
-              </legend>
-              <div className="min-w-0">
-                <label
-                  className="block text-xs font-semibold text-muted"
-                  htmlFor={generationModelId}
-                >
-                  {archiveCopy.research.generationModelLabel}
-                </label>
-                <p className="sr-only" id={`${generationModelId}-hint`}>
-                  {archiveCopy.research.generationModelHint}
-                </p>
-                <select
-                  aria-describedby={`${generationModelId}-hint`}
-                  className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
-                  id={generationModelId}
-                  onChange={(event) => {
-                    const selected = modelOptions.generation_models.find(
-                      (model) => model === event.target.value,
-                    );
-                    if (selected !== undefined) {
-                      setGenerationModel(selected);
-                    }
-                  }}
-                  value={generationModel}
-                >
-                  {modelOptions.generation_models.map((model) => (
-                    <option key={model} value={model}>
-                      {modelLabel(model)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="min-w-0">
-                <label
-                  className="block text-xs font-semibold text-muted"
-                  htmlFor={supportModelId}
-                >
-                  {archiveCopy.research.supportModelLabel}
-                </label>
-                <p className="sr-only" id={`${supportModelId}-hint`}>
-                  {archiveCopy.research.supportModelHint}
-                </p>
-                <select
-                  aria-describedby={`${supportModelId}-hint`}
-                  className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
-                  id={supportModelId}
-                  onChange={(event) => {
-                    const selected = modelOptions.support_models.find(
-                      (model) => model === event.target.value,
-                    );
-                    if (selected !== undefined) {
-                      setSupportModel(selected);
-                    }
-                  }}
-                  value={supportModel}
-                >
-                  {modelOptions.support_models.map((model) => (
-                    <option key={model} value={model}>
-                      {modelLabel(model)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </fieldset>
+              generationModel={generationModel}
+              generationModels={modelOptions.generation_models}
+              onGenerationModelChange={setGenerationModel}
+              onSupportModelChange={setSupportModel}
+              supportModel={supportModel}
+              supportModels={modelOptions.support_models}
+            />
           ) : null}
         </div>
       </form>
 
       <div aria-live="polite" className="mt-7">
         {session.status === "RUNNING" ? (
-          <div className="rounded-2xl bg-info-tint px-4 py-4 text-sm text-info">
-            <h3 className="font-semibold">
-              {archiveCopy.research.progressHeading}
-            </h3>
-            {session.stage === undefined ? (
-              <p className="mt-2" role="status">
-                {archiveCopy.research.starting}
-              </p>
-            ) : (
-              <ol className="mt-3 space-y-2" role="list">
-                {visibleProgressSteps.map((step, index) => {
-                  const completed = step.status === "COMPLETED";
-                  const active = step.status === "ACTIVE";
-                  return (
-                    <li
-                      aria-current={active ? "step" : undefined}
-                      className={`flex items-start gap-3 ${active ? "font-semibold" : completed ? "text-info" : "text-subtle"}`}
-                      key={step.stage}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className={`flex size-6 shrink-0 items-center justify-center rounded-full text-xs ${active ? "bg-sky-800 text-white" : completed ? "bg-info-tint text-info" : "bg-surface text-subtle"}`}
-                      >
-                        {completed ? "✓" : index + 1}
-                      </span>
-                      <span>{archiveCopy.research.progress[step.stage]}</span>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
+          <ResearchProgress session={session} />
         ) : null}
 
         {scopeChanged ? (
@@ -866,139 +635,15 @@ export function ResearchWorkflow({
                     </p>
                     <ol className="mt-3 space-y-3">
                       {groupAdjacentCitations(statement.citations).map(
-                        ({ first: citation, following, text }) => {
-                          const source = citation.source;
-                          const locator = source?.locator;
-                          const lastLocator = following.at(-1)?.source?.locator;
-                          const location =
-                            locator?.kind === "PDF_PAGE"
-                              ? `${archiveCopy.citation.pageLabel} ${locator.page}`
-                              : locator?.kind === "TEXT_PASSAGE"
-                                ? `${archiveCopy.citation.textRangeLabel} ${locator.start_character + 1}–${lastLocator?.kind === "TEXT_PASSAGE" ? lastLocator.end_character : locator.end_character}`
-                                : undefined;
-                          const isSupporting =
-                            citation.relationship === "SUPPORTS";
-                          const ranks = Array.from(
-                            new Set(
-                              [citation, ...following].flatMap(
-                                ({ retrievalRank }) =>
-                                  retrievalRank === undefined
-                                    ? []
-                                    : [retrievalRank],
-                              ),
-                            ),
-                          ).sort((left, right) => left - right);
-                          const rankLabel =
-                            ranks.length === 0
-                              ? undefined
-                              : `${ranks.length === 1 ? archiveCopy.citation.retrievalRank : archiveCopy.citation.retrievalRanks} #${ranks.join(", #")}`;
-                          const rankId = rankLabel
-                            ? `citation-rank-${statement.statementId}-${citation.evidenceSpanId}`
-                            : undefined;
-                          return (
-                            <li
-                              className="rounded-xl border border-line bg-canvas px-3 py-2.5"
-                              key={citation.evidenceSpanId}
-                            >
-                              {source === undefined ? (
-                                <p className="text-sm text-muted">
-                                  {isBusy
-                                    ? archiveCopy.citation.resolving
-                                    : archiveCopy.citation.resolutionFailed}
-                                </p>
-                              ) : (
-                                <>
-                                  <a
-                                    aria-describedby={rankId}
-                                    aria-label={`${archiveCopy.citation.openOriginal}: ${source.document_title} · ${location}`}
-                                    className="flex items-start justify-between gap-2 rounded-sm text-sm font-semibold text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                                    href={source.viewer_url}
-                                    onClick={(event) =>
-                                      openCitation(event, source)
-                                    }
-                                    rel="noopener noreferrer"
-                                    target="_blank"
-                                  >
-                                    <span className="wrap-anywhere">
-                                      {source.document_title}
-                                    </span>
-                                    <span className="flex max-w-[50%] shrink-0 flex-col items-end gap-1 text-right">
-                                      <span className="rounded bg-accent-tint px-2 py-0.5 text-xs">
-                                        {location}
-                                      </span>
-                                      {rankLabel && (
-                                        <span
-                                          className="text-xs font-medium text-subtle"
-                                          id={rankId}
-                                        >
-                                          {rankLabel}
-                                        </span>
-                                      )}
-                                    </span>
-                                  </a>
-                                  <details className="mt-2 text-xs text-subtle">
-                                    <summary
-                                      className={`cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-accent ${isSupporting ? "" : "text-warning"}`}
-                                    >
-                                      {isSupporting
-                                        ? archiveCopy.citation.showCitedText
-                                        : archiveCopy.citation.conflicts}
-                                    </summary>
-                                    <blockquote className="mt-3 border-l-2 border-accent-deep pl-3 text-sm leading-6 wrap-anywhere text-muted">
-                                      {text}
-                                    </blockquote>
-                                    <p className="mt-2 text-xs leading-5 text-subtle">
-                                      {[
-                                        formatSourceAttribution(source),
-                                        source.published_at == null
-                                          ? archiveCopy.citation.unknownDate
-                                          : `${archiveCopy.citation.publishedLabel} ${formatPublicationDate(source.published_at)}`,
-                                      ]
-                                        .filter(Boolean)
-                                        .join(" · ")}
-                                    </p>
-                                    {following.length > 0 && (
-                                      <details className="mt-2">
-                                        <summary className="cursor-pointer">
-                                          {
-                                            archiveCopy.citation
-                                              .individualCitations
-                                          }{" "}
-                                          ({following.length + 1})
-                                        </summary>
-                                        <ol className="mt-1 space-y-1">
-                                          {[citation, ...following].map(
-                                            (excerpt, index) =>
-                                              excerpt.source && (
-                                                <li
-                                                  key={excerpt.evidenceSpanId}
-                                                >
-                                                  <a
-                                                    className="font-semibold text-accent underline"
-                                                    href={
-                                                      excerpt.source.viewer_url
-                                                    }
-                                                    rel="noopener noreferrer"
-                                                    target="_blank"
-                                                  >
-                                                    {
-                                                      archiveCopy.citation
-                                                        .openExcerpt
-                                                    }{" "}
-                                                    {index + 1}
-                                                  </a>
-                                                </li>
-                                              ),
-                                          )}
-                                        </ol>
-                                      </details>
-                                    )}
-                                  </details>
-                                </>
-                              )}
-                            </li>
-                          );
-                        },
+                        (group) => (
+                          <ResearchCitationItem
+                            group={group}
+                            isBusy={isBusy}
+                            key={group.first.evidenceSpanId}
+                            onOpen={openCitation}
+                            statementId={statement.statementId}
+                          />
+                        ),
                       )}
                     </ol>
                   </li>
@@ -1006,50 +651,11 @@ export function ResearchWorkflow({
               </ol>
             </article>
             {previewSource && (
-              <aside
-                aria-labelledby={previewId}
-                className="min-w-0 rounded-xl border border-line bg-surface-raised p-4"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    closeCitation();
-                  }
-                }}
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3
-                    className="text-sm font-semibold text-ink"
-                    id={previewId}
-                    ref={previewHeading}
-                    tabIndex={-1}
-                  >
-                    {archiveCopy.source.preview}
-                  </h3>
-                  <button
-                    aria-label={archiveCopy.source.closePreview}
-                    className="-mt-1 grid size-8 shrink-0 place-items-center rounded-lg border border-line-strong text-lg text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                    onClick={closeCitation}
-                    type="button"
-                  >
-                    <span aria-hidden="true">×</span>
-                  </button>
-                </div>
-                <p className="mt-2 text-sm font-medium wrap-anywhere text-ink">
-                  {previewSource.document_title}
-                </p>
-                <a
-                  className="mt-2 inline-block text-xs font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-                  href={previewSource.viewer_url}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  {archiveCopy.source.openFullView}
-                </a>
-                <SourceViewer
-                  evidenceSpanId={previewSource.evidence_span_id}
-                  key={previewSource.evidence_span_id}
-                  embedded
-                />
-              </aside>
+              <CitationPreview
+                headingRef={previewHeading}
+                onClose={closeCitation}
+                source={previewSource}
+              />
             )}
           </div>
         ) : null}

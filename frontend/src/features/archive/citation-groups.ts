@@ -9,7 +9,7 @@ interface LocatedCitation {
   readonly adjacency: Adjacency;
 }
 
-interface CitationGroup {
+export interface CitationGroup {
   readonly first: ResearchCitation;
   readonly following: ResearchCitation[];
   displayOrder: number;
