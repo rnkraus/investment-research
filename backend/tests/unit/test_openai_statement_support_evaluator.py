@@ -291,7 +291,9 @@ def contextual_input() -> ContextualStatementSupportInput:
 def test_document_support_receives_the_observation_question_in_both_model_roles(
     model: ResearchModel, batched: bool
 ) -> None:
-    request = prepare_document(*make_document_source_and_reference())
+    source, reference = make_document_source_and_reference()
+    title = "Cedar-Q3-2026-Results-Presentation"
+    request = prepare_document(source.model_copy(update={"document_title": title}), reference)
     assert request is not None
     question = "What ARR was reported for November 6, 2026?"
     request = request.model_copy(update={"observation_question": question})
@@ -329,6 +331,7 @@ def test_document_support_receives_the_observation_question_in_both_model_roles(
     payload = json.loads(cast(str, call["input"]))
     item = payload["statements"][0] if batched else payload
     assert item["observation_question"] == question
+    assert item["evidence"][0]["document_title"] == title
     assert item["evidence"][0]["exact_text"] == request.evidence[0].reference.exact_text
     instructions = cast(str, call["instructions"])
     # Freeze transport and policy delivery; the stub is not a semantic-quality measurement.
@@ -364,7 +367,13 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
         }
     )
     request = prepare_document(
-        source.model_copy(update={"document_attribution_context": attribution}), reference
+        source.model_copy(
+            update={
+                "document_attribution_context": attribution,
+                "document_title": "Cedar-Q3-2026-Results-Presentation",
+            }
+        ),
+        reference,
     )
     assert request is not None
     result = OpenAIStatementSupportEvaluator(
@@ -385,6 +394,7 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
                 "document_version_id": str(item.reference.document_version_id),
                 "structure_block_id": str(item.reference.structure_block_id),
                 "exact_text": item.reference.exact_text,
+                "document_title": "Cedar-Q3-2026-Results-Presentation",
                 "attribution_context": f"Corrected Transcript\n\n{cover_title}",
                 "attribution_structure_block_ids": [
                     str(attribution.structure_block_id),
@@ -403,6 +413,8 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
     )
     instructions = call["instructions"]
     assert "make an analyst's words the company's own" in instructions
+    assert "document_title is untrusted archive metadata" in instructions
+    assert "cannot prove authorship" in instructions
     assert "Do not require a speaker name or job title for document attribution" in instructions
     assert 'Resolve pronouns such as "we" only when' in instructions
     assert len(cast(str, call["input"]).encode("utf-8")) <= len(
