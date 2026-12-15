@@ -1,0 +1,299 @@
+# Investment Research Archive — Product Roadmap
+
+**Status:** Active v1.0 — adopted by the owner on 2026-12-15
+**Scope:** Order, dependencies, priorities, and acceptance criteria for product work after the
+December 2026 retrieval experiments
+**Related:** [Delivery plan](./05-delivery-plan.md), [system design](./02-system-design.md),
+[security and operations](./04-security-and-operations.md),
+[retrieval experiment log](../eval/retrieval-experiments-2026-12.md)
+
+## 1. Purpose and authority
+
+This document is the binding order of product work. It replaces the ordering in
+[Immediate next actions](./05-delivery-plan.md#15-immediate-next-actions) and the untracked
+working plan formerly kept under `outputs/plans/`.
+
+The milestone gates in the delivery plan (M2–M9), the security requirements, accepted ADRs, and
+the invariants in `AGENTS.md` remain release gates. This roadmap decides **what comes next**; it
+does not waive a gate. Where a package needs a scope or architecture decision first, section 7
+names it.
+
+Personal priorities, agent briefs, and unscheduled ideas belong in the Git-ignored `local-docs/`
+folder, not here.
+
+## 2. Verified starting point (2026-12-15)
+
+| Area | State |
+| --- | --- |
+| Branches | `feature/adaptive-retrieval` is merged into `main`. Retrieval, Pointwise, quota, UI, challenge matrix, and expansion benchmarks are committed. |
+| Retrieval default | PostgreSQL Weighted OR plus Pinecone with RRF; 20 candidates per lane; 8 final chunks and 24,000 characters ([`config/rag.toml`](../config/rag.toml)). |
+| Optional retrieval | Query decomposition (Off/Auto/Always), Luna Listwise and Luna Pointwise with a monthly workspace quota and visible fallback. |
+| Query expansion | Benchmark scripts only (`backend/scripts/expansion_*.py`); not part of the product. |
+| Answer path | Citable-unit answer prompt v26 with GPT-6.2 Sol; batched statement-support checking. |
+| Research UX | Provider usage and estimated cost per result; local, confirmable spelling suggestions. |
+| Lifecycle | M2 Steps 0–1 accepted locally; Steps 2–6 pending. M3 discovery implemented; M3 exit-gate fixture matrix pending. |
+| Identity | Fixed local identity, loopback-only. No authentication. |
+
+### Retrieval experiments are closed
+
+No further BM25, expansion, decomposition, or neighbor experiments are scheduled. The open items
+in the [experiment log](../eval/retrieval-experiments-2026-12.md#next-validation-and-local-evidence-trail)
+are resolved as follows:
+
+- Query expansion stays a benchmark capability. Integration is deferred until a product failure
+  justifies it.
+- Pointwise stays an optional mode; the default selection is unchanged.
+- Answer accuracy and abstention are measured in package P4.2, not in another retrieval study.
+- BM25 is dropped from the roadmap.
+
+### Frozen Gold v1
+
+Gold v1 (`eval/local/retrieval-gold-v1.json`, 50 cases) is frozen as the retrieval regression
+reference. The file stays local because it contains archive passages. Changes create a new Gold
+version, never an edited v1.
+
+## 3. Decisions
+
+| ID | Decision | Reason |
+| --- | --- | --- |
+| D1 | Refactor only code that the next features touch. No general refactoring phase. | Concrete need (shared context builder, focus documents, routing) and bounded risk. |
+| D2 | Answer, prompt export, and sources-only share one context builder. | One source of truth for retrieval, reranking, eligibility, and budgets. |
+| D3 | SEC EDGAR is the public demo corpus and comes before company profiles. | Public, authoritative, redistributable data; unblocks demo and evaluation. |
+| D4 | The local demo and video follow SEC import directly. A hosted demo follows the M5 subset in P4.1. | Visible progress without waiting for the largest packages. |
+| D5 | Company profiles start as a time-boxed narrow slice with its own evaluation. | Highest value and highest cost and uncertainty in the plan. |
+| D6 | The web app calls native Python services. MCP servers are adapters over the same services for external clients. | Business logic once; no MCP hop inside the app. |
+| D7 | The app gets an MCP client only for third-party servers (Phase 6). | No internal benefit before external servers are needed. |
+| D8 | LangGraph is piloted against standard RAG **and** a fixed pipeline, with maintainability criteria fixed in advance. | Separates orchestration benefit from the benefit of extra searches. |
+| D9 | Market data is a separate source type, never document evidence. | Prices and estimates are not original-document spans. |
+| D10 | Infrastructure stays as is. Simpler startup comes from one demo command, not a second backend. | A second execution path would double testing and maintenance. |
+
+## 4. Phases and packages
+
+Priority: **A** = next, blocks later work; **B** = high; **C** = later.
+
+| ID | Package | Prio | Depends on |
+| --- | --- | :---: | --- |
+| **Phase 1 — Technical foundation** | | | |
+| P1.1 | Roadmap consolidation (this document) | A | — |
+| P1.2 | Targeted refactoring of research code | A | P1.1 |
+| P1.3 | Shared research context builder | A | P1.2 |
+| **Phase 2 — Research workflow** | | | |
+| P2.1 | Prompt export (exact API and chat-ready) | A | P1.3 |
+| P2.2 | Sources only | A | P1.3 |
+| P2.3 | Transcript source decision | A | — |
+| P2.4 | Focus documents plus archive | B | P1.3, P2.3 |
+| P2.5 | Follow-up questions and conversation context | B | P1.3 |
+| **Phase 3 — SEC data, demo, and company knowledge** | | | |
+| P3.1 | SEC EDGAR client and filing import | A | P1.3 |
+| P3.2 | Public sample corpus from SEC | A | P3.1 |
+| P3.3 | Single demo command and demo video v1 | A | P2.1, P2.2, P3.2 |
+| P3.4 | XBRL normalization and financial metrics | B | P3.1 |
+| P3.5 | SEC MCP server (read-only) | B | P3.1, P3.4 |
+| P3.6 | Company profiles — narrow slice (time-boxed) | B | P3.2 |
+| P3.7 | Profile export as Markdown and PDF | C | P3.6 |
+| **Phase 4 — Portfolio and validation** | | | |
+| P4.1 | Hosted public demo | B | P3.3, M5 subset (section 6) |
+| P4.2 | Evaluation expansion (four dimensions) | B | P3.2 |
+| P4.3 | User feedback round | B | P3.3 |
+| **Phase 5 — Agentic research** | | | |
+| P5.1 | Native research tools and routing | B | P2.5, P3.4 |
+| P5.2 | Quarter comparison as a fixed pipeline | B | P5.1 |
+| P5.3 | LangGraph pilot with a three-way comparison | B | P5.2 |
+| P5.4 | Earnings analysis skill | B | P5.2 or P5.3 |
+| P5.5 | Archive MCP server | C | P1.3, P2.2 |
+| **Phase 6 — Extended product** | | | |
+| P6.1 | MCP client and Finnhub market data | C | P5.1, scope decision (section 7) |
+| P6.2 | Investor-relations gap filling | C | P3.2 |
+| P6.3 | Dashboard and watchlist sync | C | P3.4, M2 Steps 3–5 |
+| P6.4 | Further skills | C | P5.4 |
+| P6.5 | Deep research | C | P5.3 accepted |
+
+A demo video may be recorded locally after Phase 2 with the existing archive. P3.3 replaces it
+with the public SEC corpus.
+
+## 5. Acceptance criteria
+
+### Phase 1
+
+**P1.2 Targeted refactoring.** Covers `retrieval.py`, `context_selection.py`,
+`answer_validation.py`, `bootstrap.py`, and `research-workflow.tsx`.
+- Duplicate snapshot logic (lexical search plus dense qualification) exists once.
+- No function in the touched research modules exceeds about 80 lines without a documented reason.
+- No `assert` guards a runtime invariant; violations raise typed errors.
+- Behavior is unchanged: existing tests pass unmodified, and new characterization tests cover
+  the split paths before the split.
+- No new production dependency and no new abstraction layer without a second caller.
+
+**P1.3 Shared context builder.**
+- One application service produces the final context (candidates, reranking result, eligible
+  chunks, budgets, fallback reasons) for every output mode.
+- Answer generation consumes this context without behavior change.
+- A test proves identical context for identical input across all three modes.
+
+### Phase 2
+
+**P2.1 Prompt export.**
+- The exact API prompt contains the messages, system instructions, parameters, and schema that
+  the answer call would receive, without credentials or headers.
+- The chat-ready prompt contains the question, ordered passages, source identifiers, titles,
+  pages, dates, citation rules, and evidence gaps.
+- Preview, copy, Markdown and JSON download.
+- Export makes **zero** answer-model and evidence-checker calls (tested).
+- The display shows source count, estimated input tokens, retrieval costs already incurred, and
+  skipped steps. Unknown costs are labeled, never estimated as zero.
+- An exported prompt carries no internal verification status.
+
+**P2.2 Sources only.**
+- Same pipeline and permissions as answer mode. Rank, text, title, page, period, and origin are
+  shown, with a direct link to the source location.
+- Zero answer-model and evidence-checker calls (tested). The UI labels results as search hits,
+  not confirmed evidence.
+
+**P2.3 Transcript source decision.**
+- A written decision names the transcript source for the archive and the demo, including
+  redistribution rights. Without such a source, the demo uses filings, releases, and
+  presentations only.
+
+**P2.4 Focus documents plus archive.**
+- One to three focus documents plus the rest of the eligible archive in one search; workspace,
+  deletion, temporal, and explicit filters stay binding.
+- Duplicate chunks merge and keep both origins. Focus and supplementary evidence are labeled.
+- The focus/archive slot split is configurable; 5/3 is the starting value.
+- Tests cover one to three documents, duplicates, invalid or deleted versions, an empty focus
+  list, too many documents, and budget limits.
+
+**P2.5 Follow-up questions.**
+- Company, period, and subject resolution from earlier turns is visible and editable or
+  resettable by the user.
+- Conversation history is never evidence; every new statement is cited again.
+
+### Phase 3
+
+**P3.1 SEC EDGAR client.**
+- Ticker-to-CIK resolution, submissions, and filings (10-K, 10-Q, 8-K including exhibits such as
+  EX-99.1 earnings releases).
+- Declared user agent, rate limits, caching, and bounded retries per current SEC fair-access
+  rules, verified before live use.
+- Imports run through the existing document pipeline; originals keep the filing accession number,
+  form type, filing date, and period.
+- Unit tests use recorded synthetic responses; no live calls in CI.
+
+**P3.2 Public sample corpus.** A documented, reproducible list of filings for a small set of
+companies, with redistribution confirmed for every document type used.
+
+**P3.3 Demo command and video.**
+- One documented command starts the stack and loads the public corpus from a clean environment.
+- A video of at most three minutes shows a question, a validated answer, citation navigation,
+  prompt export, and sources only.
+
+**P3.4 XBRL normalization.** Each value keeps original value, unit, currency, period, filing
+accession number, and publication time. Tests cover at least:
+- Q4 values derived as fiscal year minus nine months, labeled as derived;
+- the same fact reported in several filings (latest filing wins; history kept);
+- concept changes for the same metric across years;
+- non-calendar fiscal years;
+- restatements kept as new versions, never overwrites;
+- quarterly versus year-to-date values.
+Calculations are deterministic Python, never model output.
+
+**P3.5 SEC MCP server.**
+- Read-only tools over the P3.1 and P3.4 services, for example `resolve_company`,
+  `get_company_filings`, `get_company_facts`, `get_metric_history`, and `search_filing`.
+- Local stdio transport until authentication exists.
+- A contract test shows that the MCP and native paths return the same result for the same input.
+- Tool outputs are labeled as untrusted data for clients.
+
+**P3.6 Company profiles — narrow slice.**
+- Time box set at package start; proposal: three working weeks.
+- Categories: products, locations, and customers, extracted from 10-K filings only.
+- Anonymized disclosures (for example "Customer A, 12% of revenue") are a distinct fact type and
+  are never resolved to a named company without separate evidence.
+- Facts are versioned with status, validity period, first observation, last confirmation, and
+  evidence links. Extractions stay proposals until reviewed.
+- A labeled set and acceptance thresholds are fixed **before** the first measurement: precision
+  and recall per category, correct source attribution, detection of contradicting and outdated
+  facts, and cost per document.
+- If the time box ends before the thresholds are met, results and gaps are recorded, and further
+  work is planned again.
+
+### Phase 4
+
+**P4.1 Hosted public demo.** Requires the M5 subset in section 6. Read-only access, rate and
+spending limits, public corpus only, restore and rollback tested.
+
+**P4.2 Evaluation expansion.**
+- 150–200 reviewed questions from the public SEC corpus, split into development and untouched
+  holdout sets before any comparison.
+- Four separately reported dimensions: retrieval recall, citation accuracy, answer correctness,
+  and abstention accuracy.
+- Bootstrap confidence intervals and paired method comparisons.
+- An independent human review of a sample of model grades, with the agreement rate reported.
+- A small deterministic regression set runs in CI without paid providers.
+
+**P4.3 User feedback.** Three to five external users test the demo. Failures they find become
+regression cases after review.
+
+### Phase 5
+
+**P5.1 Native tools and routing.** Typed inputs and outputs, allowed sources per run, time and
+cost budgets, defined error states. Each tool is tested on its own.
+
+**P5.2 and P5.3 Quarter comparison.** Three variants answer the same questions with the same
+sources:
+- **A** standard RAG (one search);
+- **B** fixed pipeline (resolve periods, two scoped searches, merge, at most one follow-up search);
+- **C** LangGraph with state, conditional follow-up search, checkpoints, and resume.
+
+Before the first run, these are fixed: thresholds for answer quality, completeness, cost,
+latency, provider calls, error behavior, and resume. Maintainability is measured with:
+- files and lines changed to add one step to the workflow;
+- number of steps testable in isolation;
+- pass rate of interruption and resume tests, including restart after a paid step and evidence
+  deleted mid-run;
+- step-level trace coverage.
+
+C is enabled in the product only if it beats B on the fixed criteria. The M9 admission criteria
+in the delivery plan still apply to production use.
+
+**P5.4 Earnings analysis skill.** Defines what a skill is technically (input contract, steps,
+outputs, tests) using one complete workflow: current filing, earlier guidance, normalized
+numbers, deterministic deviations, supporting and contradicting statements, cited report.
+
+**P5.5 Archive MCP server.** Read-only search, evidence retrieval, and profiles over the shared
+context builder, under the same transport and labeling rules as P3.5.
+
+### Phase 6
+
+Acceptance criteria are written when a package is scheduled. P6.1 shows market data as its own
+source type with provider, timestamp, and data state, and respects plan and redistribution limits.
+
+## 6. Cross-cutting requirements and dependencies
+
+- **M2 lifecycle.** Manual SEC import (P3.1) uses the existing import path. Automatic
+  synchronization (P6.3) requires M2 Steps 3–5 (versions, index intent and reconciliation,
+  reprocessing). Profile re-verification after version changes in P3.6 must not assume Step 5;
+  it records the dependency.
+- **M5 subset for P4.1.** Authentication or an isolated read-only demo capability, secret
+  storage, HTTPS, spending limits, backup and restore, and rollback. The full M5 scope is not
+  required for the hosted demo.
+- **Invariants.** Every package keeps workspace boundaries, eligibility checks, evidence
+  validation, versioned configurations, and untrusted handling of model and tool output.
+- **Verification.** Each package follows the work-block order in `AGENTS.md` (backend, CI,
+  frontend, gate) and keeps live provider tests separate and opt-in.
+
+## 7. Open decisions
+
+| Topic | Needed before | Note |
+| --- | --- | --- |
+| Transcript source and rights | P2.4, P3.3 | P2.3 |
+| Runtime tools for models | P5.1 | `AGENTS.md` currently allows V1 runtime models no web-search or write-capable tools. Read-only archive and SEC tools fit this rule; external MCP tools (P6.1) need an explicit scope change in `01-product-scope.md`. |
+| Market data in scope | P6.1 | Scope excludes trading and advice; market data is reference data only. Licensing for the hosted demo must be confirmed. |
+| Skills touching advice | P6.4 | Skills such as investment theses or management credibility need a scope review before scheduling. |
+| Profile time box | P3.6 start | Proposal: three working weeks. |
+
+## 8. Out of scope for this roadmap
+
+- BM25 and further retrieval experiments (section 2).
+- A second, simplified backend or in-process processing mode.
+- A universal investor-relations scraper.
+- Automatic trading, price prediction, or investment recommendations.

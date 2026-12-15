@@ -1,9 +1,9 @@
 # Investment Research Archive — Delivery Plan
 
-**Status:** Active v1.11 — M2 Step 1 accepted locally; bounded M3 archive discovery implemented
+**Status:** Active v1.12 — M2 Step 1 accepted locally; bounded M3 archive discovery implemented; product order moved to [16-product-roadmap.md](./16-product-roadmap.md)
 **Approach:** Lean proof of value, then local-first vertical slices, evidence before agents
 
-**Related:** [01-product-scope.md](./01-product-scope.md), [02-system-design.md](./02-system-design.md), [03-domain-model.md](./03-domain-model.md), [04-security-and-operations.md](./04-security-and-operations.md), [07-m0-0-architecture-flows.md](./07-m0-0-architecture-flows.md), [08-m0-0-implementation-plan.md](./08-m0-0-implementation-plan.md), [09-m0-implementation-plan.md](./09-m0-implementation-plan.md), [10-m1-implementation-plan.md](./10-m1-implementation-plan.md), [12-m2-implementation-plan.md](./12-m2-implementation-plan.md), [13-m1-5-rag-quality-plan.md](./13-m1-5-rag-quality-plan.md)
+**Related:** [01-product-scope.md](./01-product-scope.md), [02-system-design.md](./02-system-design.md), [03-domain-model.md](./03-domain-model.md), [04-security-and-operations.md](./04-security-and-operations.md), [07-m0-0-architecture-flows.md](./07-m0-0-architecture-flows.md), [08-m0-0-implementation-plan.md](./08-m0-0-implementation-plan.md), [09-m0-implementation-plan.md](./09-m0-implementation-plan.md), [10-m1-implementation-plan.md](./10-m1-implementation-plan.md), [12-m2-implementation-plan.md](./12-m2-implementation-plan.md), [13-m1-5-rag-quality-plan.md](./13-m1-5-rag-quality-plan.md), [16-product-roadmap.md](./16-product-roadmap.md)
 
 ## 1. Delivery strategy
 
@@ -659,6 +659,11 @@ Start with one graph that plans a bounded set of archive searches, checks eviden
 Require tool allowlists, workspace enforcement, step/time/token/cost budgets, checkpoints, termination tests, traces, and agent-specific evaluation. The graph uses the existing retrieval and evidence services; it does not create a parallel RAG implementation.
 
 ## 15. Immediate next actions
+
+> **2026-12-15:** The order of product work is now defined in the
+> [product roadmap](./16-product-roadmap.md). The subsections below remain the record of the
+> stability closeout and the completed research UX blocks (usage and cost summary, confirmable
+> spelling suggestions). The compatibility boundaries below still apply.
 
 ### Stability closeout (2026-12-13)
 
