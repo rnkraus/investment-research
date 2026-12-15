@@ -347,6 +347,7 @@ def make_service(
     proposal: UnvalidatedGeneratedAnswer,
     *,
     generator_error: Exception | None = None,
+    answer_generator: AnswerGenerator | None = None,
     generation_input_builder: AnswerGenerationInputBuilder | None = None,
     support_evaluator: StatementSupportEvaluator | None = None,
     support_context_builder: StatementSupportContextBuilder | None = None,
@@ -361,7 +362,7 @@ def make_service(
     """Build a deterministic service and its observable untrusted generator."""
 
     generator = StaticAnswerGenerator(proposal, unit_of_work, generator_error)
-    generator_port: AnswerGenerator = generator
+    generator_port: AnswerGenerator = answer_generator or generator
     unit_of_work_factory: AnswerValidationUnitOfWorkFactory = unit_of_work.open
     clock_values = iter((ANSWER_CREATED_AT, ANSWER_COMPLETED_AT))
     identifier_values = count(start=100)

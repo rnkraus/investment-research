@@ -13,6 +13,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationResult,
+    ExactAnswerRequest,
     ResearchRetrievalResult,
 )
 from investment_research.modules.research.domain import Answer, AnswerStatement, ResearchRequest
@@ -69,6 +70,14 @@ class AnswerGenerationPreflight(Protocol):
 
     def preflight(self, generation_input: AnswerGenerationInput) -> None:
         """Reject invalid or oversized provider input before a paid attempt."""
+
+
+@runtime_checkable
+class AnswerRequestRenderer(Protocol):
+    """Optional provider-free rendering of the exact request an answer call would send."""
+
+    def render_request(self, generation_input: AnswerGenerationInput) -> ExactAnswerRequest:
+        """Return the request body without credentials, headers, or transport settings."""
 
 
 class ResearchRepository(Protocol):

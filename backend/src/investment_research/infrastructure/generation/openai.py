@@ -4,7 +4,7 @@ import json
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, TypedDict
 from uuid import UUID
 
 from openai import (
@@ -16,6 +16,12 @@ from openai import (
     OpenAI,
     OpenAIError,
 )
+
+# The SDK converts text_format with this private helper; keep it isolated to this adapter.
+# tests/unit/test_openai_answer_request_rendering.py pins it against the real SDK request.
+from openai.lib._parsing._responses import type_to_text_format_param
+from openai.types.responses import ToolParam
+from openai.types.shared_params import Reasoning
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from investment_research.modules.operations.domain import ProviderUsage
@@ -24,6 +30,7 @@ from investment_research.modules.research.contracts import (
     M1_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationInput,
     AnswerGenerationResult,
+    ExactAnswerRequest,
     ResearchModel,
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
@@ -146,6 +153,20 @@ class _OpenAIGeneratedAnswer(BaseModel):
     )
 
 
+class _ResponseArguments(TypedDict):
+    """Responses API arguments that the call and the exported request must share exactly."""
+
+    model: str
+    instructions: str
+    input: str
+    reasoning: Reasoning
+    max_output_tokens: int
+    store: bool
+    background: bool
+    tools: list[ToolParam]
+    truncation: Literal["disabled"]
+
+
 class OpenAIAnswerProviderConfigurationError(AnswerGenerationProviderConfigurationError):
     """A rejected OpenAI request with only its safe HTTP status retained."""
 
@@ -217,38 +238,53 @@ class OpenAIAnswerGenerator:
             logger.warning(f"answer_generation.provider_failed.{self.model}.{failure_reason}")
             raise
 
+    def render_request(self, generation_input: AnswerGenerationInput) -> ExactAnswerRequest:
+        """Return the exact request body _generate sends, without any provider call.
+
+        Credentials, headers, the client timeout, and other transport settings are not part of
+        the body and are never included.
+        """
+
+        proposal_schema = self._proposal_schema(generation_input)
+        body: dict[str, object] = {
+            **self._request_arguments(generation_input),
+            "text": {"format": type_to_text_format_param(proposal_schema)},
+        }
+        return ExactAnswerRequest.model_validate(
+            {"provider": "openai", "api": "responses", "body": json.loads(json.dumps(body))}
+        )
+
+    def _request_arguments(self, generation_input: AnswerGenerationInput) -> _ResponseArguments:
+        """Return the request arguments shared by the provider call and request rendering."""
+
+        return {
+            "model": self.model,
+            "instructions": self._request_instructions(generation_input),
+            "input": self._serialize_input(generation_input),
+            "reasoning": {"effort": "low"},
+            "max_output_tokens": self.max_output_tokens,
+            "store": False,
+            "background": False,
+            "tools": [],
+            "truncation": "disabled",
+        }
+
     def _generate(self, generation_input: AnswerGenerationInput) -> AnswerGenerationResult:
         """Make the provider call and apply the typed response contract."""
 
         proposal_schema = self._proposal_schema(generation_input)
-        instructions = self._request_instructions(generation_input)
+        arguments = self._request_arguments(generation_input)
         try:
             if self.local_validation_output is None and self.local_proposal_output is None:
                 response = self.client.responses.parse(
-                    model=self.model,
-                    instructions=instructions,
-                    input=self._serialize_input(generation_input),
+                    **arguments,
                     text_format=proposal_schema,
-                    reasoning={"effort": "low"},
-                    max_output_tokens=self.max_output_tokens,
-                    store=False,
-                    background=False,
-                    tools=[],
-                    truncation="disabled",
                     timeout=self.operation_timeout_seconds,
                 )
             else:
                 raw_response = self.client.responses.with_raw_response.parse(
-                    model=self.model,
-                    instructions=instructions,
-                    input=self._serialize_input(generation_input),
+                    **arguments,
                     text_format=proposal_schema,
-                    reasoning={"effort": "low"},
-                    max_output_tokens=self.max_output_tokens,
-                    store=False,
-                    background=False,
-                    tools=[],
-                    truncation="disabled",
                     timeout=self.operation_timeout_seconds,
                 )
                 try:

@@ -1,9 +1,14 @@
 """Shared synthetic research doubles for context-builder and answer-path seam tests."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from unittest.mock import Mock
 from uuid import UUID
+
+import httpx2
+from openai import OpenAI
 
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.answer_validation import GenerateValidatedAnswerService
@@ -118,3 +123,29 @@ class StaticRetrievalService:
     ) -> ResearchRetrievalResult:
         self.calls.append((context, retrieval_input))
         return self.result
+
+
+SYNTHETIC_API_KEY = "sk-synthetic-render-test-key"
+
+
+@contextmanager
+def capturing_openai_client() -> Iterator[tuple[OpenAI, list[httpx2.Request]]]:
+    """Return a real SDK client whose transport records requests and never leaves the process."""
+
+    captured: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        captured.append(request)
+        return httpx2.Response(400, json={"error": {"message": "synthetic rejection"}})
+
+    http_client = httpx2.Client(transport=httpx2.MockTransport(handler))
+    client = OpenAI(
+        api_key=SYNTHETIC_API_KEY,
+        base_url="https://synthetic.invalid/v1",
+        http_client=http_client,
+        max_retries=0,
+    )
+    try:
+        yield client, captured
+    finally:
+        client.close()

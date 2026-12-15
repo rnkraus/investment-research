@@ -57,10 +57,12 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationProfile,
     AnswerGenerationSource,
+    ExactAnswerRequest,
     PreparedGenerationInput,
     ResearchContext,
     ResearchProgressStage,
     ResearchRetrievalResult,
+    ResearchSourceHit,
     UnvalidatedGeneratedAnswer,
     ValidatedAnswerResult,
 )
@@ -73,6 +75,7 @@ from investment_research.modules.research.domain import (
     StatementSupportStatus,
     StatementType,
 )
+from investment_research.modules.research.errors import ResearchSourceIneligibleError
 from investment_research.modules.research.ports import (
     AnswerGenerationInputBuilder,
     AnswerGenerationPreflight,
@@ -81,6 +84,7 @@ from investment_research.modules.research.ports import (
     AnswerGenerationProviderRefusalError,
     AnswerGenerationProviderTransientError,
     AnswerGenerator,
+    AnswerRequestRenderer,
     AnswerValidationUnitOfWork,
     AnswerValidationUnitOfWorkFactory,
     ResearchRepository,
@@ -348,6 +352,23 @@ class _AccountedStatementSupportEvaluator:
         return ProviderOperationErrorCode.UNAVAILABLE
 
 
+def _canonical_source_matches(
+    canonical: CanonicalEvidenceSource, source: AnswerGenerationSource
+) -> bool:
+    """Require the canonical record to describe exactly the selected context passage."""
+
+    return (
+        canonical.retrieval_candidate_id == source.retrieval_candidate_id
+        and canonical.chunk_id == source.chunk_id
+        and canonical.document_id == source.document_id
+        and canonical.document_version_id == source.document_version_id
+        and canonical.structure_block_id == source.structure_block_id
+        and canonical.source_locator_kind == source.source_locator_kind
+        and canonical.page_number == source.page_number
+        and canonical.chunk_text == source.text
+    )
+
+
 class GenerateValidatedAnswerService:
     """Generate outside a transaction, then validate and persist one answer atomically."""
 
@@ -459,6 +480,71 @@ class GenerateValidatedAnswerService:
             on_rejection=on_rejection,
         )
 
+    def render_answer_request(
+        self, generation_input: AnswerGenerationInput
+    ) -> ExactAnswerRequest | None:
+        """Render the exact provider request without calling it.
+
+        Returns None when the generator cannot render requests, and when the answer path would
+        report an insufficient answer without any provider call for this input.
+        """
+
+        generator = self._answer_generator
+        if not isinstance(generator, AnswerRequestRenderer) or self._skips_generation(
+            generation_input
+        ):
+            return None
+        return generator.render_request(generation_input)
+
+    def _skips_generation(self, generation_input: AnswerGenerationInput) -> bool:
+        """Return whether an empty citable catalog makes the answer path skip the generator."""
+
+        return self._generation_input_builder is not None and not generation_input.sources
+
+    def read_context_sources(
+        self, context: WorkspaceContext, research_context: ResearchContext
+    ) -> tuple[ResearchSourceHit, ...]:
+        """Recheck every final-context source canonically and attach display metadata."""
+
+        retrieval_result = research_context.retrieval_result
+        if retrieval_result.request.workspace_id != context.workspace_id:
+            raise ResearchScopeError("research result is outside the active workspace")
+        research_context.require_consistency()
+        retrieval_run_id = retrieval_result.retrieval_run.id
+        hits: list[ResearchSourceHit] = []
+        with self._unit_of_work_factory() as unit_of_work:
+            for rank, source in enumerate(research_context.generation_input.sources, start=1):
+                canonical = unit_of_work.evidence_sources.get_source(
+                    context, retrieval_run_id, source.retrieval_candidate_id
+                )
+                if (
+                    canonical is None
+                    or not ValidateGeneratedAnswerService.is_source_eligible(
+                        context, retrieval_run_id, canonical
+                    )
+                    or not _canonical_source_matches(canonical, source)
+                ):
+                    raise ResearchSourceIneligibleError(
+                        "a final-context source is no longer eligible"
+                    )
+                hits.append(
+                    ResearchSourceHit(
+                        rank=rank,
+                        retrieval_candidate_id=source.retrieval_candidate_id,
+                        chunk_id=source.chunk_id,
+                        document_id=source.document_id,
+                        document_version_id=source.document_version_id,
+                        structure_block_id=source.structure_block_id,
+                        source_locator_kind=source.source_locator_kind,
+                        page_number=source.page_number,
+                        text=source.text,
+                        document_title=canonical.document_title,
+                        published_at=canonical.version_published_at,
+                        origin=canonical.origin,
+                    )
+                )
+        return tuple(hits)
+
     def _generate_prepared(
         self,
         context: WorkspaceContext,
@@ -542,7 +628,7 @@ class GenerateValidatedAnswerService:
     ) -> UnvalidatedGeneratedAnswer:
         """Call the generator unless an empty citable catalog makes the gap explicit."""
 
-        if self._generation_input_builder is not None and not generation_input.sources:
+        if self._skips_generation(generation_input):
             # An empty catalog cannot authorize a model call or manufacture evidence.
             return UnvalidatedGeneratedAnswer(
                 coverage_status=CoverageStatus.INSUFFICIENT,

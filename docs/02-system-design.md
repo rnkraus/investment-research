@@ -191,8 +191,8 @@ and explicit fallback reasons (`LUNA_RERANKING_UNAVAILABLE`, `SOURCES_TRIMMED_TO
 budget result; they are not stored separately.
 
 Answer generation consumes this context unchanged. Prompt export and sources-only (roadmap
-P2.1 and P2.2) must consume the same context rather than repeat retrieval, reranking,
-eligibility, or budget logic.
+P2.1 and P2.2) consume the same context through `build_with_service` rather than repeat
+retrieval, reranking, eligibility, or budget logic.
 
 `ResearchContext` validates that its generation input is a faithful projection of the retrieval
 result: same request and question, sources unmodified and in retrieval order (eligibility may
@@ -210,6 +210,53 @@ service once and calls only its provider-free `prepare_traced_generation_input`.
 needs the same generator configuration to render the exact API request. Separate preparation
 into its own service only when a consumer needs it without a generation service; until then a
 second abstraction would have no second caller.
+
+### Prompt export and sources-only
+
+`PrepareResearchOutputService`
+([`research_output.py`](../backend/src/investment_research/modules/research/research_output.py))
+serves the two output modes that never generate or validate an answer. Both make zero
+answer-model and evidence-checker calls, reserve no provider budget, and persist no answer or
+evidence span.
+
+- **Source eligibility.** Before any output, `GenerateValidatedAnswerService.read_context_sources`
+  checks the workspace, reruns `ResearchContext.require_consistency()`, and rereads every final
+  source in one unit of work. A source that is no longer active, deleted, temporally ineligible,
+  or different from its canonical record raises `ResearchSourceIneligibleError`; nothing is
+  returned partially.
+- **`ResearchContextSummary`.** The ranked hits (rank, canonical text, document title, page,
+  publication date, retrieval origin, document and version identifiers) plus trimmed count,
+  fallback reasons, and limits. It contains archive passages and titles: it must never be
+  logged or traced and is sent only to the requesting workspace's client. Sources-only returns
+  it as search hits, not confirmed evidence.
+- **Exact API request.** The OpenAI adapter renders the Responses API body that the answer call
+  would send (`render_request`), sharing its request parameters with the real call. The
+  structured-output schema comes from the SDK's own conversion, isolated in the adapter; an
+  offline mocked-transport test fails if the rendered body ever differs from what the SDK sends.
+  The body carries no credentials, headers, host, or timeout. Generators that cannot render a
+  request export `None`.
+- **Empty context.** When no eligible source survives, the answer path reports an insufficient
+  answer without calling the provider. Prompt export mirrors that: `exact_api_request` and its
+  estimate are `None`, `NO_ELIGIBLE_SOURCES` is kept, and the chat-ready prompt states the
+  evidence gap.
+- **Chat-ready prompt** (`chat-ready-research-prompt-v1`). Deterministic Markdown with the
+  question, citation rules, evidence gaps, and one section per source. Headings and labels are
+  generated only from application-owned values (rank, identifiers, page, date); the question,
+  document titles, and source text are untrusted and placed verbatim inside backtick fences
+  longer than any backtick run they contain, so they cannot add headings, links, or images to
+  the prompt structure. The prompt ends with a notice that answers produced from it outside the
+  archive are not verified against the original documents, and it carries no internal
+  verification status.
+- **Token estimates.** `ceil(characters / 4)` of the chat prompt and of the JSON-serialized
+  exact request, displayed as approximate (≈). They are not provider token counts.
+- **Dates.** Sources expose the document version's publication date, labeled "Published". It is
+  never presented as a reporting period; no canonical reporting-period field exists yet (see
+  roadmap P3.1 and P3.4).
+- **Costs.** These modes add no model cost. The retrieval costs already incurred for the
+  request (embedding and reranking operations) come from the recorded provider operations
+  (`ReadResearchUsageService`). The API attaches them to the export and sources-only stream
+  events, and the frontend shows them; unknown costs are labeled, never shown as zero. Until
+  that API step lands, the application service returns no cost figures.
 
 ### Initial retrieval strategy
 
