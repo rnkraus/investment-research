@@ -241,7 +241,8 @@ class ValidateGeneratedAnswerService:
                     )
             else:
                 evaluator = self._support_evaluator
-                assert isinstance(evaluator, ContextualStatementSupportEvaluator)
+                if not isinstance(evaluator, ContextualStatementSupportEvaluator):
+                    raise RuntimeError("contextual support inputs require a contextual evaluator")
                 judgments = {
                     ordinal: evaluator.evaluate_contextual(request)
                     for ordinal, request in contextual_inputs.items()

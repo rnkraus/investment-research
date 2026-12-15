@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import NamedTuple
 from uuid import UUID, uuid4
 
 from investment_research.modules.evidence.application import ValidateGeneratedAnswerService
@@ -29,6 +30,7 @@ from investment_research.modules.evidence.ports import (
     CanonicalEvidenceSourceReader,
     ContextualStatementSupportEvaluator,
     ContextualSupportBatch,
+    EvaluateContextualSupportBatch,
     EvidenceRepository,
     StatementSupportContextBuilder,
     StatementSupportEvaluator,
@@ -77,6 +79,7 @@ from investment_research.modules.research.ports import (
     AnswerGenerationProviderRefusalError,
     AnswerGenerationProviderTransientError,
     AnswerGenerator,
+    AnswerValidationUnitOfWork,
     AnswerValidationUnitOfWorkFactory,
     ResearchRepository,
 )
@@ -152,6 +155,14 @@ class _RecordingStatementSupportEvaluator:
             )
             for ordinal, request in requests.items()
         }
+
+
+class _PreValidation(NamedTuple):
+    """Snapshot decision plus the recorded support judgments it may replay."""
+
+    decision: EvidenceValidationDecision
+    support_evaluator: _RecordingStatementSupportEvaluator
+    observation_question: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -410,11 +421,46 @@ class GenerateValidatedAnswerService:
         if retrieval_result.request.workspace_id != context.workspace_id:
             raise ResearchScopeError("research result is outside the active workspace")
 
+        request_id = retrieval_result.request.id
+        answer = self._requested_answer(context, request_id)
+        generation_input = self._traced_generation_input(context, retrieval_result)
+        if on_context is not None:
+            # Selected context is source content, not a validated answer or a provider receipt.
+            on_context(generation_input)
+        if progress is not None:
+            progress(request_id, "GENERATING_ANSWER")
+        generated_answer = self._generate_or_report_insufficient(context, generation_input)
+        if progress is not None:
+            progress(request_id, "VALIDATING_EVIDENCE")
+        pre_validation = self._pre_validate(
+            context, retrieval_result, generation_input, generated_answer
+        )
+        if progress is not None:
+            progress(request_id, "SAVING_RESULT")
+        result, decision = self._persist_validated_answer(
+            context,
+            retrieval_result,
+            answer,
+            generation_input,
+            generated_answer,
+            pre_validation,
+        )
+
+        if not decision.accepted:
+            if self._rejection_diagnostic is not None:
+                self._rejection_diagnostic(generated_answer, decision)
+            if on_rejection is not None:
+                on_rejection(generated_answer, decision)
+        return result
+
+    def _requested_answer(self, context: WorkspaceContext, research_request_id: UUID) -> Answer:
+        """Create the first lifecycle snapshot with server-owned identity and versions."""
+
         created_at = self._aware_utc_now()
-        answer = Answer(
+        return Answer(
             id=self._identifier_factory(),
             workspace_id=context.workspace_id,
-            research_request_id=retrieval_result.request.id,
+            research_request_id=research_request_id,
             version_number=1,
             state=AnswerState.REQUESTED,
             generator_version=self._generation_profile.generator_version,
@@ -422,6 +468,14 @@ class GenerateValidatedAnswerService:
             prompt_version=self._generation_profile.prompt_version,
             created_at=created_at,
         )
+
+    def _traced_generation_input(
+        self,
+        context: WorkspaceContext,
+        retrieval_result: ResearchRetrievalResult,
+    ) -> AnswerGenerationInput:
+        """Build the model context inside the research.context trace span."""
+
         with trace_operation(
             self._tracer,
             "research.context",
@@ -430,23 +484,34 @@ class GenerateValidatedAnswerService:
             generation_input = self.prepare_generation_input(context, retrieval_result)
             if span is not None:
                 span.set_attribute("chunk.count", len(generation_input.sources))
-        if on_context is not None:
-            # Selected context is source content, not a validated answer or a provider receipt.
-            on_context(generation_input)
-        if progress is not None:
-            progress(retrieval_result.request.id, "GENERATING_ANSWER")
+        return generation_input
+
+    def _generate_or_report_insufficient(
+        self,
+        context: WorkspaceContext,
+        generation_input: AnswerGenerationInput,
+    ) -> UnvalidatedGeneratedAnswer:
+        """Call the generator unless an empty citable catalog makes the gap explicit."""
+
         if self._generation_input_builder is not None and not generation_input.sources:
             # An empty catalog cannot authorize a model call or manufacture evidence.
-            generated_answer = UnvalidatedGeneratedAnswer(
+            return UnvalidatedGeneratedAnswer(
                 coverage_status=CoverageStatus.INSUFFICIENT,
                 rendered_text=self._insufficient_message,
                 statements=(),
                 missing_information=self._insufficient_message,
             )
-        else:
-            generated_answer = self._generate_answer(context, generation_input)
-        if progress is not None:
-            progress(retrieval_result.request.id, "VALIDATING_EVIDENCE")
+        return self._generate_answer(context, generation_input)
+
+    def _pre_validate(
+        self,
+        context: WorkspaceContext,
+        retrieval_result: ResearchRetrievalResult,
+        generation_input: AnswerGenerationInput,
+        generated_answer: UnvalidatedGeneratedAnswer,
+    ) -> _PreValidation:
+        """Validate against a detached source snapshot so support calls hold no transaction."""
+
         source_snapshot = self._load_source_snapshot(
             context,
             retrieval_result.retrieval_run.id,
@@ -461,102 +526,119 @@ class GenerateValidatedAnswerService:
             and requested_observation_date(generation_input.question) is not None
             else None
         )
-        initial_decision = ValidateGeneratedAnswerService(
-            source_reader=source_snapshot,
-            support_evaluator=support_evaluator,
-            support_context_builder=self._support_context_builder,
-            evaluate_support_batch=(
-                support_evaluator.evaluate_batch if self._batch_contextual_support else None
-            ),
-        ).validate(
+        decision = self._validate(
             context,
             retrieval_result.retrieval_run.id,
             generated_answer,
+            source_reader=source_snapshot,
+            support_evaluator=support_evaluator,
+            evaluate_support_batch=(
+                support_evaluator.evaluate_batch if self._batch_contextual_support else None
+            ),
             observation_question=observation_question,
         )
+        return _PreValidation(decision, support_evaluator, observation_question)
 
-        if progress is not None:
-            progress(retrieval_result.request.id, "SAVING_RESULT")
+    def _persist_validated_answer(
+        self,
+        context: WorkspaceContext,
+        retrieval_result: ResearchRetrievalResult,
+        answer: Answer,
+        generation_input: AnswerGenerationInput,
+        generated_answer: UnvalidatedGeneratedAnswer,
+        pre_validation: _PreValidation,
+    ) -> tuple[ValidatedAnswerResult, EvidenceValidationDecision]:
+        """Revalidate against canonical state and persist the terminal answer atomically."""
+
+        retrieval_run_id = retrieval_result.retrieval_run.id
         with self._unit_of_work_factory() as unit_of_work:
             unit_of_work.research.add_answer(context, answer)
-            answer = self._advance_answer(
-                unit_of_work.research,
-                context,
-                answer,
-                state=AnswerState.RETRIEVING,
-            )
-            answer = self._advance_answer(
-                unit_of_work.research,
-                context,
-                answer,
-                state=AnswerState.GENERATING,
-                retrieval_run_id=retrieval_result.retrieval_run.id,
-            )
-            answer = self._advance_answer(
-                unit_of_work.research,
-                context,
-                answer,
-                state=AnswerState.VALIDATING,
-            )
-            decision = initial_decision
-            if initial_decision.accepted and initial_decision.statements:
-                decision = ValidateGeneratedAnswerService(
-                    source_reader=unit_of_work.evidence_sources,
-                    support_evaluator=_RecordedStatementSupportEvaluator(support_evaluator.results),
-                    support_context_builder=self._support_context_builder,
-                    evaluate_support_batch=(
-                        support_evaluator.replay_batch if self._batch_contextual_support else None
-                    ),
-                ).validate(
+            for state in (AnswerState.RETRIEVING, AnswerState.GENERATING, AnswerState.VALIDATING):
+                answer = self._advance_answer(
+                    unit_of_work.research,
                     context,
-                    retrieval_result.retrieval_run.id,
-                    generated_answer,
-                    observation_question=observation_question,
+                    answer,
+                    state=state,
+                    retrieval_run_id=(
+                        retrieval_run_id if state is AnswerState.GENERATING else None
+                    ),
                 )
-            completed_at = self._aware_utc_now()
+            decision = pre_validation.decision
+            if decision.accepted and decision.statements:
+                # Replay recorded support judgments; canonical sources may not have changed.
+                recorded = pre_validation.support_evaluator
+                decision = self._validate(
+                    context,
+                    retrieval_run_id,
+                    generated_answer,
+                    source_reader=unit_of_work.evidence_sources,
+                    support_evaluator=_RecordedStatementSupportEvaluator(recorded.results),
+                    evaluate_support_batch=(
+                        recorded.replay_batch if self._batch_contextual_support else None
+                    ),
+                    observation_question=pre_validation.observation_question,
+                )
             result = self._build_terminal_result(
                 answer=answer,
                 decision=decision,
-                completed_at=completed_at,
+                completed_at=self._aware_utc_now(),
                 generation_input=generation_input,
             )
             if not unit_of_work.research.update_answer(context, result.answer):
                 raise RuntimeError("answer disappeared before its terminal transition")
             if result.answer.state is AnswerState.STREAMED:
-                unit_of_work.research.add_statements(
-                    context,
-                    result.answer,
-                    result.statements,
-                )
-                result = self._reuse_canonical_evidence_spans(
-                    context,
-                    unit_of_work.evidence,
-                    result,
-                )
-                unit_of_work.flush()
-                for statement in result.statements:
-                    relationships = tuple(
-                        relationship
-                        for relationship in result.statement_evidence
-                        if relationship.answer_statement_id == statement.id
-                    )
-                    unit_of_work.evidence.add_statement_evidence(
-                        context,
-                        statement.id,
-                        relationships,
-                    )
+                result = self._persist_streamed_statements(context, unit_of_work, result)
             unit_of_work.evidence.add_answer_validations(
                 context,
                 result.answer.id,
                 result.validations,
             )
+        return result, decision
 
-        if not decision.accepted:
-            if self._rejection_diagnostic is not None:
-                self._rejection_diagnostic(generated_answer, decision)
-            if on_rejection is not None:
-                on_rejection(generated_answer, decision)
+    def _persist_streamed_statements(
+        self,
+        context: WorkspaceContext,
+        unit_of_work: AnswerValidationUnitOfWork,
+        result: ValidatedAnswerResult,
+    ) -> ValidatedAnswerResult:
+        """Stage accepted statements and link each to its canonical evidence spans."""
+
+        unit_of_work.research.add_statements(context, result.answer, result.statements)
+        result = self._reuse_canonical_evidence_spans(context, unit_of_work.evidence, result)
+        unit_of_work.flush()
+        for statement in result.statements:
+            relationships = tuple(
+                relationship
+                for relationship in result.statement_evidence
+                if relationship.answer_statement_id == statement.id
+            )
+            unit_of_work.evidence.add_statement_evidence(context, statement.id, relationships)
         return result
+
+    def _validate(
+        self,
+        context: WorkspaceContext,
+        retrieval_run_id: UUID,
+        generated_answer: UnvalidatedGeneratedAnswer,
+        *,
+        source_reader: CanonicalEvidenceSourceReader,
+        support_evaluator: StatementSupportEvaluator,
+        evaluate_support_batch: EvaluateContextualSupportBatch | None,
+        observation_question: str | None,
+    ) -> EvidenceValidationDecision:
+        """Run the evidence validator with this service's shared support configuration."""
+
+        return ValidateGeneratedAnswerService(
+            source_reader=source_reader,
+            support_evaluator=support_evaluator,
+            support_context_builder=self._support_context_builder,
+            evaluate_support_batch=evaluate_support_batch,
+        ).validate(
+            context,
+            retrieval_run_id,
+            generated_answer,
+            observation_question=observation_question,
+        )
 
     def _load_source_snapshot(
         self,
