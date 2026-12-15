@@ -165,6 +165,9 @@ mechanically would hide their ordering or only move argument lists):
 **P2.2 Sources only.**
 - Same pipeline and permissions as answer mode. Rank, text, title, page, period, and origin are
   shown, with a direct link to the source location.
+- Period is partially open: no canonical reporting period exists yet, so sources show the
+  publication date, labeled "Published" and never as a period. A reporting period follows from
+  P3.1 (filing metadata) and P3.4 (XBRL).
 - Zero answer-model and evidence-checker calls (tested). The UI labels results as search hits,
   not confirmed evidence.
 - Deferred from P1.3 (integration): for identical input, sources only, prompt export, and answer

@@ -5,9 +5,21 @@ from enum import StrEnum
 from typing import Annotated, Literal, Self
 from uuid import UUID
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    field_validator,
+    model_validator,
+)
 
-from investment_research.modules.documents.domain import SourceAttributionScope, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    DocumentTitle,
+    SourceAttributionScope,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.domain import (
     AnswerValidation,
@@ -33,6 +45,7 @@ from investment_research.modules.search.contracts import (
 from investment_research.modules.search.domain import (
     QueryText,
     RetrievalCandidate,
+    RetrievalOrigin,
     RetrievalRun,
 )
 from investment_research.modules.search.fusion_contracts import (
@@ -426,6 +439,81 @@ class ResearchContext(ImmutableResearchContract):
             in LUNA_SELECTOR_VERSIONS
         ):
             raise ValueError("Luna fallback reason contradicts a Luna-selected retrieval run")
+
+
+class ResearchOutputMode(StrEnum):
+    """What the client receives from one research request built on the shared context."""
+
+    ANSWER = "answer"
+    PROMPT_EXPORT = "prompt_export"
+    SOURCES_ONLY = "sources_only"
+
+
+class ResearchSourceHit(ImmutableResearchContract):
+    """One final-context passage with canonical display metadata; a search hit, not evidence."""
+
+    rank: FinalContextRank
+    retrieval_candidate_id: UUID
+    chunk_id: UUID
+    document_id: UUID
+    document_version_id: UUID
+    structure_block_id: UUID
+    source_locator_kind: SourceLocatorKind
+    page_number: int | None = Field(default=None, ge=1)
+    text: str = Field(min_length=1, max_length=100_000)
+    document_title: DocumentTitle | None = None
+    published_at: AwareDatetime | None = None
+    origin: RetrievalOrigin
+
+
+class ExactAnswerRequest(ImmutableResearchContract):
+    """Provider request body the answer call would send, without credentials or transport."""
+
+    provider: Literal["openai"]
+    api: Literal["responses"]
+    body: dict[str, JsonValue]
+
+
+class ResearchContextSummary(ImmutableResearchContract):
+    """Final context, with canonical source text, for prompt export and sources-only output.
+
+    It contains archive passages and document titles: never log or trace it, and send it only
+    to the requesting workspace's client.
+    """
+
+    research_request_id: UUID
+    sources: tuple[ResearchSourceHit, ...] = Field(max_length=MAX_CONTEXT_CHUNKS)
+    trimmed_source_count: int = Field(ge=0, le=MAX_CONTEXT_CHUNKS)
+    fallback_reasons: tuple[ResearchContextFallback, ...] = ()
+    context_chunk_limit: int | None = Field(default=None, ge=1, le=MAX_CONTEXT_CHUNKS)
+    context_character_limit: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def require_ranked_sources(self) -> Self:
+        """Keep ranks contiguous in final-context order."""
+
+        if tuple(source.rank for source in self.sources) != tuple(range(1, len(self.sources) + 1)):
+            raise ValueError("source hits must be ranked 1..n in final-context order")
+        return self
+
+
+class ResearchPromptExport(ImmutableResearchContract):
+    """Exported prompts for use outside the archive; carries no verification status."""
+
+    context: ResearchContextSummary
+    exact_api_request: ExactAnswerRequest | None
+    exact_api_request_estimated_tokens: int | None = Field(default=None, ge=0)
+    chat_prompt: str = Field(min_length=1)
+    chat_prompt_version: ConfigurationVersion
+    chat_prompt_estimated_tokens: int = Field(ge=0)
+
+    @model_validator(mode="after")
+    def require_estimate_with_request(self) -> Self:
+        """Keep the exact-request estimate present exactly when the request is present."""
+
+        if (self.exact_api_request is None) != (self.exact_api_request_estimated_tokens is None):
+            raise ValueError("exact request and its token estimate must be present together")
+        return self
 
 
 class UnvalidatedEvidenceReference(ImmutableResearchContract):

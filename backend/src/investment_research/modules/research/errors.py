@@ -10,3 +10,7 @@ class ResearchProviderUnavailableError(RuntimeError):
         super().__init__("research provider is unavailable")
         self.research_request_id = research_request_id
         self.retriable = retriable
+
+
+class ResearchSourceIneligibleError(ValueError):
+    """A final-context source no longer passes canonical eligibility at output time."""
