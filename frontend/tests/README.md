@@ -13,6 +13,7 @@ This directory contains deterministic tests for frontend-owned behavior and the 
 | `publication-date.test.mjs`  | Verifies local calendar formatting, leap days, and timezone boundaries for the upload default.                    |
 | `product.test.mjs`           | Verifies product identity, fixture boundaries, and automatic-processing copy.                                     |
 | `research-session.test.mjs`  | Verifies stream order, cited completion, insufficient evidence, safe failure, and source binding.                 |
+| `research-request.test.mjs`  | Verifies research request mapping, model fallback, spelling segments, usage text, and citation labels.            |
 | `pnpm contracts:check`       | Verifies that generated TypeScript declarations match the committed OpenAPI snapshot.                             |
 
 ```mermaid

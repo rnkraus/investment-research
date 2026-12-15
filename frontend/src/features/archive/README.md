@@ -6,25 +6,31 @@ PostgreSQL, or parse document content.
 
 ## Current files
 
-| File                          | Responsibility                                                                         |
-| ----------------------------- | -------------------------------------------------------------------------------------- |
-| `copy.ts`                     | Centralizes English feature text and defaults for later localization.                  |
-| `research-workspace.tsx`      | Composes the compact header, collapsible import panel, and archive research workspace. |
-| `archive-research.tsx`        | Loads the saved-document catalog and coordinates explicit research scope.              |
-| `archive-passage-search.tsx`  | Renders archive search modes and scoped results.                                       |
-| `keyword-strategy-select.tsx` | Shares the keyword strategy choices and default between both views.                    |
-| `document-selection.ts`       | Keeps bounded selection and empty-scope admission independent of React.                |
-| `document-deletion.ts`        | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
-| `document-deletion-panel.tsx` | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
-| `document-workflow.tsx`       | Captures one PDF or pasted-text original and polls its background-processing status.   |
-| `processing-state.ts`         | Defines polling completion and fail-closed research admission.                         |
-| `publication-date.ts`         | Formats the user's local calendar day for the editable publication-date default.       |
-| `research-session.ts`         | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
-| `research-workflow.tsx`       | Loads model choices, asks a bounded question, and opens exact source evidence.         |
-| `retrieval-context.tsx`       | Displays ordered selected passages separately from validated answer citations.         |
-| `source-anchor.ts`            | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
-| `source-viewer.tsx`           | Resolves and renders an authorized immutable PDF or pasted-text source.                |
-| `original-viewer.tsx`         | Opens a complete authorized original without claiming citation validation.             |
+| File                            | Responsibility                                                                         |
+| ------------------------------- | -------------------------------------------------------------------------------------- |
+| `copy.ts`                       | Centralizes English feature text and defaults for later localization.                  |
+| `research-workspace.tsx`        | Composes the compact header, collapsible import panel, and archive research workspace. |
+| `archive-research.tsx`          | Loads the saved-document catalog and coordinates explicit research scope.              |
+| `archive-passage-search.tsx`    | Renders archive search modes and scoped results.                                       |
+| `keyword-strategy-select.tsx`   | Shares the keyword strategy choices and default between both views.                    |
+| `document-selection.ts`         | Keeps bounded selection and empty-scope admission independent of React.                |
+| `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
+| `document-deletion-panel.tsx`   | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
+| `document-workflow.tsx`         | Captures one PDF or pasted-text original and polls its background-processing status.   |
+| `processing-state.ts`           | Defines polling completion and fail-closed research admission.                         |
+| `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
+| `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
+| `research-workflow.tsx`         | Coordinates the question, spelling check, research stream, and answer display.         |
+| `research-request.ts`           | Builds the research request and formats usage, spelling, and citation labels.          |
+| `use-research-model-options.ts` | Loads model options and keeps both model choices inside the offered set.               |
+| `research-model-settings.tsx`   | Renders the generation and support model selects.                                      |
+| `research-progress.tsx`         | Shows the running research stages.                                                     |
+| `research-citation.tsx`         | Renders one grouped citation with its original link and cited text.                    |
+| `citation-preview.tsx`          | Shows the cited original beside the answer on wide screens.                            |
+| `retrieval-context.tsx`         | Displays ordered selected passages separately from validated answer citations.         |
+| `source-anchor.ts`              | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
+| `source-viewer.tsx`             | Resolves and renders an authorized immutable PDF or pasted-text source.                |
+| `original-viewer.tsx`           | Opens a complete authorized original without claiming citation validation.             |
 
 ## Workspace presentation
 

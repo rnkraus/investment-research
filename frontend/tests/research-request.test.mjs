@@ -1,0 +1,192 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  DEFAULT_RESEARCH_MODEL,
+  acceptedSpelling,
+  availableModel,
+  buildResearchRequestInput,
+  citationLocation,
+  citationRankLabel,
+  formatResearchUsage,
+  isModelSelectionReady,
+  isSearchMode,
+  modelLabel,
+  spellingSegments,
+} from "../src/features/archive/research-request.ts";
+
+const DOCUMENT_ID = "10000000-0000-4000-8000-000000000001";
+
+function options(overrides = {}) {
+  return {
+    provider_enabled: true,
+    generation_models: ["gpt-6.2-sol", "gpt-6-luna"],
+    support_models: ["gpt-6.2-sol"],
+    query_decomposition_enabled: true,
+    automatic_query_decomposition_enabled: true,
+    luna_reranking_enabled: true,
+    luna_monthly_used: null,
+    luna_monthly_limit: null,
+    ...overrides,
+  };
+}
+
+function choices(overrides = {}) {
+  return {
+    question: "What was revenue?",
+    searchMode: "standard",
+    lexicalStrategy: "weighted_or",
+    generationModel: "gpt-6-luna",
+    supportModel: "gpt-6.2-sol",
+    filters: { company_id: undefined },
+    documentIds: [DOCUMENT_ID],
+    ...overrides,
+  };
+}
+
+test("research input waits for both the document scope and model options", () => {
+  assert.equal(buildResearchRequestInput(choices(), undefined), undefined);
+  assert.equal(
+    buildResearchRequestInput(choices({ documentIds: undefined }), options()),
+    undefined,
+  );
+});
+
+test("standard provider search keeps the chosen models and current scope", () => {
+  const input = buildResearchRequestInput(choices(), options());
+  assert.deepEqual(input, {
+    question: "What was revenue?",
+    lexical_strategy: "weighted_or",
+    decompose_query: false,
+    query_decomposition_mode: undefined,
+    rerank_with_luna: false,
+    luna_strategy: undefined,
+    generation_model: "gpt-6-luna",
+    support_model: "gpt-6.2-sol",
+    context: {
+      company_id: undefined,
+      document_ids: [DOCUMENT_ID],
+      temporal_mode: "CURRENT",
+    },
+  });
+});
+
+test("search modes map to exactly one enabled server option", () => {
+  const build = (searchMode, overrides) =>
+    buildResearchRequestInput(choices({ searchMode }), options(overrides));
+  assert.equal(build("decomposition").decompose_query, true);
+  assert.equal(build("automatic").query_decomposition_mode, "auto");
+  assert.equal(build("luna").rerank_with_luna, true);
+  assert.equal(build("luna").luna_strategy, undefined);
+  assert.equal(build("pointwise").rerank_with_luna, true);
+  assert.equal(build("pointwise").luna_strategy, "pointwise");
+  assert.equal(
+    build("pointwise", { luna_reranking_enabled: false }).rerank_with_luna,
+    false,
+  );
+  assert.equal(
+    build("decomposition", { query_decomposition_enabled: false })
+      .decompose_query,
+    false,
+  );
+});
+
+test("deterministic mode ignores provider-only choices", () => {
+  const input = buildResearchRequestInput(
+    choices(),
+    options({ provider_enabled: false }),
+  );
+  assert.equal(input.lexical_strategy, undefined);
+  assert.equal(input.generation_model, DEFAULT_RESEARCH_MODEL);
+  assert.equal(input.support_model, DEFAULT_RESEARCH_MODEL);
+});
+
+test("model choices stay inside the offered models", () => {
+  assert.equal(availableModel("gpt-6-luna", ["gpt-6-luna"]), "gpt-6-luna");
+  assert.equal(
+    availableModel("gpt-6-luna", ["gpt-6.1-terra"]),
+    "gpt-6.1-terra",
+  );
+  assert.equal(availableModel("gpt-6-luna", []), DEFAULT_RESEARCH_MODEL);
+  assert.equal(
+    isModelSelectionReady(undefined, "gpt-6-luna", "gpt-6-luna"),
+    false,
+  );
+  assert.equal(
+    isModelSelectionReady(options(), "gpt-6-luna", "gpt-6.2-sol"),
+    true,
+  );
+  assert.equal(
+    isModelSelectionReady(options(), "gpt-6-luna", "gpt-6-luna"),
+    false,
+  );
+  assert.equal(
+    isModelSelectionReady(
+      options({ provider_enabled: false }),
+      "gpt-6-luna",
+      "gpt-6-luna",
+    ),
+    true,
+  );
+});
+
+test("search mode guard accepts only known modes", () => {
+  assert.equal(isSearchMode("pointwise"), true);
+  assert.equal(isSearchMode("other"), false);
+});
+
+test("model labels fall back to the server identifier", () => {
+  assert.notEqual(modelLabel("gpt-6.2-sol"), "gpt-6.2-sol");
+  assert.equal(modelLabel("future-model"), "future-model");
+});
+
+test("spelling segments count code points and rebuild the accepted question", () => {
+  const segments = spellingSegments("🙂 revnue now", [
+    { start: 2, end: 8, replacement: "revenue" },
+  ]);
+  assert.deepEqual(segments, [
+    { start: 0, text: "🙂 ", changed: false },
+    { start: 2, text: "revenue", changed: true },
+    { start: 8, text: " now", changed: false },
+  ]);
+  assert.equal(acceptedSpelling(segments), "🙂 revenue now");
+});
+
+test("usage line reports known values and always excludes vector charges", () => {
+  const text = formatResearchUsage({
+    generation_model: "future-model",
+    input_tokens: 1200,
+    output_tokens: 34,
+    estimated_cost_micro_usd: 1500,
+    conservative_cost_micro_usd: 0,
+    unknown_usage_attempts: 1,
+  });
+  assert.equal(
+    text,
+    "future-model · 1,200 input tokens · 34 output tokens · Est. $0.0015 · Some usage unavailable · Vector database query charges excluded",
+  );
+});
+
+test("citation location spans text ranges and labels PDF pages", () => {
+  const first = { kind: "TEXT_PASSAGE", start_character: 9, end_character: 20 };
+  const last = { kind: "TEXT_PASSAGE", start_character: 21, end_character: 40 };
+  assert.match(citationLocation(first, last), /10–40$/);
+  assert.match(citationLocation(first, undefined), /10–20$/);
+  assert.match(
+    citationLocation({ kind: "PDF_PAGE", page: 3 }, undefined),
+    / 3$/,
+  );
+  assert.equal(citationLocation(undefined, undefined), undefined);
+});
+
+test("citation ranks are distinct, sorted, and omitted when unknown", () => {
+  assert.equal(citationRankLabel([{}, {}]), undefined);
+  assert.match(
+    citationRankLabel([
+      { retrievalRank: 4 },
+      { retrievalRank: 2 },
+      { retrievalRank: 4 },
+    ]),
+    /#2, #4$/,
+  );
+});
