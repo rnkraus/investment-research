@@ -486,6 +486,15 @@ credential-free deterministic provider implementations and incurs no OpenAI or P
 scans application logs for protected values and removes its containers, networks, volumes, and
 uniquely tagged acceptance image after success or failure.
 
+The M1 verifier runs every Playwright spec in `frontend/e2e/`. Specs that answer API calls with
+synthetic routed responses, such as `research-output-modes.spec.ts` for prompt export and
+sources-only, can also run against a local web server alone. Start `pnpm dev` in `frontend/`, then
+run from the repository root:
+
+```shell
+pnpm --filter @investment-research/frontend test:browser e2e/research-output-modes.spec.ts
+```
+
 ### Compare individual and batched evidence checks
 
 From `backend/`, preview the comparison and its estimated upper cost bound:

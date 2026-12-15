@@ -3,6 +3,7 @@
 import json
 import math
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import cast
 from uuid import UUID
 
@@ -361,3 +362,36 @@ def test_untrusted_document_titles_cannot_change_the_prompt_structure() -> None:
         hit.document_id,
         hit.document_version_id,
     )
+
+
+def test_chat_prompt_names_each_source_with_ids_title_page_and_publication_date() -> None:
+    harness = Harness()
+    research_context = harness.context_service.build(make_context(), harness.input)
+    hit = harness.service.read_context_sources(make_context(), research_context)[0]
+    dated = hit.model_copy(
+        update={
+            "document_title": "Synthetic annual report",
+            "published_at": datetime(2026, 2, 20, 12, tzinfo=UTC),
+        }
+    )
+    summary = ResearchContextSummary(
+        research_request_id=research_context.retrieval_result.request.id,
+        sources=(dated,),
+        trimmed_source_count=0,
+    )
+
+    prompt = render_chat_prompt(research_context, summary)
+
+    for line in (
+        "### Source S1",
+        "- Citation label: [S1]",
+        f"- Source ID: {dated.retrieval_candidate_id}",
+        f"- Document: {dated.document_id} (version {dated.document_version_id})",
+        "- Page: 2",
+        "- Published: 2026-02-20",
+        "Cite every factual statement with its source label in square brackets, such as [S1].",
+    ):
+        assert line in prompt.splitlines()
+    assert "```text\nSynthetic annual report\n```" in prompt
+    assert SOURCE_TEXT in prompt
+    assert "period" not in prompt.lower()

@@ -12,6 +12,8 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `query_planning.py`         | Detects explicit search goals and merges bounded, accounted lexical refinements.           |
 | `reranking.py`              | Reserves quota/cost, validates one reranking attempt, and finalizes usage outside retrieval transactions. |
 | `answer_validation.py`      | Accounts for generation and support, validates evidence, and saves terminal answers.      |
+| `research_context.py`       | Builds the one shared research context that every output mode consumes.                   |
+| `research_output.py`        | Builds prompt-export and sources-only outputs without answer or evidence-check calls.     |
 | `errors.py`                 | Defines the safe provider failure shared by retrieval and answer generation.              |
 | `contracts.py`              | Defines strict retrieval, generation, and validated-answer boundary values.               |
 | `citable_unit_contracts.py` | Defines immutable source snapshots, exact range identities, and bounded request catalogs. |
@@ -434,6 +436,15 @@ Quality scoring remains unchanged: a wider exact unit can still fail reviewed co
 though canonical validation passes. The deterministic revenue regression now selects the exact
 reviewed sentence without its heading. Historical v1 live results keep their precision penalty;
 integration success is not live quality acceptance.
+
+## Output modes
+
+Answer, prompt export, and sources-only share `BuildResearchContextService`. Prompt export and
+sources-only (`PrepareResearchOutputService`) recheck every final source canonically, then return
+a `ResearchContextSummary` or a `ResearchPromptExport` without reserving, calling, or recording an
+answer or evidence-check operation. Both contain archive text and must never be logged or traced.
+[Design and limits](../../../../../docs/02-system-design.md#prompt-export-and-sources-only) ·
+[Stream contract](../../../../../docs/11-m1-contracts.md)
 
 ## Answer-generation boundary
 

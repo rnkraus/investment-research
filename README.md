@@ -56,6 +56,13 @@ passage. The model selects source IDs. The server resolves their exact passages 
 eligibility. A separate model call checks support for all proposed claims in one batch. Where
 evidence is incomplete or conflicting, the app reports that outcome.
 
+The same search can also end without an answer. **Sources only** lists the ranked passages as
+search hits, with page, publication date, and a link to the original. **Export prompt** returns
+a chat-ready Markdown prompt and, when available, the exact API request. You can copy or
+download either one. Neither mode calls the answer or evidence-check model.
+The archive does not verify external answers against the original documents.
+[Output modes](docs/02-system-design.md#prompt-export-and-sources-only)
+
 Celery workers handle ingestion. PostgreSQL holds the canonical records, immutable originals
 live in S3-compatible storage, and Pinecone is a rebuildable index. The archive can also be
 searched directly by keyword, vector similarity, or both, with filters such as company, date,
