@@ -286,7 +286,7 @@ def test_heading_splits_still_fail_closed_at_the_existing_unit_limit() -> None:
 @pytest.mark.parametrize("stale_version", ["m1-5-citable-units-en-v1", "m1-5-citable-units-en-v2"])
 def test_unit_policy_v3_does_not_accept_stale_catalogs(stale_version: str) -> None:
     payload = make_catalog(make_source("Evidence.")).model_dump(mode="json")
-    assert payload["unit_policy_version"] == "m1-5-citable-units-en-v3"
+    assert payload["unit_policy_version"] == "m1-5-citable-units-en-v4"
     payload["unit_policy_version"] = stale_version
 
     with pytest.raises(ValidationError):
@@ -648,3 +648,14 @@ def test_catalog_rejects_unexplained_gap_even_with_valid_handles_and_text() -> N
 
     with pytest.raises(ValidationError, match="invalid ranges"):
         CitableUnitCatalog.model_validate(payload)
+
+
+def test_pdf_short_forecast_tail_keeps_subject_and_exact_offsets() -> None:
+    forecast = "Expect enterprise storage demand to remain strong next year."
+    text = "Capacity plans " * 51 + forecast
+    catalog = make_catalog(make_source(text, pdf=True))
+    assert len(catalog.units) == 2
+    assert catalog.units[-1].text.endswith(forecast)
+    assert " ".join(unit.text for unit in catalog.units) == text
+    assert all(len(unit.text) <= M1_5_CITABLE_UNIT_CHARACTER_LIMIT for unit in catalog.units)
+    assert not make_catalog(make_source(text, pdf=False)).units[-1].text.endswith(forecast)
