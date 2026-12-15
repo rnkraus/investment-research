@@ -82,7 +82,7 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | P2.2 | Sources only | A | P1.3 |
 | P2.3 | Transcript source decision | A | — |
 | P2.4 | Focus documents plus archive | B | P1.3, P2.3 |
-| P2.5 | Follow-up questions and conversation context | B | P1.3 |
+| P2.5 | Chat layout, follow-up questions and conversation context | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
 | P3.1 | SEC EDGAR client and filing import | A | P1.3 |
 | P3.2 | Public sample corpus from SEC | A | P3.1 |
@@ -186,7 +186,22 @@ mechanically would hide their ordering or only move argument lists):
 - Tests cover one to three documents, duplicates, invalid or deleted versions, an empty focus
   list, too many documents, and budget limits.
 
-**P2.5 Follow-up questions.**
+**P2.5 Chat layout and follow-up questions.**
+- Deliver the layout by the end of P2.5. On desktop, fill the viewport with three columns.
+  Keep the document list at the far left with a visible New document button above it.
+  Place filters at the far right. Each side panel scrolls independently of the center and
+  of the other panel, including when a scroll reaches its boundary.
+- Center two understated view buttons, Research and Search archive, at the top of the middle
+  column. Keep the active view clear. Retain the existing archive search in Search archive.
+- In Research, keep the composer anchored to the bottom of the middle column. Place compact
+  answer-model and evidence-checker selectors and the send button directly below the input.
+  Keep the scrollable area above it focused on the conversation and sources. Preserve access
+  to prompt export and sources-only without adding a permanent settings panel to the chat.
+- On narrow screens, make documents and filters available in separate dismissible panels.
+  Keep the composer reachable with the on-screen keyboard open.
+- Browser acceptance test: with long lists and a long conversation, scroll each region to
+  both ends. Verify the other regions retain their positions, the view buttons and composer
+  stay in place, and the final source can scroll fully into view above the composer.
 - Company, period, and subject resolution from earlier turns is visible and editable or
   resettable by the user.
 - Conversation history is never evidence; every new statement is cited again.
