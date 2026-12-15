@@ -134,7 +134,6 @@ mechanically would hide their ordering or only move argument lists):
 | `context_selection.ResearchContextSelector._expand_quarters` | 93 | Not touched by P1.2. Candidate for the quarter-comparison pipeline in P5.2. |
 | `answer_validation.GenerateValidatedAnswerService._build_terminal_result` | 90 | Not touched by P1.2. Builds one terminal aggregate; revisit when its records change. |
 | `citable_generation.CitableGenerationInputBuilder.build` | 85 | One loop of canonical eligibility checks per source; splitting would separate the check chain. |
-| `api/routes/research.stream_research_events` | 143 | Scheduled for splitting in P2.1/P2.2, where the route gains the export and sources-only modes. |
 | `bootstrap._build_live_query_providers`, `_assemble_api_container`, `build_worker_container` | 96–217 | Composition root: linear wiring without branching business logic. |
 
 **P1.3 Shared context builder.**
@@ -161,6 +160,12 @@ mechanically would hide their ordering or only move argument lists):
 - An exported prompt carries no internal verification status.
 - Deferred from P1.3 (integration): for identical input, prompt export and answer mode receive
   an identical `ResearchContext` (tested).
+- Acceptance record (2026-12-16): all criteria met. The exact request is compared offline with
+  the body the OpenAI SDK sends; zero answer and evidence calls, identical context, and the
+  absence of verification fields are covered by `test_research_output.py` and
+  `test_research_output_routes.py`; preview, copy, and downloads by
+  `research-output.test.mjs` and `e2e/research-output-modes.spec.ts`. Splitting
+  `stream_research_events` (now 62 lines) removed its 80-line exception.
 
 **P2.2 Sources only.**
 - Same pipeline and permissions as answer mode. Rank, text, title, page, period, and origin are
@@ -172,6 +177,10 @@ mechanically would hide their ordering or only move argument lists):
   not confirmed evidence.
 - Deferred from P1.3 (integration): for identical input, sources only, prompt export, and answer
   mode receive an identical `ResearchContext` (tested).
+- Acceptance record (2026-12-16): met except the reporting period, which stays partially open as
+  stated above. The source link opens the original version at its PDF page; pasted-text hits
+  open the whole original without a range highlight, because a search hit is not a validated
+  evidence span.
 
 **P2.3 Transcript source decision.**
 - A written decision names the transcript source for the archive and the demo, including

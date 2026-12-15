@@ -57,6 +57,13 @@ Der Server ermittelt die exakten Textstellen und prüft ihre Zulässigkeit. Ein 
 Modellaufruf prüft gesammelt, ob alle vorgeschlagenen Aussagen durch die Textstellen gestützt
 werden. Fehlende oder widersprüchliche Belege zeigt die App ausdrücklich an.
 
+Dieselbe Suche kann auch ohne Antwort enden. **Sources only** listet die gefundenen Textstellen
+als Suchtreffer mit Seite, Veröffentlichungsdatum und Link zum Original. **Export prompt** liefert
+einen Markdown-Prompt für Chat-Assistenten und, sofern verfügbar, die exakte API-Anfrage.
+Beides lässt sich kopieren oder herunterladen. Beide Modi überspringen die Antworterstellung
+und die Evidenzprüfung. Das Archiv prüft extern erzeugte Antworten nicht anhand der Originale.
+[Ausgabemodi](docs/02-system-design.md#prompt-export-and-sources-only)
+
 Celery-Worker übernehmen den Import. PostgreSQL hält die maßgeblichen Datensätze, die
 unveränderlichen Originale liegen in S3-kompatiblem Speicher, und der Pinecone-Index lässt sich
 neu aufbauen. Das Archiv ist auch direkt per Stichwort, semantisch oder hybrid durchsuchbar

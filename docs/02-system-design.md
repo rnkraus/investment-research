@@ -201,7 +201,8 @@ records. For citable input, the check also requires the input's workspace and re
 existing catalog validation (`CitableAnswerGenerationInput.revalidated`, shared with the OpenAI
 adapter). `GenerateValidatedAnswerService.generate_with_context` reruns
 `ResearchContext.require_consistency()` before any callback, reservation, or provider call,
-because model copies skip validation; prompt export and sources-only must do the same.
+because model copies skip validation; `read_context_sources` does the same before prompt export
+and sources-only read any source record.
 
 Decision on coupling (reviewed for P2.1 and P2.2): generation-input preparation and its local
 budget preflight stay in `GenerateValidatedAnswerService` for now. The budget depends on the
@@ -262,10 +263,12 @@ evidence span.
   stream events as `retrieval_usage` (`RECORDED`, `NONE_RECORDED`, or `UNAVAILABLE`); unknown
   costs are labeled, never shown as zero. The stream contract is in
   [M1 contracts](./11-m1-contracts.md).
-- **Website.** The research form's **Result** choice sends the mode. The prompt panel offers
-  preview, copy, and Markdown and JSON downloads built in the browser; the sources panel labels
-  hits as search results with a link to the original page. Both show the unverified and
-  data-leaves-the-archive notices, skipped steps, and retrieval costs. See the
+- **Website.** The research form's **Result** choice sets the output mode. **Export prompt**
+  lets users preview, copy, or download the Markdown prompt and, when available, the exact API
+  request as JSON. It warns that sharing the prompt externally sends archive content outside
+  the archive and that the archive does not verify external answers. **Sources only** labels
+  passages as unverified search hits and links to the originals. Both panels show skipped
+  steps and retrieval costs. See the
   [archive feature](../frontend/src/features/archive/README.md#output-modes).
 
 ### Initial retrieval strategy
