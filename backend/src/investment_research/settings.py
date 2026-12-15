@@ -193,6 +193,18 @@ def _runtime_values(file_values: dict[str, str | None]) -> dict[str, str | None]
     }
 
 
+def _require_complete_values(label: str, values: dict[str, str | None]) -> dict[str, str]:
+    """Return every named value, or name (never reveal) each missing or empty one."""
+
+    complete = {name: value for name, value in values.items() if value}
+    missing_names = [name for name in values if name not in complete]
+    if missing_names:
+        raise ValueError(
+            f"{label} configuration is incomplete; missing: " + ", ".join(missing_names)
+        )
+    return complete
+
+
 def _database_url(file_values: dict[str, str | None], runtime_location: object) -> str | None:
     """Load an explicit URL or construct the host-development PostgreSQL URL."""
 
@@ -211,20 +223,11 @@ def _database_url(file_values: dict[str, str | None], runtime_location: object) 
     if all(value is None for value in postgres_values.values()):
         return None
 
-    missing_names = [name for name, value in postgres_values.items() if not value]
-    if missing_names:
-        raise ValueError(
-            "local PostgreSQL configuration is incomplete; missing: " + ", ".join(missing_names)
-        )
-
-    user = postgres_values["POSTGRES_USER"]
-    password = postgres_values["POSTGRES_PASSWORD"]
-    database = postgres_values["POSTGRES_DB"]
-    raw_port = postgres_values["POSTGRES_PORT"]
-    assert user is not None
-    assert password is not None
-    assert database is not None
-    assert raw_port is not None
+    complete_values = _require_complete_values("local PostgreSQL", postgres_values)
+    user = complete_values["POSTGRES_USER"]
+    password = complete_values["POSTGRES_PASSWORD"]
+    database = complete_values["POSTGRES_DB"]
+    raw_port = complete_values["POSTGRES_PORT"]
 
     try:
         port = int(raw_port)
@@ -269,16 +272,9 @@ def _redis_url(file_values: dict[str, str | None], runtime_location: object) -> 
     if all(value is None for value in redis_values.values()):
         return None
 
-    missing_names = [name for name, value in redis_values.items() if not value]
-    if missing_names:
-        raise ValueError(
-            "local Redis configuration is incomplete; missing: " + ", ".join(missing_names)
-        )
-
-    password = redis_values["REDIS_PASSWORD"]
-    raw_port = redis_values["REDIS_PORT"]
-    assert password is not None
-    assert raw_port is not None
+    complete_values = _require_complete_values("local Redis", redis_values)
+    password = complete_values["REDIS_PASSWORD"]
+    raw_port = complete_values["REDIS_PORT"]
 
     try:
         port = int(raw_port)
@@ -381,24 +377,19 @@ def _dense_provider_runtime_values(
         "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST",
         file_values,
     )
-    configured_values = {
-        embedding_key_name: embedding_api_key,
-        pinecone_key_name: pinecone_api_key,
-        "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": index_host,
-    }
-    missing_names = [name for name, value in configured_values.items() if not value]
-    if missing_names:
-        raise ValueError(
-            "dense provider configuration is incomplete; missing: " + ", ".join(missing_names)
-        )
-    assert embedding_api_key is not None
-    assert pinecone_api_key is not None
-    assert index_host is not None
+    complete_values = _require_complete_values(
+        "dense provider",
+        {
+            embedding_key_name: embedding_api_key,
+            pinecone_key_name: pinecone_api_key,
+            "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": index_host,
+        },
+    )
     return {
-        "embedding": {"api_key": embedding_api_key},
+        "embedding": {"api_key": complete_values[embedding_key_name]},
         "pinecone": {
-            "api_key": pinecone_api_key,
-            "index_host": index_host,
+            "api_key": complete_values[pinecone_key_name],
+            "index_host": complete_values["INVESTMENT_RESEARCH_PINECONE_INDEX_HOST"],
         },
     }
 

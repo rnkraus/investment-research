@@ -1633,3 +1633,15 @@ def test_parser_settings_reject_application_credentials(
 def test_parser_settings_reject_public_bind_on_host() -> None:
     with pytest.raises(ValidationError, match="parser_host"):
         ParserSettings(parser_host="0.0.0.0")
+
+
+def test_incomplete_configuration_names_missing_keys_without_revealing_values() -> None:
+    secret_value = "synthetic-secret-value"
+    with pytest.raises(ValueError, match="sample configuration is incomplete") as error:
+        settings_module._require_complete_values(
+            "sample",
+            {"PRESENT_KEY": secret_value, "EMPTY_KEY": "", "ABSENT_KEY": None},
+        )
+    assert str(error.value).endswith("missing: EMPTY_KEY, ABSENT_KEY")
+    assert secret_value not in str(error.value)
+    assert settings_module._require_complete_values("sample", {"KEY": "value"}) == {"KEY": "value"}

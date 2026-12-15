@@ -603,8 +603,7 @@ class ApiSettings(ObjectStorageSettings):
     def _require_safe_acceptance_dense_index_path(self) -> None:
         """Keep the credential-free adapter inside explicit non-secret test configuration."""
 
-        path = self.acceptance_dense_index_path
-        assert path is not None
+        path = self.require_acceptance_dense_index_path()
         if self.environment != "test":
             raise ValueError("M1 acceptance dense index is allowed only in the test environment")
         if not path.is_absolute():
@@ -711,8 +710,7 @@ class WorkerSettings(ObjectStorageSettings):
     def _require_safe_acceptance_dense_index_path(self) -> None:
         """Keep the credential-free adapter inside explicit non-secret test configuration."""
 
-        path = self.acceptance_dense_index_path
-        assert path is not None
+        path = self.require_acceptance_dense_index_path()
         if self.environment != "test":
             raise ValueError("M1 acceptance dense index is allowed only in the test environment")
         if not path.is_absolute():
