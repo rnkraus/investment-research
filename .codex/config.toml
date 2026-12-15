@@ -1,8 +1,23 @@
 approval_policy = "on-request"
-sandbox_mode = "workspace-write"
-
-[sandbox_workspace_write]
-network_access = false
+default_permissions = "secure-workspace"
 
 [shell_environment_policy]
 ignore_default_excludes = false
+
+[permissions.secure-workspace]
+extends = ":workspace"
+
+[permissions.secure-workspace.filesystem.":workspace_roots"]
+"**/.env" = "deny"
+"**/.env.*" = "deny"
+"**/*.env" = "deny"
+"**/.envrc" = "deny"
+"**/.secrets" = "deny"
+"**/*.pem" = "deny"
+"**/*.key" = "deny"
+"**/*.p12" = "deny"
+"**/*.pfx" = "deny"
+"**/*.jks" = "deny"
+
+[permissions.secure-workspace.network]
+enabled = false
