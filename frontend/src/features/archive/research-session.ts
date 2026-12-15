@@ -1,13 +1,18 @@
 import type {
+  ResearchContextSummary,
+  ResearchOutputMode,
+  ResearchPromptExport,
   ResearchRequestInput,
   EvidenceSpanResult,
   ResearchStreamEvent,
   ResearchRejectionDiagnostic,
+  RetrievalUsage,
 } from "@/lib/api/client";
 
 export function researchScopeKey(input: ResearchRequestInput): string {
   const { context } = input;
   return JSON.stringify([
+    input.mode,
     input.question,
     input.generation_model,
     input.support_model,
@@ -27,7 +32,13 @@ export function researchScopeKey(input: ResearchRequestInput): string {
 }
 
 export type ResearchSessionStatus =
-  "IDLE" | "RUNNING" | "COMPLETED" | "INSUFFICIENT" | "FAILED";
+  | "IDLE"
+  | "RUNNING"
+  | "COMPLETED"
+  | "INSUFFICIENT"
+  | "FAILED"
+  | "PROMPT_EXPORTED"
+  | "SOURCES_LISTED";
 
 export type ResearchProgressStage = Extract<
   ResearchStreamEvent,
@@ -70,6 +81,17 @@ const RESEARCH_DISPLAY_ORDER: readonly ResearchDisplayStage[] = [
   "CHECKING_EVIDENCE",
 ];
 
+/** Stages that only the answer path reaches; output modes stop before them. */
+const ANSWER_ONLY_STAGES: ReadonlySet<ResearchProgressStage> = new Set([
+  "GENERATING_ANSWER",
+  "VALIDATING_EVIDENCE",
+  "SAVING_RESULT",
+]);
+const ANSWER_ONLY_DISPLAY_STAGES: ReadonlySet<ResearchDisplayStage> = new Set([
+  "DRAFTING_ANSWER",
+  "CHECKING_EVIDENCE",
+]);
+
 export interface ResearchDisplayStep {
   readonly stage: ResearchDisplayStage;
   readonly status: "PENDING" | "ACTIVE" | "COMPLETED";
@@ -92,6 +114,7 @@ export interface ResearchStatement {
 
 export interface ResearchSession {
   readonly status: ResearchSessionStatus;
+  readonly mode: ResearchOutputMode;
   readonly researchRequestId?: string;
   readonly stage?: ResearchProgressStage;
   readonly progressStages: readonly ResearchProgressStage[];
@@ -109,6 +132,11 @@ export interface ResearchSession {
     ResearchStreamEvent,
     { readonly event: "research.context" }
   >["sources"];
+  /** Ranked search hits from sources-only mode; never validated evidence. */
+  readonly sourceHits?: ResearchContextSummary;
+  /** Exported prompts; answers produced from them are not archive-verified. */
+  readonly promptExport?: ResearchPromptExport;
+  readonly retrievalUsage?: RetrievalUsage;
 }
 
 export class ResearchSequenceError extends Error {
@@ -120,13 +148,17 @@ export class ResearchSequenceError extends Error {
 
 export const EMPTY_RESEARCH_SESSION: ResearchSession = {
   status: "IDLE",
+  mode: "answer",
   progressStages: [],
   statements: [],
 };
 
-export function beginResearchSession(): ResearchSession {
+export function beginResearchSession(
+  mode: ResearchOutputMode = "answer",
+): ResearchSession {
   return {
     status: "RUNNING",
+    mode,
     progressStages: [],
     statements: [],
   };
@@ -135,11 +167,17 @@ export function beginResearchSession(): ResearchSession {
 export function getResearchDisplaySteps(
   session: ResearchSession,
 ): readonly ResearchDisplayStep[] {
+  const modeOrder =
+    session.mode === "answer"
+      ? RESEARCH_DISPLAY_ORDER
+      : RESEARCH_DISPLAY_ORDER.filter(
+          (stage) => !ANSWER_ONLY_DISPLAY_STAGES.has(stage),
+        );
   const visibleOrder =
     session.progressStages.length > 0 &&
     session.progressStages[0] !== "EMBEDDING_QUESTION"
-      ? RESEARCH_DISPLAY_ORDER.slice(1)
-      : RESEARCH_DISPLAY_ORDER;
+      ? modeOrder.slice(1)
+      : modeOrder;
   const observedStages = new Set(
     session.progressStages.map(
       (stage) => DISPLAY_STAGE_BY_PROGRESS_STAGE[stage],
@@ -257,6 +295,9 @@ export function applyResearchEvent(
 ): ResearchSession {
   requireRunningSession(session);
   const researchRequestId = requireConsistentRequest(session, event);
+  if (session.mode !== "answer") {
+    return applyOutputEvent(session, event, researchRequestId);
+  }
 
   switch (event.event) {
     case "research.context":
@@ -437,4 +478,67 @@ export async function resolveMissingCitations(
   }
   const workers = Math.min(MAX_SOURCE_REQUESTS, missing.size);
   await Promise.all(Array.from({ length: workers }, resolveNext));
+}
+
+/** Accept only retrieval progress, then exactly one terminal event of the requested mode. */
+function applyOutputEvent(
+  session: ResearchSession,
+  event: ResearchStreamEvent,
+  researchRequestId: string,
+): ResearchSession {
+  switch (event.event) {
+    case "research.progress":
+      if (
+        ANSWER_ONLY_STAGES.has(event.stage) ||
+        (session.stage !== undefined &&
+          RESEARCH_PROGRESS_ORDER.indexOf(event.stage) <=
+            RESEARCH_PROGRESS_ORDER.indexOf(session.stage))
+      ) {
+        throw new ResearchSequenceError();
+      }
+      return {
+        ...session,
+        researchRequestId,
+        stage: event.stage,
+        progressStages: [...session.progressStages, event.stage],
+      };
+    case "research.sources":
+      if (session.mode !== "sources_only") {
+        throw new ResearchSequenceError();
+      }
+      return {
+        ...session,
+        status: "SOURCES_LISTED",
+        researchRequestId,
+        stage: undefined,
+        sourceHits: event.context,
+        retrievalUsage: event.retrieval_usage,
+      };
+    case "research.prompt_export":
+      if (session.mode !== "prompt_export") {
+        throw new ResearchSequenceError();
+      }
+      return {
+        ...session,
+        status: "PROMPT_EXPORTED",
+        researchRequestId,
+        stage: undefined,
+        promptExport: event.export,
+        retrievalUsage: event.retrieval_usage,
+      };
+    case "research.failed":
+      if (event.diagnostic != null) {
+        throw new ResearchSequenceError();
+      }
+      return {
+        ...session,
+        status: "FAILED",
+        researchRequestId,
+        stage: undefined,
+        message: event.error.message,
+      };
+    default:
+      // Output modes never generate, validate, or disclose answer context.
+      throw new ResearchSequenceError();
+  }
 }

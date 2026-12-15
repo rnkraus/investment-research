@@ -262,6 +262,11 @@ evidence span.
   stream events as `retrieval_usage` (`RECORDED`, `NONE_RECORDED`, or `UNAVAILABLE`); unknown
   costs are labeled, never shown as zero. The stream contract is in
   [M1 contracts](./11-m1-contracts.md).
+- **Website.** The research form's **Result** choice sends the mode. The prompt panel offers
+  preview, copy, and Markdown and JSON downloads built in the browser; the sources panel labels
+  hits as search results with a link to the original page. Both show the unverified and
+  data-leaves-the-archive notices, skipped steps, and retrieval costs. See the
+  [archive feature](../frontend/src/features/archive/README.md#output-modes).
 
 ### Initial retrieval strategy
 

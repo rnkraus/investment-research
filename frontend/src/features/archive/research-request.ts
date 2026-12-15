@@ -4,6 +4,7 @@ import type {
   QuestionSpellingEdit,
   ResearchModel,
   ResearchModelOptions,
+  ResearchOutputMode,
   ResearchRequestInput,
 } from "../../lib/api/client.ts";
 import { archiveCopy } from "./copy.ts";
@@ -51,6 +52,8 @@ export interface ResearchRequestChoices {
   readonly supportModel: ResearchModel;
   readonly filters: ArchiveFilters;
   readonly documentIds: readonly string[] | undefined;
+  /** What the request returns; defaults to a validated answer. */
+  readonly outputMode?: ResearchOutputMode;
 }
 
 /** Translate the form choices into the request the server accepts, or undefined until ready. */
@@ -64,7 +67,7 @@ export function buildResearchRequestInput(
   const { searchMode } = choices;
   return {
     question: choices.question,
-    mode: "answer",
+    mode: choices.outputMode ?? "answer",
     lexical_strategy: options.provider_enabled
       ? choices.lexicalStrategy
       : undefined,
