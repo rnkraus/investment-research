@@ -350,6 +350,30 @@ New recordings also capture provider-reported tokens and estimated usage costs p
 role/model. Reports distinguish these estimates from conservative reservations, unknown usage
 after failures and excluded Pinecone database charges. Historical runs remain unchanged.
 
+### Local checks before pushing or merging
+
+After installing dependencies, run one command from the repository root.
+
+| Command | Scope |
+| --- | --- |
+| `pnpm --silent check` | Validate the pre-commit configuration, run all hooks on tracked files, then run frontend tests and build. |
+| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser isolation, queue recovery, M0 and M1 runtime journeys and cleanup. |
+
+The hooks cover backend formatting, lint, types and unit tests, OpenAPI, and
+frontend formatting, lint and types. Stage new files to include them in Git-based
+hooks. The full run requires a running Docker engine and Playwright Chromium
+(see installation below). Neither command runs paid smoke tests.
+
+Both commands stop on the first failure and exit nonzero. The last line is green
+on success or red with the failed step. The short forms `pnpm check` and
+`pnpm check:full` run the same checks, but pnpm can append its own lifecycle
+error after the red line. Use `--silent` to suppress that footer. GitHub Actions
+also checks clean installs, Dockerfiles and Compose configuration separately.
+
+Run `node --test scripts/check.test.mjs` to test the runner without Docker.
+
+### Individual checks
+
 Run the frontend checks from the repository root:
 
 ```shell
