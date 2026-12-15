@@ -59,7 +59,6 @@ from investment_research.modules.operations.domain import (
     ResearchUsageSummary,
 )
 from investment_research.modules.research.answer_validation import (
-    GenerateValidatedAnswerService,
     RejectionDiagnostic,
 )
 from investment_research.modules.research.application import (
@@ -75,6 +74,7 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationSource,
     QueryDecompositionMode,
+    ResearchContext,
     ResearchModel,
     ResearchProgressStage,
     ResearchRetrievalInput,
@@ -94,6 +94,10 @@ from investment_research.modules.research.domain import (
 )
 from investment_research.modules.research.ports import AnswerGenerationProviderTransientError
 from investment_research.settings import ApiSettings
+from tests.unit.test_research_provider_policy import (
+    make_retrieval_result,
+    mock_generation_service,
+)
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -795,12 +799,14 @@ def test_research_stream_groups_provider_spans_and_records_terminal_outcome(
             lambda _: ProviderOperationErrorCode.TIMEOUT,
         )
 
-    def retrieve(context: WorkspaceContext, *_args: object, **_kwargs: object) -> object:
+    def retrieve(
+        context: WorkspaceContext, *_args: object, **_kwargs: object
+    ) -> ResearchRetrievalResult:
         record_call(context, ProviderOperationKind.QUERY_EMBEDDING)
-        return SimpleNamespace(request=SimpleNamespace(id=REQUEST_ID))
+        return make_retrieval_result()
 
     def generate(
-        context: WorkspaceContext, _retrieval: ResearchRetrievalResult, **_kwargs: object
+        context: WorkspaceContext, _research_context: ResearchContext, **_kwargs: object
     ) -> ValidatedAnswerResult:
         record_call(context, ProviderOperationKind.ANSWER_GENERATION)
         assert state is not None
@@ -810,8 +816,8 @@ def test_research_stream_groups_provider_spans_and_records_terminal_outcome(
 
     retrieval_service = Mock(spec=RetrieveResearchService)
     retrieval_service.retrieve.side_effect = retrieve
-    generation_service = Mock(spec=GenerateValidatedAnswerService)
-    generation_service.generate.side_effect = generate
+    generation_service = mock_generation_service()
+    generation_service.generate_with_context.side_effect = generate
     service = AnswerResearchRequestService(
         retrieval_service=retrieval_service,
         generation_service=generation_service,

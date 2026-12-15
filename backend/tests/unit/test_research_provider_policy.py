@@ -25,6 +25,10 @@ from investment_research.modules.research.application import (
     RetrieveResearchService,
 )
 from investment_research.modules.research.contracts import (
+    AnswerGenerationInput,
+    PreparedGenerationInput,
+    ResearchContext,
+    ResearchContextFallback,
     ResearchModel,
     ResearchRetrievalInput,
     ResearchRetrievalResult,
@@ -88,6 +92,41 @@ def make_retrieval_result() -> ResearchRetrievalResult:
     )
 
 
+def prepare_empty_context(
+    _context: WorkspaceContext, retrieval_result: ResearchRetrievalResult
+) -> PreparedGenerationInput:
+    """Fit an empty retrieval result exactly like the real budget loop does."""
+
+    return PreparedGenerationInput(
+        generation_input=AnswerGenerationInput(
+            research_request_id=retrieval_result.request.id,
+            question=retrieval_result.request.question,
+            sources=(),
+        ),
+        trimmed_source_count=0,
+    )
+
+
+def make_research_context(retrieval_result: ResearchRetrievalResult) -> ResearchContext:
+    """Return the shared context the builder derives from one empty retrieval result."""
+
+    prepared = prepare_empty_context(make_context(), retrieval_result)
+    return ResearchContext(
+        retrieval_result=retrieval_result,
+        generation_input=prepared.generation_input,
+        trimmed_source_count=0,
+        fallback_reasons=(ResearchContextFallback.NO_ELIGIBLE_SOURCES,),
+    )
+
+
+def mock_generation_service() -> Mock:
+    """Return a generation service mock whose budget step mirrors the real contract."""
+
+    service = Mock(spec=GenerateValidatedAnswerService)
+    service.prepare_traced_generation_input.side_effect = prepare_empty_context
+    return service
+
+
 @dataclass(slots=True)
 class StaticRetrievalService:
     """Return one persisted retrieval result and record calls."""
@@ -111,12 +150,20 @@ class FailingGenerationService:
     error: BaseException
     calls: list[tuple[WorkspaceContext, ResearchRetrievalResult]] = field(default_factory=list)
 
-    def generate(
+    def prepare_traced_generation_input(
         self,
         context: WorkspaceContext,
         retrieval_result: ResearchRetrievalResult,
+    ) -> PreparedGenerationInput:
+        return prepare_empty_context(context, retrieval_result)
+
+    def generate_with_context(
+        self,
+        context: WorkspaceContext,
+        research_context: ResearchContext,
+        **_callbacks: object,
     ) -> ValidatedAnswerResult:
-        self.calls.append((context, retrieval_result))
+        self.calls.append((context, research_context.retrieval_result))
         raise self.error
 
 
@@ -201,9 +248,9 @@ def test_non_provider_failure_is_not_reclassified() -> None:
 
 def test_selected_model_pair_uses_its_own_generation_service() -> None:
     retrieval = StaticRetrievalService()
-    default_generation = Mock(spec=GenerateValidatedAnswerService)
-    selected_generation = Mock(spec=GenerateValidatedAnswerService)
-    selected_generation.generate.return_value = sentinel.validated_result
+    default_generation = mock_generation_service()
+    selected_generation = mock_generation_service()
+    selected_generation.generate_with_context.return_value = sentinel.validated_result
     service = AnswerResearchRequestService(
         retrieval_service=cast(RetrieveResearchService, retrieval),
         generation_service=default_generation,
@@ -218,8 +265,15 @@ def test_selected_model_pair_uses_its_own_generation_service() -> None:
     result = service.answer(make_context(), retrieval_input)
 
     assert result is sentinel.validated_result
-    selected_generation.generate.assert_called_once_with(make_context(), retrieval.result)
-    default_generation.generate.assert_not_called()
+    selected_generation.generate_with_context.assert_called_once_with(
+        make_context(),
+        make_research_context(retrieval.result),
+        progress=None,
+        on_context=None,
+        on_rejection=None,
+    )
+    default_generation.prepare_traced_generation_input.assert_not_called()
+    default_generation.generate_with_context.assert_not_called()
 
 
 def test_unavailable_model_pair_fails_before_retrieval() -> None:
@@ -240,7 +294,7 @@ def test_unavailable_model_pair_fails_before_retrieval() -> None:
 
 def test_selected_model_service_receives_context_callback() -> None:
     retrieval = StaticRetrievalService()
-    selected_generation = Mock(spec=GenerateValidatedAnswerService)
+    selected_generation = mock_generation_service()
     callback = Mock()
     service = AnswerResearchRequestService(
         retrieval_service=cast(RetrieveResearchService, retrieval),
@@ -258,6 +312,10 @@ def test_selected_model_service_receives_context_callback() -> None:
         on_context=callback,
     )
 
-    selected_generation.generate.assert_called_once_with(
-        make_context(), retrieval.result, progress=None, on_context=callback
+    selected_generation.generate_with_context.assert_called_once_with(
+        make_context(),
+        make_research_context(retrieval.result),
+        progress=None,
+        on_context=callback,
+        on_rejection=None,
     )

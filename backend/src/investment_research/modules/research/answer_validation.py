@@ -57,6 +57,8 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
     AnswerGenerationProfile,
     AnswerGenerationSource,
+    PreparedGenerationInput,
+    ResearchContext,
     ResearchProgressStage,
     ResearchRetrievalResult,
     UnvalidatedGeneratedAnswer,
@@ -421,9 +423,53 @@ class GenerateValidatedAnswerService:
         if retrieval_result.request.workspace_id != context.workspace_id:
             raise ResearchScopeError("research result is outside the active workspace")
 
+        prepared = self.prepare_traced_generation_input(context, retrieval_result)
+        return self._generate_prepared(
+            context,
+            retrieval_result,
+            prepared.generation_input,
+            progress=progress,
+            on_context=on_context,
+            on_rejection=on_rejection,
+        )
+
+    def generate_with_context(
+        self,
+        context: WorkspaceContext,
+        research_context: ResearchContext,
+        *,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_context: Callable[[AnswerGenerationInput], None] | None = None,
+        on_rejection: RejectionDiagnostic | None = None,
+    ) -> ValidatedAnswerResult:
+        """Generate and validate from a context the shared context builder already prepared."""
+
+        retrieval_result = research_context.retrieval_result
+        if retrieval_result.request.workspace_id != context.workspace_id:
+            raise ResearchScopeError("research result is outside the active workspace")
+        return self._generate_prepared(
+            context,
+            retrieval_result,
+            research_context.generation_input,
+            progress=progress,
+            on_context=on_context,
+            on_rejection=on_rejection,
+        )
+
+    def _generate_prepared(
+        self,
+        context: WorkspaceContext,
+        retrieval_result: ResearchRetrievalResult,
+        generation_input: AnswerGenerationInput,
+        *,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None,
+        on_context: Callable[[AnswerGenerationInput], None] | None,
+        on_rejection: RejectionDiagnostic | None,
+    ) -> ValidatedAnswerResult:
+        """Generate, validate, and persist one answer from budget-fitted generation input."""
+
         request_id = retrieval_result.request.id
         answer = self._requested_answer(context, request_id)
-        generation_input = self._traced_generation_input(context, retrieval_result)
         if on_context is not None:
             # Selected context is source content, not a validated answer or a provider receipt.
             on_context(generation_input)
@@ -469,22 +515,22 @@ class GenerateValidatedAnswerService:
             created_at=created_at,
         )
 
-    def _traced_generation_input(
+    def prepare_traced_generation_input(
         self,
         context: WorkspaceContext,
         retrieval_result: ResearchRetrievalResult,
-    ) -> AnswerGenerationInput:
-        """Build the model context inside the research.context trace span."""
+    ) -> PreparedGenerationInput:
+        """Fit the model context to its budget inside the research.context trace span."""
 
         with trace_operation(
             self._tracer,
             "research.context",
             attributes={"candidate.count": len(retrieval_result.sources)},
         ) as span:
-            generation_input = self.prepare_generation_input(context, retrieval_result)
+            prepared = self._fit_generation_input(context, retrieval_result)
             if span is not None:
-                span.set_attribute("chunk.count", len(generation_input.sources))
-        return generation_input
+                span.set_attribute("chunk.count", len(prepared.generation_input.sources))
+        return prepared
 
     def _generate_or_report_insufficient(
         self,
@@ -773,10 +819,18 @@ class GenerateValidatedAnswerService:
     ) -> AnswerGenerationInput:
         """Fit the highest-ranked canonical sources to the local generation budget."""
 
+        return self._fit_generation_input(context, retrieval_result).generation_input
+
+    def _fit_generation_input(
+        self, context: WorkspaceContext, retrieval_result: ResearchRetrievalResult
+    ) -> PreparedGenerationInput:
+        """Drop lowest-ranked sources until local preflight accepts the generation input."""
+
         if retrieval_result.request.workspace_id != context.workspace_id:
             raise ResearchScopeError("research result is outside the active workspace")
         builder = self._generation_input_builder
         generator = self._answer_generator
+        retrieved_source_count = len(retrieval_result.sources)
         while True:
             try:
                 if builder is None:
@@ -784,10 +838,12 @@ class GenerateValidatedAnswerService:
                 else:
                     generation_input = builder.build(context, retrieval_result)
                     if not generation_input.sources:
-                        return generation_input
+                        return self._prepared(
+                            generation_input, retrieved_source_count, retrieval_result
+                        )
                 if isinstance(generator, AnswerGenerationPreflight):
                     generator.preflight(generation_input)
-                return generation_input
+                return self._prepared(generation_input, retrieved_source_count, retrieval_result)
             except CitableUnitLimitError as error:
                 if (
                     builder is None
@@ -800,6 +856,19 @@ class GenerateValidatedAnswerService:
                 retrieval_result = retrieval_result.model_copy(
                     update={"sources": retrieval_result.sources[:-1]}
                 )
+
+    @staticmethod
+    def _prepared(
+        generation_input: AnswerGenerationInput,
+        retrieved_source_count: int,
+        fitted_result: ResearchRetrievalResult,
+    ) -> PreparedGenerationInput:
+        """Record how many ranked sources the budget loop removed."""
+
+        return PreparedGenerationInput(
+            generation_input=generation_input,
+            trimmed_source_count=retrieved_source_count - len(fitted_result.sources),
+        )
 
     @staticmethod
     def _build_generation_input(

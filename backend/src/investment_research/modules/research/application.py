@@ -27,7 +27,6 @@ from investment_research.modules.research.answer_validation import (
 )
 from investment_research.modules.research.citable_unit_contracts import CitableUnitLimitError
 from investment_research.modules.research.contracts import (
-    DEFAULT_RESEARCH_MODEL,
     AnswerGenerationInput,
     ResearchModel,
     ResearchProgressStage,
@@ -42,6 +41,7 @@ from investment_research.modules.research.ports import (
     AnswerGenerationProviderError,
     AnswerGenerationProviderTransientError,
 )
+from investment_research.modules.research.research_context import BuildResearchContextService
 from investment_research.modules.research.retrieval import (
     M1QueryRetrievalDependencies as M1QueryRetrievalDependencies,
 )
@@ -66,6 +66,16 @@ class AnswerResearchRequestService:
         Mapping[tuple[ResearchModel, ResearchModel], GenerateValidatedAnswerService] | None
     ) = None
     tracer: OperationTracer | None = None
+
+    @property
+    def context_service(self) -> BuildResearchContextService:
+        """Return the context builder that shares this service's retrieval and budgets."""
+
+        return BuildResearchContextService(
+            retrieval_service=self.retrieval_service,
+            generation_service=self.generation_service,
+            model_services=self.model_services,
+        )
 
     def answer(
         self,
@@ -120,44 +130,20 @@ class AnswerResearchRequestService:
         on_context: Callable[[AnswerGenerationInput], None] | None,
         on_rejection: RejectionDiagnostic | None,
     ) -> ValidatedAnswerResult:
-        """Run the selected retrieval and generation services inside the request span."""
+        """Run the shared context builder and the selected generation service in the span."""
 
-        selected_models = (retrieval_input.generation_model, retrieval_input.support_model)
-        if self.model_services is None:
-            if selected_models not in (
-                (DEFAULT_RESEARCH_MODEL, DEFAULT_RESEARCH_MODEL),
-                (ResearchModel.TERRA, ResearchModel.TERRA),
-            ):
-                raise ValueError("selected research models are unavailable in this runtime")
-            generation_service = self.generation_service
-        else:
-            selected_service = self.model_services.get(selected_models)
-            if selected_service is None:
-                raise ValueError("selected research models are unavailable in this runtime")
-            generation_service = selected_service
-
-        if progress is None:
-            retrieval_result = self.retrieval_service.retrieve(context, retrieval_input)
-        else:
-            retrieval_result = self.retrieval_service.retrieve(
-                context, retrieval_input, progress=progress
-            )
+        context_service = self.context_service
+        generation_service = context_service.generation_service_for(retrieval_input)
+        research_context = context_service.build(context, retrieval_input, progress=progress)
+        retrieval_result = research_context.retrieval_result
         try:
-            if on_rejection is not None:
-                return generation_service.generate(
-                    context,
-                    retrieval_result,
-                    progress=progress,
-                    on_context=on_context,
-                    on_rejection=on_rejection,
-                )
-            if on_context is not None:
-                return generation_service.generate(
-                    context, retrieval_result, progress=progress, on_context=on_context
-                )
-            if progress is None:
-                return generation_service.generate(context, retrieval_result)
-            return generation_service.generate(context, retrieval_result, progress=progress)
+            return generation_service.generate_with_context(
+                context,
+                research_context,
+                progress=progress,
+                on_context=on_context,
+                on_rejection=on_rejection,
+            )
         except (
             AnswerGenerationProviderError,
             StatementSupportProviderError,
