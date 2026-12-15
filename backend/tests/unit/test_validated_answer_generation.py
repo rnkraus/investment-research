@@ -795,6 +795,22 @@ def test_valid_answer_persists_only_validated_content_in_one_unit_of_work() -> N
     unit_of_work.evidence_mock.add_answer_validations.assert_called_once()
 
 
+def test_lifecycle_binds_the_retrieval_run_only_from_the_generating_state() -> None:
+    unit_of_work = RecordingAnswerValidationUnitOfWork()
+    service, _ = make_service(unit_of_work, make_answer_proposal())
+    retrieval = make_retrieval_result()
+
+    service.generate(make_context(), retrieval)
+
+    snapshots = [call.args[1] for call in unit_of_work.research_mock.update_answer.call_args_list]
+    assert [(item.state, item.retrieval_run_id) for item in snapshots] == [
+        (AnswerState.RETRIEVING, None),
+        (AnswerState.GENERATING, retrieval.retrieval_run.id),
+        (AnswerState.VALIDATING, retrieval.retrieval_run.id),
+        (AnswerState.STREAMED, retrieval.retrieval_run.id),
+    ]
+
+
 def test_valid_partial_answer_retains_cited_content() -> None:
     unit_of_work = RecordingAnswerValidationUnitOfWork()
     proposal = make_answer_proposal().model_copy(update={"coverage_status": CoverageStatus.PARTIAL})

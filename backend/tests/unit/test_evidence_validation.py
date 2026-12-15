@@ -1,5 +1,6 @@
 """Unit tests for fail-closed canonical evidence validation."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -303,6 +304,24 @@ def test_contextual_validation_requires_an_explicit_contextual_evaluator() -> No
             support_evaluator=DeterministicFixtureStatementSupportEvaluator([]),
             support_context_builder=build_contextual_support_input,
         )
+
+
+def test_contextual_inputs_fail_explicitly_without_a_contextual_evaluator() -> None:
+    service = ValidateGeneratedAnswerService(
+        source_reader=RecordingSourceReader(make_source()),
+        support_evaluator=ContextualSupportEvaluator(),
+        support_context_builder=build_contextual_support_input,
+    )
+
+    class PlainSupportEvaluator:
+        def evaluate(self, statement: str, evidence_texts: Sequence[str]) -> StatementSupportResult:
+            raise AssertionError("plain support must not be called for contextual inputs")
+
+    # The constructor normally prevents this state; the guard must hold even under python -O.
+    object.__setattr__(service, "_support_evaluator", PlainSupportEvaluator())
+
+    with pytest.raises(RuntimeError, match="contextual evaluator"):
+        service.validate(make_context(), RUN_ID, make_answer())
 
 
 @pytest.mark.parametrize("origin", [RetrievalOrigin.LEXICAL, RetrievalOrigin.DENSE])
