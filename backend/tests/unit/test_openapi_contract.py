@@ -380,6 +380,11 @@ def test_openapi_exposes_discriminated_research_stream_union() -> None:
         "answer.citation",
         "answer.completed",
         "answer.insufficient",
+        "research.sources",
+        "research.prompt_export",
         "research.failed",
     }
-    assert len(stream_event["oneOf"]) == 7
+    assert len(stream_event["oneOf"]) == 9
+    request_mode = schema["components"]["schemas"]["ResearchRequestInput"]["properties"]["mode"]
+    assert request_mode["default"] == "answer"
+    assert "mode" not in schema["components"]["schemas"]["ResearchRequestInput"].get("required", [])

@@ -327,7 +327,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Answer Research Request
-         * @description Stream selected source context separately from fully validated answer content.
+         * @description Stream one research request in the requested output mode.
          */
         readonly post: operations["answer_research_request_api_v1_research_requests_post"];
         readonly delete?: never;
@@ -1131,6 +1131,26 @@ export interface components {
             readonly start_character: number;
         };
         /**
+         * ExactAnswerRequest
+         * @description Provider request body the answer call would send, without credentials or transport.
+         */
+        readonly ExactAnswerRequest: {
+            /**
+             * Api
+             * @constant
+             */
+            readonly api: "responses";
+            /** Body */
+            readonly body: {
+                readonly [key: string]: components["schemas"]["JsonValue"];
+            };
+            /**
+             * Provider
+             * @constant
+             */
+            readonly provider: "openai";
+        };
+        /**
          * HealthResponse
          * @description Public health response without dependency or credential details.
          */
@@ -1146,6 +1166,7 @@ export interface components {
             /** Version */
             readonly version: string;
         };
+        readonly JsonValue: unknown;
         /** @enum {string} */
         readonly LexicalSearchStrategy: "websearch" | "plain_or" | "weighted_or";
         /**
@@ -1348,6 +1369,45 @@ export interface components {
             readonly sources: readonly components["schemas"]["AnswerGenerationSource"][];
         };
         /**
+         * ResearchContextFallback
+         * @description Explicit reasons why the final context differs from the requested best case.
+         * @enum {string}
+         */
+        readonly ResearchContextFallback: "LUNA_RERANKING_UNAVAILABLE" | "SOURCES_TRIMMED_TO_BUDGET" | "NO_ELIGIBLE_SOURCES";
+        /**
+         * ResearchContextSummary
+         * @description Final context, with canonical source text, for prompt export and sources-only output.
+         *
+         *     It contains archive passages and document titles: never log or trace it, and send it only
+         *     to the requesting workspace's client.
+         */
+        readonly ResearchContextSummary: {
+            /**
+             * Context Character Limit
+             * @default null
+             */
+            readonly context_character_limit: number | null;
+            /**
+             * Context Chunk Limit
+             * @default null
+             */
+            readonly context_chunk_limit: number | null;
+            /**
+             * Fallback Reasons
+             * @default []
+             */
+            readonly fallback_reasons: readonly components["schemas"]["ResearchContextFallback"][];
+            /**
+             * Research Request Id
+             * Format: uuid
+             */
+            readonly research_request_id: string;
+            /** Sources */
+            readonly sources: readonly components["schemas"]["ResearchSourceHit"][];
+            /** Trimmed Source Count */
+            readonly trimmed_source_count: number;
+        };
+        /**
          * ResearchFailedEvent
          * @description Terminal event for a safely reported research failure.
          */
@@ -1412,6 +1472,12 @@ export interface components {
             readonly support_models: readonly components["schemas"]["ResearchModel"][];
         };
         /**
+         * ResearchOutputMode
+         * @description What the client receives from one research request built on the shared context.
+         * @enum {string}
+         */
+        readonly ResearchOutputMode: "answer" | "prompt_export" | "sources_only";
+        /**
          * ResearchProgressEvent
          * @description Progress emitted before validated answer content exists.
          */
@@ -1437,6 +1503,57 @@ export interface components {
              * @enum {string}
              */
             readonly stage: "EMBEDDING_QUESTION" | "SEARCHING_SOURCES" | "SELECTING_PASSAGES" | "LUNA_FALLBACK" | "GENERATING_ANSWER" | "VALIDATING_EVIDENCE" | "SAVING_RESULT";
+        };
+        /**
+         * ResearchPromptExport
+         * @description Exported prompts for use outside the archive; carries no verification status.
+         */
+        readonly ResearchPromptExport: {
+            /** Chat Prompt */
+            readonly chat_prompt: string;
+            /** Chat Prompt Estimated Tokens */
+            readonly chat_prompt_estimated_tokens: number;
+            /** Chat Prompt Version */
+            readonly chat_prompt_version: string;
+            readonly context: components["schemas"]["ResearchContextSummary"];
+            readonly exact_api_request: components["schemas"]["ExactAnswerRequest"] | null;
+            /**
+             * Exact Api Request Estimated Tokens
+             * @default null
+             */
+            readonly exact_api_request_estimated_tokens: number | null;
+        };
+        /**
+         * ResearchPromptExportEvent
+         * @description Terminal prompt-export event; answers produced from it are not archive-verified.
+         */
+        readonly ResearchPromptExportEvent: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly event: "research.prompt_export";
+            readonly export: components["schemas"]["ResearchPromptExport"];
+            /**
+             * Research Request Id
+             * Format: uuid
+             */
+            readonly research_request_id: string;
+            readonly retrieval_usage: components["schemas"]["RetrievalUsage"];
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            readonly schema_version: "1.0";
+            /**
+             * Skipped Steps
+             * @default [
+             *       "ANSWER_GENERATION",
+             *       "EVIDENCE_VALIDATION"
+             *     ]
+             */
+            readonly skipped_steps: readonly ("ANSWER_GENERATION" | "EVIDENCE_VALIDATION")[];
         };
         /**
          * ResearchRejectionDiagnostic
@@ -1497,6 +1614,11 @@ export interface components {
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             /** Luna Strategy */
             readonly luna_strategy?: ("listwise" | "pointwise") | null;
+            /**
+             * @description answer streams a validated answer; prompt_export and sources_only stop after the shared research context and never generate or validate an answer
+             * @default answer
+             */
+            readonly mode: components["schemas"]["ResearchOutputMode"];
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
             /** Question */
             readonly question: string;
@@ -1508,7 +1630,91 @@ export interface components {
             /** @default gpt-6.2-sol */
             readonly support_model: components["schemas"]["ResearchModel"];
         };
-        readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchFailedEvent"];
+        /**
+         * ResearchSourceHit
+         * @description One final-context passage with canonical display metadata; a search hit, not evidence.
+         */
+        readonly ResearchSourceHit: {
+            /**
+             * Chunk Id
+             * Format: uuid
+             */
+            readonly chunk_id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Document Title
+             * @default null
+             */
+            readonly document_title: string | null;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            readonly origin: components["schemas"]["RetrievalOrigin"];
+            /**
+             * Page Number
+             * @default null
+             */
+            readonly page_number: number | null;
+            /**
+             * Published At
+             * @default null
+             */
+            readonly published_at: string | null;
+            /** Rank */
+            readonly rank: number;
+            /**
+             * Retrieval Candidate Id
+             * Format: uuid
+             */
+            readonly retrieval_candidate_id: string;
+            readonly source_locator_kind: components["schemas"]["SourceLocatorKind"];
+            /**
+             * Structure Block Id
+             * Format: uuid
+             */
+            readonly structure_block_id: string;
+            /** Text */
+            readonly text: string;
+        };
+        /**
+         * ResearchSourcesEvent
+         * @description Terminal sources-only event: ranked search hits, not confirmed evidence.
+         */
+        readonly ResearchSourcesEvent: {
+            readonly context: components["schemas"]["ResearchContextSummary"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly event: "research.sources";
+            /**
+             * Research Request Id
+             * Format: uuid
+             */
+            readonly research_request_id: string;
+            readonly retrieval_usage: components["schemas"]["RetrievalUsage"];
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            readonly schema_version: "1.0";
+            /**
+             * Skipped Steps
+             * @default [
+             *       "ANSWER_GENERATION",
+             *       "EVIDENCE_VALIDATION"
+             *     ]
+             */
+            readonly skipped_steps: readonly ("ANSWER_GENERATION" | "EVIDENCE_VALIDATION")[];
+        };
+        readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchSourcesEvent"] | components["schemas"]["ResearchPromptExportEvent"] | components["schemas"]["ResearchFailedEvent"];
         /**
          * ResearchUsageSummary
          * @description Content-free provider usage for one completed research request.
@@ -1527,6 +1733,31 @@ export interface components {
             /** Unknown Usage Attempts */
             readonly unknown_usage_attempts: number;
         };
+        /**
+         * RetrievalOrigin
+         * @description Candidate-producing routes in the target retrieval pipeline.
+         * @enum {string}
+         */
+        readonly RetrievalOrigin: "LEXICAL" | "DENSE" | "STRUCTURED";
+        /**
+         * RetrievalUsage
+         * @description Provider usage recorded for retrieval before an output mode stopped.
+         *
+         *     RECORDED carries the ledger summary, whose unknown attempts stay labeled. NONE_RECORDED means
+         *     no external provider call was recorded for the request. UNAVAILABLE means the costs could not
+         *     be read and are unknown, never zero.
+         */
+        readonly RetrievalUsage: {
+            readonly status: components["schemas"]["RetrievalUsageStatus"];
+            /** @default null */
+            readonly summary: components["schemas"]["ResearchUsageSummary"] | null;
+        };
+        /**
+         * RetrievalUsageStatus
+         * @description Whether the retrieval costs already incurred by a request are known.
+         * @enum {string}
+         */
+        readonly RetrievalUsageStatus: "RECORDED" | "NONE_RECORDED" | "UNAVAILABLE";
         /** SourceAttributionChoice */
         readonly SourceAttributionChoice: {
             /**
@@ -2637,7 +2868,7 @@ export interface operations {
             };
         };
         readonly responses: {
-            /** @description Selected retrieval context and validated research answer events */
+            /** @description Progress plus, by mode: selected context and validated answer events (answer), one research.prompt_export event (prompt_export), or one research.sources event (sources_only) */
             readonly 200: {
                 headers: {
                     readonly [name: string]: unknown;

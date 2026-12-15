@@ -327,6 +327,10 @@ export function applyResearchEvent(
         message: event.message,
         providerUsage: event.provider_usage ?? undefined,
       };
+    case "research.sources":
+    case "research.prompt_export":
+      // An answer session never requests these output modes.
+      throw new ResearchSequenceError();
     case "research.failed":
       if (session.statements.length > 0) {
         throw new ResearchSequenceError();

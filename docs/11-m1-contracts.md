@@ -854,6 +854,34 @@ The existing workspace boundary and `private, no-store, no-transform` stream hea
 to source context. Clients must update their runtime allowlists and regenerate TypeScript types;
 the envelope stays `1.0`, and older streams without this additive event remain supported.
 
+`ResearchRequestInput.mode` selects the output (roadmap P2.1/P2.2). It defaults to `answer`, so
+existing clients keep the stream above unchanged. `prompt_export` and `sources_only` build the
+same shared research context, emit the retrieval progress stages, and end with exactly one
+terminal event; they never emit `research.context`, statements, or citations, and they make no
+answer-model or evidence-checker call:
+
+```text
+research.progress(...)   retrieval stages only
+research.prompt_export   mode = prompt_export
+research.sources         mode = sources_only
+```
+
+- `research.prompt_export.export` holds the context summary, the exact provider request body
+  (or `null`, see [Prompt export and sources-only](./02-system-design.md#prompt-export-and-sources-only)),
+  the chat-ready prompt with its version, and `≈` token estimates.
+- `research.sources.context` holds the ranked hits (rank, unchanged text, document title, page,
+  publication date, retrieval origin, identifiers), the trimmed count, fallback reasons, and
+  limits. They are search hits, not confirmed evidence.
+- Both carry `skipped_steps` (`ANSWER_GENERATION`, `EVIDENCE_VALIDATION`) and
+  `retrieval_usage`: `RECORDED` with the request's ledger summary (unknown attempts stay
+  counted), `NONE_RECORDED` when no external provider call was recorded, or `UNAVAILABLE` when
+  costs could not be read. Unknown costs are never reported as zero.
+- A source that lost eligibility between retrieval and the canonical recheck ends the stream with
+  `research.failed` `CONFLICT` and `retriable=true`; nothing is returned partially. Other
+  failures use the existing safe categories. Logs and spans (`research.prompt_export`,
+  `research.sources_only`) carry only identifiers, counts, and outcomes, never the question,
+  titles, source text, or prompt.
+
 In the local `m1-5-citable-units` profile, a terminal `research.failed` can include an optional
 `diagnostic` object on `EVIDENCE_VALIDATION_FAILED` with `retriable=false`. The development
 container's local diagnostics override also enables this payload for the retained M1 profile

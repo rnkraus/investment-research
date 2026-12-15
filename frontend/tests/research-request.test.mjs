@@ -56,6 +56,7 @@ test("standard provider search keeps the chosen models and current scope", () =>
   const input = buildResearchRequestInput(choices(), options());
   assert.deepEqual(input, {
     question: "What was revenue?",
+    mode: "answer",
     lexical_strategy: "weighted_or",
     decompose_query: false,
     query_decomposition_mode: undefined,

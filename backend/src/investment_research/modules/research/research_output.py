@@ -3,11 +3,17 @@
 import json
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.ports import (
+    OperationSpan,
+    OperationSpanName,
+    OperationTracer,
+)
 from investment_research.modules.research.answer_validation import GenerateValidatedAnswerService
 from investment_research.modules.research.contracts import (
     ResearchContext,
@@ -48,6 +54,7 @@ class PrepareResearchOutputService:
     """Build prompt-export and sources-only outputs without answer or evidence-check calls."""
 
     context_service: BuildResearchContextService
+    tracer: OperationTracer | None = None
 
     def sources_only(
         self,
@@ -58,8 +65,10 @@ class PrepareResearchOutputService:
     ) -> ResearchContextSummary:
         """Return the final context as ranked search hits, not confirmed evidence."""
 
-        _, summary = self._prepare(context, retrieval_input, progress=progress)
-        return summary
+        with self._span("research.sources_only") as span:
+            _, summary = self._prepare(context, retrieval_input, progress=progress)
+            _record_outcome(span, summary)
+            return summary
 
     def export_prompt(
         self,
@@ -70,6 +79,18 @@ class PrepareResearchOutputService:
     ) -> ResearchPromptExport:
         """Return the exact API request and a chat-ready prompt for the final context."""
 
+        with self._span("research.prompt_export") as span:
+            export = self._export_prompt(context, retrieval_input, progress=progress)
+            _record_outcome(span, export.context)
+            return export
+
+    def _export_prompt(
+        self,
+        context: WorkspaceContext,
+        retrieval_input: ResearchRetrievalInput,
+        *,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None,
+    ) -> ResearchPromptExport:
         generation_service = self.context_service.generation_service_for(retrieval_input)
         research_context, summary = self._prepare(
             context, retrieval_input, progress=progress, generation_service=generation_service
@@ -88,6 +109,19 @@ class PrepareResearchOutputService:
             chat_prompt_version=CHAT_PROMPT_VERSION,
             chat_prompt_estimated_tokens=estimate_tokens(chat_prompt),
         )
+
+    @contextmanager
+    def _span(self, name: OperationSpanName) -> Iterator[OperationSpan | None]:
+        """Open a content-free span that records failure by category only."""
+
+        with self.tracer.start_span(name) if self.tracer else nullcontext() as span:
+            try:
+                yield span
+            except Exception:
+                if span is not None:
+                    span.set_attribute("outcome", "failed")
+                    span.record_error("research_output_failed")
+                raise
 
     def _prepare(
         self,
@@ -112,6 +146,16 @@ class PrepareResearchOutputService:
             context_chunk_limit=research_context.context_chunk_limit,
             context_character_limit=research_context.context_character_limit,
         )
+
+
+def _record_outcome(span: OperationSpan | None, summary: ResearchContextSummary) -> None:
+    """Record identifiers and counts only; never question, titles, or source text."""
+
+    if span is None:
+        return
+    span.set_attribute("research.request.id", str(summary.research_request_id))
+    span.set_attribute("chunk.count", len(summary.sources))
+    span.set_attribute("outcome", "completed")
 
 
 def render_chat_prompt(research_context: ResearchContext, summary: ResearchContextSummary) -> str:

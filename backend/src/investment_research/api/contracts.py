@@ -43,8 +43,11 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationSource,
     FinalContextRank,
     QueryDecompositionSelection,
+    ResearchContextSummary,
     ResearchModel,
+    ResearchOutputMode,
     ResearchProgressStage,
+    ResearchPromptExport,
 )
 from investment_research.modules.research.domain import TemporalMode
 from investment_research.modules.research.spelling import MAX_SPELLING_EDITS, QuestionSpellingEdit
@@ -252,6 +255,13 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+    mode: ResearchOutputMode = Field(
+        default=ResearchOutputMode.ANSWER,
+        description=(
+            "answer streams a validated answer; prompt_export and sources_only stop after the "
+            "shared research context and never generate or validate an answer"
+        ),
+    )
 
     @model_validator(mode="after")
     def require_luna_for_strategy(self) -> Self:
@@ -488,6 +498,69 @@ class ResearchFailedEvent(StreamEventBase):
     diagnostic: ResearchRejectionDiagnostic | None = None
 
 
+class RetrievalUsageStatus(StrEnum):
+    """Whether the retrieval costs already incurred by a request are known."""
+
+    RECORDED = "RECORDED"
+    NONE_RECORDED = "NONE_RECORDED"
+    UNAVAILABLE = "UNAVAILABLE"
+
+
+class RetrievalUsage(StrictContract):
+    """Provider usage recorded for retrieval before an output mode stopped.
+
+    RECORDED carries the ledger summary, whose unknown attempts stay labeled. NONE_RECORDED means
+    no external provider call was recorded for the request. UNAVAILABLE means the costs could not
+    be read and are unknown, never zero.
+    """
+
+    status: RetrievalUsageStatus
+    summary: ResearchUsageSummary | None = None
+
+    @model_validator(mode="after")
+    def require_summary_only_when_recorded(self) -> Self:
+        if (self.status is RetrievalUsageStatus.RECORDED) != (self.summary is not None):
+            raise ValueError("a usage summary is present exactly when usage is recorded")
+        return self
+
+
+SkippedResearchStep = Literal["ANSWER_GENERATION", "EVIDENCE_VALIDATION"]
+SKIPPED_OUTPUT_STEPS: tuple[SkippedResearchStep, ...] = (
+    "ANSWER_GENERATION",
+    "EVIDENCE_VALIDATION",
+)
+
+
+class ResearchSourcesEvent(StreamEventBase):
+    """Terminal sources-only event: ranked search hits, not confirmed evidence."""
+
+    event: Literal["research.sources"] = "research.sources"
+    context: ResearchContextSummary = Field(repr=False)
+    retrieval_usage: RetrievalUsage
+    skipped_steps: tuple[SkippedResearchStep, ...] = SKIPPED_OUTPUT_STEPS
+
+    @model_validator(mode="after")
+    def require_matching_request(self) -> Self:
+        if self.context.research_request_id != self.research_request_id:
+            raise ValueError("context belongs to another research request")
+        return self
+
+
+class ResearchPromptExportEvent(StreamEventBase):
+    """Terminal prompt-export event; answers produced from it are not archive-verified."""
+
+    event: Literal["research.prompt_export"] = "research.prompt_export"
+    export: ResearchPromptExport = Field(repr=False)
+    retrieval_usage: RetrievalUsage
+    skipped_steps: tuple[SkippedResearchStep, ...] = SKIPPED_OUTPUT_STEPS
+
+    @model_validator(mode="after")
+    def require_matching_request(self) -> Self:
+        if self.export.context.research_request_id != self.research_request_id:
+            raise ValueError("export belongs to another research request")
+        return self
+
+
 ResearchStreamEvent = Annotated[
     ResearchProgressEvent
     | ResearchContextEvent
@@ -495,6 +568,8 @@ ResearchStreamEvent = Annotated[
     | AnswerCitationEvent
     | AnswerCompletedEvent
     | AnswerInsufficientEvent
+    | ResearchSourcesEvent
+    | ResearchPromptExportEvent
     | ResearchFailedEvent,
     Field(discriminator="event"),
 ]
@@ -513,5 +588,7 @@ PUBLIC_CONTRACT_MODELS: tuple[type[BaseModel], ...] = (
     AnswerCitationEvent,
     AnswerCompletedEvent,
     AnswerInsufficientEvent,
+    ResearchSourcesEvent,
+    ResearchPromptExportEvent,
     ResearchFailedEvent,
 )
