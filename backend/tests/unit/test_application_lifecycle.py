@@ -1490,3 +1490,28 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         assert reranker.cost_policy.output_micro_usd_per_million_units == 500_000
     finally:
         container.close()
+
+
+@pytest.mark.parametrize("value", [0, "", False])
+def test_composition_requirement_keeps_falsy_configured_values(value: object) -> None:
+    assert bootstrap_module._require(value, "configured value") is value
+
+
+def test_composition_requirement_fails_explicitly_for_missing_dependency() -> None:
+    # Unlike assert, this guard also holds when Python runs with -O.
+    with pytest.raises(RuntimeError, match="provider monthly budget is required"):
+        bootstrap_module._require(None, "provider monthly budget")
+
+
+def test_provider_answer_services_require_an_operation_executor(tmp_path: Path) -> None:
+    with pytest.raises(RuntimeError, match="operation executor"):
+        answer_composition.build_answer_services(
+            settings=make_m1_api_settings(tmp_path / "objects"),
+            session_factory=Mock(),
+            company_reader=Mock(),
+            operation_tracer=Mock(),
+            provider_operation_executor=None,
+            generators={},
+            evaluators={},
+            citable_units_enabled=False,
+        )
