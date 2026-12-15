@@ -255,3 +255,14 @@ def test_unstarted_purge_recovers_after_outage_without_processing_dispatch() -> 
     harness.repository.record_published.assert_called_once_with(
         harness.context, event_id=event.event_id, lease_id=event.lease_id, now=NOW
     )
+
+
+def test_claimed_event_without_a_complete_lease_fails_before_publication() -> None:
+    harness = Harness()
+    leaseless = harness.events[0]
+    object.__setattr__(leaseless, "lease_expires_at", None)
+    with pytest.raises(RuntimeError, match="claimed outbox event has no complete lease"):
+        harness.service.drain(harness.context)
+    harness.publisher.publish.assert_not_called()
+    harness.repository.record_published.assert_not_called()
+    harness.repository.record_failure.assert_not_called()

@@ -1139,3 +1139,25 @@ def test_reranking_usage_reads_current_workspace_month_without_reserving() -> No
             started_at_before=datetime(2027, 1, 1, tzinfo=UTC),
         )
     ]
+
+
+def test_research_usage_rejects_a_measured_success_without_actual_cost() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    start = make_started_operation(reserved_cost_micro_usd=5)
+    measured = ProviderOperation.model_validate(
+        {
+            **start.model_dump(),
+            "state": ProviderOperationState.SUCCEEDED,
+            "actual_cost_micro_usd": 1,
+            "input_units": 3,
+            "output_units": 2,
+            "completed_at": COMPLETED_AT,
+            "duration_ms": 125,
+        }
+    )
+    uow.repository_mock.list_by_correlation_id.return_value = (
+        measured.model_copy(update={"actual_cost_micro_usd": None}),
+    )
+    with pytest.raises(RuntimeError, match="succeeded provider operation with usage has no actual"):
+        service.summarize(make_context(), REQUEST_ID)

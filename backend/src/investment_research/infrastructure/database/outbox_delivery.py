@@ -99,7 +99,8 @@ class SqlAlchemyOutboxDeliveryRepository:
         )
         candidates = []
         for event_id, lease_id in rows:
-            assert lease_id is not None
+            if lease_id is None:
+                raise RuntimeError("expired recovery candidate has no execution lease")
             candidates.append(ExpiredOutboxCandidate(event_id, lease_id))
         return tuple(candidates)
 
@@ -192,6 +193,7 @@ class SqlAlchemyOutboxDeliveryRepository:
         if target is None:
             return None
         run, latest, requested_generation = target
+        lease_expires_at = run.lease_expires_at
         if (
             run.lease_id != execution_lease_id
             or run.state
@@ -201,15 +203,14 @@ class SqlAlchemyOutboxDeliveryRepository:
                 ProcessingState.INDEXING,
             }
             or run.completed_at is not None
-            or run.lease_expires_at is None
-            or run.lease_expires_at > now
+            or lease_expires_at is None
+            or lease_expires_at > now
         ):
             return None
         if latest.generation == requested_generation + 1:
             return latest
         if latest.event_id != event_id:
             return None
-        assert run.lease_expires_at is not None
         try:
             if (
                 latest.generation == OUTBOX_MAX_GENERATIONS - 1
@@ -221,7 +222,7 @@ class SqlAlchemyOutboxDeliveryRepository:
             if not run.can_reclaim_expired(now=now, maximum_attempts=maximum_attempts):
                 return None
             successor = latest.redeliver_expired(
-                now=now, execution_lease_expires_at=run.lease_expires_at
+                now=now, execution_lease_expires_at=lease_expires_at
             )
         except OutboxTransitionError:
             return None
@@ -231,7 +232,8 @@ class SqlAlchemyOutboxDeliveryRepository:
         """The exact latest event is already locked by _lock_recovery_target."""
 
         row = self._session.get(OutboxEventRow, event.event_id)
-        assert row is not None
+        if row is None:
+            raise RuntimeError("locked outbox event disappeared before recovery blocking")
         self._store(row, event)
 
     def _lock_recovery_target(

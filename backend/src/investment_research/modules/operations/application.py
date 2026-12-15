@@ -147,7 +147,8 @@ class ReadResearchUsageService:
             if attempt.input_units is None or attempt.output_units is None:
                 unknown_usage_attempts += 1
                 continue
-            assert attempt.actual_cost_micro_usd is not None
+            if attempt.actual_cost_micro_usd is None:
+                raise RuntimeError("succeeded provider operation with usage has no actual cost")
             estimated_cost = (estimated_cost or 0) + attempt.actual_cost_micro_usd
             if attempt.provider in TOKEN_USAGE_PROVIDERS:
                 input_tokens = (input_tokens or 0) + attempt.input_units
@@ -304,9 +305,10 @@ class ReserveProviderOperationService:
             raise ProviderOperationScopeError("provider operation is outside the active workspace")
         if operation.state is not ProviderOperationState.STARTED:
             raise ValueError("provider operation reservation requires STARTED state")
+        reranking_quota_policy = self.reranking_quota_policy
         if (
             operation.operation is ProviderOperationKind.RERANKING
-            and self.reranking_quota_policy is None
+            and reranking_quota_policy is None
         ):
             raise ProviderRequestQuotaUnavailableError("local reranking quota is not configured")
 
@@ -324,15 +326,17 @@ class ReserveProviderOperationService:
             )
             if operation.reserved_cost_micro_usd > remaining_budget:
                 raise ProviderBudgetExceededError("monthly provider budget exceeded")
-            if operation.operation is ProviderOperationKind.RERANKING:
-                assert self.reranking_quota_policy is not None
+            if (
+                operation.operation is ProviderOperationKind.RERANKING
+                and reranking_quota_policy is not None
+            ):
                 request_count = repository.count_operations(
                     context,
                     operation=ProviderOperationKind.RERANKING,
                     started_at_from=window_start,
                     started_at_before=window_end,
                 )
-                if request_count >= self.reranking_quota_policy.monthly_request_limit:
+                if request_count >= reranking_quota_policy.monthly_request_limit:
                     raise ProviderRequestQuotaUnavailableError("local reranking quota exhausted")
             repository.add(context, operation)
 

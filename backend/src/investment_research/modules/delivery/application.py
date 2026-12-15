@@ -125,7 +125,8 @@ class DrainOutboxService:
             if event.state is not OutboxState.CLAIMED:
                 continue
             claimed += 1
-            assert event.lease_id is not None and event.lease_expires_at is not None
+            if event.lease_id is None or event.lease_expires_at is None:
+                raise RuntimeError("claimed outbox event has no complete lease")
             remaining = min(
                 budget.remaining_seconds,
                 (event.lease_expires_at - self.clock()).total_seconds(),
@@ -182,7 +183,8 @@ class DrainOutboxService:
     def _record_failure(
         self, context: WorkspaceContext, event: OutboxEvent, category: DeliveryErrorCategory
     ) -> bool:
-        assert event.lease_id is not None
+        if event.lease_id is None:
+            raise RuntimeError("outbox delivery failure requires a leased event")
         upper_delay = min(OUTBOX_MAX_RETRY_DELAY_SECONDS, 2 ** (event.attempt_count - 1))
         delay = self.jitter(0, upper_delay)
         with self.unit_of_work_factory() as work:
