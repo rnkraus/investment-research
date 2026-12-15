@@ -1,5 +1,7 @@
 # Evaluation
 
+See the [retrieval experiment log](retrieval-experiments-2026-12.md) for the path from lexical search to Gold v1, the implemented changes and the remaining validation work.
+
 ## Short workflow commands
 
 From the repository root, use the existing `pnpm`/`uv` toolchain without copying Docker mounts:
