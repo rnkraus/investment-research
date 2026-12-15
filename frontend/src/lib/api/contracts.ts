@@ -77,6 +77,13 @@ export type ResearchRejectionDiagnostic =
   components["schemas"]["ResearchRejectionDiagnostic"];
 export type RetrievalContextSource =
   components["schemas"]["AnswerGenerationSource"];
+export type ResearchOutputMode = components["schemas"]["ResearchOutputMode"];
+export type ResearchSourceHit = components["schemas"]["ResearchSourceHit"];
+export type ResearchContextSummary =
+  components["schemas"]["ResearchContextSummary"];
+export type ResearchPromptExport =
+  components["schemas"]["ResearchPromptExport"];
+export type RetrievalUsage = components["schemas"]["RetrievalUsage"];
 export type EvidenceSpanResult = components["schemas"]["EvidenceSpanResult"];
 export type ApiErrorCode = components["schemas"]["ErrorCode"];
 

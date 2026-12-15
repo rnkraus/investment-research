@@ -19,6 +19,7 @@ import {
   type DocumentCatalogEntry,
   type EvidenceSpanResult,
   type QuestionSpellingEdit,
+  type ResearchOutputMode,
   type ResearchRequestInput,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
@@ -34,6 +35,7 @@ import { RetrievalContext } from "./retrieval-context";
 import { RejectionDiagnostic } from "./rejection-diagnostic";
 import { ResearchCitationItem } from "./research-citation";
 import { ResearchModelSettings } from "./research-model-settings";
+import { PromptExportPanel, SourcesOnlyPanel } from "./research-output-panel";
 import { ResearchProgress } from "./research-progress";
 import {
   acceptedSpelling,
@@ -75,6 +77,12 @@ function safeErrorMessage(error: unknown): string {
   return archiveCopy.errors.unexpected;
 }
 
+const OUTPUT_MODES: readonly ResearchOutputMode[] = [
+  "answer",
+  "prompt_export",
+  "sources_only",
+];
+
 function ResearchUsageLine({
   usage,
 }: {
@@ -94,6 +102,7 @@ export function ResearchWorkflow({
   const questionInputId = useId();
   const spellingHeadingId = useId();
   const searchModeId = useId();
+  const outputModeId = useId();
   const requestController = useRef<AbortController | null>(null);
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const previewTrigger = useRef<HTMLAnchorElement>(null);
@@ -103,6 +112,7 @@ export function ResearchWorkflow({
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
   const [searchMode, setSearchMode] = useState<SearchMode>("standard");
+  const [outputMode, setOutputMode] = useState<ResearchOutputMode>("answer");
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
   );
@@ -133,6 +143,7 @@ export function ResearchWorkflow({
       supportModel,
       filters,
       documentIds,
+      outputMode,
     },
     modelOptions,
   );
@@ -237,7 +248,7 @@ export function ResearchWorkflow({
     controller: AbortController,
   ) {
     setSubmittedScope(researchScopeKey(researchInput));
-    let currentSession = beginResearchSession();
+    let currentSession = beginResearchSession(researchInput.mode);
     setSession(currentSession);
     setPreviewSource(undefined);
     setErrorMessage(undefined);
@@ -263,6 +274,7 @@ export function ResearchWorkflow({
       if (!controller.signal.aborted) {
         setSession({
           ...EMPTY_RESEARCH_SESSION,
+          mode: currentSession.mode,
           researchRequestId: currentSession.researchRequestId,
           retrievalContext: currentSession.retrievalContext,
         });
@@ -454,6 +466,32 @@ export function ResearchWorkflow({
             {archiveCopy.research.deterministicMode}
           </p>
         ) : null}
+        <fieldset className="mt-5" aria-describedby={`${outputModeId}-hint`}>
+          <legend className="text-sm font-semibold text-muted">
+            {archiveCopy.researchOutput.modeLegend}
+          </legend>
+          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+            {OUTPUT_MODES.map((mode) => (
+              <label
+                className="inline-flex items-center gap-2 text-sm text-ink"
+                key={mode}
+              >
+                <input
+                  checked={outputMode === mode}
+                  disabled={isBusy}
+                  name={outputModeId}
+                  onChange={() => setOutputMode(mode)}
+                  type="radio"
+                  value={mode}
+                />
+                {archiveCopy.researchOutput.modes[mode]}
+              </label>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted" id={`${outputModeId}-hint`}>
+            {archiveCopy.researchOutput.modeHints[outputMode]}
+          </p>
+        </fieldset>
         <label
           className="mt-5 block text-sm font-semibold text-ink"
           htmlFor={questionInputId}
@@ -527,7 +565,9 @@ export function ResearchWorkflow({
           >
             {isBusy
               ? archiveCopy.research.submitBusy
-              : archiveCopy.research.submitIdle}
+              : outputMode === "answer"
+                ? archiveCopy.research.submitIdle
+                : archiveCopy.researchOutput.submit[outputMode]}
           </button>
           {modelOptions?.provider_enabled ? (
             <ResearchModelSettings
@@ -589,6 +629,26 @@ export function ResearchWorkflow({
               />
             ) : null}
           </article>
+        ) : null}
+
+        {session.status === "PROMPT_EXPORTED" &&
+        session.promptExport !== undefined &&
+        session.retrievalUsage !== undefined ? (
+          <PromptExportPanel
+            key={session.researchRequestId}
+            promptExport={session.promptExport}
+            usage={session.retrievalUsage}
+          />
+        ) : null}
+
+        {session.status === "SOURCES_LISTED" &&
+        session.sourceHits !== undefined &&
+        session.retrievalUsage !== undefined ? (
+          <SourcesOnlyPanel
+            context={session.sourceHits}
+            documents={documents}
+            usage={session.retrievalUsage}
+          />
         ) : null}
 
         {session.status === "COMPLETED" ? (

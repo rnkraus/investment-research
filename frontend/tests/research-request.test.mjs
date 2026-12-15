@@ -72,6 +72,16 @@ test("standard provider search keeps the chosen models and current scope", () =>
   });
 });
 
+test("the chosen output mode is sent and defaults to a validated answer", () => {
+  for (const mode of ["answer", "prompt_export", "sources_only"]) {
+    assert.equal(
+      buildResearchRequestInput(choices({ outputMode: mode }), options()).mode,
+      mode,
+    );
+  }
+  assert.equal(buildResearchRequestInput(choices(), options()).mode, "answer");
+});
+
 test("search modes map to exactly one enabled server option", () => {
   const build = (searchMode, overrides) =>
     buildResearchRequestInput(choices({ searchMode }), options(overrides));

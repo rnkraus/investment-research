@@ -22,6 +22,8 @@ PostgreSQL, or parse document content.
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
 | `research-workflow.tsx`         | Coordinates the question, spelling check, research stream, and answer display.         |
 | `research-request.ts`           | Builds the research request and formats usage, spelling, and citation labels.          |
+| `research-output.ts`            | Formats prompt-export and sources-only labels, links, costs, and download files.       |
+| `research-output-panel.tsx`     | Renders exported prompts with copy and download, and sources-only search hits.         |
 | `use-research-model-options.ts` | Loads model options and keeps both model choices inside the offered set.               |
 | `research-model-settings.tsx`   | Renders the generation and support model selects.                                      |
 | `research-progress.tsx`         | Shows the running research stages.                                                     |
@@ -182,8 +184,9 @@ flowchart LR
 
 `research-session.ts` has no React or network dependency. It keeps streamed events tied to one
 research request, rejects duplicate or out-of-order relationships, and refuses to complete an answer
-whose statement has no citation. The website always requests `mode: "answer"`, so the reducer
-rejects `research.prompt_export` and `research.sources` events. Resolving a citation remains a separate authorized API call; only
+whose statement has no citation. An answer session rejects `research.prompt_export` and
+`research.sources` events; an output session (see [Output modes](#output-modes)) accepts only
+retrieval progress and its own terminal event. Resolving a citation remains a separate authorized API call; only
 then does `attachCitationSource` add the exact source location to the completed UI state.
 
 The workflow hides the result, context, and preview while the question, selected document IDs,
@@ -285,6 +288,32 @@ Refreshing clears selection but preserves selected scope, visibly disabling subm
 user selects again or explicitly chooses all sources. List errors also block selected-scope
 submission, never silently widening a question. Selection controls are disabled during research.
 The server rechecks eligibility; neither the status snapshot nor possession of an ID authorizes use.
+
+## Output modes
+
+The **Result** choice selects `answer`, `prompt_export`, or `sources_only` for the next request;
+changing it clears the shown result like any other scope change. The two output modes reuse the
+same scope, filters, model, and search choices, and the backend builds the same research context
+as for an answer, but no answer is generated and no evidence check runs.
+
+- The session reducer accepts only retrieval progress (`GENERATING_ANSWER`, `VALIDATING_EVIDENCE`,
+  and `SAVING_RESULT` are sequence errors), then exactly one `research.prompt_export` or
+  `research.sources` matching the requested mode. `research.context`, statements, and citations
+  are rejected. The stream guard checks every field, rank order, request ID, and usage status, and
+  fails closed on anything else.
+- **Export prompt** shows the chat-ready Markdown prompt and the exact API request JSON with `≈`
+  token estimates (characters / 4), copy buttons, and Markdown and JSON downloads. Downloads are
+  built in the browser; filenames contain only the request ID. A visible notice says that answers
+  produced from the prompt outside the archive are unverified and that copying or downloading
+  sends archive passages outside the application. When no request is exported, the panel says why
+  (no eligible sources, or a runtime that cannot render it).
+- **Sources only** lists rank, document title, page, publication date (labelled "Published", never
+  a reporting period), retrieval origin, and unchanged text, with a link to the original version
+  at its page. They are labelled as search hits, not confirmed evidence.
+- Both show the source count, named context gaps, the skipped steps, and retrieval costs:
+  recorded usage, "no provider charges recorded", or "costs unknown", never zero for unknown.
+
+Untrusted titles and passages are rendered only as React text, never as HTML or Markdown.
 
 ## Manual company assignments
 

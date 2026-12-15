@@ -63,6 +63,65 @@ async function collectResearch(client) {
   return events;
 }
 
+function streamClient(event) {
+  return createApiClient(
+    async () =>
+      new Response(
+        `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
+        {
+          headers: { "content-type": "text/event-stream" },
+        },
+      ),
+  );
+}
+
+test("stage, relationship, and coverage accept only exact strings", async () => {
+  const base = {
+    schema_version: "1.0",
+    research_request_id: RESEARCH_REQUEST_ID,
+  };
+  const progress = (stage) => ({ ...base, event: "research.progress", stage });
+  const citation = (relationship) => ({
+    ...base,
+    event: "answer.citation",
+    statement_id: STATEMENT_ID,
+    evidence_span_id: EVIDENCE_SPAN_ID,
+    relationship,
+    display_order: 0,
+  });
+  const completed = (coverage) => ({
+    ...base,
+    event: "answer.completed",
+    coverage,
+  });
+  for (const valid of [
+    progress("SEARCHING_SOURCES"),
+    citation("SUPPORTS"),
+    completed("COMPLETE"),
+  ]) {
+    assert.deepEqual(await collectResearch(streamClient(valid)), [valid]);
+  }
+  const coercible = (value) => [
+    [value],
+    { toString: () => value },
+    1,
+    null,
+    true,
+    value.toLowerCase(),
+  ];
+  const invalid = [
+    ...coercible("SEARCHING_SOURCES").map(progress),
+    ...coercible("SUPPORTS").map(citation),
+    ...coercible("COMPLETE").map(completed),
+  ];
+  for (const event of invalid) {
+    await assert.rejects(
+      collectResearch(streamClient(event)),
+      ApiProtocolError,
+    );
+  }
+});
+
 function contextEvent() {
   return {
     event: "research.context",

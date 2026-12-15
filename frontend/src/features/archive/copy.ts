@@ -252,6 +252,88 @@ export const archiveCopy = {
     insufficientLabel: "Insufficient evidence",
     failedLabel: "Research stopped safely",
   },
+  researchOutput: {
+    modeLegend: "Result",
+    modes: {
+      answer: "Validated answer",
+      prompt_export: "Export prompt",
+      sources_only: "Sources only",
+    },
+    modeHints: {
+      answer:
+        "Generates an answer and checks every statement against the original documents.",
+      prompt_export:
+        "Prepares the same sources as a prompt. No answer is generated and nothing is checked.",
+      sources_only:
+        "Lists the ranked passages the search selected. No answer is generated and nothing is checked.",
+    },
+    submit: {
+      prompt_export: "Prepare prompt",
+      sources_only: "Find sources",
+    },
+    skippedSteps:
+      "Skipped: answer generation and evidence check. No answer-model cost.",
+    sourceCount: (count: number) =>
+      count === 1 ? "1 source" : `${count} sources`,
+    trimmed: (count: number) =>
+      count === 1
+        ? "1 lower-ranked passage was removed to fit the context budget."
+        : `${count} lower-ranked passages were removed to fit the context budget.`,
+    fallbacks: {
+      LUNA_RERANKING_UNAVAILABLE:
+        "Luna reranking was unavailable; standard ranking selected these passages.",
+      NO_ELIGIBLE_SOURCES:
+        "The archive search found no eligible passages for this question.",
+    },
+    usage: {
+      noneRecorded: "Retrieval: no provider charges recorded",
+      unavailable: "Retrieval costs unknown",
+      recordedPrefix: "Retrieval",
+    },
+    sources: {
+      heading: "Search hits",
+      notice:
+        "These are ranked search hits, not confirmed evidence. Nothing here was checked against an answer.",
+      empty: "No eligible passages were found for this question.",
+      rank: "Rank",
+      page: "Page",
+      textSource: "Text source",
+      published: "Published",
+      publishedUnknown: "Publication date unknown",
+      origin: "Found by",
+      origins: {
+        LEXICAL: "keyword search",
+        DENSE: "semantic search",
+        STRUCTURED: "structured search",
+      },
+      untitled: "Untitled document",
+      openSource: "Open source location",
+    },
+    export: {
+      heading: "Exported prompt",
+      unverified:
+        "Answers produced from this prompt outside the archive are not verified against the original documents.",
+      dataNotice:
+        "Copying or downloading sends archive passages outside this application. Use only public, synthetic, or non-sensitive sources.",
+      chatHeading: "Chat-ready prompt",
+      chatDescription:
+        "Paste into a chat assistant. Markdown, numbered sources, citation rules.",
+      apiHeading: "Exact API request",
+      apiDescription:
+        "The request body the answer call would send to the model provider. No credentials or headers.",
+      apiUnavailable:
+        "No API request is exported: with no eligible sources, the answer path would not call the model.",
+      apiNotRenderable:
+        "This runtime cannot render the exact API request for the selected model.",
+      tokens: (count: number) =>
+        `≈ ${new Intl.NumberFormat("en-US").format(count)} tokens (estimate)`,
+      copy: "Copy",
+      copied: "Copied.",
+      copyFailed: "Copying failed. Select the text and copy it manually.",
+      downloadMarkdown: "Download Markdown",
+      downloadJson: "Download JSON",
+    },
+  },
   citation: {
     conflicts: "Conflicting evidence",
     resolving: "Resolving exact source…",
