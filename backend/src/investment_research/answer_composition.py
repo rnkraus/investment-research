@@ -292,7 +292,8 @@ def build_answer_services(
             )
         )
 
-    assert provider_operation_executor is not None
+    if provider_operation_executor is None:
+        raise RuntimeError("provider-backed answer services require an operation executor")
     generation = settings.rag.generation
     services = {}
     for answer_model in ResearchModel:

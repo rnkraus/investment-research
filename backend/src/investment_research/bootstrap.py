@@ -1,6 +1,6 @@
 """Process-specific composition roots for application services and adapters."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -398,6 +398,236 @@ def build_api_container(
         return _assemble_api_container(settings, options or ApiCompositionOptions(), resources)
 
 
+@dataclass(frozen=True, slots=True)
+class _QueryProviders:
+    """Query, generation, and support providers wired for one API process."""
+
+    m1_query_retrieval: M1QueryRetrievalDependencies | None = None
+    lexical_candidate_limit: int = 10
+    query_embedding_provider: OpenAIEmbeddingProvider | None = None
+    dense_retriever: PineconeDenseRetriever | None = None
+    acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
+    generators: dict[ResearchModel, RuntimeAnswerGenerator] = field(default_factory=dict)
+    evaluators: dict[ResearchModel, OpenAIStatementSupportEvaluator] = field(default_factory=dict)
+
+
+def _require[ValueT](value: ValueT | None, name: str) -> ValueT:
+    """Fail explicitly when validated settings did not produce a required dependency."""
+
+    if value is None:
+        raise RuntimeError(f"{name} is required by the configured API composition")
+    return value
+
+
+def _build_acceptance_query_providers(
+    settings: ApiSettings,
+    resources: ExitStack,
+    provider_operation_executor: ExecuteProviderOperationService,
+) -> _QueryProviders:
+    """Wire the credential-free deterministic M1 acceptance index."""
+
+    acceptance_dense_index = DeterministicSqliteDenseIndex(
+        settings.require_acceptance_dense_index_path()
+    )
+    resources.callback(acceptance_dense_index.close)
+    return _QueryProviders(
+        m1_query_retrieval=M1QueryRetrievalDependencies(
+            embedding_provider=create_m1_acceptance_embedding_provider(),
+            dense_retriever=acceptance_dense_index,
+            dense_profile=DenseRetrievalProfile(
+                embedding_config_version=M1_PROCESSING_PROFILE.embedding_config_version,
+                dense_index_config_version=M1_PROCESSING_PROFILE.dense_index_config_version,
+                candidate_limit=M1_LANE_CANDIDATE_LIMIT,
+            ),
+            selection_profile=M1SelectionProfile(),
+            provider_operation_executor=provider_operation_executor,
+            embedding_accounting=QueryEmbeddingAccountingProfile(
+                provider="deterministic",
+                model="deterministic-m1-acceptance-embedding-v1",
+                cost_policy=ProviderCostPolicy(
+                    input_micro_usd_per_million_units=0,
+                    output_micro_usd_per_million_units=0,
+                ),
+            ),
+        ),
+        lexical_candidate_limit=M1_LANE_CANDIDATE_LIMIT,
+        acceptance_dense_index=acceptance_dense_index,
+    )
+
+
+def _build_live_query_providers(
+    settings: ApiSettings,
+    resources: ExitStack,
+    provider_operation_executor: ExecuteProviderOperationService,
+    *,
+    answer_factory: Callable[..., RuntimeAnswerGenerator],
+    citable_units_enabled: bool,
+) -> _QueryProviders:
+    """Wire OpenAI and Pinecone query providers plus one generator/evaluator pair per model."""
+
+    provider_settings = settings.require_query_providers()
+    generation_settings = settings.require_generation_provider()
+    query_embedding_provider = create_openai_embedding_provider(
+        api_key=provider_settings.embedding.api_key.get_secret_value(),
+        embedding_config_version=provider_settings.embedding.config_version,
+        model=provider_settings.embedding.model,
+        dimensions=provider_settings.embedding.dimensions,
+        operation_timeout_seconds=provider_settings.embedding.timeout_seconds,
+    )
+    resources.callback(query_embedding_provider.close)
+    dense_retriever = create_pinecone_dense_retriever(
+        api_key=provider_settings.pinecone.api_key.get_secret_value(),
+        index_host=provider_settings.pinecone.index_host,
+        operation_timeout_seconds=(provider_settings.pinecone.operation_timeout_seconds),
+    )
+    resources.callback(dense_retriever.close)
+    generators: dict[ResearchModel, RuntimeAnswerGenerator] = {}
+    evaluators: dict[ResearchModel, OpenAIStatementSupportEvaluator] = {}
+    for model in ResearchModel:
+        generators[model] = answer_factory(
+            api_key=generation_settings.api_key.get_secret_value(),
+            model=model,
+            operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
+            max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
+            input_overhead_limit=settings.rag.generation.input_overhead_limit,
+            local_validation_output=(
+                local_model_failure_sink("answer", model)
+                if settings.local_model_failure_output
+                else None
+            ),
+        )
+        resources.callback(generators[model].close)
+        evaluators[model] = create_openai_statement_support_evaluator(
+            api_key=generation_settings.api_key.get_secret_value(),
+            model=model,
+            operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
+            max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
+            local_validation_output=(
+                local_model_failure_sink("statement_support", model)
+                if settings.local_model_failure_output
+                else None
+            ),
+            include_attribution_context=citable_units_enabled,
+            include_document_attribution_context=citable_units_enabled,
+            include_decision_reason=citable_units_enabled,
+        )
+        resources.callback(evaluators[model].close)
+    context_settings = settings.rag.context
+    return _QueryProviders(
+        m1_query_retrieval=M1QueryRetrievalDependencies(
+            embedding_provider=query_embedding_provider,
+            dense_retriever=dense_retriever,
+            dense_profile=DenseRetrievalProfile(
+                embedding_config_version=provider_settings.embedding.config_version,
+                dense_index_config_version=provider_settings.pinecone.config_version,
+                candidate_limit=settings.rag.retrieval.dense_candidate_limit,
+            ),
+            selection_profile=(
+                RrfSelectionProfile(
+                    context_chunk_limit=context_settings.chunk_limit,
+                    context_character_limit=context_settings.character_limit,
+                )
+                if citable_units_enabled
+                else M1SelectionProfile(
+                    context_chunk_limit=context_settings.chunk_limit,
+                    context_character_limit=context_settings.character_limit,
+                )
+            ),
+            provider_operation_executor=provider_operation_executor,
+            embedding_accounting=QueryEmbeddingAccountingProfile(
+                provider="openai",
+                model=provider_settings.embedding.model,
+                cost_policy=ProviderCostPolicy(
+                    input_micro_usd_per_million_units=(
+                        OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS
+                    ),
+                    output_micro_usd_per_million_units=0,
+                ),
+            ),
+        ),
+        lexical_candidate_limit=settings.rag.retrieval.lexical_candidate_limit,
+        query_embedding_provider=query_embedding_provider,
+        dense_retriever=dense_retriever,
+        generators=generators,
+        evaluators=evaluators,
+    )
+
+
+def _build_query_providers(
+    settings: ApiSettings,
+    options: ApiCompositionOptions,
+    resources: ExitStack,
+    provider_operation_executor: ExecuteProviderOperationService | None,
+    *,
+    answer_factory: Callable[..., RuntimeAnswerGenerator],
+    citable_units_enabled: bool,
+) -> _QueryProviders:
+    """Select the acceptance, live, or lexical-only query provider configuration."""
+
+    if settings.acceptance_dense_index_path is not None:
+        providers = _build_acceptance_query_providers(
+            settings,
+            resources,
+            _require(provider_operation_executor, "provider operation executor"),
+        )
+    elif settings.query_providers is not None:
+        providers = _build_live_query_providers(
+            settings,
+            resources,
+            _require(provider_operation_executor, "provider operation executor"),
+            answer_factory=answer_factory,
+            citable_units_enabled=citable_units_enabled,
+        )
+    else:
+        return _QueryProviders()
+    retrieval = providers.m1_query_retrieval
+    if retrieval is not None and options.wrap_dense_retriever is not None:
+        providers = replace(
+            providers,
+            m1_query_retrieval=replace(
+                retrieval,
+                dense_retriever=options.wrap_dense_retriever(retrieval.dense_retriever),
+            ),
+        )
+    return providers
+
+
+def _build_research_planning(
+    providers: _QueryProviders,
+    provider_operation_executor: ExecuteProviderOperationService,
+) -> tuple[AccountedQueryPlanner, AccountedLunaReranker]:
+    """Wire the accounted query planner and Luna reranker for citable-unit research."""
+
+    answer_generator = _require(
+        providers.generators.get(ResearchModel.TERRA), "default answer generator"
+    )
+    query_planner = AccountedQueryPlanner(
+        provider=OpenAIQueryPlanner(answer_generator.client, OPENAI_ANSWER_MODEL),
+        executor=provider_operation_executor,
+        model=OPENAI_ANSWER_MODEL,
+        cost_policy=ProviderCostPolicy(
+            input_micro_usd_per_million_units=OPENAI_ANSWER_INPUT_MICRO_USD_PER_MILLION_TOKENS,
+            output_micro_usd_per_million_units=OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS,
+        ),
+    )
+    luna_generator = _require(
+        providers.generators.get(ResearchModel.LUNA_6), "Luna answer generator"
+    )
+    luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6]
+    luna_adapter = OpenAILunaReranker(luna_generator.client, ResearchModel.LUNA_6)
+    luna_reranker = AccountedLunaReranker(
+        provider=luna_adapter,
+        grade_provider=luna_adapter.grade,
+        executor=provider_operation_executor,
+        model=ResearchModel.LUNA_6,
+        cost_policy=ProviderCostPolicy(
+            input_micro_usd_per_million_units=luna_price.input_micro_usd_per_million_tokens,
+            output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
+        ),
+    )
+    return query_planner, luna_reranker
+
+
 def _assemble_api_container(
     settings: ApiSettings, options: ApiCompositionOptions, resources: ExitStack
 ) -> ApiContainer:
@@ -439,17 +669,7 @@ def _assemble_api_container(
     ]
     if object_storage.readiness_probe is not None:
         readiness_probes.append(object_storage.readiness_probe)
-    query_embedding_provider: OpenAIEmbeddingProvider | None = None
-    dense_retriever: PineconeDenseRetriever | None = None
-    answer_generator_provider: RuntimeAnswerGenerator | None = None
-    statement_support_provider: OpenAIStatementSupportEvaluator | None = None
-    luna_answer_generator_provider: RuntimeAnswerGenerator | None = None
-    generators: dict[ResearchModel, RuntimeAnswerGenerator] = {}
-    evaluators: dict[ResearchModel, OpenAIStatementSupportEvaluator] = {}
-    acceptance_dense_index: DeterministicSqliteDenseIndex | None = None
     provider_operation_executor: ExecuteProviderOperationService | None = None
-    m1_query_retrieval: M1QueryRetrievalDependencies | None = None
-    lexical_candidate_limit = 10
     citable_units_enabled = settings.research_profile == "m1-5-citable-units"
     statement_evidence_limit = settings.rag.generation.statement_evidence_limit
     answer_factory = (
@@ -461,12 +681,12 @@ def _assemble_api_container(
         else create_openai_answer_generator
     )
     if settings.acceptance_dense_index_path is not None or settings.query_providers is not None:
-        monthly_budget = settings.provider_monthly_budget_micro_usd
-        assert monthly_budget is not None
         provider_operation_executor = _build_provider_operation_executor(
             session_factory=database.session_factory,
             tracer=operation_tracer,
-            monthly_budget_micro_usd=monthly_budget,
+            monthly_budget_micro_usd=_require(
+                settings.provider_monthly_budget_micro_usd, "provider monthly budget"
+            ),
             reranking_quota=(
                 RerankingRequestQuotaPolicy(
                     monthly_request_limit=settings.rag.retrieval.luna_monthly_request_limit
@@ -476,148 +696,22 @@ def _assemble_api_container(
             ),
             api_options=options,
         )
-    if settings.acceptance_dense_index_path is not None:
-        assert provider_operation_executor is not None
-        acceptance_dense_index = DeterministicSqliteDenseIndex(
-            settings.require_acceptance_dense_index_path()
-        )
-        resources.callback(acceptance_dense_index.close)
-        acceptance_embedding_provider = create_m1_acceptance_embedding_provider()
-        lexical_candidate_limit = M1_LANE_CANDIDATE_LIMIT
-        m1_query_retrieval = M1QueryRetrievalDependencies(
-            embedding_provider=acceptance_embedding_provider,
-            dense_retriever=acceptance_dense_index,
-            dense_profile=DenseRetrievalProfile(
-                embedding_config_version=M1_PROCESSING_PROFILE.embedding_config_version,
-                dense_index_config_version=M1_PROCESSING_PROFILE.dense_index_config_version,
-                candidate_limit=M1_LANE_CANDIDATE_LIMIT,
-            ),
-            selection_profile=M1SelectionProfile(),
-            provider_operation_executor=provider_operation_executor,
-            embedding_accounting=QueryEmbeddingAccountingProfile(
-                provider="deterministic",
-                model="deterministic-m1-acceptance-embedding-v1",
-                cost_policy=ProviderCostPolicy(
-                    input_micro_usd_per_million_units=0,
-                    output_micro_usd_per_million_units=0,
-                ),
-            ),
-        )
-    elif settings.query_providers is not None:
-        provider_settings = settings.require_query_providers()
-        generation_settings = settings.require_generation_provider()
-        assert provider_operation_executor is not None
-        query_embedding_provider = create_openai_embedding_provider(
-            api_key=provider_settings.embedding.api_key.get_secret_value(),
-            embedding_config_version=provider_settings.embedding.config_version,
-            model=provider_settings.embedding.model,
-            dimensions=provider_settings.embedding.dimensions,
-            operation_timeout_seconds=provider_settings.embedding.timeout_seconds,
-        )
-        resources.callback(query_embedding_provider.close)
-        dense_retriever = create_pinecone_dense_retriever(
-            api_key=provider_settings.pinecone.api_key.get_secret_value(),
-            index_host=provider_settings.pinecone.index_host,
-            operation_timeout_seconds=(provider_settings.pinecone.operation_timeout_seconds),
-        )
-        resources.callback(dense_retriever.close)
-        for model in ResearchModel:
-            generators[model] = answer_factory(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=model,
-                operation_timeout_seconds=OPENAI_ANSWER_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_ANSWER_MAX_OUTPUT_TOKENS,
-                input_overhead_limit=settings.rag.generation.input_overhead_limit,
-                local_validation_output=(
-                    local_model_failure_sink("answer", model)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-            )
-            resources.callback(generators[model].close)
-            evaluators[model] = create_openai_statement_support_evaluator(
-                api_key=generation_settings.api_key.get_secret_value(),
-                model=model,
-                operation_timeout_seconds=OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
-                max_output_tokens=OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
-                local_validation_output=(
-                    local_model_failure_sink("statement_support", model)
-                    if settings.local_model_failure_output
-                    else None
-                ),
-                include_attribution_context=citable_units_enabled,
-                include_document_attribution_context=citable_units_enabled,
-                include_decision_reason=citable_units_enabled,
-            )
-            resources.callback(evaluators[model].close)
-        answer_generator_provider = generators[ResearchModel.TERRA]
-        statement_support_provider = evaluators[ResearchModel.TERRA]
-        luna_answer_generator_provider = generators[ResearchModel.LUNA_6]
-        lexical_candidate_limit = settings.rag.retrieval.lexical_candidate_limit
-        m1_query_retrieval = M1QueryRetrievalDependencies(
-            embedding_provider=query_embedding_provider,
-            dense_retriever=dense_retriever,
-            dense_profile=DenseRetrievalProfile(
-                embedding_config_version=provider_settings.embedding.config_version,
-                dense_index_config_version=provider_settings.pinecone.config_version,
-                candidate_limit=settings.rag.retrieval.dense_candidate_limit,
-            ),
-            selection_profile=(
-                RrfSelectionProfile(
-                    context_chunk_limit=settings.rag.context.chunk_limit,
-                    context_character_limit=settings.rag.context.character_limit,
-                )
-                if citable_units_enabled
-                else M1SelectionProfile(
-                    context_chunk_limit=settings.rag.context.chunk_limit,
-                    context_character_limit=settings.rag.context.character_limit,
-                )
-            ),
-            provider_operation_executor=provider_operation_executor,
-            embedding_accounting=QueryEmbeddingAccountingProfile(
-                provider="openai",
-                model=provider_settings.embedding.model,
-                cost_policy=ProviderCostPolicy(
-                    input_micro_usd_per_million_units=(
-                        OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS
-                    ),
-                    output_micro_usd_per_million_units=0,
-                ),
-            ),
-        )
-    if m1_query_retrieval is not None and options.wrap_dense_retriever is not None:
-        m1_query_retrieval = replace(
-            m1_query_retrieval,
-            dense_retriever=options.wrap_dense_retriever(m1_query_retrieval.dense_retriever),
-        )
+    providers = _build_query_providers(
+        settings,
+        options,
+        resources,
+        provider_operation_executor,
+        answer_factory=answer_factory,
+        citable_units_enabled=citable_units_enabled,
+    )
+    m1_query_retrieval = providers.m1_query_retrieval
+    generators = providers.generators
+    evaluators = providers.evaluators
     query_planner = None
     luna_reranker = None
     if settings.query_providers is not None and citable_units_enabled:
-        assert answer_generator_provider is not None
-        assert provider_operation_executor is not None
-        query_planner = AccountedQueryPlanner(
-            provider=OpenAIQueryPlanner(answer_generator_provider.client, OPENAI_ANSWER_MODEL),
-            executor=provider_operation_executor,
-            model=OPENAI_ANSWER_MODEL,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=OPENAI_ANSWER_INPUT_MICRO_USD_PER_MILLION_TOKENS,
-                output_micro_usd_per_million_units=OPENAI_ANSWER_OUTPUT_MICRO_USD_PER_MILLION_TOKENS,
-            ),
-        )
-        assert luna_answer_generator_provider is not None
-        luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6]
-        luna_adapter = OpenAILunaReranker(
-            luna_answer_generator_provider.client, ResearchModel.LUNA_6
-        )
-        luna_reranker = AccountedLunaReranker(
-            provider=luna_adapter,
-            grade_provider=luna_adapter.grade,
-            executor=provider_operation_executor,
-            model=ResearchModel.LUNA_6,
-            cost_policy=ProviderCostPolicy(
-                input_micro_usd_per_million_units=luna_price.input_micro_usd_per_million_tokens,
-                output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
-            ),
+        query_planner, luna_reranker = _build_research_planning(
+            providers, _require(provider_operation_executor, "provider operation executor")
         )
     lexical_strategy = options.lexical_strategy or (
         "weighted_or"
@@ -632,7 +726,7 @@ def _assemble_api_container(
         ),
         search_profile=LexicalSearchProfile(
             lexical_config_version=processing_profile.lexical_config_version,
-            candidate_limit=lexical_candidate_limit,
+            candidate_limit=providers.lexical_candidate_limit,
         ),
         m1_query_retrieval=m1_query_retrieval,
         query_planner=query_planner,
@@ -665,17 +759,17 @@ def _assemble_api_container(
         readiness_probe=CompositeReadinessProbe(tuple(readiness_probes)),
         object_storage=object_storage.adapter,
         queue_application=queue_application,
-        query_embedding_provider=query_embedding_provider,
-        dense_retriever=dense_retriever,
-        answer_generator_provider=answer_generator_provider,
-        statement_support_provider=statement_support_provider,
-        luna_answer_generator_provider=luna_answer_generator_provider,
+        query_embedding_provider=providers.query_embedding_provider,
+        dense_retriever=providers.dense_retriever,
+        answer_generator_provider=generators.get(ResearchModel.TERRA),
+        statement_support_provider=evaluators.get(ResearchModel.TERRA),
+        luna_answer_generator_provider=generators.get(ResearchModel.LUNA_6),
         luna_statement_support_provider=evaluators.get(ResearchModel.LUNA_6),
         legacy_luna_answer_generator_provider=generators.get(ResearchModel.LUNA),
         legacy_luna_statement_support_provider=evaluators.get(ResearchModel.LUNA),
         sol_answer_generator_provider=generators.get(ResearchModel.SOL),
         sol_statement_support_provider=evaluators.get(ResearchModel.SOL),
-        acceptance_dense_index=acceptance_dense_index,
+        acceptance_dense_index=providers.acceptance_dense_index,
         operation_tracer=operation_tracer,
         provider_operation_executor=provider_operation_executor,
         processing_dispatcher=processing_dispatcher,
