@@ -262,12 +262,7 @@ def _require_citable_input(generation_input: AnswerGenerationInput) -> CitableAn
 
     if not isinstance(generation_input, CitableAnswerGenerationInput):
         raise CitableUnitError("ID-selection generation requires a scoped source-unit input")
-    try:
-        return CitableAnswerGenerationInput.model_validate(generation_input.model_dump())
-    except ValueError:
-        raise CitableUnitError(
-            "ID-selection generation input contains an invalid catalog"
-        ) from None
+    return generation_input.revalidated()
 
 
 @dataclass(frozen=True, slots=True)

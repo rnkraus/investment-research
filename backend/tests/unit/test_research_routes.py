@@ -94,7 +94,7 @@ from investment_research.modules.research.domain import (
 )
 from investment_research.modules.research.ports import AnswerGenerationProviderTransientError
 from investment_research.settings import ApiSettings
-from tests.unit.test_research_provider_policy import (
+from tests.research_fakes import (
     make_retrieval_result,
     mock_generation_service,
 )

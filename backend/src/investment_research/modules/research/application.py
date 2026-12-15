@@ -134,7 +134,9 @@ class AnswerResearchRequestService:
 
         context_service = self.context_service
         generation_service = context_service.generation_service_for(retrieval_input)
-        research_context = context_service.build(context, retrieval_input, progress=progress)
+        research_context = context_service.build_with_service(
+            generation_service, context, retrieval_input, progress=progress
+        )
         retrieval_result = research_context.retrieval_result
         try:
             return generation_service.generate_with_context(
