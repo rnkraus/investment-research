@@ -124,11 +124,28 @@ with the public SEC corpus.
   the split paths before the split.
 - No new production dependency and no new abstraction layer without a second caller.
 
+Documented exceptions to the 80-line guideline (reviewed after P1.3; splitting these
+mechanically would hide their ordering or only move argument lists):
+
+| Function | Lines | Reason |
+| --- | ---: | --- |
+| `retrieval.RetrieveResearchService._retrieve_dual_lane` | 105 | Sequences already named phases, tracing, and the one persistence call. |
+| `context_selection.ResearchContextSelector._reserve_page_evidence` | 93 | Fixed order of page-selector reservations that defines the selector version; mostly argument lists. |
+| `context_selection.ResearchContextSelector._expand_quarters` | 93 | Not touched by P1.2. Candidate for the quarter-comparison pipeline in P5.2. |
+| `answer_validation.GenerateValidatedAnswerService._build_terminal_result` | 90 | Not touched by P1.2. Builds one terminal aggregate; revisit when its records change. |
+| `citable_generation.CitableGenerationInputBuilder.build` | 85 | One loop of canonical eligibility checks per source; splitting would separate the check chain. |
+| `api/routes/research.stream_research_events` | 143 | Scheduled for splitting in P2.1/P2.2, where the route gains the export and sources-only modes. |
+| `bootstrap._build_live_query_providers`, `_assemble_api_container`, `build_worker_container` | 96–217 | Composition root: linear wiring without branching business logic. |
+
 **P1.3 Shared context builder.**
 - One application service produces the final context (candidates, reranking result, eligible
   chunks, budgets, fallback reasons) for every output mode.
 - Answer generation consumes this context without behavior change.
-- A test proves identical context for identical input across all three modes.
+- Tests prove that identical input builds an identical context, that the answer path consumes
+  exactly that context, and that the context rejects any generation input that is not an
+  ordered, unmodified, budget-consistent projection of its retrieval result.
+- Cross-mode equivalence is a deferred integration criterion of P2.1 and P2.2, because the
+  other two modes do not exist yet when P1.3 is accepted.
 
 ### Phase 2
 
@@ -142,12 +159,16 @@ with the public SEC corpus.
 - The display shows source count, estimated input tokens, retrieval costs already incurred, and
   skipped steps. Unknown costs are labeled, never estimated as zero.
 - An exported prompt carries no internal verification status.
+- Deferred from P1.3 (integration): for identical input, prompt export and answer mode receive
+  an identical `ResearchContext` (tested).
 
 **P2.2 Sources only.**
 - Same pipeline and permissions as answer mode. Rank, text, title, page, period, and origin are
   shown, with a direct link to the source location.
 - Zero answer-model and evidence-checker calls (tested). The UI labels results as search hits,
   not confirmed evidence.
+- Deferred from P1.3 (integration): for identical input, sources only, prompt export, and answer
+  mode receive an identical `ResearchContext` (tested).
 
 **P2.3 Transcript source decision.**
 - A written decision names the transcript source for the archive and the demo, including

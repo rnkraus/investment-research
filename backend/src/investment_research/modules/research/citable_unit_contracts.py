@@ -20,6 +20,7 @@ from investment_research.modules.research.contracts import (
     AnswerGenerationSource,
     CanonicalCandidateSource,
 )
+from investment_research.modules.research.domain import ResearchScopeError
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
 )
@@ -225,6 +226,23 @@ class CitableAnswerGenerationInput(AnswerGenerationInput):
         ):
             raise ValueError("generation input must match its current scoped source-unit catalog")
         return self
+
+    def require_scope(self, workspace_id: UUID) -> None:
+        """Require this input's workspace and a still-valid catalog before any use."""
+
+        if self.context.workspace_id != workspace_id:
+            raise ResearchScopeError("citable generation input is outside the research workspace")
+        self.revalidated()
+
+    def revalidated(self) -> Self:
+        """Rerun every input and nested catalog validator, which model copies skip."""
+
+        try:
+            return type(self).model_validate(self.model_dump())
+        except ValueError:
+            raise CitableUnitError(
+                "ID-selection generation input contains an invalid catalog"
+            ) from None
 
     @classmethod
     def from_catalog(

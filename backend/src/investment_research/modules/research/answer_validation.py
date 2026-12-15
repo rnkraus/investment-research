@@ -447,6 +447,9 @@ class GenerateValidatedAnswerService:
         retrieval_result = research_context.retrieval_result
         if retrieval_result.request.workspace_id != context.workspace_id:
             raise ResearchScopeError("research result is outside the active workspace")
+        # Copies skip validators; recheck the context and any nested catalog before any
+        # callback, reservation, or provider call.
+        research_context.require_consistency()
         return self._generate_prepared(
             context,
             retrieval_result,

@@ -8,6 +8,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.answer_validation import GenerateValidatedAnswerService
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
+    LUNA_SELECTOR_VERSIONS,
     PreparedGenerationInput,
     ResearchContext,
     ResearchContextFallback,
@@ -17,12 +18,7 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalResult,
 )
 from investment_research.modules.research.retrieval import RetrieveResearchService
-from investment_research.modules.search.fusion_contracts import (
-    LUNA_POINTWISE_SELECTOR_VERSION,
-    LUNA_RERANK_SELECTOR_VERSION,
-)
 
-_LUNA_SELECTOR_VERSIONS = frozenset({LUNA_POINTWISE_SELECTOR_VERSION, LUNA_RERANK_SELECTOR_VERSION})
 _LEGACY_MODEL_PAIRS = frozenset(
     {
         (DEFAULT_RESEARCH_MODEL, DEFAULT_RESEARCH_MODEL),
@@ -65,7 +61,23 @@ class BuildResearchContextService:
     ) -> ResearchContext:
         """Persist one retrieval result and fit its eligible sources to the generation budget."""
 
-        generation_service = self.generation_service_for(retrieval_input)
+        return self.build_with_service(
+            self.generation_service_for(retrieval_input),
+            context,
+            retrieval_input,
+            progress=progress,
+        )
+
+    def build_with_service(
+        self,
+        generation_service: GenerateValidatedAnswerService,
+        context: WorkspaceContext,
+        retrieval_input: ResearchRetrievalInput,
+        *,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+    ) -> ResearchContext:
+        """Build the context with a service the caller already resolved for this input."""
+
         if progress is None:
             retrieval_result = self.retrieval_service.retrieve(context, retrieval_input)
         else:
@@ -91,7 +103,7 @@ def _fallback_reasons(
     reasons: list[ResearchContextFallback] = []
     if (
         retrieval_input.rerank_with_luna
-        and retrieval_result.retrieval_run.selector_config_version not in _LUNA_SELECTOR_VERSIONS
+        and retrieval_result.retrieval_run.selector_config_version not in LUNA_SELECTOR_VERSIONS
     ):
         reasons.append(ResearchContextFallback.LUNA_RERANKING_UNAVAILABLE)
     if prepared.trimmed_source_count:

@@ -194,6 +194,23 @@ Answer generation consumes this context unchanged. Prompt export and sources-onl
 P2.1 and P2.2) must consume the same context rather than repeat retrieval, reranking,
 eligibility, or budget logic.
 
+`ResearchContext` validates that its generation input is a faithful projection of the retrieval
+result: same request and question, sources unmodified and in retrieval order (eligibility may
+drop any source), budget trimming only from the end, and fallback reasons consistent with those
+records. For citable input, the check also requires the input's workspace and reruns the
+existing catalog validation (`CitableAnswerGenerationInput.revalidated`, shared with the OpenAI
+adapter). `GenerateValidatedAnswerService.generate_with_context` reruns
+`ResearchContext.require_consistency()` before any callback, reservation, or provider call,
+because model copies skip validation; prompt export and sources-only must do the same.
+
+Decision on coupling (reviewed for P2.1 and P2.2): generation-input preparation and its local
+budget preflight stay in `GenerateValidatedAnswerService` for now. The budget depends on the
+generator selected for the model pair and on its input builder, so the builder resolves that
+service once and calls only its provider-free `prepare_traced_generation_input`. Prompt export
+needs the same generator configuration to render the exact API request. Separate preparation
+into its own service only when a consumer needs it without a generation service; until then a
+second abstraction would have no second caller.
+
 ### Initial retrieval strategy
 
 - Route structured aggregation and metadata lookup to PostgreSQL.

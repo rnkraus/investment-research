@@ -35,12 +35,17 @@ from investment_research.modules.search.domain import (
     RetrievalCandidate,
     RetrievalRun,
 )
+from investment_research.modules.search.fusion_contracts import (
+    LUNA_POINTWISE_SELECTOR_VERSION,
+    LUNA_RERANK_SELECTOR_VERSION,
+)
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 
 M1_GENERATED_STATEMENT_LIMIT = 8
 M1_STATEMENT_EVIDENCE_LIMIT = 2
 M1_5_STATEMENT_EVIDENCE_LIMIT = 10
 M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT = 5
+LUNA_SELECTOR_VERSIONS = frozenset({LUNA_POINTWISE_SELECTOR_VERSION, LUNA_RERANK_SELECTOR_VERSION})
 FinalContextRank = Annotated[int, Field(ge=1, le=MAX_CONTEXT_CHUNKS)]
 
 
@@ -316,6 +321,11 @@ class AnswerGenerationInput(ImmutableResearchContract):
             raise ValueError("generation sources exceed the M1 context character limit")
         return value
 
+    def require_scope(self, workspace_id: UUID) -> None:
+        """Hook for scoped subclasses; plain generation input carries no nested scope."""
+
+        del workspace_id
+
 
 class ResearchContextFallback(StrEnum):
     """Explicit reasons why the final context differs from the requested best case."""
@@ -354,19 +364,68 @@ class ResearchContext(ImmutableResearchContract):
 
     @model_validator(mode="after")
     def require_context_from_the_retrieval_result(self) -> Self:
-        """Keep generation input bound to the request and its persisted sources."""
+        """Reject any context that is not a faithful projection of its retrieval result."""
 
-        if self.generation_input.research_request_id != self.retrieval_result.request.id:
-            raise ValueError("generation input does not belong to the research request")
-        retrieved = {source.retrieval_candidate_id for source in self.retrieval_result.sources}
-        if any(
-            source.retrieval_candidate_id not in retrieved
-            for source in self.generation_input.sources
-        ):
-            raise ValueError("generation input contains a source outside the retrieval result")
-        if len(set(self.fallback_reasons)) != len(self.fallback_reasons):
-            raise ValueError("fallback reasons must be unique")
+        self.require_consistency()
         return self
+
+    def require_consistency(self) -> None:
+        """Raise ValueError unless every invariant between input and retrieval still holds.
+
+        Model copies skip validators, so consumers call this again before acting on a context.
+        """
+
+        retrieval_result = self.retrieval_result
+        generation_input = self.generation_input
+        if generation_input.research_request_id != retrieval_result.request.id:
+            raise ValueError("generation input does not belong to the research request")
+        generation_input.require_scope(retrieval_result.request.workspace_id)
+        if generation_input.question != retrieval_result.request.question:
+            raise ValueError("generation input question differs from the research request")
+        retrieved_count = len(retrieval_result.sources)
+        kept_count = len(generation_input.sources)
+        if self.trimmed_source_count < 0:
+            raise ValueError("trimmed source count must not be negative")
+        if self.trimmed_source_count > retrieved_count - kept_count:
+            raise ValueError("trimmed source count exceeds the sources removed from the context")
+        budget_prefix = retrieved_count - self.trimmed_source_count
+        position_by_candidate = {
+            source.retrieval_candidate_id: position
+            for position, source in enumerate(retrieval_result.sources)
+        }
+        previous_position = -1
+        for source in generation_input.sources:
+            position = position_by_candidate.get(source.retrieval_candidate_id)
+            if position is None:
+                raise ValueError("generation input contains a source outside the retrieval result")
+            if position <= previous_position:
+                raise ValueError("generation sources must keep the retrieval order")
+            if position >= budget_prefix:
+                raise ValueError("generation input contains a source the budget removed")
+            # Both contracts carry the same canonical fields; compare them without revalidation.
+            if source.model_dump() != retrieval_result.sources[position].model_dump():
+                raise ValueError("generation source differs from its canonical retrieval source")
+            previous_position = position
+        self._require_consistent_fallback_reasons()
+
+    def _require_consistent_fallback_reasons(self) -> None:
+        """Keep every fallback reason derivable from the records it summarizes."""
+
+        reasons = self.fallback_reasons
+        if len(set(reasons)) != len(reasons):
+            raise ValueError("fallback reasons must be unique")
+        trimmed = ResearchContextFallback.SOURCES_TRIMMED_TO_BUDGET in reasons
+        if trimmed != (self.trimmed_source_count > 0):
+            raise ValueError("budget fallback reason must match the trimmed source count")
+        empty = ResearchContextFallback.NO_ELIGIBLE_SOURCES in reasons
+        if empty != (not self.generation_input.sources):
+            raise ValueError("empty-context fallback reason must match the generation sources")
+        if (
+            ResearchContextFallback.LUNA_RERANKING_UNAVAILABLE in reasons
+            and self.retrieval_result.retrieval_run.selector_config_version
+            in LUNA_SELECTOR_VERSIONS
+        ):
+            raise ValueError("Luna fallback reason contradicts a Luna-selected retrieval run")
 
 
 class UnvalidatedEvidenceReference(ImmutableResearchContract):
