@@ -28,6 +28,7 @@ Use these documents as the project specification:
 - `docs/12-m2-implementation-plan.md` — M2 work blocks, implementation sequence, and verification records.
 - `docs/13-m1-5-rag-quality-plan.md` — M1.5 local scope, RAG experiments, and acceptance record.
 - `docs/15-m2-contracts.md` — accepted M2 lifecycle contracts, limits, and activation gates.
+- `docs/16-product-roadmap.md` — binding order, dependencies, and acceptance criteria for product work; milestone gates still apply.
 - `docs/adr/` — accepted architectural decisions when they exist.
 
 Accepted ADRs govern the decisions they address. Keep affected compact documents synchronized with later decisions. Report conflicts instead of choosing silently.

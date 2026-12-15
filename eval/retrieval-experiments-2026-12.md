@@ -318,6 +318,10 @@ quality for the 45 answerable cases. It did not test expansion with generation.
 
 ## Next validation and local evidence trail
 
+> **Closed on 2026-12-15.** The owner ended retrieval experimentation. Items 1–3 below are not
+> scheduled; see [the product roadmap](../docs/16-product-roadmap.md#retrieval-experiments-are-closed)
+> for how each is resolved. Gold v1 is frozen as the regression reference.
+
 1. Compare Pointwise with and without expansion on additional unseen questions
    before choosing a default. Include costs and latency in the decision.
 2. Review pooled alternative passages blind to mode. Preserve both original and
