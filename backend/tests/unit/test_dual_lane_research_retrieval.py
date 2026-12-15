@@ -1972,6 +1972,79 @@ def test_luna_selects_from_rrf_and_page_hits_with_baseline_fallback(
         assert provider.call_args.args[1:] == (expected_pool_size, 2)
 
 
+def test_luna_rejects_canonical_lanes_that_changed_during_ranking() -> None:
+    first = make_lexical_hit()
+    second = first.model_copy(update={"chunk_id": UUID(int=850)})
+    changed = second.model_copy(update={"text": "Changed after the Luna call."})
+    page = first.model_copy(update={"chunk_id": UUID(int=851), "page_number": 9})
+    uow = RecordingUnitOfWork()
+    uow.lexical_search_mock.search_pages.return_value = (page,)
+    embedding, dense = make_provider_mocks()
+    provider = Mock(
+        return_value=ListwiseRanking((2, 3), ProviderUsage(input_units=10, output_units=3))
+    )
+    # The commit transaction must observe the edit made while Luna was ranking.
+    uow.lexical_search_mock.search.side_effect = lambda *_args, **_kwargs: (
+        (first, changed) if provider.called else (first, second)
+    )
+    reranker = AccountedLunaReranker(
+        provider,
+        make_provider_operation_executor(),
+        "gpt-5.6-luna",
+        ProviderCostPolicy(200_000, 1_200_000),
+    )
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        luna_reranker=reranker,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(3))),
+    )
+
+    with pytest.raises(ResearchProviderUnavailableError) as captured:
+        service.retrieve(
+            make_context(),
+            ResearchRetrievalInput(question="What is the result?", rerank_with_luna=True),
+        )
+
+    assert captured.value.retriable is False
+    provider.assert_called_once()
+    uow.retrieval_mock.add_result.assert_not_called()
+
+
+def test_luna_preparation_rejects_a_non_rrf_profile_without_assert() -> None:
+    uow = RecordingUnitOfWork()
+    embedding, dense = make_provider_mocks()
+    reranker = AccountedLunaReranker(
+        Mock(),
+        make_provider_operation_executor(),
+        "gpt-5.6-luna",
+        ProviderCostPolicy(200_000, 1_200_000),
+    )
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        luna_reranker=reranker,
+    )
+
+    # Must fail explicitly even when Python runs with assertions disabled (-O).
+    with pytest.raises(RuntimeError, match="RRF selection profile"):
+        service._prepare_luna_selection(
+            make_context(),
+            Mock(),
+            Mock(),
+            M1SelectionProfile(),
+            False,
+            None,
+        )
+    uow.lexical_search_mock.search.assert_not_called()
+
+
 @pytest.mark.parametrize("valid", [True, False])
 def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) -> None:
     lexical = tuple(

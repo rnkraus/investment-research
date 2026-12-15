@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import sleep
-from typing import Literal
+from typing import Literal, NamedTuple
 from uuid import UUID, uuid4
 
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -18,6 +18,7 @@ from investment_research.modules.operations.ports import OperationSpan, Operatio
 from investment_research.modules.research.company_priority import CompanyPriorityReader
 from investment_research.modules.research.context_selection import (
     CanonicalRetrievalHit,
+    ContextSelection,
     ResearchContextSelector,
 )
 from investment_research.modules.research.contracts import (
@@ -33,7 +34,10 @@ from investment_research.modules.research.luna_reranking import (
     LUNA_RERANK_POOL_LIMIT,
     AccountedLunaReranker,
 )
-from investment_research.modules.research.ports import ResearchRetrievalUnitOfWorkFactory
+from investment_research.modules.research.ports import (
+    ResearchRetrievalUnitOfWork,
+    ResearchRetrievalUnitOfWorkFactory,
+)
 from investment_research.modules.research.query_planning import (
     AccountedQueryPlanner,
     has_explicit_multiple_search_goals,
@@ -118,6 +122,76 @@ class M1QueryRetrievalDependencies:
             raise ValueError("query provider retry delay must be between 0 and 0.25 seconds")
         if isinstance(self.selection_profile, RrfRerankingProfile) != (self.reranking is not None):
             raise ValueError("reranking policy and accounted service must be configured together")
+
+
+class _LaneQuery(NamedTuple):
+    """Inputs that reproduce both canonical lanes in any later transaction."""
+
+    query: LexicalSearchQuery
+    additional_queries: tuple[str, ...]
+    qualification_request: DenseQualificationRequest
+
+
+class _LaneSnapshot(NamedTuple):
+    """Lexical hits and qualified dense hits read in one transaction."""
+
+    lexical: tuple[LexicalSearchHit, ...]
+    dense: tuple[QualifiedDenseHit, ...]
+
+
+class _ProviderReranking(NamedTuple):
+    """Provider reranking result and the detached snapshot it was computed from."""
+
+    result: RrfRerankingSelectionResult
+    snapshot: _LaneSnapshot
+
+
+class _LunaPreparation(NamedTuple):
+    """Luna ranking (None on fallback) with the baseline and snapshot it must still match."""
+
+    selection: tuple[SelectedRetrievalCandidate, ...] | None
+    baseline: ContextSelection
+    snapshot: _LaneSnapshot
+
+
+class _DualLaneSelection(NamedTuple):
+    """Final selection and audit values persisted with one dual-lane retrieval run."""
+
+    candidates: tuple[SelectedRetrievalCandidate, ...]
+    fused_ranks: dict[UUID, int]
+    selector_version: str
+    chunk_limit: int
+    reranker_scores: dict[UUID, float]
+    structured_hits: tuple[LexicalSearchHit, ...]
+
+
+def _provider_unavailable(
+    request_id: UUID, error: SearchProviderError
+) -> ResearchProviderUnavailableError:
+    """Map a classified search-provider failure to the research-facing error."""
+
+    return ResearchProviderUnavailableError(
+        request_id,
+        retriable=isinstance(error, SearchProviderTransientError),
+    )
+
+
+def _canonical_source(
+    retrieval_candidate_id: UUID,
+    hit: LexicalSearchHit | SelectedRetrievalCandidate,
+) -> CanonicalCandidateSource:
+    """Expose one persisted candidate's canonical chunk as a research source."""
+
+    return CanonicalCandidateSource(
+        retrieval_candidate_id=retrieval_candidate_id,
+        chunk_id=hit.chunk_id,
+        document_id=hit.document_id,
+        document_version_id=hit.document_version_id,
+        structure_block_id=hit.structure_block_id,
+        source_locator_kind=hit.source_locator_kind,
+        page_number=hit.page_number,
+        text=hit.text,
+    )
 
 
 def build_effective_retrieval_filters(
@@ -355,16 +429,7 @@ class RetrieveResearchService:
             )
             unit_of_work.retrieval.add_result(context, run, candidates)
             sources = tuple(
-                CanonicalCandidateSource(
-                    retrieval_candidate_id=candidate.id,
-                    chunk_id=hit.chunk_id,
-                    document_id=hit.document_id,
-                    document_version_id=hit.document_version_id,
-                    structure_block_id=hit.structure_block_id,
-                    source_locator_kind=hit.source_locator_kind,
-                    page_number=hit.page_number,
-                    text=hit.text,
-                )
+                _canonical_source(candidate.id, hit)
                 for candidate, hit in zip(candidates, hits, strict=True)
             )
 
@@ -414,21 +479,123 @@ class RetrieveResearchService:
         if dependencies is None:
             raise RuntimeError("M1 query retrieval dependencies are required")
 
+        document_version_ids = self._add_dual_lane_request(context, request, query)
+        additional_queries = self._plan_additional_queries(
+            context,
+            request,
+            query,
+            dependencies.selection_profile,
+            decomposition_mode,
+            span,
+        )
+        dense_query, qualification_request = self._query_dense_lane(
+            context, request, query, document_version_ids, dependencies, progress
+        )
+        lanes = _LaneQuery(query, additional_queries, qualification_request)
+
+        provider_reranking: _ProviderReranking | None = None
+        if isinstance(dependencies.selection_profile, RrfRerankingProfile):
+            provider_reranking = self._prepare_provider_reranking(
+                context, request, lanes, dependencies, progress
+            )
+        luna: _LunaPreparation | None = None
+        if rerank_with_luna:
+            luna = self._prepare_luna_selection(
+                context, request, lanes, dependencies.selection_profile, pointwise, progress
+            )
+
+        with self._unit_of_work_factory() as unit_of_work:
+            current = self._read_lane_snapshot(unit_of_work, context, lanes)
+            if provider_reranking is not None:
+                selection = self._revalidate_provider_reranking(
+                    request, current, provider_reranking, dependencies.selection_profile
+                )
+            else:
+                if progress is not None and not rerank_with_luna:
+                    progress(request.id, "SELECTING_PASSAGES")
+                selection = self._select_canonical_context(
+                    context,
+                    request,
+                    lanes,
+                    dependencies.selection_profile,
+                    unit_of_work.lexical_search,
+                    current,
+                    luna,
+                    pointwise,
+                    span,
+                )
+            run = RetrievalRun(
+                id=retrieval_run_id,
+                workspace_id=context.workspace_id,
+                research_request_id=request.id,
+                query_text=request.question,
+                normalized_query=query.normalized_query,
+                filters=query.filters,
+                mode=RetrievalMode.DUAL_LANE,
+                lexical_config_version=query.lexical_config_version,
+                embedding_config_version=dense_query.embedding_config_version,
+                dense_index_config_version=dense_query.dense_index_config_version,
+                selector_config_version=selection.selector_version,
+                lexical_candidate_limit=query.candidate_limit,
+                dense_candidate_limit=dense_query.candidate_limit,
+                context_chunk_limit=selection.chunk_limit,
+                context_character_limit=dependencies.selection_profile.context_character_limit,
+                started_at=started_at,
+                completed_at=self._aware_utc_now(),
+            )
+            candidates, candidate_by_lane = self._build_dual_lane_candidates(
+                context=context,
+                run=run,
+                lexical_hits=current.lexical,
+                dense_hits=current.dense,
+                neighbor_hits=selection.structured_hits,
+                selected_candidates=selection.candidates,
+                fused_ranks=selection.fused_ranks,
+                reranker_scores=selection.reranker_scores,
+            )
+            unit_of_work.retrieval.add_result(context, run, candidates)
+            sources = tuple(
+                _canonical_source(candidate_by_lane[(selected.origin, selected.rank)].id, selected)
+                for selected in selection.candidates
+            )
+
+        return ResearchRetrievalResult(
+            request=request,
+            retrieval_run=run,
+            candidates=candidates,
+            sources=sources,
+        )
+
+    def _add_dual_lane_request(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+    ) -> tuple[UUID, ...] | None:
+        """Persist the request before any provider call and pin requested document versions."""
+
         with self._unit_of_work_factory() as unit_of_work:
             unit_of_work.research.add_request(context, request)
-            document_version_ids = (
-                unit_of_work.dense_qualifier.current_document_version_ids(
-                    context, query.filters.document_ids
-                )
-                if query.filters.document_ids
-                else None
+            if not query.filters.document_ids:
+                return None
+            return unit_of_work.dense_qualifier.current_document_version_ids(
+                context, query.filters.document_ids
             )
+
+    def _plan_additional_queries(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+        selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
+        decomposition_mode: QueryDecompositionMode,
+        span: OperationSpan | None,
+    ) -> tuple[str, ...]:
+        """Route the question and return planner-generated keyword searches, if any."""
 
         route = "standard"
         if decomposition_mode is QueryDecompositionMode.AUTO:
-            route = self._automatic_decomposition_route(
-                request.question, query, dependencies.selection_profile
-            )
+            route = self._automatic_decomposition_route(request.question, query, selection_profile)
         elif decomposition_mode is QueryDecompositionMode.ALWAYS:
             route = "planner"
         additional_queries = (
@@ -440,6 +607,19 @@ class RetrieveResearchService:
             span.set_attribute("query.decomposition.mode", decomposition_mode.value)
             span.set_attribute("query.decomposition.route", route)
             span.set_attribute("query.decomposition.count", len(additional_queries))
+        return additional_queries
+
+    def _query_dense_lane(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+        document_version_ids: tuple[UUID, ...] | None,
+        dependencies: M1QueryRetrievalDependencies,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None,
+    ) -> tuple[DenseRetrievalQuery, DenseQualificationRequest]:
+        """Embed the question and query the dense provider outside any transaction."""
+
         if progress is not None:
             progress(request.id, "EMBEDDING_QUESTION")
         query_embedding = AccountedQueryEmbedding(
@@ -458,18 +638,12 @@ class RetrieveResearchService:
                 ),
                 dependencies,
             )
-        except ProviderBudgetExceededError as error:
-            raise ResearchProviderUnavailableError(request.id, retriable=False) from error
-        except ProviderUsageExceededReservationError as error:
+        except (ProviderBudgetExceededError, ProviderUsageExceededReservationError) as error:
             raise ResearchProviderUnavailableError(request.id, retriable=False) from error
         except SearchProviderError as error:
-            raise ResearchProviderUnavailableError(
-                request.id,
-                retriable=isinstance(error, SearchProviderTransientError),
-            ) from error
-        embedding = embedding_result.vectors[0]
+            raise _provider_unavailable(request.id, error) from error
         dense_query = DenseRetrievalQuery(
-            query_vector=embedding.values,
+            query_vector=embedding_result.vectors[0].values,
             filters=query.filters,
             embedding_config_version=dependencies.dense_profile.embedding_config_version,
             dense_index_config_version=dependencies.dense_profile.dense_index_config_version,
@@ -491,10 +665,7 @@ class RetrieveResearchService:
                 if dense_span is not None:
                     dense_span.set_attribute("candidate.count", len(provider_hits))
         except SearchProviderError as error:
-            raise ResearchProviderUnavailableError(
-                request.id,
-                retriable=isinstance(error, SearchProviderTransientError),
-            ) from error
+            raise _provider_unavailable(request.id, error) from error
         qualification_request = DenseQualificationRequest(
             provider_hits=provider_hits,
             filters=query.filters,
@@ -502,216 +673,209 @@ class RetrieveResearchService:
             embedding_config_version=dense_query.embedding_config_version,
             dense_index_config_version=dense_query.dense_index_config_version,
         )
+        return dense_query, qualification_request
 
-        reranked: RrfRerankingSelectionResult | None = None
-        lexical_snapshot: tuple[LexicalSearchHit, ...] = ()
-        dense_snapshot: tuple[QualifiedDenseHit, ...] = ()
-        if isinstance(dependencies.selection_profile, RrfRerankingProfile):
-            with self._unit_of_work_factory() as unit_of_work:
-                lexical_snapshot = self._search_lexical(
-                    unit_of_work.lexical_search, context, query, additional_queries
-                )
-                dense_snapshot = tuple(
-                    unit_of_work.dense_qualifier.qualify(context, qualification_request)
-                )
-            if progress is not None:
-                progress(request.id, "SELECTING_PASSAGES")
-            try:
-                with trace_operation(self._tracer, "search.rrf") as fusion_span:
-                    prepared = prepare_rrf_reranking(
-                        normalized_query=query.normalized_query,
-                        lexical_hits=lexical_snapshot,
-                        dense_hits=dense_snapshot,
-                        profile=dependencies.selection_profile,
-                    )
-                    if fusion_span is not None:
-                        fusion_span.set_attribute("candidate.count", len(prepared.fused_candidates))
-            except SearchProviderContractError as error:
-                raise ResearchProviderUnavailableError(request.id, retriable=False) from error
-            if dependencies.reranking is None:
-                raise RuntimeError("accounted reranking service is required")
-            # The detached snapshot and provider operation never retain this read transaction.
-            reranked = dependencies.reranking.select(context, request.id, prepared)
+    def _read_lane_snapshot(
+        self,
+        unit_of_work: ResearchRetrievalUnitOfWork,
+        context: WorkspaceContext,
+        lanes: _LaneQuery,
+    ) -> _LaneSnapshot:
+        """Read both canonical lanes through the caller's scoped transaction."""
 
-        luna_selection: tuple[SelectedRetrievalCandidate, ...] | None = None
-        baseline = None
-        if rerank_with_luna:
-            profile = dependencies.selection_profile
-            assert isinstance(profile, RrfSelectionProfile) and self._luna_reranker is not None
-            if progress is not None:
-                progress(request.id, "SELECTING_PASSAGES")
-            with self._unit_of_work_factory() as unit_of_work:
-                lexical_snapshot = self._search_lexical(
-                    unit_of_work.lexical_search, context, query, additional_queries
-                )
-                dense_snapshot = tuple(
-                    unit_of_work.dense_qualifier.qualify(context, qualification_request)
-                )
-                baseline = self._context_selector.select(
-                    context,
-                    query,
-                    qualification_request,
-                    request.question,
-                    profile,
-                    unit_of_work.lexical_search,
-                    lexical_snapshot,
-                    dense_snapshot,
-                )
-            pool = {item.chunk_id: item for item in baseline.candidates}
-            fused = self._context_selector.fuse(
-                lexical_hits=lexical_snapshot, dense_hits=dense_snapshot
-            )
-            for candidate in fused if pointwise else fused[:20]:
-                hit = candidate.hit
-                origin = candidate.contributions[0]
-                if hit.chunk_id not in pool and (pointwise or len(pool) < LUNA_RERANK_POOL_LIMIT):
-                    pool[hit.chunk_id] = SelectedRetrievalCandidate(
-                        **hit.model_dump(), origin=origin.origin, rank=origin.rank, selection_rank=1
-                    )
-            # Keep the experiment's original RRF input order and append structured additions.
-            ranked_pool = tuple(
-                sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
-            )
-            if pointwise:
-                luna_selection = self._luna_reranker.pointwise(
-                    context,
-                    request.id,
-                    request.question,
-                    ranked_pool,
-                    chunk_limit=baseline.chunk_limit,
-                    character_limit=profile.context_character_limit,
-                )
-            else:
-                luna_selection = self._luna_reranker.select(
-                    context,
-                    request.id,
-                    request.question,
-                    ranked_pool,
-                    protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
-                    chunk_limit=baseline.chunk_limit,
-                    character_limit=profile.context_character_limit,
-                )
-            if luna_selection is None and progress is not None:
-                progress(request.id, "LUNA_FALLBACK")
+        lexical = self._search_lexical(
+            unit_of_work.lexical_search, context, lanes.query, lanes.additional_queries
+        )
+        dense = tuple(unit_of_work.dense_qualifier.qualify(context, lanes.qualification_request))
+        return _LaneSnapshot(lexical, dense)
 
+    def _prepare_provider_reranking(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        lanes: _LaneQuery,
+        dependencies: M1QueryRetrievalDependencies,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None,
+    ) -> _ProviderReranking:
+        """Fuse a detached canonical snapshot and rerank it outside any transaction."""
+
+        profile = dependencies.selection_profile
+        if not isinstance(profile, RrfRerankingProfile):
+            raise RuntimeError("provider reranking requires an RRF reranking profile")
         with self._unit_of_work_factory() as unit_of_work:
-            lexical_hits = self._search_lexical(
-                unit_of_work.lexical_search, context, query, additional_queries
-            )
-            dense_hits = tuple(unit_of_work.dense_qualifier.qualify(context, qualification_request))
-            reranker_scores: dict[UUID, float] = {}
-            structured_hits: tuple[LexicalSearchHit, ...] = ()
-            selector_version = dependencies.selection_profile.selector_config_version
-            chunk_limit = dependencies.selection_profile.context_chunk_limit
-            if reranked is not None:
-                # Reject any changed lane membership, order, provenance, text, or score.
-                # Do not rerank again, substitute new sources, or reuse stale evidence.
-                if lexical_hits != lexical_snapshot or dense_hits != dense_snapshot:
-                    changed_sources_error = SearchProviderContractError(
-                        "canonical retrieval changed during reranking"
-                    )
-                    raise ResearchProviderUnavailableError(
-                        request.id, retriable=False
-                    ) from changed_sources_error
-                selected_candidates = tuple(
-                    SelectedRetrievalCandidate(
-                        **item.candidate.hit.model_dump(),
-                        origin=item.candidate.contributions[0].origin,
-                        rank=item.candidate.contributions[0].rank,
-                        selection_rank=item.selection_rank,
-                    )
-                    for item in reranked.candidates
+            snapshot = self._read_lane_snapshot(unit_of_work, context, lanes)
+        if progress is not None:
+            progress(request.id, "SELECTING_PASSAGES")
+        try:
+            with trace_operation(self._tracer, "search.rrf") as fusion_span:
+                prepared = prepare_rrf_reranking(
+                    normalized_query=lanes.query.normalized_query,
+                    lexical_hits=snapshot.lexical,
+                    dense_hits=snapshot.dense,
+                    profile=profile,
                 )
-                fused_ranks = {
-                    item.hit.chunk_id: item.fused_rank
-                    for item in reranked.prepared.fused_candidates
-                }
-                if reranked.response is not None:
-                    reranker_scores = {
-                        item.retrieval_candidate_id: item.score
-                        for item in reranked.response.results
-                    }
-            else:
-                if progress is not None and not rerank_with_luna:
-                    progress(request.id, "SELECTING_PASSAGES")
-                if isinstance(dependencies.selection_profile, RrfRerankingProfile):
-                    raise RuntimeError("reranking selection was not prepared")
-                current = self._context_selector.select(
-                    context,
-                    query,
-                    qualification_request,
-                    request.question,
-                    dependencies.selection_profile,
-                    unit_of_work.lexical_search,
-                    lexical_hits,
-                    dense_hits,
-                    span=span,
-                )
-                selected_candidates, fused_ranks, selector_version, chunk_limit = current
-                if luna_selection is not None:
-                    if (
-                        current != baseline
-                        or lexical_hits != lexical_snapshot
-                        or dense_hits != dense_snapshot
-                    ):
-                        raise ResearchProviderUnavailableError(request.id, retriable=False)
-                    selected_candidates = luna_selection
-                    selector_version = (
-                        LUNA_POINTWISE_SELECTOR_VERSION
-                        if pointwise
-                        else LUNA_RERANK_SELECTOR_VERSION
-                    )
-                selected_candidates, structured_hits = self._number_structured(selected_candidates)
-            completed_at = self._aware_utc_now()
-            run = RetrievalRun(
-                id=retrieval_run_id,
-                workspace_id=context.workspace_id,
-                research_request_id=request.id,
-                query_text=request.question,
-                normalized_query=query.normalized_query,
-                filters=query.filters,
-                mode=RetrievalMode.DUAL_LANE,
-                lexical_config_version=query.lexical_config_version,
-                embedding_config_version=dense_query.embedding_config_version,
-                dense_index_config_version=dense_query.dense_index_config_version,
-                selector_config_version=selector_version,
-                lexical_candidate_limit=query.candidate_limit,
-                dense_candidate_limit=dense_query.candidate_limit,
-                context_chunk_limit=chunk_limit,
-                context_character_limit=dependencies.selection_profile.context_character_limit,
-                started_at=started_at,
-                completed_at=completed_at,
-            )
-            candidates, candidate_by_lane = self._build_dual_lane_candidates(
-                context=context,
-                run=run,
-                lexical_hits=lexical_hits,
-                dense_hits=dense_hits,
-                neighbor_hits=structured_hits,
-                selected_candidates=selected_candidates,
-                fused_ranks=fused_ranks,
-                reranker_scores=reranker_scores,
-            )
-            unit_of_work.retrieval.add_result(context, run, candidates)
-            sources = tuple(
-                CanonicalCandidateSource(
-                    retrieval_candidate_id=candidate_by_lane[(selected.origin, selected.rank)].id,
-                    chunk_id=selected.chunk_id,
-                    document_id=selected.document_id,
-                    document_version_id=selected.document_version_id,
-                    structure_block_id=selected.structure_block_id,
-                    source_locator_kind=selected.source_locator_kind,
-                    page_number=selected.page_number,
-                    text=selected.text,
-                )
-                for selected in selected_candidates
-            )
+                if fusion_span is not None:
+                    fusion_span.set_attribute("candidate.count", len(prepared.fused_candidates))
+        except SearchProviderContractError as error:
+            raise ResearchProviderUnavailableError(request.id, retriable=False) from error
+        if dependencies.reranking is None:
+            raise RuntimeError("accounted reranking service is required")
+        # The detached snapshot and provider operation never retain this read transaction.
+        return _ProviderReranking(
+            dependencies.reranking.select(context, request.id, prepared), snapshot
+        )
 
-        return ResearchRetrievalResult(
-            request=request,
-            retrieval_run=run,
-            candidates=candidates,
-            sources=sources,
+    def _prepare_luna_selection(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        lanes: _LaneQuery,
+        selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
+        pointwise: bool,
+        progress: Callable[[UUID, ResearchProgressStage], None] | None,
+    ) -> _LunaPreparation:
+        """Rank a baseline-plus-fusion pool with Luna outside any transaction."""
+
+        luna_reranker = self._luna_reranker
+        if not isinstance(selection_profile, RrfSelectionProfile) or luna_reranker is None:
+            raise RuntimeError("Luna reranking requires an RRF selection profile and reranker")
+        if progress is not None:
+            progress(request.id, "SELECTING_PASSAGES")
+        with self._unit_of_work_factory() as unit_of_work:
+            snapshot = self._read_lane_snapshot(unit_of_work, context, lanes)
+            baseline = self._context_selector.select(
+                context,
+                lanes.query,
+                lanes.qualification_request,
+                request.question,
+                selection_profile,
+                unit_of_work.lexical_search,
+                snapshot.lexical,
+                snapshot.dense,
+            )
+        pool = {item.chunk_id: item for item in baseline.candidates}
+        fused = self._context_selector.fuse(
+            lexical_hits=snapshot.lexical, dense_hits=snapshot.dense
+        )
+        for candidate in fused if pointwise else fused[:20]:
+            hit = candidate.hit
+            origin = candidate.contributions[0]
+            if hit.chunk_id not in pool and (pointwise or len(pool) < LUNA_RERANK_POOL_LIMIT):
+                pool[hit.chunk_id] = SelectedRetrievalCandidate(
+                    **hit.model_dump(), origin=origin.origin, rank=origin.rank, selection_rank=1
+                )
+        # Keep the experiment's original RRF input order and append structured additions.
+        ranked_pool = tuple(
+            sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
+        )
+        if pointwise:
+            selection = luna_reranker.pointwise(
+                context,
+                request.id,
+                request.question,
+                ranked_pool,
+                chunk_limit=baseline.chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+            )
+        else:
+            selection = luna_reranker.select(
+                context,
+                request.id,
+                request.question,
+                ranked_pool,
+                protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
+                chunk_limit=baseline.chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+            )
+        if selection is None and progress is not None:
+            progress(request.id, "LUNA_FALLBACK")
+        return _LunaPreparation(selection, baseline, snapshot)
+
+    @staticmethod
+    def _revalidate_provider_reranking(
+        request: ResearchRequest,
+        current: _LaneSnapshot,
+        provider_reranking: _ProviderReranking,
+        selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
+    ) -> _DualLaneSelection:
+        """Accept a provider ranking only if both canonical lanes are unchanged."""
+
+        # Reject any changed lane membership, order, provenance, text, or score.
+        # Do not rerank again, substitute new sources, or reuse stale evidence.
+        if current != provider_reranking.snapshot:
+            changed_sources_error = SearchProviderContractError(
+                "canonical retrieval changed during reranking"
+            )
+            raise ResearchProviderUnavailableError(
+                request.id, retriable=False
+            ) from changed_sources_error
+        reranked = provider_reranking.result
+        return _DualLaneSelection(
+            candidates=tuple(
+                SelectedRetrievalCandidate(
+                    **item.candidate.hit.model_dump(),
+                    origin=item.candidate.contributions[0].origin,
+                    rank=item.candidate.contributions[0].rank,
+                    selection_rank=item.selection_rank,
+                )
+                for item in reranked.candidates
+            ),
+            fused_ranks={
+                item.hit.chunk_id: item.fused_rank for item in reranked.prepared.fused_candidates
+            },
+            selector_version=selection_profile.selector_config_version,
+            chunk_limit=selection_profile.context_chunk_limit,
+            reranker_scores=(
+                {item.retrieval_candidate_id: item.score for item in reranked.response.results}
+                if reranked.response is not None
+                else {}
+            ),
+            structured_hits=(),
+        )
+
+    def _select_canonical_context(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        lanes: _LaneQuery,
+        selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
+        reader: LexicalSearch,
+        current: _LaneSnapshot,
+        luna: _LunaPreparation | None,
+        pointwise: bool,
+        span: OperationSpan | None,
+    ) -> _DualLaneSelection:
+        """Select context in the commit transaction and apply a still-valid Luna ranking."""
+
+        if isinstance(selection_profile, RrfRerankingProfile):
+            raise RuntimeError("reranking selection was not prepared")
+        selection = self._context_selector.select(
+            context,
+            lanes.query,
+            lanes.qualification_request,
+            request.question,
+            selection_profile,
+            reader,
+            current.lexical,
+            current.dense,
+            span=span,
+        )
+        selected_candidates, fused_ranks, selector_version, chunk_limit = selection
+        if luna is not None and luna.selection is not None:
+            if selection != luna.baseline or current != luna.snapshot:
+                raise ResearchProviderUnavailableError(request.id, retriable=False)
+            selected_candidates = luna.selection
+            selector_version = (
+                LUNA_POINTWISE_SELECTOR_VERSION if pointwise else LUNA_RERANK_SELECTOR_VERSION
+            )
+        selected_candidates, structured_hits = self._number_structured(selected_candidates)
+        return _DualLaneSelection(
+            candidates=selected_candidates,
+            fused_ranks=fused_ranks,
+            selector_version=selector_version,
+            chunk_limit=chunk_limit,
+            reranker_scores={},
+            structured_hits=structured_hits,
         )
 
     @staticmethod
