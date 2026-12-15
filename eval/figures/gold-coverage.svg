@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="560" viewBox="0 0 920 560" role="img" aria-labelledby="title desc">
+<title id="title">Gold v1   /   Complete evidence in the final context</title><desc id="desc">Questions with every required target present after input checks. All Luna variants use Pointwise.</desc>
+<rect width="920" height="560" rx="14" fill="#f7fafc"/>
+<g font-family="Arial, Helvetica, sans-serif" fill="#142e43">
+<text x="24" y="34" text-anchor="start" font-size="22" font-weight="700">Gold v1   /   Complete evidence in the final context</text>
+<text x="24" y="59" text-anchor="start" font-size="15" font-weight="400">Questions with every required target present after input checks. All Luna variants use Pointwise.</text>
+<rect x="24" y="78" width="15.00" height="12" rx="3" fill="#164e72"/>
+<text x="47" y="90" text-anchor="start" font-size="14" font-weight="700">Original scoring  ·  primary</text>
+<rect x="364" y="78" width="15.00" height="12" rx="3" fill="#a9520e"/>
+<text x="387" y="90" text-anchor="start" font-size="14" font-weight="700">After review  ·  four extra passages</text>
+<rect x="254" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="254" y="112" text-anchor="middle" font-size="13" font-weight="400">0</text>
+<rect x="370" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="370" y="112" text-anchor="middle" font-size="13" font-weight="400">7</text>
+<rect x="486" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="486" y="112" text-anchor="middle" font-size="13" font-weight="400">14</text>
+<rect x="602" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="602" y="112" text-anchor="middle" font-size="13" font-weight="400">21</text>
+<rect x="718" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="718" y="112" text-anchor="middle" font-size="13" font-weight="400">28</text>
+<rect x="834" y="117" width="1.00" height="378" rx="3" fill="#d7e1e9"/>
+<text x="834" y="112" text-anchor="middle" font-size="13" font-weight="400">35</text>
+<text x="24" y="145" text-anchor="start" font-size="16" font-weight="700">Weighted OR</text>
+<rect x="254" y="123" width="414.29" height="15" rx="3" fill="#164e72"/>
+<text x="675.2857142857142" y="136" text-anchor="start" font-size="14" font-weight="700">25/35</text>
+<rect x="254" y="142" width="430.86" height="15" rx="3" fill="#a9520e"/>
+<text x="691.8571428571429" y="155" text-anchor="start" font-size="14" font-weight="700">26/35</text>
+<text x="24" y="199" text-anchor="start" font-size="16" font-weight="700">Decomposition Auto</text>
+<rect x="254" y="177" width="414.29" height="15" rx="3" fill="#164e72"/>
+<text x="675.2857142857142" y="190" text-anchor="start" font-size="14" font-weight="700">25/35</text>
+<rect x="254" y="196" width="430.86" height="15" rx="3" fill="#a9520e"/>
+<text x="691.8571428571429" y="209" text-anchor="start" font-size="14" font-weight="700">26/35</text>
+<text x="24" y="253" text-anchor="start" font-size="16" font-weight="700">Decomposition Always</text>
+<rect x="254" y="231" width="381.14" height="15" rx="3" fill="#164e72"/>
+<text x="642.1428571428571" y="244" text-anchor="start" font-size="14" font-weight="700">23/35</text>
+<rect x="254" y="250" width="414.29" height="15" rx="3" fill="#a9520e"/>
+<text x="675.2857142857142" y="263" text-anchor="start" font-size="14" font-weight="700">25/35</text>
+<text x="24" y="307" text-anchor="start" font-size="16" font-weight="700">Expansion</text>
+<rect x="254" y="285" width="430.86" height="15" rx="3" fill="#164e72"/>
+<text x="691.8571428571429" y="298" text-anchor="start" font-size="14" font-weight="700">26/35</text>
+<rect x="254" y="304" width="447.43" height="15" rx="3" fill="#a9520e"/>
+<text x="708.4285714285714" y="317" text-anchor="start" font-size="14" font-weight="700">27/35</text>
+<text x="24" y="361" text-anchor="start" font-size="16" font-weight="700">Auto + Luna</text>
+<rect x="254" y="339" width="497.14" height="15" rx="3" fill="#164e72"/>
+<text x="758.1428571428571" y="352" text-anchor="start" font-size="14" font-weight="700">30/35</text>
+<rect x="254" y="358" width="513.71" height="15" rx="3" fill="#a9520e"/>
+<text x="774.7142857142857" y="371" text-anchor="start" font-size="14" font-weight="700">31/35</text>
+<text x="24" y="415" text-anchor="start" font-size="16" font-weight="700">Weighted OR + Luna</text>
+<rect x="254" y="393" width="497.14" height="15" rx="3" fill="#164e72"/>
+<text x="758.1428571428571" y="406" text-anchor="start" font-size="14" font-weight="700">30/35</text>
+<rect x="254" y="412" width="530.29" height="15" rx="3" fill="#a9520e"/>
+<text x="791.2857142857143" y="425" text-anchor="start" font-size="14" font-weight="700">32/35</text>
+<text x="24" y="469" text-anchor="start" font-size="16" font-weight="700">Expansion + Luna</text>
+<rect x="254" y="447" width="530.29" height="15" rx="3" fill="#164e72"/>
+<text x="791.2857142857143" y="460" text-anchor="start" font-size="14" font-weight="700">32/35</text>
+<rect x="254" y="466" width="580.00" height="15" rx="3" fill="#a9520e"/>
+<text x="841.0" y="479" text-anchor="start" font-size="14" font-weight="700">35/35</text>
+<text x="24" y="541" text-anchor="start" font-size="14" font-weight="400">The extra passages were found in the winning variant. Treat the second score as exploratory.</text>
+</g></svg>
