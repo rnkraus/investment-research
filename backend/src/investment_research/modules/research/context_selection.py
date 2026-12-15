@@ -118,18 +118,85 @@ class ResearchContextSelector:
     ) -> ContextSelection:
         """Select eligible passages using the caller's scoped reader and context limits."""
 
-        selector_version = profile.selector_config_version
-        chunk_limit = profile.context_chunk_limit
-        if (self.expand_text_neighbors or self.expand_page_context) and isinstance(
+        profile, selector_version, chunk_limit = self._effective_profile(profile)
+        preferred_documents = self._preferred_documents(
+            context, query, question, selector_version, lexical_hits, dense_hits, span
+        )
+        selected_candidates, fused_ranks = self._select_context(
+            lexical_hits=lexical_hits,
+            dense_hits=dense_hits,
+            profile=profile,
+            preferred_documents=preferred_documents,
+        )
+        if selector_version == PAGE_SELECTOR_VERSION:
+            selected_candidates = self._expand_pages(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+            )
+        if self.expand_text_neighbors and isinstance(profile, RrfSelectionProfile):
+            selected_candidates = self._add_text_neighbors(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+            )
+        if selector_version == PAGE_SELECTOR_VERSION:
+            selected_candidates = self._reserve_page_evidence(
+                context,
+                query,
+                qualification_request,
+                question,
+                profile,
+                reader,
+                selected_candidates,
+                lexical_hits,
+                dense_hits,
+                fused_ranks,
+                preferred_documents,
+            )
+        if preferred_documents:
+            selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
+        return ContextSelection(selected_candidates, fused_ranks, selector_version, chunk_limit)
+
+    def _effective_profile[ProfileT: M1SelectionProfile | RrfSelectionProfile](
+        self, profile: ProfileT
+    ) -> tuple[ProfileT, str, int]:
+        """Return the profile, selector version, and chunk limit after expansion caps."""
+
+        if not (self.expand_text_neighbors or self.expand_page_context) or not isinstance(
             profile, RrfSelectionProfile
         ):
-            chunk_limit = min(profile.context_chunk_limit, TEXT_NEIGHBOR_CONTEXT_LIMIT)
-            profile = profile.model_copy(update={"context_chunk_limit": chunk_limit})
-            selector_version = (
-                PAGE_SELECTOR_VERSION
-                if self.expand_page_context
-                else TEXT_NEIGHBOR_SELECTOR_VERSION
-            )
+            return profile, profile.selector_config_version, profile.context_chunk_limit
+        chunk_limit = min(profile.context_chunk_limit, TEXT_NEIGHBOR_CONTEXT_LIMIT)
+        selector_version = (
+            PAGE_SELECTOR_VERSION if self.expand_page_context else TEXT_NEIGHBOR_SELECTOR_VERSION
+        )
+        return (
+            profile.model_copy(update={"context_chunk_limit": chunk_limit}),
+            selector_version,
+            chunk_limit,
+        )
+
+    def _preferred_documents(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        question: str,
+        selector_version: str,
+        lexical_hits: tuple[LexicalSearchHit, ...],
+        dense_hits: tuple[QualifiedDenseHit, ...],
+        span: OperationSpan | None,
+    ) -> frozenset[UUID]:
+        """Resolve question-named company documents and record only safe priority counts."""
+
         preferred_documents: frozenset[UUID] = frozenset()
         if query.filters.company_id is not None:
             priority_reason = "explicit_company_filter"
@@ -152,14 +219,84 @@ class ResearchContextSelector:
             span.set_attribute(
                 "company_priority.preferred_document_count", len(preferred_documents)
             )
-        selected_candidates, fused_ranks = self._select_context(
-            lexical_hits=lexical_hits,
-            dense_hits=dense_hits,
-            profile=profile,
-            preferred_documents=preferred_documents,
+        return preferred_documents
+
+    def _add_text_neighbors(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        qualification_request: DenseQualificationRequest,
+        question: str,
+        profile: RrfSelectionProfile,
+        reader: LexicalSearch,
+        selected_candidates: tuple[SelectedRetrievalCandidate, ...],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Add adjacent text passages around the leading text anchors."""
+
+        anchors = tuple(
+            item.chunk_id
+            for item in selected_candidates[:TEXT_NEIGHBOR_ANCHOR_LIMIT]
+            if item.source_locator_kind is SourceLocatorKind.TEXT_PASSAGE
         )
-        if selector_version == PAGE_SELECTOR_VERSION:
-            selected_candidates = self._expand_pages(
+        if not anchors:
+            return selected_candidates
+        expanded, _ = select_text_neighbors(
+            question,
+            selected_candidates,
+            reader.text_neighbors(
+                context,
+                query,
+                anchors,
+                embedding_config_version=qualification_request.embedding_config_version,
+                dense_index_config_version=qualification_request.dense_index_config_version,
+            ),
+            chunk_limit=profile.context_chunk_limit,
+            character_limit=profile.context_character_limit,
+        )
+        return expanded
+
+    def _reserve_page_evidence(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        qualification_request: DenseQualificationRequest,
+        question: str,
+        profile: M1SelectionProfile | RrfSelectionProfile,
+        reader: LexicalSearch,
+        selected_candidates: tuple[SelectedRetrievalCandidate, ...],
+        lexical_hits: tuple[LexicalSearchHit, ...],
+        dense_hits: tuple[QualifiedDenseHit, ...],
+        fused_ranks: dict[UUID, int],
+        preferred_documents: frozenset[UUID],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Apply the page selector's neighbor, metric, quarter, and report reservations in order."""
+
+        pdf_anchors = tuple(
+            item.chunk_id
+            for item in selected_candidates[:PDF_NEIGHBOR_ANCHOR_LIMIT]
+            if item.source_locator_kind is SourceLocatorKind.PDF_PAGE
+        )
+        if pdf_anchors:
+            selected_candidates = add_pdf_neighbor(
+                question,
+                selected_candidates,
+                reader.pdf_neighbors(context, query, qualification_request, pdf_anchors),
+                chunk_limit=profile.context_chunk_limit,
+                character_limit=profile.context_character_limit,
+            )
+        expanded = self._expand_company_metrics(
+            context,
+            query,
+            qualification_request,
+            question,
+            profile,
+            reader,
+            selected_candidates,
+        )
+        selected_candidates = (
+            expanded
+            if expanded is not None
+            else self._expand_quarters(
                 context,
                 query,
                 qualification_request,
@@ -168,106 +305,49 @@ class ResearchContextSelector:
                 reader,
                 selected_candidates,
             )
-        if self.expand_text_neighbors and isinstance(profile, RrfSelectionProfile):
-            anchors = tuple(
-                item.chunk_id
-                for item in selected_candidates[:TEXT_NEIGHBOR_ANCHOR_LIMIT]
-                if item.source_locator_kind is SourceLocatorKind.TEXT_PASSAGE
-            )
-            if anchors:
-                selected_candidates, _ = select_text_neighbors(
-                    question,
-                    selected_candidates,
-                    reader.text_neighbors(
-                        context,
-                        query,
-                        anchors,
-                        embedding_config_version=qualification_request.embedding_config_version,
-                        dense_index_config_version=qualification_request.dense_index_config_version,
-                    ),
-                    chunk_limit=profile.context_chunk_limit,
-                    character_limit=profile.context_character_limit,
-                )
-        if selector_version == PAGE_SELECTOR_VERSION:
-            pdf_anchors = tuple(
-                item.chunk_id
-                for item in selected_candidates[:PDF_NEIGHBOR_ANCHOR_LIMIT]
-                if item.source_locator_kind is SourceLocatorKind.PDF_PAGE
-            )
-            if pdf_anchors:
-                selected_candidates = add_pdf_neighbor(
-                    question,
-                    selected_candidates,
-                    reader.pdf_neighbors(context, query, qualification_request, pdf_anchors),
-                    chunk_limit=profile.context_chunk_limit,
-                    character_limit=profile.context_character_limit,
-                )
-            expanded = self._expand_company_metrics(
-                context,
-                query,
-                qualification_request,
-                question,
-                profile,
-                reader,
-                selected_candidates,
-            )
-            selected_candidates = (
-                expanded
-                if expanded is not None
-                else self._expand_quarters(
-                    context,
-                    query,
-                    qualification_request,
-                    question,
-                    profile,
-                    reader,
-                    selected_candidates,
-                )
-            )
-            selected_candidates = self._reserve_ranked_report_evidence(
-                context,
-                query,
-                qualification_request,
-                question,
-                profile,
-                reader,
-                selected_candidates,
-                (*lexical_hits, *dense_hits),
-                fused_ranks,
-                preferred_documents,
-            )
-            selected_candidates = self._reserve_ordinal_release(
-                context,
-                query,
-                qualification_request,
-                question,
-                profile,
-                reader,
-                selected_candidates,
-                lexical_hits,
-                preferred_documents,
-            )
-            selected_candidates = self._reserve_published_release_comparison(
-                context,
-                query,
-                qualification_request,
-                question,
-                profile,
-                reader,
-                selected_candidates,
-                lexical_hits,
-            )
-            terms = ranked_financing_terms(question, lexical_hits, fused_ranks, selected_candidates)
-            if terms is not None:
-                selected_candidates = add_page_context(
-                    selected_candidates,
-                    (terms,),
-                    chunk_limit=profile.context_chunk_limit,
-                    character_limit=profile.context_character_limit,
-                )
-        if preferred_documents:
-            selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
-        return ContextSelection(selected_candidates, fused_ranks, selector_version, chunk_limit)
+        )
+        selected_candidates = self._reserve_ranked_report_evidence(
+            context,
+            query,
+            qualification_request,
+            question,
+            profile,
+            reader,
+            selected_candidates,
+            (*lexical_hits, *dense_hits),
+            fused_ranks,
+            preferred_documents,
+        )
+        selected_candidates = self._reserve_ordinal_release(
+            context,
+            query,
+            qualification_request,
+            question,
+            profile,
+            reader,
+            selected_candidates,
+            lexical_hits,
+            preferred_documents,
+        )
+        selected_candidates = self._reserve_published_release_comparison(
+            context,
+            query,
+            qualification_request,
+            question,
+            profile,
+            reader,
+            selected_candidates,
+            lexical_hits,
+        )
+        terms = ranked_financing_terms(question, lexical_hits, fused_ranks, selected_candidates)
+        if terms is None:
+            return selected_candidates
+        return add_page_context(
+            selected_candidates,
+            (terms,),
+            chunk_limit=profile.context_chunk_limit,
+            character_limit=profile.context_character_limit,
+        )
 
     def _reserve_ordinal_release(
         self,
