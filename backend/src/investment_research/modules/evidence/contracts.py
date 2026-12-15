@@ -374,6 +374,7 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     reference: ValidatedEvidenceReference
+    document_title: DocumentTitle | None = Field(default=None, repr=False)
     attribution_context: OriginalSupportContext
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
@@ -394,6 +395,10 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             reference.structure_block_id != context.structure_block_id
         ):
             raise ValueError("same-block support context must belong to the cited original block")
+        if self.document_title is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+        ):
+            raise ValueError("archive title requires same-document attribution")
         if self.transcript_context is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or not self.transcript_context.contains(
