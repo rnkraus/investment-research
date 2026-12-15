@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="364" viewBox="0 0 1000 364" role="img" aria-labelledby="title desc">
+<title id="title">31 % der brauchbaren Treffer lagen außerhalb der Top 20</title><desc id="desc">3 der 48 Treffer erreichten Luna über die Standardauswahl. 45 blieben unberücksichtigt.</desc>
+<rect width="1000" height="364" rx="16" fill="#f5f8fb"/>
+<g font-family="Arial, Helvetica, sans-serif">
+<text x="28" y="34" font-size="16" font-weight="600" fill="#08665c" text-anchor="start">02   /   50 BEWUSST ANSPRUCHSVOLLE FRAGEN   ·   155 VOM MODELL ALS BRAUCHBAR BEWERTETE TREFFER</text>
+<text x="28" y="73" font-size="28" font-weight="600" fill="#193348" text-anchor="start">31 % der brauchbaren Treffer lagen außerhalb der Top 20</text>
+<rect x="28" y="94" width="647" height="46" rx="8" fill="#204863"/>
+<rect x="681" y="94" width="291" height="46" rx="8" fill="#f8d7a7"/>
+<text x="351" y="124" font-size="19" font-weight="700" fill="white" text-anchor="middle">107 Treffer auf Rang 1–20</text>
+<text x="826" y="124" font-size="19" font-weight="700" fill="#713710" text-anchor="middle">48 Treffer ab Rang 21</text>
+<text x="28" y="172" font-size="18" font-weight="400" fill="#193348" text-anchor="start">3 der 48 Treffer erreichten Luna über die Standardauswahl. 45 blieben unberücksichtigt.</text>
+<text x="28" y="232" font-size="19" font-weight="600" fill="#28465e" text-anchor="start">Vorher</text>
+<rect x="142" y="198" width="278" height="54" rx="8" fill="#e4ebf2"/>
+<text x="281" y="232" font-size="18" font-weight="600" fill="#28465e" text-anchor="middle">Top 20 + Standardauswahl</text>
+<path d="M432 225h24m-7 -7 7 7-7 7" stroke="#28465e" stroke-width="2.5" fill="none"/>
+<rect x="470" y="198" width="260" height="54" rx="8" fill="#e4ebf2"/>
+<text x="600" y="232" font-size="18" font-weight="600" fill="#28465e" text-anchor="middle">Luna bewertet die Liste</text>
+<path d="M742 225h24m-7 -7 7 7-7 7" stroke="#28465e" stroke-width="2.5" fill="none"/>
+<rect x="780" y="198" width="192" height="54" rx="8" fill="#e4ebf2"/>
+<text x="876" y="232" font-size="18" font-weight="600" fill="#28465e" text-anchor="middle">Bis zu 8 Passagen</text>
+<text x="28" y="302" font-size="19" font-weight="600" fill="#08665c" text-anchor="start">Nachher</text>
+<rect x="142" y="268" width="278" height="54" rx="8" fill="#d9f1eb"/>
+<text x="281" y="302" font-size="18" font-weight="600" fill="#08665c" text-anchor="middle">Alle Kandidaten</text>
+<path d="M432 295h24m-7 -7 7 7-7 7" stroke="#08665c" stroke-width="2.5" fill="none"/>
+<rect x="470" y="268" width="260" height="54" rx="8" fill="#d9f1eb"/>
+<text x="600" y="302" font-size="18" font-weight="600" fill="#08665c" text-anchor="middle">Luna bewertet einzeln</text>
+<path d="M742 295h24m-7 -7 7 7-7 7" stroke="#08665c" stroke-width="2.5" fill="none"/>
+<rect x="780" y="268" width="192" height="54" rx="8" fill="#d9f1eb"/>
+<text x="876" y="302" font-size="18" font-weight="600" fill="#08665c" text-anchor="middle">Bis zu 8 Passagen</text>
+<text x="28" y="349" font-size="16" font-weight="400" fill="#425c72" text-anchor="start">Gleiches Kontextlimit in beiden Varianten • maximal 24.000 Zeichen</text>
+</g></svg>

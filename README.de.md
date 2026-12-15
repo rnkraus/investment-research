@@ -69,8 +69,29 @@ und lässt sich etwa nach Unternehmen, Datum und Dokumenttyp filtern.
 
 ## Evaluation und Observability
 
-Die Antwort-Evaluation umfasst **200 Fälle** in zwei Katalogen. Die Tabelle zeigt den Verlauf
-vom Terra-Pilot bis zu den Live-Läufen mit Sol.
+| Reihenfolge | Test | Zentrale Frage |
+| --- | --- | --- |
+| 01 · bis 8. Dez. | 200 Fälle | Sind Antworten und Enthaltungen begründet? |
+| 02 · 14. Dez. | 50 neue Fragen | Findet die Suche mindestens einen brauchbaren Beleg? |
+| 03 · 14.–15. Dez. | Gold v1 · 50 weitere neue Fragen | Enthält der finale Kontext alle erforderlichen Belege? |
+
+### 01 · Antwortqualität prüfen · bis 8. Dezember 2026
+
+![Sol bestand die Belegprüfung in 99 von 106 Fällen sofort. Nach gezielten Nachtests lagen 181 akzeptierte Antworten und 19 korrekte Enthaltungen vor.](eval/figures/answer-quality.de.svg)
+
+**Warum wurden Antworten abgelehnt?** Bei einem Margenvergleich stimmten die Zahlen,
+doch aus den zitierten Zeilen ging die geforderte GAAP-Grundlage nicht hervor. Nachdem
+die Suche ausdrücklich als GAAP gekennzeichnete Zeilen bevorzugte, bestand der Vergleich
+die Belegprüfung.
+
+Die **200 geprüften Fälle** umfassen 153 vollständige App-Läufe und 47 Modelltests
+mit gespeicherten Textstellen. Ein gemeinsamer Durchlauf auf einem einzigen
+Versionsstand steht noch aus.
+
+<details>
+<summary>Erstversuche nach Modell und Testgruppe</summary>
+
+Die Testgruppen und Bewertungskriterien unterschieden sich.
 
 | Testphase | Ergebnis beim ersten Versuch |
 | --- | ---: |
@@ -80,19 +101,97 @@ vom Terra-Pilot bis zu den Live-Läufen mit Sol.
 | Sol für beide Rollen, drei weitere Live-Blöcke | 21/21, 20/20 und 16/20 validiert |
 | Sol für beide Rollen, 25 zusätzliche Fragen | 24/25 validiert |
 
-In den fünf Sol-Liveblöcken wurden **99 von 106 Antworten (93,4 %)** beim ersten Versuch
-validiert. Fehlgeschlagene Fälle wurden untersucht, korrigiert und gezielt erneut geprüft.
-Im letzten geprüften Stand über mehrere Versionen und Nachtests erreichten **200 von 200 Fällen
-das erwartete Ergebnis**. Dazu zählen **181 akzeptierte Antworten** und **19 erwartete
-Enthaltungen**. Die jüngsten Ergebnisse stammen aus 153 vollständigen App-Ausführungen und
-47 Live-Modellprüfungen mit gespeicherten Retrieval-Kontexten. Ein vollständiger Lauf auf
-einem einzigen Code-Stand steht noch aus.
+</details>
 
 In einem Lauf mit der hybriden Standardsuche über **131 Dokumentversionen** erreichten bei
 **82 von 90 beantwortbaren Fällen** alle ursprünglich markierten Fundstellen den finalen
 Kontext. Mit geprüften gleichwertigen Passagen waren es **90 von 90**. Luna-Reranking war
 deaktiviert. Beide Werte stammen aus demselben Lauf mit einem Katalog, der auch zur
 Verbesserung der Suche diente.
+
+### 02 · Warum wir das Reranking erweitert haben · 14. Dezember 2026
+
+Für diesen Belastungstest entwickelten wir [50 neue, bewusst anspruchsvolle Fragen](eval/retrieval-challenge-v1.csv)
+ohne vorab geprüfte Referenzantworten. Manche umschrieben den gesuchten Begriff,
+andere verlangten Vergleiche zwischen Unternehmen oder Quartalen. Fünf fragten
+gezielt nach Angaben, die im Archiv fehlen könnten.
+
+Bei solchen Fragen kann eine relevante Passage andere Begriffe verwenden oder
+nur einen Teil der Frage beantworten und deshalb weiter hinten landen.
+**48 von 155 als brauchbar bewerteten Treffern (31 %) lagen außerhalb der Top 20.**
+Bei sechs Fragen betraf das alle brauchbaren Treffer. Die 31 % gelten für diesen
+Fragensatz. Wie häufig das bei typischen Nutzerfragen vorkommt, haben wir nicht gemessen.
+
+![48 von 155 brauchbaren Treffern lagen außerhalb der Top 20. Der frühere Reranker sah 45 davon nie. Luna Pointwise bewertet den gesamten Kandidatenpool.](eval/figures/challenge-before-after.de.svg)
+
+Luna Pointwise bewertet jede gefundene Passage einzeln, ohne eine weitere Suche
+auszulösen. Für den Vergleich haben wir dieselben Fragen ohne Antwortgenerierung
+getestet. Ein separates Modell bewertete jeweils die ausgewählten Passagen.
+
+| Fragen mit mindestens einem … | Hybridsuche ohne Luna | Bisheriges Luna-Reranking | Luna Pointwise |
+| --- | ---: | ---: | ---: |
+| brauchbaren Beleg | 31/50 | 35/50 | **38/50** |
+| direkten Beleg für einen Teil der Frage | 17/50 | 22/50 | **26/50** |
+
+Bei einer [nachträglichen Quellenprüfung](eval/retrieval-experiments-2026-12.md#seven-mode-source-check)
+konnten wir 34 der 38 positiven Pointwise-Fälle bestätigen. Die Modellurteile
+waren uns dabei bekannt. Welche Fragen das Archiv überhaupt beantworten konnte,
+blieb offen. Für den folgenden Gold-Benchmark legten wir die Referenzbelege vorab fest.
+
+### 03 · Gold v1 mit weiteren 50 neuen Fragen · 14.–15. Dezember 2026
+
+Für Gold v1 haben wir **50 neue Fragen** zu bereits geprüften Fundstellen formuliert.
+Die Fragen aus Experiment 02 wurden hier nicht wiederverwendet.
+Von den **38 Entwicklungsfragen** waren 35 beantwortbar, von den **12 Reservefragen**
+zehn. Die übrigen fünf Fragen zielten auf fehlende Belege. Gold v1 testete ausschließlich die Suche.
+
+Alle sieben Varianten beginnen mit **Hybrid Search**. Die App sucht mit der
+Originalfrage nach Stichwörtern und semantisch ähnlichen Textstellen und
+kombiniert beide Ranglisten.
+
+| Verfahren | Was ändert sich bei der Suche? |
+| --- | --- |
+| **Query Decomposition (Auto)** | Erkennt die App mehrere Suchziele, etwa Nachfrage und Lieferengpässe, kann der Planer für jedes Ziel eine eigene Stichwortsuche ergänzen. |
+| **Query Decomposition (Always)** | Der Planer prüft jede Frage auf mögliche Teilfragen, auch einfache Faktenfragen. Wie bei Auto verwendet die Vektorsuche nur die Originalfrage. |
+| **Query Expansion** | Der Planer ergänzt bis zu zwei alternative Suchanfragen, etwa zur Vermietung von Rechenkapazität bei einer Frage nach Nachfrage. Jede Erweiterung nutzt sowohl Stichwort- als auch Vektorsuche. |
+| **+ Luna** | Luna Pointwise bewertet die gefundenen Passagen einzeln und sortiert sie nach Relevanz. Dieser Schritt löst keine weitere Suche aus. |
+
+![Query Expansion + Luna erreichte 32/35 vor der Belegprüfung, 35/35 danach und 10/10 im Reservetest.](eval/figures/gold-v1-overview.de.svg)
+
+**Den größten Gewinn brachte Luna.** Vor der Nachprüfung stieg die vollständige
+Abdeckung von 25 auf 30 Fragen. Zusätzliche Suchen mit Luna erreichten 32.
+Die automatische Fragezerlegung brachte mit und ohne Luna keinen weiteren Gewinn.
+Bei durchgängiger Zerlegung sank die Abdeckung von 25 auf 23 Fragen.
+
+**Nachträgliche Belegprüfung.** Bei drei Entwicklungsfragen enthielt der Kontext
+gleichwertige Textstellen. Mit vier zusätzlich anerkannten Passagen stieg die
+Abdeckung für Zusatzsuchen mit Luna von **32/35 auf 35/35**. Diese Nachprüfung
+ging von der besten Variante aus und kann sie begünstigen. Die mittlere Spalte zeigt die
+Nachprüfung. Für die Reserve galten die ursprünglichen Kriterien.
+
+#### Wo gingen Belege verloren und was haben wir geändert?
+
+**Bei vier der fünf unvollständigen Reservefragen hatte die Suche den Beleg bereits gefunden.**
+Er fiel bei der Auswahl der höchstens acht Textstellen für das Antwortmodell heraus.
+Die frühere Luna-Variante ergänzte die Standardauswahl nur aus den ersten 20 Treffern
+der kombinierten Rangliste. Im neuen Pointwise-Modus bewertet Luna alle eindeutigen
+Kandidaten einzeln, bevor die App den Kontext zusammenstellt. Bei A34 gelangte so
+ein Beleg von **Rang 33 auf Platz 3** im finalen Kontext. Alle vier Fälle wurden
+vollständig abgedeckt, ohne die Grenze von acht Textstellen oder 24.000 Zeichen anzuheben.
+
+**Bei der fünften Frage (A07) fehlte der Beleg schon in der Trefferliste.**
+Hier half im Experiment Query Expansion. Zusätzliche Stichwort- und Vektorsuchen
+brachten die Passage auf Rang 13 der kombinierten Liste. Luna wählte sie für Platz 2
+im Kontext aus. Query Expansion ist bisher nur im Benchmark integriert.
+
+**Separater Antworttest · 5/5 korrekte Enthaltungen.** Bei allen fünf Fragen meldete
+die App wie erwartet, dass die Belege nicht ausreichen. Dieser Test verwendete
+die Hybridsuche mit Luna Pointwise und GPT-6.2 Sol für Antworten und Belegprüfung.
+Query Expansion war aus. Die fünf Ergebnisse zählen nicht zur Belegabdeckung.
+
+[Versuchsablauf, Kosten und Ergebnisse](eval/retrieval-experiments-2026-12.md)
+
+### Monitoring
 
 OpenTelemetry zeigt Laufzeiten und Modellverbrauch für Suche, Antwortgenerierung und
 Belegprüfung. Der optionale Export nach LangSmith enthält technische Messdaten. In den
