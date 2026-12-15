@@ -419,6 +419,7 @@ def test_request_instructions_cover_independent_claims_and_evidence_gaps() -> No
     # These assertions freeze instruction delivery, not live model adherence or truth.
     assert "Each statement is checked independently" in instructions
     assert "subject, metric, period, and units" in instructions
+    assert "Never cite only a sentence ending" in instructions
     assert "Select the supporting units before composing each statement" in instructions
     assert "For customer lists, repeat the cited name or description." in instructions
     assert "A missing name never proves\nnondisclosure." in instructions
@@ -546,6 +547,7 @@ def test_prompt_requires_one_claim_supported_by_its_selected_units(model: Resear
     assert "omit unsupported details, even if typical" in instructions
     assert "Do not add facts in rendered_text" in instructions
     assert "Prioritize within eight statements rather than bundle claims" in instructions
+    assert "Never cite only a sentence ending" in instructions
     assert "Select the supporting units before composing each statement" in instructions
     assert "Retain uncertainty, conditions, and time scope" in instructions
     assert "name the requested change and explain its effect" in instructions
@@ -825,9 +827,9 @@ def test_profiles_version_the_model_and_unit_policy_separately_from_m1(
     assert profile.prompt_version != M1_ANSWER_PROMPT_VERSION
     assert model.value in profile.generation_config_version
     assert profile.generator_version == "openai-responses-citable-units-v4"
-    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v25"
-    assert "citable-units-en-v25" in profile.generation_config_version
-    assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v3"
+    assert profile.prompt_version == "m1-5-citable-units-en-answer-prompt-v26"
+    assert "citable-units-en-v26" in profile.generation_config_version
+    assert make_input().catalog.unit_policy_version == "m1-5-citable-units-en-v4"
 
 
 def test_factory_disables_sdk_retries_and_closes_its_client(

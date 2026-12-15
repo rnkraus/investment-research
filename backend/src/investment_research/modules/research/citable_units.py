@@ -33,9 +33,12 @@ _UNIT_BOUNDARY = re.compile(r"(?P<punctuation>[.?!]+)[\"'\u201d\u2019)\]}]*(?=\s
 _COUNTRY_ABBREVIATION = re.compile(r"(?<!\w)U\.[SK]\.(?!\w)", re.IGNORECASE)
 _PDF_HEADING_CHARACTER_LIMIT = 80
 _PDF_HEADING_WORD_LIMIT = 8
+_PDF_TAIL_TARGET = 160
 
 
-def _bounded_visible_ranges(text: str, start: int, end: int) -> Iterator[tuple[int, int]]:
+def _bounded_visible_ranges(
+    text: str, start: int, end: int, *, pdf: bool = False
+) -> Iterator[tuple[int, int]]:
     """Split a range at whitespace or the hard limit without rewriting any character."""
 
     while start < end:
@@ -51,6 +54,18 @@ def _bounded_visible_ranges(text: str, start: int, end: int) -> Iterator[tuple[i
             )
             if whitespace is not None:
                 split = whitespace
+                # Avoid stranding a few words after a hard PDF wrap. Keep both
+                # spans within the original limit and preserve canonical offsets.
+                if pdf and end - split < _PDF_TAIL_TARGET:
+                    lower = max(start + 1, end - M1_5_CITABLE_UNIT_CHARACTER_LIMIT)
+                    split = next(
+                        (
+                            pos
+                            for pos in range(end - _PDF_TAIL_TARGET, lower - 1, -1)
+                            if text[pos].isspace()
+                        ),
+                        split,
+                    )
         visible_end = split
         while visible_end > start and text[visible_end - 1].isspace():
             visible_end -= 1
@@ -98,7 +113,7 @@ def _source_ranges(text: str, *, pdf: bool) -> Iterator[tuple[int, int]]:
         if heading_end is not None:
             yield from _bounded_visible_ranges(text, start, heading_end)
             start = heading_end + 1
-        yield from _bounded_visible_ranges(text, start, end)
+        yield from _bounded_visible_ranges(text, start, end, pdf=pdf)
         start = end
 
 

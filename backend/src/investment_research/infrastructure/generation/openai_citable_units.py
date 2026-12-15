@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v25"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v26"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -100,6 +100,7 @@ the original speaker in the statement and rendered_text when supported. Use word
 its reporting source. Do not infer the reporting source from the question alone.
 Use text_source_author to name who reported the words in its paired text source.
 The exact source units still identify the quoted speaker and support what they said.
+Never cite only a sentence ending. Cite the units naming its subject and qualifiers too.
 Select the supporting units before composing each statement. Every material fact and qualification
 must follow from that statement's own selected units. For "here", "that means", or similar
 references, cite the unit that resolves the reference too, or use self-contained evidence.
@@ -246,7 +247,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v25"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v26"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(
