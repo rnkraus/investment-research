@@ -1,6 +1,6 @@
 """Application-owned contracts for optional operational tracing."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Literal, Protocol
@@ -158,6 +158,13 @@ class ProviderOperationRepository(Protocol):
         correlation_id: UUID,
     ) -> Sequence[ProviderOperation]:
         """Return the workspace's operations for one safe journey identifier."""
+
+    def list_by_correlation_ids(
+        self,
+        context: WorkspaceContext,
+        correlation_ids: Collection[UUID],
+    ) -> Sequence[ProviderOperation]:
+        """Return the workspace's operations for several journeys in one bounded read."""
 
     def summarize_cost(
         self,

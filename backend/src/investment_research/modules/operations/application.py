@@ -1,6 +1,6 @@
 """Application services for bounded canonical provider-operation accounting."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -120,15 +120,38 @@ class ReadResearchUsageService:
     def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
         """Return the usage summary and every model the request invoked, from one ledger read."""
 
-        attempts = self._owned_attempts(context, research_request_id)
-        models: list[ResearchModelUse] = []
-        for attempt in attempts:
-            use = ResearchModelUse(
-                operation=attempt.operation, provider=attempt.provider, model=attempt.model
+        return _report_attempts(self._owned_attempts(context, research_request_id))
+
+    def reports(
+        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+    ) -> dict[UUID, ResearchUsageReport]:
+        """Return one report per request from a single workspace-scoped ledger read.
+
+        Every requested identifier gets a report; one without owned attempts has no summary.
+        """
+
+        grouped: dict[UUID, list[ProviderOperation]] = {
+            request_id: [] for request_id in dict.fromkeys(research_request_ids)
+        }
+        if not grouped:
+            return {}
+        with self.unit_of_work_factory() as unit_of_work:
+            attempts = unit_of_work.provider_operations.list_by_correlation_ids(
+                context, tuple(grouped)
             )
-            if use not in models:
-                models.append(use)
-        return ResearchUsageReport(summary=_summarize_attempts(attempts), models=tuple(models))
+        for attempt in attempts:
+            # Same ownership rule as a single summary: workspace, correlation, and request match.
+            owned = grouped.get(attempt.correlation_id)
+            if (
+                owned is not None
+                and attempt.workspace_id == context.workspace_id
+                and attempt.research_request_id == attempt.correlation_id
+            ):
+                owned.append(attempt)
+        return {
+            request_id: _report_attempts(tuple(attempts))
+            for request_id, attempts in grouped.items()
+        }
 
     def _owned_attempts(
         self, context: WorkspaceContext, research_request_id: UUID
@@ -144,6 +167,17 @@ class ReadResearchUsageService:
             if attempt.workspace_id == context.workspace_id
             and attempt.research_request_id == research_request_id
         )
+
+
+def _report_attempts(owned_attempts: tuple[ProviderOperation, ...]) -> ResearchUsageReport:
+    models: list[ResearchModelUse] = []
+    for attempt in owned_attempts:
+        use = ResearchModelUse(
+            operation=attempt.operation, provider=attempt.provider, model=attempt.model
+        )
+        if use not in models:
+            models.append(use)
+    return ResearchUsageReport(summary=_summarize_attempts(owned_attempts), models=tuple(models))
 
 
 def _summarize_attempts(

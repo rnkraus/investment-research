@@ -132,7 +132,7 @@ class ManageConversationsService:
                 # A removed placeholder no longer has a fingerprint; it is never re-run.
                 if existing.input_fingerprint not in (None, fingerprint):
                     raise ConversationSubmissionConflictError("submission key reused")
-                return existing
+                return self._current(unit_of_work, context, existing)
             if submission.conversation_id is None:
                 if submission.expected_ordinal != 0:
                     raise ConversationStaleHistoryError("a new conversation starts at zero")
@@ -198,11 +198,28 @@ class ManageConversationsService:
             existing = unit_of_work.conversations.find_turn_by_submission_key(
                 context, admission.submission_key
             )
-        if existing is None or existing.id == admission.turn_id:
-            return None
-        if existing.input_fingerprint not in (None, admission.input_fingerprint):
-            return None
-        return existing
+            if existing is None or existing.id == admission.turn_id:
+                return None
+            if existing.input_fingerprint not in (None, admission.input_fingerprint):
+                return None
+            return self._current(unit_of_work, context, existing)
+
+    def _current(
+        self,
+        unit_of_work: ConversationUnitOfWork,
+        context: WorkspaceContext,
+        turn: ConversationTurn,
+    ) -> ConversationTurn:
+        """Apply the stale bound before a replay reports a turn, exactly as reads do."""
+
+        now = self.clock()
+        if turn.state is not ConversationTurnState.PENDING or turn.is_running(now):
+            return turn
+        unit_of_work.conversations.expire_stale_turns(context, turn.conversation_id, now)
+        refreshed = unit_of_work.conversations.find_turn_by_submission_key(
+            context, turn.submission_key
+        )
+        return turn if refreshed is None else refreshed
 
     def _finish_quietly(
         self,
