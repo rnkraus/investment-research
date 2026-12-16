@@ -119,7 +119,9 @@ def test_untrusted_output_preserves_clarification(response: object) -> None:
     model.assert_awaited_once()
 
 
-@pytest.mark.parametrize("failure", [TimeoutError, ValueError, ConnectionError])
+@pytest.mark.parametrize(
+    "failure", [TimeoutError, ValueError, ConnectionError, RuntimeError, KeyError]
+)
 def test_adapter_failure_does_not_retry(failure: type[Exception]) -> None:
     request = example()
     model = AsyncMock(side_effect=failure)

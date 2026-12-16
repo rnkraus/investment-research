@@ -40,6 +40,8 @@ from investment_research.modules.research.follow_up import (
     ScopeField,
     resolve_follow_up,
 )
+from scripts import adaptive_follow_up
+from scripts.follow_up_rules import extended_question
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DATASET_PATH = REPOSITORY_ROOT / "fixtures" / "p2_5_follow_up" / "cases.jsonl"
@@ -306,6 +308,7 @@ class VariantResult:
     clarification: ClarificationReason | None = None
     provider_calls: int = 0
     usage: Usage | None = None
+    mock_calls: int = 0
 
     @property
     def proceeds(self) -> bool:
@@ -343,6 +346,7 @@ def with_availability(result: VariantResult, context: TurnContext) -> VariantRes
             ClarificationReason.SCOPE_UNAVAILABLE,
             result.provider_calls,
             result.usage,
+            result.mock_calls,
         )
     return result
 
@@ -360,9 +364,54 @@ async def deterministic(context: TurnContext) -> VariantResult:
     return with_availability(result, context)
 
 
+async def extended(context: TurnContext) -> VariantResult:
+    baseline = resolve_follow_up(context.request)
+    question = extended_question(context.request, baseline)
+    if question is not None:
+        result = VariantResult(FollowUpDecision.RESOLVED, question, baseline.scope)
+    else:
+        result = VariantResult(
+            baseline.decision, baseline.search_question, baseline.scope, baseline.clarification
+        )
+    return with_availability(result, context)
+
+
+async def mock_veto(context: TurnContext) -> VariantResult:
+    """Exercise the adapter boundary without pretending a model judged a question."""
+    calls = 0
+
+    async def veto(_: str, data: adaptive_follow_up.RewriteInput) -> object:
+        nonlocal calls
+        calls += 1
+        return {"decision": "clarify"}
+
+    # Block unavailable explicit selections before sending even a synthetic request.
+    base = await deterministic(context)
+    if base.clarification is not ClarificationReason.AMBIGUOUS_REFERENCE:
+        return base
+    scope = base.scope
+    if scope and context.unavailable_document_ids.intersection(
+        scope.document_ids + scope.focus_document_ids
+    ):
+        return base
+    resolved = await adaptive_follow_up.experiment(context.request, enabled=True, rewrite=veto)
+    return with_availability(
+        VariantResult(
+            resolved.decision,
+            resolved.search_question,
+            resolved.scope,
+            resolved.clarification,
+            mock_calls=calls,
+        ),
+        context,
+    )
+
+
 VARIANTS: Mapping[str, Variant] = {
     "A": Variant("A", "Unchanged question, no conversation resolution", unchanged),
     "B": Variant("B", "Deterministic resolution (D1.2)", deterministic),
+    "C": Variant("C", "Extended deterministic rules (offline)", extended),
+    "D": Variant("D", "Mock only, always vetoes. No model quality measured", mock_veto),
 }
 
 
@@ -518,6 +567,7 @@ class TurnRecord:
     latency_ns: int
     provider_calls: int
     usage: Usage | None
+    mock_calls: int = 0
 
 
 @dataclass(slots=True)
@@ -674,6 +724,7 @@ async def run_case(case: Case, variant: Variant, names: Mapping[UUID, str]) -> l
                 latency,
                 result.provider_calls,
                 result.usage,
+                result.mock_calls,
             )
         )
         if result.proceeds:
@@ -737,6 +788,7 @@ class Summary:
     unsupported_information: Ratio
     standalone_regression: Ratio
     provider_calls: int
+    mock_calls: int
     input_tokens: int | None
     output_tokens: int | None
     cost_micro_usd: int | None
@@ -800,6 +852,7 @@ def summarize(records: Sequence[TurnRecord], *, nested: bool = True) -> Summary:
             lambda s: s.standalone_regression, lambda s: s.standalone_control
         ),
         provider_calls=sum(record.provider_calls for record in records),
+        mock_calls=sum(record.mock_calls for record in records),
         input_tokens=sum(item.input_tokens for item in usages) if usages else None,
         output_tokens=sum(item.output_tokens for item in usages) if usages else None,
         cost_micro_usd=sum(item.cost_micro_usd for item in usages) if usages else None,
@@ -867,6 +920,9 @@ def render_report(
         cells = [str(getattr(summaries[key], name)) for key in keys]
         lines.append(f"| {label} | " + " | ".join(cells) + " |")
     lines += [
+        "| Mock adapter attempts | "
+        + " | ".join(str(summaries[key].mock_calls) for key in keys)
+        + " |",
         "| Additional provider calls | "
         + " | ".join(str(summaries[key].provider_calls) for key in keys)
         + " |",

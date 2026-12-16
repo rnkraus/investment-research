@@ -8,6 +8,7 @@ This directory contains small, reviewable development utilities. Scripts support
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
 | `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
+| `follow_up_rules.py`          | Tests narrow period and issuer substitutions for offline variant C.                      |
 | `follow_up_benchmark.py`      | Scores follow-up resolution variants offline on the frozen synthetic P2.5 benchmark.     |
 | `docker_secrets.py`           | Creates portable read-only Compose secret files inside a private temporary directory.    |
 | `compose_health.py`           | Requires an existing isolated service to become healthy within one bounded deadline.     |
@@ -97,14 +98,17 @@ There is no live adapter, API switch, storage or provider billing. Before any li
 provider, or reads keys. Each variant builds its own history: a proceeding turn is recorded with
 its own search question and scope, and a clarification records nothing. Variant A sends the
 question unchanged with the client's last filters; variant B is the deterministic D1.2 resolver
-with the preview's source-availability check.
+with the preview's source-availability check. C adds limited English pronoun, half-year and
+subject substitutions. Its directory lists the four synthetic issuers and has no access to
+the expected answers. D always vetoes via a mock and counts adapter attempts separately from
+provider calls. Its scores only exercise fallback behavior. The default comparison remains A,B.
 
 ```bash
 cd backend && uv run python -m scripts.follow_up_benchmark --validate-only
 ```
 
 ```bash
-cd backend && uv run python -m scripts.follow_up_benchmark --variants A,B
+cd backend && uv run python -m scripts.follow_up_benchmark --variants A,B,C,D
 ```
 
 The second command writes `results.jsonl` (run metadata, one record per variant and turn, and
