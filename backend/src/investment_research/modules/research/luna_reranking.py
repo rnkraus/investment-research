@@ -19,6 +19,7 @@ from investment_research.modules.operations.domain import (
     ProviderOperationKind,
     ProviderUsage,
 )
+from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.search.contracts import SelectedRetrievalCandidate
 
 LUNA_RERANK_CONFIG_VERSION = "openai-gpt-6-luna-listwise-v3"
@@ -128,6 +129,7 @@ class AccountedLunaReranker:
         protected_chunk_ids: frozenset[UUID],
         chunk_limit: int,
         character_limit: int,
+        focus: FocusPolicy | None = None,
     ) -> tuple[SelectedRetrievalCandidate, ...] | None:
         """Return a bounded selection, or retain the app's original context on failure."""
         if not 1 < len(candidates) <= LUNA_RERANK_POOL_LIMIT:
@@ -147,7 +149,10 @@ class AccountedLunaReranker:
                 or any(not 1 <= rank <= count for rank in result.ids)
             ):
                 raise LunaRerankingUnavailableError("invalid passage IDs")
-            if sum(len(candidates[rank - 1].text) for rank in result.ids) > character_limit:
+            if (
+                focus is None
+                and sum(len(candidates[rank - 1].text) for rank in result.ids) > character_limit
+            ):
                 raise LunaRerankingUnavailableError("selection exceeds the context limit")
             return result
 
@@ -178,6 +183,9 @@ class AccountedLunaReranker:
             ProviderUsageExceededReservationError,
         ):
             return None
+        if focus is not None:
+            accepted = tuple(candidates[rank - 1] for rank in result.ids)
+            return focus.select(accepted, chunk_limit, character_limit) or None
         return tuple(
             candidates[rank - 1].model_copy(update={"selection_rank": position})
             for position, rank in enumerate(result.ids, 1)
@@ -192,6 +200,7 @@ class AccountedLunaReranker:
         *,
         chunk_limit: int,
         character_limit: int,
+        focus: FocusPolicy | None = None,
     ) -> tuple[SelectedRetrievalCandidate, ...] | None:
         """Grade every group or fall back atomically. Input order breaks score ties."""
         provider = self.grade_provider
@@ -238,8 +247,14 @@ class AccountedLunaReranker:
             scores.extend(result.scores)
         if not scores:
             return None
+        order = sorted(range(len(scores)), key=lambda i: -scores[i])
+        if focus is not None:
+            return (
+                focus.select(tuple(candidates[i] for i in order), chunk_limit, character_limit)
+                or None
+            )
         selected: list[SelectedRetrievalCandidate] = []
-        for index in sorted(range(len(scores)), key=lambda i: -scores[i]):
+        for index in order:
             candidate = candidates[index]
             if len(candidate.text) > character_limit:
                 continue

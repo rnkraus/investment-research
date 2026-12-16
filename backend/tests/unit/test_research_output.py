@@ -41,7 +41,7 @@ from investment_research.modules.research.research_output import (
     render_chat_prompt,
 )
 from investment_research.modules.research.retrieval import RetrieveResearchService
-from investment_research.modules.search.domain import RetrievalOrigin
+from investment_research.modules.search.domain import FocusVersion, RetrievalOrigin
 from tests.research_fakes import StaticRetrievalService, capturing_openai_client
 from tests.unit.test_validated_answer_generation import (
     SOURCE_TEXT,
@@ -156,10 +156,24 @@ def test_exported_prompt_carries_no_verification_status() -> None:
     )
 
 
+@pytest.mark.parametrize("focused", [False, True])
 def test_all_three_modes_receive_an_identical_research_context(
     monkeypatch: pytest.MonkeyPatch,
+    focused: bool,
 ) -> None:
     harness = Harness()
+    if focused:
+        result = harness.retrieval.result
+        source = result.sources[0]
+        pin = FocusVersion(
+            document_id=source.document_id, document_version_id=source.document_version_id
+        )
+        harness.input = harness.input.model_copy(update={"focus_document_ids": (pin.document_id,)})
+        run = result.retrieval_run
+        filters = run.filters.model_copy(update={"focus_versions": (pin,)})
+        harness.retrieval.result = result.model_copy(
+            update={"retrieval_run": run.model_copy(update={"filters": filters})}
+        )
     built: list[ResearchContext] = []
     original: Callable[..., ResearchContext] = BuildResearchContextService.build_with_service
 
@@ -178,7 +192,7 @@ def test_all_three_modes_receive_an_identical_research_context(
 
     AnswerResearchRequestService(
         retrieval_service=cast(
-            RetrieveResearchService, StaticRetrievalService(result=make_retrieval_result())
+            RetrieveResearchService, StaticRetrievalService(result=harness.retrieval.result)
         ),
         generation_service=answer_service,
     ).answer(make_context(), harness.input, on_context=observed.append)

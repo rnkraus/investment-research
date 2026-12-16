@@ -112,6 +112,24 @@ def fit_rrf_context(
 ) -> tuple[RrfSelectedCandidate, ...]:
     """Fit ranked chunks, with at most two places of company-based promotion."""
 
+    ranked = prioritize_documents(ranked, preferred_documents)
+    selected: list[RrfSelectedCandidate] = []
+    character_count = 0
+    for candidate in ranked:
+        if len(selected) >= profile.context_chunk_limit:
+            break
+        size = len(candidate.hit.text)
+        if character_count + size > profile.context_character_limit:
+            continue
+        selected.append(RrfSelectedCandidate(candidate=candidate, selection_rank=len(selected) + 1))
+        character_count += size
+    return tuple(selected)
+
+
+def prioritize_documents(
+    ranked: tuple[RrfFusedCandidate, ...], preferred_documents: Set[UUID]
+) -> tuple[RrfFusedCandidate, ...]:
+    """Apply the bounded company promotion before any context truncation."""
     if preferred_documents:
         ranked = tuple(
             sorted(
@@ -126,14 +144,4 @@ def fit_rrf_context(
                 ),
             )
         )
-    selected: list[RrfSelectedCandidate] = []
-    character_count = 0
-    for candidate in ranked:
-        if len(selected) >= profile.context_chunk_limit:
-            break
-        size = len(candidate.hit.text)
-        if character_count + size > profile.context_character_limit:
-            continue
-        selected.append(RrfSelectedCandidate(candidate=candidate, selection_rank=len(selected) + 1))
-        character_count += size
-    return tuple(selected)
+    return ranked
