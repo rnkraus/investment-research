@@ -195,6 +195,10 @@ mechanically would hide their ordering or only move argument lists):
 - Tests cover one to three documents, duplicates, invalid or deleted versions, an empty focus
   list, too many documents, and budget limits.
 
+- Implementation record (2026-12-16). API, focus controls and all three output modes
+  implemented. The default split remains five focus and three supplementary passages.
+  Docker-backed integration and browser verification remain open.
+
 **P2.5 Chat layout and follow-up questions.**
 - Deliver the layout by the end of P2.5. On desktop, fill the viewport with three columns.
   Keep the document list at the far left with a visible New document button above it.

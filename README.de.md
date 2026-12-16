@@ -57,6 +57,11 @@ Der Server ermittelt die exakten Textstellen und prüft ihre Zulässigkeit. Ein 
 Modellaufruf prüft gesammelt, ob alle vorgeschlagenen Aussagen durch die Textstellen gestützt
 werden. Fehlende oder widersprüchliche Belege zeigt die App ausdrücklich an.
 
+Mit **Focus** kannst du bis zu drei durchsuchbare Dokumente priorisieren. Die Suche
+berücksichtigt weiterhin das übrige gefilterte Archiv. **Selected documents** beschränkt
+die Suche auf die angekreuzten Dokumente. Kombinierst du beides, musst du alle
+Fokusdokumente ankreuzen. [Verteilung der Treffer](docs/02-system-design.md#focus-documents)
+
 Dieselbe Suche kann auch ohne Antwort enden. **Sources only** listet die gefundenen Textstellen
 als Suchtreffer mit Seite, Veröffentlichungsdatum und Link zum Original. **Export prompt** liefert
 einen Markdown-Prompt für Chat-Assistenten und, sofern verfügbar, die exakte API-Anfrage.

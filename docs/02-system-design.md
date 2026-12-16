@@ -212,6 +212,20 @@ needs the same generator configuration to render the exact API request. Separate
 into its own service only when a consumer needs it without a generation service; until then a
 second abstraction would have no second caller.
 
+### Focus documents
+
+Research supports up to three focus documents within the allowed archive. Both scopes
+share the query plan and embedding. A separate focus lookup uses pinned version IDs
+before dense top-K. Identical scopes share the lookup. Both scopes require canonical
+eligibility. A changed or unavailable selection fails closed. Sources from the pinned
+versions count as focus once, even if both searches found them.
+
+The provisional target is five focus and three supplementary passages at eight slots.
+Empty slots can cross scopes. Character and model input limits remain binding. Listwise
+Luna can select a single group. On budget pressure the fitter protects both groups where
+possible. Labels indicate retrieval priority only. The answer model and verifier still
+require canonical evidence. See [selection details](../backend/src/investment_research/modules/research/README.md#focus-context-selection).
+
 ### Prompt export and sources-only
 
 `PrepareResearchOutputService`
@@ -244,7 +258,7 @@ evidence span.
   - Legacy M1 path (no input builder): the answer path still calls the generator with an empty
     source list and lets the model report insufficiency, so the export contains that exact
     request with an empty `sources` array.
-- **Chat-ready prompt** (`chat-ready-research-prompt-v1`). Deterministic Markdown with the
+- **Chat-ready prompt** (`chat-ready-research-prompt-v1`, v2 for focused requests with scope labels). Deterministic Markdown with the
   question, citation rules, evidence gaps, and one section per source. Headings and labels are
   generated only from application-owned values (rank, identifiers, page, date); the question,
   document titles, and source text are untrusted and placed verbatim inside backtick fences
