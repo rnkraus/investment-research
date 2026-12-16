@@ -40,38 +40,51 @@ INSTRUCTIONS = (
 )
 
 
+def checked_candidate(
+    request: FollowUpInput, baseline: FollowUpResolution
+) -> FollowUpResolution | None:
+    """Return the sole candidate a veto-only adapter is allowed to confirm."""
+    if (
+        baseline.clarification is not ClarificationReason.AMBIGUOUS_REFERENCE
+        or len(request.question) > _MAX_CHARS
+    ):
+        return None
+    match = _REFERENCE.fullmatch(request.question.strip())
+    if not match:
+        return None
+
+    # Ask D1.1 to build the only admissible candidate. Its referent and scope checks
+    # run before the adapter ever sees text. Keep the original question for display.
+    candidate = resolve_follow_up(replace(request, question=f"And in {match['period']}?"))
+    if candidate.decision is not FollowUpDecision.RESOLVED or candidate.scope != baseline.scope:
+        return None
+    latest = request.prior_turns[-1]
+    previous = latest.search_question or latest.question
+    if not previous or len(previous) > _MAX_CHARS:
+        return None
+    # A singular pronoun cannot select among multiple requested measures.
+    if re.search(r"\b(?:and|or|versus|vs)\b|[,;/&\n]|\?.+", previous, re.IGNORECASE):
+        return None
+    expected = candidate.search_question
+    if not expected or len(expected) > _MAX_CHARS:
+        return None
+    return replace(candidate, original_question=request.question)
+
+
 async def experiment(
     request: FollowUpInput, *, enabled: bool = False, rewrite: Rewrite | None = None
 ) -> FollowUpResolution:
     """Evaluate one synthetic new turn. Never call this from preview, replay or history."""
 
     baseline = resolve_follow_up(request)
-    if (
-        not enabled
-        or rewrite is None
-        or baseline.clarification is not ClarificationReason.AMBIGUOUS_REFERENCE
-        or len(request.question) > _MAX_CHARS
-    ):
+    if not enabled or rewrite is None:
         return baseline
-    match = _REFERENCE.fullmatch(request.question.strip())
-    if not match:
+    candidate = checked_candidate(request, baseline)
+    if candidate is None:
         return baseline
-
-    # Ask D1.1 to build the only admissible candidate. Its referent and scope checks
-    # run before the adapter ever sees text. Keep the original question for display.
-    candidate = resolve_follow_up(replace(request, question=f"And in {match['period']}?"))
-    if candidate.decision is not FollowUpDecision.RESOLVED or candidate.scope != baseline.scope:
-        return baseline
-    latest = request.prior_turns[-1]
-    previous = latest.search_question or latest.question
-    if not previous or len(previous) > _MAX_CHARS:
-        return baseline
-    # A singular pronoun cannot select among multiple requested measures.
-    if re.search(r"\b(?:and|or|versus|vs)\b|[,;/&\n]|\?.+", previous, re.IGNORECASE):
-        return baseline
+    previous = request.prior_turns[-1].search_question or request.prior_turns[-1].question
+    assert previous is not None
     expected = candidate.search_question
-    if not expected or len(expected) > _MAX_CHARS:
-        return baseline
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS) as deadline:
             response = await rewrite(INSTRUCTIONS, RewriteInput(previous, request.question))
@@ -81,4 +94,4 @@ async def experiment(
         return baseline
     if response != {"decision": "rewrite", "question": expected}:
         return baseline
-    return replace(candidate, original_question=request.question)
+    return candidate
