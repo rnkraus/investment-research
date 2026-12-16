@@ -142,6 +142,7 @@ test("Automatic search and the keyword strategy are independent request choices"
 
   await page.goto("/");
   const research = page.getByRole("region", { name: "Ask the archive" });
+  await research.getByText(/· Search settings/).click();
   const mode = research.getByLabel("Search mode", { exact: true });
   await expect(mode).toHaveValue("standard");
   await mode.selectOption({ label: "Automatic" });
@@ -468,7 +469,7 @@ test("the workspace starts with research and preserves import drafts and keyboar
 }) => {
   await page.goto("/");
   const addSource = page.getByRole("button", {
-    name: "Add source",
+    name: "New document",
     exact: true,
   });
   const question = page.getByLabel("Research question");
@@ -487,7 +488,22 @@ test("the workspace starts with research and preserves import drafts and keyboar
   await page.getByRole("button", { name: "Research", exact: true }).click();
   await expect(question).toHaveValue("What does this company do?");
 
+  const sidebarBounds = () =>
+    Promise.all([
+      page.getByTestId("documents-scroll").boundingBox(),
+      page.getByTestId("filters-scroll").boundingBox(),
+    ]);
+  const [left, right] = await sidebarBounds();
   await addSource.click();
+  await expect(question).toBeHidden();
+  const panel = page.getByRole("region", {
+    name: "Document import and processing",
+  });
+  await expect(panel).toBeVisible();
+  expect(await sidebarBounds()).toEqual([left, right]);
+  const bounds = (await panel.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(left!.x + left!.width);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(right!.x);
   await expect(addSource).toHaveAttribute("aria-expanded", "true");
   await expect(
     page.locator(`[id="${await addSource.getAttribute("aria-controls")}"]`),
@@ -713,7 +729,7 @@ test("model choices sit beside submit on desktop and stay visible on mobile", as
   expect(settingsBox.y).toBeGreaterThanOrEqual(
     questionBox.y + questionBox.height,
   );
-  expect(settingsBox.x).toBeGreaterThan(submitBox.x + submitBox.width);
+  expect(submitBox.x).toBeGreaterThan(settingsBox.x + settingsBox.width);
   expect(settingsBox.y + settingsBox.height).toBeCloseTo(
     submitBox.y + submitBox.height,
     0,
@@ -735,8 +751,8 @@ test("model choices sit beside submit on desktop and stay visible on mobile", as
   const mobileQuestion = (await question.boundingBox())!;
   const mobileSubmit = (await submit.boundingBox())!;
   const mobileSettings = (await settings.boundingBox())!;
-  expect(mobileSettings.y).toBeGreaterThan(
-    mobileSubmit.y + mobileSubmit.height,
+  expect(mobileSubmit.y).toBeGreaterThan(
+    mobileSettings.y + mobileSettings.height,
   );
   expect(mobileSettings.x + mobileSettings.width).toBeLessThanOrEqual(
     mobileQuestion.x + mobileQuestion.width,
@@ -745,7 +761,7 @@ test("model choices sit beside submit on desktop and stay visible on mobile", as
   await expect(supportModel).toHaveValue("gpt-6.1-terra");
 });
 
-test("desktop columns become a collapsible single-column workspace on narrow screens", async ({
+test("mobile drawers preserve the research draft and restore focus", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -779,12 +795,35 @@ test("desktop columns become a collapsible single-column workspace on narrow scr
     sidebar!.x + sidebar!.width,
   );
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page
-    .getByRole("button", { name: "Hide documents", exact: true })
-    .click();
-  await expect(documents).toBeHidden();
-  await expect(page.getByLabel("Research question")).toBeInViewport();
+  const question = page.getByLabel("Research question");
+  await question.fill("Draft on mobile");
+  const showDocuments = page.getByRole("button", {
+    name: "Show documents",
+    exact: true,
+  });
+  const showFilters = page.getByRole("button", {
+    name: "Show filters",
+    exact: true,
+  });
+  for (const width of [960, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await expect(documents).toBeHidden();
+    for (const button of [showDocuments, showFilters]) {
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await button.click({ trial: true });
+      const box = (await button.boundingBox())!;
+      expect(box.y).toBeLessThan(16);
+      expect(
+        button === showDocuments ? box.x : width - box.x - box.width,
+      ).toBeLessThan(16);
+    }
+  }
+  await expect(question).toBeInViewport();
+  await showFilters.click();
+  await expect(page.getByRole("dialog", { name: "Filters" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(showFilters).toBeFocused();
+  await expect(question).toHaveValue("Draft on mobile");
   const dimensions = await page.evaluate(() => ({
     content: document.documentElement.scrollWidth,
     viewport: window.innerWidth,
@@ -794,4 +833,110 @@ test("desktop columns become a collapsible single-column workspace on narrow scr
     .getByRole("button", { name: "Show documents", exact: true })
     .click();
   await expect(documents).toBeVisible();
+  await page.getByRole("button", { name: "New document" }).click();
+  await expect(documents).toBeHidden();
+  await expect(page.getByLabel("PDF document")).toBeVisible();
+  await page.getByRole("button", { name: "Close import" }).click();
+  await expect(question).toHaveValue("Draft on mobile");
+});
+
+test("desktop scroll boundaries isolate documents, research and filters", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.goto("/");
+  await expect(
+    page.getByRole("group", { name: "Model settings" }),
+  ).toBeVisible();
+  const regions = ["documents-scroll", "research-scroll", "filters-scroll"].map(
+    (id) => page.getByTestId(id),
+  );
+  for (const region of regions) {
+    await region.evaluate((element) => {
+      const list = document.createElement("ol");
+      for (let i = 1; i <= 100; i++) {
+        const row = document.createElement("li");
+        row.textContent = "Synthetic source " + i;
+        list.append(row);
+      }
+      element.append(list);
+      element.scrollTop = 150;
+    });
+  }
+  const composer = page.getByLabel("Research question");
+  const views = page.getByRole("group", { name: "Archive workspace" });
+  const fixed = async () =>
+    Promise.all([composer.boundingBox(), views.boundingBox()]);
+  const initial = await fixed();
+  for (const region of regions) {
+    for (const direction of [1, -1]) {
+      await region.evaluate((el, sign) => {
+        el.scrollTop = sign > 0 ? el.scrollHeight : 0;
+      }, direction);
+      await region.hover();
+      await page.mouse.wheel(0, direction * 600);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
+      for (const other of regions) {
+        if (other !== region)
+          expect(await other.evaluate((el) => el.scrollTop)).toBe(150);
+      }
+      expect(await fixed()).toEqual(initial);
+      if (direction === 1 && region === regions[1]) {
+        await expect(
+          region.getByText("Synthetic source 100", { exact: true }),
+        ).toBeInViewport({ ratio: 1 });
+      }
+    }
+    await region.evaluate((el) => {
+      el.scrollTop = 150;
+    });
+  }
+});
+
+test("desktop sidebars collapse independently to their own edges", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const chats = page.getByRole("tabpanel", { name: "Chats" });
+  const filters = page.getByRole("complementary", { name: "Filters" });
+  const question = page.getByLabel("Research question");
+  await question.fill("Draft question");
+  const documentsTab = page.getByRole("tab", { name: "Documents" });
+  const chatsTab = page.getByRole("tab", { name: "Chats" });
+  await expect(documentsTab).toHaveAttribute("aria-selected", "true");
+  const list = page.getByTestId("documents-scroll");
+  expect((await list.boundingBox())!.height).toBeGreaterThan(450);
+  await documentsTab.press("ArrowRight");
+  await expect(chatsTab).toBeFocused();
+  await expect(chats).toBeVisible();
+  await expect(button("New document")).toBeHidden();
+  await expect(list).toBeHidden();
+  await button("Hide documents").click();
+  await expect(chats).toBeHidden();
+  await expect(filters).toBeVisible();
+  await button("Hide filters").click();
+  await expect(filters).toBeHidden();
+  const left = (await button("Show documents").boundingBox())!;
+  const right = (await button("Show filters").boundingBox())!;
+  expect(left.x).toBeLessThan(24);
+  expect(left.y).toBeLessThan(24);
+  expect(right.y).toBe(left.y);
+  expect(1440 - right.x - right.width).toBe(left.x);
+  await button("Show documents").click();
+  await expect(chats).toBeVisible();
+  await expect(filters).toBeHidden();
+  await documentsTab.click();
+  await expect(button("New document")).toBeVisible();
+  await expect(list).toBeVisible();
+  await button("Show filters").click();
+  await expect(filters).toBeVisible();
+  await expect(question).toHaveValue("Draft question");
 });

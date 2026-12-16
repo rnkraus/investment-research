@@ -85,6 +85,7 @@ async function routeResearch(
 
 async function submit(page: Page, mode: string, button: string) {
   await page.goto("/");
+  await page.getByText(/· Search settings/).click();
   await page.getByRole("radio", { name: mode }).check();
   await page.getByLabel("Research question").fill(QUESTION);
   await page.getByRole("button", { name: button, exact: true }).click();
@@ -306,6 +307,7 @@ test("focus selection stays separate from exclusive search and survives a result
   await expect(focus(3)).toBeDisabled();
   await page.getByRole("button", { name: "Remove focus: Example 2" }).click();
   await expect(focus(3)).toBeEnabled();
+  await page.getByText(/· Search settings/).click();
   await page.getByRole("radio", { name: "Sources only" }).check();
   await page.getByLabel("Research question").fill(QUESTION);
   const request = page.waitForRequest("**/api/v1/research-requests");

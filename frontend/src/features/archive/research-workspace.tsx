@@ -26,70 +26,88 @@ export function ResearchWorkspace() {
 
   function closeImport() {
     setIsImportOpen(false);
-    addSourceButton.current?.focus();
+    const trigger = addSourceButton.current;
+    if (trigger?.getClientRects().length) trigger.focus();
+    else document.getElementById("workspace-content")?.focus();
   }
 
   return (
-    <>
+    <div className="flex h-dvh flex-col overflow-hidden">
       <a
-        className="sr-only focus:not-sr-only focus:mb-4 focus:block focus:rounded-lg focus:bg-surface focus:p-3 focus:text-accent"
+        className="sr-only focus:not-sr-only focus:absolute focus:z-20 focus:block focus:rounded-lg focus:bg-surface focus:p-3 focus:text-accent"
         href="#workspace-content"
       >
         {archiveCopy.workspace.skipToResearch}
       </a>
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
-        <div className="flex items-center gap-3">
-          <span
-            aria-hidden="true"
-            className="grid size-10 shrink-0 place-items-center rounded-xl border border-accent-deep bg-accent-tint text-sm font-bold text-accent"
+      <ArchiveResearch
+        isImportOpen={isImportOpen}
+        importPanel={
+          <div
+            className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4"
+            ref={importPanel}
+            hidden={!isImportOpen}
+            id={importPanelId}
+            tabIndex={-1}
           >
-            IR
-          </span>
-          <div>
-            <h1 className="text-sm font-semibold tracking-tight text-ink sm:text-base">
-              {productCopy.name}
-            </h1>
-            <p className="mt-0.5 text-xs text-subtle">
-              {archiveCopy.workspaceLabel}
-            </p>
+            <DocumentWorkflow
+              onArchiveChanged={refreshArchive}
+              onClose={closeImport}
+            />
           </div>
-        </div>
-        <div className="flex items-center gap-3">
-          <span className="hidden text-xs text-subtle sm:block">
-            {archiveCopy.localOnly}
-          </span>
-          <button
-            ref={addSourceButton}
-            aria-controls={importPanelId}
-            aria-expanded={isImportOpen}
-            className="rounded-xl bg-accent-solid px-4 py-2.5 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-            onClick={() => {
-              if (isImportOpen) {
-                closeImport();
-              } else {
-                setIsImportOpen(true);
-              }
-            }}
-            type="button"
-          >
-            {archiveCopy.workspace.addSource}
-          </button>
-        </div>
-      </header>
-
-      <div
-        ref={importPanel}
-        hidden={!isImportOpen}
-        id={importPanelId}
-        tabIndex={-1}
-      >
-        <DocumentWorkflow
-          onArchiveChanged={refreshArchive}
-          onClose={closeImport}
-        />
-      </div>
-
-      <ArchiveResearch refreshKey={String(archiveRevision)} />
-    </>
+        }
+        header={
+          <header className="grid shrink-0 gap-4 p-4">
+            <div className="flex items-center gap-2 pr-9">
+              <span
+                aria-hidden="true"
+                className="grid size-8 shrink-0 place-items-center rounded-xl border border-accent-deep bg-accent-tint text-sm font-bold text-accent"
+              >
+                IR
+              </span>
+              <div>
+                <h1 className="text-sm font-semibold tracking-tight text-ink">
+                  {productCopy.name}
+                </h1>
+                <p className="mt-0.5 text-xs text-subtle">
+                  {archiveCopy.workspaceLabel}
+                </p>
+              </div>
+            </div>
+          </header>
+        }
+        newDocument={
+          <div className="shrink-0 px-4 pb-4">
+            <button
+              ref={addSourceButton}
+              aria-controls={importPanelId}
+              aria-expanded={isImportOpen}
+              className="w-full rounded-xl bg-accent-solid px-4 py-2.5 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              onClick={() => {
+                if (isImportOpen) {
+                  closeImport();
+                } else {
+                  const drawer = addSourceButton.current?.closest("dialog");
+                  if (drawer?.matches(":modal")) drawer.close();
+                  setIsImportOpen(true);
+                }
+              }}
+              type="button"
+            >
+              <span aria-hidden="true">＋ </span>
+              {archiveCopy.workspace.addSource}
+            </button>
+          </div>
+        }
+        footer={
+          <div className="space-y-2 pt-6 text-xs leading-5 text-subtle">
+            <p>
+              {archiveCopy.localOnly} · {productCopy.description}
+            </p>
+            <p>{archiveCopy.safetyNote}</p>
+          </div>
+        }
+        refreshKey={String(archiveRevision)}
+      />
+    </div>
   );
 }

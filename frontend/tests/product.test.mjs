@@ -33,7 +33,7 @@ test("partial coverage copy explains that the answer remains incomplete", () => 
 });
 
 test("workspace copy names tasks and optional details instead of numbered demo steps", () => {
-  assert.equal(archiveCopy.workspace.addSource, "Add source");
+  assert.equal(archiveCopy.workspace.addSource, "New document");
   assert.equal(archiveCopy.research.modelSettingsLabel, "Model settings");
   assert.equal(archiveCopy.research.detailsLabel, "Research details");
   assert.doesNotMatch(

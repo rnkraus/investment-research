@@ -37,6 +37,7 @@ async function waitUntilSearchable(page: Page) {
   await expect(page.getByText("SEARCHABLE", { exact: true })).toBeVisible({
     timeout: 90_000,
   });
+  await page.getByRole("button", { name: "Close import", exact: true }).click();
   await expect(
     page.getByRole("heading", { name: "Ask the archive" }),
   ).toBeVisible();
@@ -134,7 +135,9 @@ test.describe("M1 visible browser journey", () => {
     page,
   }) => {
     await page.goto("/");
-    await page.getByRole("button", { name: "Add source", exact: true }).click();
+    await page
+      .getByRole("button", { name: "New document", exact: true })
+      .click();
     await page.getByLabel("PDF document").setInputFiles(PDF_FIXTURE);
     await page.getByLabel("Document title").fill(PDF_TITLE);
     await page
@@ -330,7 +333,9 @@ test.describe("M1 visible browser journey", () => {
     const sourceText = await readFile(TEXT_FIXTURE, "utf8");
 
     await page.goto("/");
-    await page.getByRole("button", { name: "Add source", exact: true }).click();
+    await page
+      .getByRole("button", { name: "New document", exact: true })
+      .click();
     await page.getByText("Paste text", { exact: true }).click();
     await expect(page.getByLabel("Paste text")).toBeChecked();
     await page.getByLabel("Research text").fill(sourceText);
