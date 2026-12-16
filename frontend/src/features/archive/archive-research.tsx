@@ -89,6 +89,7 @@ export function ArchiveResearch({
   const [selection, setSelection] = useState<DocumentSelection>(
     EMPTY_DOCUMENT_SELECTION,
   );
+  const [focus, setFocus] = useState<readonly DocumentCatalogEntry[]>([]);
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isResearching, setIsResearching] = useState(false);
@@ -239,10 +240,24 @@ export function ArchiveResearch({
 
   const documentIds = getResearchDocumentIds(selection);
   const deletionDocumentIds = getDeletionDocumentIds(selection);
+  const focusIds = focus.map((item) => item.document_id);
+  const focusConflict = focus.some(
+    (item) =>
+      !documents.some(
+        (doc) =>
+          doc.document_id === item.document_id &&
+          doc.document_version_id === item.document_version_id &&
+          doc.processing?.state === "SEARCHABLE",
+      ) ||
+      (selection.scope === "SELECTED" &&
+        !documentIds?.includes(item.document_id)),
+  );
   const researchDocumentIds =
-    isDeleting || (selection.scope === "SELECTED" && (isLoading || failed))
+    focusConflict || (focus.length > 0 && (isLoading || failed))
       ? undefined
-      : documentIds;
+      : isDeleting || (selection.scope === "SELECTED" && (isLoading || failed))
+        ? undefined
+        : documentIds;
 
   return (
     <div className="space-y-4">
@@ -339,6 +354,35 @@ export function ArchiveResearch({
                           return (
                             <DocumentCatalogRow
                               document={document}
+                              focused={focusIds.includes(document.document_id)}
+                              focusDisabled={
+                                isLoading ||
+                                document.processing?.state !== "SEARCHABLE" ||
+                                (!focusIds.includes(document.document_id) &&
+                                  (focus.length >= 3 ||
+                                    (selection.scope === "SELECTED" &&
+                                      !selected)))
+                              }
+                              onFocusToggle={
+                                workspaceView === "research"
+                                  ? () =>
+                                      setFocus((prev) =>
+                                        prev.some(
+                                          (item) =>
+                                            item.document_id ===
+                                            document.document_id,
+                                        )
+                                          ? prev.filter(
+                                              (item) =>
+                                                item.document_id !==
+                                                document.document_id,
+                                            )
+                                          : prev.length < 3
+                                            ? [...prev, document]
+                                            : prev,
+                                      )
+                                  : undefined
+                              }
                               editingCompanies={companyRowKey === rowKey}
                               key={document.document_id}
                               selected={
@@ -544,6 +588,45 @@ export function ArchiveResearch({
                 <p>{archiveCopy.catalog.selectionReset}</p>
               ) : null}
             </div>
+            <div className="mt-3 text-xs text-muted">
+              <strong>
+                {archiveCopy.focus.focus} · {focus.length}/3
+              </strong>{" "}
+              {archiveCopy.focus.hint}
+              {focus.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {focus.map((item) => (
+                    <button
+                      type="button"
+                      className="max-w-full truncate rounded-lg border border-line px-2 py-1 text-ink"
+                      key={item.document_id}
+                      aria-label={archiveCopy.focus.remove + ": " + item.title}
+                      onClick={() =>
+                        setFocus((prev) =>
+                          prev.filter(
+                            (doc) => doc.document_id !== item.document_id,
+                          ),
+                        )
+                      }
+                    >
+                      {item.title} ×
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="text-accent underline"
+                    onClick={() => setFocus([])}
+                  >
+                    {archiveCopy.focus.clear}
+                  </button>
+                </div>
+              )}
+              {focusConflict && !isLoading && (
+                <p role="alert" className="mt-2 text-warning">
+                  {archiveCopy.focus.conflict}
+                </p>
+              )}
+            </div>
           </fieldset>
           <div className="grid gap-3 border-b border-line py-4 xl:grid-cols-3">
             <CompanyFilter
@@ -595,6 +678,7 @@ export function ArchiveResearch({
               key={answerResetKey}
               documents={documents}
               documentIds={researchDocumentIds}
+              focusDocumentIds={focusIds}
               filters={filters}
               onBusyChange={setIsResearching}
             />

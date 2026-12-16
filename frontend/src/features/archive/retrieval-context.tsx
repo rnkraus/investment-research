@@ -44,6 +44,7 @@ export function RetrievalContext({
               <li key={source.retrieval_candidate_id}>
                 <details className="rounded-xl border border-line bg-canvas p-4">
                   <summary className="cursor-pointer break-words text-sm font-semibold text-ink focus-visible:outline-2 focus-visible:outline-accent">
+                    {source.scope && archiveCopy.focus[source.scope] + " · "}
                     {index + 1}.{" "}
                     {title ?? `${copy.document} ${source.document_id}`}
                     {" · "}

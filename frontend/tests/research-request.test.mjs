@@ -201,3 +201,21 @@ test("citation ranks are distinct, sorted, and omitted when unknown", () => {
     /#2, #4$/,
   );
 });
+
+test("focus never widens the scope and the request keeps a stable order", () => {
+  const second = "10000000-0000-4000-8000-000000000002";
+  const build = (ids, documents = []) =>
+    buildResearchRequestInput(
+      choices({ documentIds: documents, focusDocumentIds: ids }),
+      options(),
+    );
+  assert.deepEqual(build([second, DOCUMENT_ID]).context.focus_document_ids, [
+    DOCUMENT_ID,
+    second,
+  ]);
+  assert.deepEqual(build([second]).context.document_ids, []);
+  assert.equal(build([second], [DOCUMENT_ID]), undefined);
+  assert.equal(build([second, second]), undefined);
+  assert.equal(build([second, DOCUMENT_ID, "third", "fourth"]), undefined);
+  assert.equal(build([]).context.focus_document_ids, undefined);
+});

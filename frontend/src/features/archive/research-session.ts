@@ -28,6 +28,7 @@ export function researchScopeKey(input: ResearchRequestInput): string {
     context?.source_attribution,
     context?.source_attribution_kind,
     context?.document_ids?.slice().sort(),
+    context?.focus_document_ids?.slice().sort(),
   ]);
 }
 

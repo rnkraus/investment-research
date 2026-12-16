@@ -210,6 +210,7 @@ export function SourcesOnlyPanel({
                 key={hit.retrieval_candidate_id}
               >
                 <p className="break-words text-sm font-semibold text-ink">
+                  {hit.scope && archiveCopy.focus[hit.scope] + " · "}
                   {labels.rank} {hit.rank} · {title}
                 </p>
                 <p className="mt-1 text-xs text-muted">

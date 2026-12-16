@@ -53,6 +53,7 @@ export interface ResearchRequestChoices {
   readonly filters: ArchiveFilters;
   readonly documentIds: readonly string[] | undefined;
   /** What the request returns; defaults to a validated answer. */
+  readonly focusDocumentIds?: readonly string[];
   readonly outputMode?: ResearchOutputMode;
 }
 
@@ -64,6 +65,14 @@ export function buildResearchRequestInput(
   if (choices.documentIds === undefined || options === undefined) {
     return undefined;
   }
+  const ids = choices.focusDocumentIds ?? [];
+  if (
+    ids.length > 3 ||
+    new Set(ids).size !== ids.length ||
+    (choices.documentIds.length &&
+      ids.some((id) => !choices.documentIds?.includes(id)))
+  )
+    return undefined;
   const { searchMode } = choices;
   return {
     question: choices.question,
@@ -94,6 +103,7 @@ export function buildResearchRequestInput(
     context: {
       ...choices.filters,
       document_ids: choices.documentIds,
+      ...(ids.length ? { focus_document_ids: [...ids].sort() } : {}),
       temporal_mode: "CURRENT",
     },
   };
