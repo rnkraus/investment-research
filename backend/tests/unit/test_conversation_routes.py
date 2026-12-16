@@ -605,7 +605,7 @@ def test_detail_returns_stored_history_without_research_or_regeneration(
     }
     assert service.calls == []
     assert service.output_service.calls == []
-    assert usage.calls == [record.request.id]
+    assert usage.calls == [(record.request.id,)]
 
 
 def test_rename_validates_the_title_and_returns_list_metadata(chat: ChatFixture) -> None:

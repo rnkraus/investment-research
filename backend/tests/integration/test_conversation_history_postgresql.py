@@ -76,39 +76,55 @@ def reader(engine: Engine) -> ReadConversationHistoryService:
 
 
 def persist_cited_answer(
-    engine: Engine, source: ResearchSource, request: ResearchRequest
+    engine: Engine,
+    source: ResearchSource,
+    request: ResearchRequest,
+    *,
+    uncited: frozenset[int] = frozenset(),
 ) -> tuple[AnswerResultFixture, UUID]:
-    """Store a validated answer whose first statement cites an exact source span."""
+    """Store a validated answer whose statements cite exact spans, except ``uncited`` ordinals."""
 
     owned = replace(source, request=request)
     retrieval = make_retrieval_result(owned)
     persist_retrieval_result(engine, owned, retrieval)
     answer = make_answer_result(owned, retrieval)
     persist_answer_result(engine, owned, answer)
-    span = make_span(source, block_index=0)
+    span_ids: list[UUID] = []
     with transactional_session(create_session_factory(engine)) as session:
         repository = SqlAlchemyEvidenceRepository(session)
-        repository.add_span(source.context, span)
-        session.flush()
-        repository.add_statement_evidence(
-            source.context,
-            answer.statements[0].id,
-            (
-                StatementEvidence(
-                    id=uuid4(),
-                    workspace_id=source.context.workspace_id,
-                    answer_statement_id=answer.statements[0].id,
-                    evidence_span_id=span.id,
-                    relationship=EvidenceRelationship.SUPPORTS,
-                    display_order=0,
-                    created_at=FIXTURE_TIME,
+        for statement in answer.statements:
+            if statement.ordinal in uncited:
+                continue
+            span = make_span(source, block_index=statement.ordinal)
+            span_ids.append(span.id)
+            repository.add_span(source.context, span)
+            session.flush()
+            repository.add_statement_evidence(
+                source.context,
+                statement.id,
+                (
+                    StatementEvidence(
+                        id=uuid4(),
+                        workspace_id=source.context.workspace_id,
+                        answer_statement_id=statement.id,
+                        evidence_span_id=span.id,
+                        relationship=EvidenceRelationship.SUPPORTS,
+                        display_order=0,
+                        created_at=FIXTURE_TIME,
+                    ),
                 ),
-            ),
-        )
-    return answer, span.id
+            )
+    return answer, span_ids[0]
 
 
-def record_ledger_attempt(engine: Engine, source: ResearchSource, request_id: UUID) -> None:
+def record_ledger_attempt(
+    engine: Engine,
+    source: ResearchSource,
+    request_id: UUID,
+    *,
+    owned: bool = True,
+    operation: ProviderOperationKind = ProviderOperationKind.ANSWER_GENERATION,
+) -> None:
     with transactional_session(create_session_factory(engine)) as session:
         SqlAlchemyProviderOperationRepository(session).add(
             source.context,
@@ -116,8 +132,9 @@ def record_ledger_attempt(engine: Engine, source: ResearchSource, request_id: UU
                 id=uuid4(),
                 workspace_id=source.context.workspace_id,
                 correlation_id=request_id,
-                research_request_id=request_id,
-                operation=ProviderOperationKind.ANSWER_GENERATION,
+                research_request_id=request_id if owned else None,
+                owner_deleted=not owned,
+                operation=operation,
                 provider="openai",
                 model="synthetic-model",
                 configuration_version="conversation-history-v1",
@@ -142,8 +159,13 @@ def test_history_reads_answers_citations_filters_and_ledger_in_workspace_scope(
     record_ledger_attempt(engine, source, request.id)
     finish(engine, source, first.turn_id, FIXTURE_TIME)
     export = admission(conversation_id, 1, mode=ResearchOutputMode.PROMPT_EXPORT)
-    admit(engine, source, export, make_request(source, at=FIXTURE_TIME))
+    export_request = admit(engine, source, export, make_request(source, at=FIXTURE_TIME))
+    record_ledger_attempt(
+        engine, source, export_request.id, operation=ProviderOperationKind.QUERY_EMBEDDING
+    )
     finish(engine, source, export.turn_id, FIXTURE_TIME)
+    # Another workspace reusing the identifier as correlation must never leak into the batch.
+    record_ledger_attempt(engine, foreign, request.id, owned=False)
 
     history = reader(engine).read(source.context, conversation_id)
 
@@ -157,7 +179,7 @@ def test_history_reads_answers_citations_filters_and_ledger_in_workspace_scope(
         span_id,
         EvidenceRelationship.SUPPORTS,
     )
-    assert answered.answer.statements[1].citations == ()
+    assert all(statement.citations for statement in answered.answer.statements)
     assert answered.context is not None
     assert answered.context.document_ids == (source.document.id,)
     assert answered.context.gaps == ()
@@ -168,7 +190,14 @@ def test_history_reads_answers_citations_filters_and_ledger_in_workspace_scope(
     assert exported.answer is None
     assert exported.context is not None
     assert exported.context.gaps == (RestoredContextGap.RETRIEVAL_NOT_RECORDED,)
-    assert exported.usage_availability is UsageAvailability.NONE_RECORDED
+    assert exported.usage_availability is UsageAvailability.RECORDED
+    assert exported.usage is not None
+    assert [use.operation for use in exported.usage.models] == [
+        ProviderOperationKind.QUERY_EMBEDDING
+    ]
+    assert [use.operation for use in answered.usage.models] == [
+        ProviderOperationKind.ANSWER_GENERATION
+    ]
     with pytest.raises(ConversationNotFoundError):
         reader(engine).read(foreign.context, conversation_id)
 
@@ -211,3 +240,38 @@ def test_history_hides_answers_during_source_deletion_and_shows_placeholders_aft
         None,
         None,
     )
+
+
+def test_history_withholds_a_stored_answer_with_an_uncited_statement(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Uncited history")
+    conversation_id = uuid4()
+    first = admission(conversation_id, 0)
+    request = admit(engine, source, first, make_request(source, on_document=True))
+    persist_cited_answer(engine, source, request, uncited=frozenset({1}))
+    finish(engine, source, first.turn_id, FIXTURE_TIME)
+
+    view = reader(engine).read(source.context, conversation_id).turns[0]
+
+    assert view.outcome is ConversationTurnOutcome.ANSWER_UNAVAILABLE
+    assert view.answer is None
+    assert view.question == request.question
+
+
+def test_ledger_batch_read_is_workspace_scoped(integration_database_engine: Engine) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Ledger batch")
+    foreign = seeded(engine, "Foreign ledger batch")
+    first, second = uuid4(), uuid4()
+    record_ledger_attempt(engine, foreign, first, owned=False)
+    record_ledger_attempt(engine, source, second, owned=False)
+
+    with create_session_factory(engine)() as session:
+        repository = SqlAlchemyProviderOperationRepository(session)
+        own = repository.list_by_correlation_ids(source.context, (first, second))
+        none = repository.list_by_correlation_ids(source.context, ())
+
+    assert [operation.correlation_id for operation in own] == [second]
+    assert none == ()

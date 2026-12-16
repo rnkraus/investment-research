@@ -1,6 +1,6 @@
 """SQLAlchemy mapping and scoped repository for canonical provider operations."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from hashlib import blake2b
 from typing import Self
@@ -330,6 +330,25 @@ class SqlAlchemyProviderOperationRepository:
             .where(
                 ProviderOperationRow.workspace_id == context.workspace_id,
                 ProviderOperationRow.correlation_id == correlation_id,
+            )
+            .order_by(ProviderOperationRow.started_at, ProviderOperationRow.id)
+        )
+        return tuple(row.to_domain() for row in rows)
+
+    def list_by_correlation_ids(
+        self,
+        context: WorkspaceContext,
+        correlation_ids: Collection[UUID],
+    ) -> Sequence[ProviderOperation]:
+        """Return one workspace's operations for several journeys in stable start order."""
+
+        if not correlation_ids:
+            return ()
+        rows = self._session.scalars(
+            select(ProviderOperationRow)
+            .where(
+                ProviderOperationRow.workspace_id == context.workspace_id,
+                ProviderOperationRow.correlation_id.in_(tuple(correlation_ids)),
             )
             .order_by(ProviderOperationRow.started_at, ProviderOperationRow.id)
         )

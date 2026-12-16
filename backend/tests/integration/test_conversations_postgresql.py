@@ -456,7 +456,9 @@ def test_document_deletion_leaves_content_free_turn_placeholders(
         edited_id: NEUTRAL_CONVERSATION_TITLE,
     }
     # A placeholder keeps its position; the next turn continues after it.
-    admit(engine, source, admission(derived_id, 1), make_request(source, at=LATER))
+    follow_up = admission(derived_id, 1)
+    admit(engine, source, follow_up, make_request(source, at=LATER))
+    finish(engine, source, follow_up.turn_id, LATER)
     conversations.delete(source.context, derived_id)
     assert count(engine, source, ConversationRow) == 2
 

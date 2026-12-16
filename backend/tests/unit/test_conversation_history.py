@@ -2,7 +2,8 @@
 
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -16,6 +17,7 @@ from investment_research.modules.operations.domain import (
     ResearchUsageSummary,
 )
 from investment_research.modules.research.citable_unit_contracts import CitableUnitLimitError
+from investment_research.modules.research.contracts import ResearchRetrievalInput
 from investment_research.modules.research.conversation_history import (
     ConversationTurnOutcome,
     ReadConversationHistoryService,
@@ -26,6 +28,10 @@ from investment_research.modules.research.conversation_records import (
     ConversationCitationRecord,
     ConversationStatementRecord,
     ResearchTurnRecord,
+)
+from investment_research.modules.research.conversation_service import (
+    ConversationSubmission,
+    submission_fingerprint,
 )
 from investment_research.modules.research.conversations import (
     CONVERSATION_TURN_STALE_AFTER,
@@ -180,13 +186,15 @@ class FakeUsage:
         default_factory=lambda: ResearchUsageReport(summary=SUMMARY, models=MODELS)
     )
     error: Exception | None = None
-    calls: list[UUID] = field(default_factory=list)
+    calls: list[tuple[UUID, ...]] = field(default_factory=list)
 
-    def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
-        self.calls.append(research_request_id)
+    def reports(
+        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+    ) -> Mapping[UUID, ResearchUsageReport]:
+        self.calls.append(tuple(research_request_ids))
         if self.error is not None:
             raise self.error
-        return self.report_value
+        return {request_id: self.report_value for request_id in research_request_ids}
 
 
 @dataclass
@@ -244,7 +252,7 @@ def test_answered_turn_restores_statements_citation_references_context_and_usage
     assert view.context.gaps == ()
     assert view.usage_availability is UsageAvailability.RECORDED
     assert view.usage == ResearchUsageReport(summary=SUMMARY, models=MODELS)
-    assert usage.calls == [REQUEST_ID]
+    assert usage.calls == [(REQUEST_ID,)]
     assert unit_of_work.history.reads == [(REQUEST_ID,)]
 
 
@@ -490,3 +498,127 @@ def test_run_turn_reraises_an_admission_race_for_different_input() -> None:
         make_service(empty).run_turn(  # type: ignore[arg-type]
             make_context(), make_admission(), lose_without_turn
         )
+
+
+CONFLICT_ONLY = ConversationCitationRecord(
+    evidence_span_id=UUID(int=802),
+    relationship=EvidenceRelationship.CONFLICTS,
+    display_order=0,
+)
+
+
+@pytest.mark.parametrize("citations", [(), (CONFLICT_ONLY,)])
+def test_validated_answer_with_a_statement_lacking_supporting_evidence_is_withheld(
+    citations: tuple[ConversationCitationRecord, ...],
+) -> None:
+    record = make_record()
+    uncited = ConversationStatementRecord(
+        statement_id=UUID(int=801),
+        ordinal=1,
+        text="Uncited synthetic statement.",
+        citations=citations,
+    )
+    unit_of_work = history_with(
+        make_turn(), replace(record, statements=(*record.statements, uncited))
+    )
+
+    view = make_history_service(unit_of_work).read(make_context(), CONVERSATION_ID).turns[0]
+
+    assert view.outcome is ConversationTurnOutcome.ANSWER_UNAVAILABLE
+    assert view.answer is None
+    assert view.question == QUESTION
+    assert view.context is not None
+
+
+def test_validated_answer_without_any_stored_statement_is_withheld() -> None:
+    unit_of_work = history_with(make_turn(), replace(make_record(), statements=()))
+
+    view = make_history_service(unit_of_work).read(make_context(), CONVERSATION_ID).turns[0]
+
+    assert view.outcome is ConversationTurnOutcome.ANSWER_UNAVAILABLE
+    assert view.answer is None
+
+
+def test_usage_of_all_turns_is_read_in_one_batch() -> None:
+    unit_of_work = HistoryUnitOfWork()
+    unit_of_work.conversations.conversations[CONVERSATION_ID] = make_conversation()
+    request_ids = tuple(UUID(int=900 + ordinal) for ordinal in range(3))
+    for ordinal, request_id in enumerate(request_ids):
+        unit_of_work.conversations.turns.append(
+            make_turn(
+                ordinal, submission_key=UUID(int=950 + ordinal), research_request_id=request_id
+            )
+        )
+        record = make_record()
+        unit_of_work.history.records[request_id] = replace(
+            record, request=record.request.model_copy(update={"id": request_id})
+        )
+    usage = FakeUsage()
+
+    history = make_history_service(unit_of_work, usage=usage).read(make_context(), CONVERSATION_ID)
+
+    assert usage.calls == [request_ids]
+    assert [view.usage_availability for view in history.turns] == [UsageAvailability.RECORDED] * 3
+
+
+def replayable_turn(*, created_at: datetime) -> tuple[ConversationTurn, ConversationSubmission]:
+    submission = ConversationSubmission(submission_key=KEY, mode=ResearchOutputMode.ANSWER)
+    fingerprint = submission_fingerprint(ResearchRetrievalInput(question=QUESTION), submission)
+    turn = make_turn(0, state=ConversationTurnState.PENDING, created_at=created_at)
+    return turn.model_copy(update={"input_fingerprint": fingerprint}), submission
+
+
+def test_retry_of_an_expired_turn_replays_it_as_interrupted_like_every_read() -> None:
+    turn, submission = replayable_turn(created_at=NOW)
+    unit_of_work = history_with(turn, make_record())
+    later = NOW + CONVERSATION_TURN_STALE_AFTER * 2
+    service = make_service(unit_of_work, now=later)  # type: ignore[arg-type]
+
+    replayed = service.prepare_turn(
+        make_context(), ResearchRetrievalInput(question=QUESTION), submission
+    )
+
+    assert isinstance(replayed, ConversationTurn)
+    assert (replayed.state, replayed.failure) == (
+        ConversationTurnState.FAILED,
+        ConversationTurnFailure.INTERRUPTED,
+    )
+    assert service.get(make_context(), CONVERSATION_ID).turns == (replayed,)
+    history = make_history_service(unit_of_work, now=later).read(make_context(), CONVERSATION_ID)
+    assert history.turns[0].turn == replayed
+    assert history.turns[0].outcome is ConversationTurnOutcome.INTERRUPTED
+
+
+def test_retry_of_a_running_turn_still_replays_it_as_running() -> None:
+    turn, submission = replayable_turn(created_at=NOW)
+    unit_of_work = history_with(turn, make_record())
+    service = make_service(unit_of_work, now=NOW + timedelta(minutes=1))  # type: ignore[arg-type]
+
+    replayed = service.prepare_turn(
+        make_context(), ResearchRetrievalInput(question=QUESTION), submission
+    )
+
+    assert isinstance(replayed, ConversationTurn)
+    assert replayed.state is ConversationTurnState.PENDING
+
+
+def test_race_replay_of_an_expired_winner_reports_it_as_interrupted() -> None:
+    unit_of_work = HistoryUnitOfWork()
+    winner = make_turn(1, state=ConversationTurnState.PENDING).model_copy(
+        update={"id": UUID(int=600)}
+    )
+    later = NOW + CONVERSATION_TURN_STALE_AFTER * 2
+    service = make_service(unit_of_work, now=later)  # type: ignore[arg-type]
+
+    def lose_admission_race() -> None:
+        unit_of_work.conversations.turns.append(winner)
+        raise ConversationStaleHistoryError("conversation history changed")
+
+    replayed = service.run_turn(make_context(), make_admission(), lose_admission_race)
+
+    assert isinstance(replayed, ConversationTurn)
+    assert (replayed.id, replayed.state, replayed.failure) == (
+        winner.id,
+        ConversationTurnState.FAILED,
+        ConversationTurnFailure.INTERRUPTED,
+    )

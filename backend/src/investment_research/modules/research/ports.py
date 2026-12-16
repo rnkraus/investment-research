@@ -266,10 +266,12 @@ class ConversationHistoryReader(Protocol):
 
 
 class ResearchUsageReader(Protocol):
-    """Recorded provider usage of one research request, read from the canonical ledger."""
+    """Recorded provider usage of research requests, read from the canonical ledger."""
 
-    def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
-        """Return usage and invoked models; a missing summary means nothing was recorded."""
+    def reports(
+        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+    ) -> Mapping[UUID, ResearchUsageReport]:
+        """Return usage and invoked models per request in one read; no summary means none."""
 
 
 class ConversationUnitOfWork(Protocol):

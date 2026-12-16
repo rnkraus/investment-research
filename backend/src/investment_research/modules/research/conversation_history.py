@@ -14,6 +14,7 @@ from enum import StrEnum
 from uuid import UUID
 
 from investment_research.modules.documents.domain import SourceAttributionKind
+from investment_research.modules.evidence.domain import EvidenceRelationship
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ResearchUsageReport
 from investment_research.modules.research.conversation_records import (
@@ -153,17 +154,19 @@ class ReadConversationHistoryService:
             }
             active = unit_of_work.history.active_document_ids(context, referenced)
 
+        # One ledger read for all visible requests; removed placeholders have no usage.
+        usage = self._usage(context, tuple(records))
         return ConversationHistory(
             conversation=conversation,
-            turns=tuple(self._view(context, turn, records, active) for turn in turns),
+            turns=tuple(self._view(turn, records, active, usage) for turn in turns),
         )
 
+    @staticmethod
     def _view(
-        self,
-        context: WorkspaceContext,
         turn: ConversationTurn,
         records: Mapping[UUID, ResearchTurnRecord],
         active: frozenset[UUID],
+        usage: Mapping[UUID, ResearchUsageReport] | None,
     ) -> ConversationTurnView:
         record = None if turn.research_request_id is None else records.get(turn.research_request_id)
         if turn.state is ConversationTurnState.REMOVED or record is None:
@@ -179,7 +182,13 @@ class ReadConversationHistoryService:
                 usage=None,
             )
         outcome, answer = _outcome(turn, record, active)
-        availability, usage = self._usage(context, record.request.id)
+        report = None if usage is None else usage.get(record.request.id)
+        if report is None:
+            availability = UsageAvailability.UNAVAILABLE
+        elif report.summary is None:
+            availability = UsageAvailability.NONE_RECORDED
+        else:
+            availability = UsageAvailability.RECORDED
         return ConversationTurnView(
             turn=turn,
             outcome=outcome,
@@ -187,26 +196,27 @@ class ReadConversationHistoryService:
             answer=answer,
             context=_restored_context(record, active),
             usage_availability=availability,
-            usage=usage,
+            usage=report,
         )
 
     def _usage(
-        self, context: WorkspaceContext, research_request_id: UUID
-    ) -> tuple[UsageAvailability, ResearchUsageReport | None]:
+        self, context: WorkspaceContext, research_request_ids: tuple[UUID, ...]
+    ) -> Mapping[UUID, ResearchUsageReport] | None:
+        """Read every request's usage at once; None means unknown, never zero."""
+
         if self.usage_reader is None:
-            return UsageAvailability.UNAVAILABLE, None
+            return None
+        if not research_request_ids:
+            return {}
         try:
-            report = self.usage_reader.report(context, research_request_id)
+            return self.usage_reader.reports(context, research_request_ids)
         except Exception as error:
             # Usage is reported as unknown, never as zero, and never fails the history read.
             logger.warning(
                 "conversation.usage_unavailable",
                 extra={"exception_type": type(error).__name__},
             )
-            return UsageAvailability.UNAVAILABLE, None
-        if report.summary is None:
-            return UsageAvailability.NONE_RECORDED, report
-        return UsageAvailability.RECORDED, report
+            return None
 
 
 def _referenced_document_ids(record: ResearchTurnRecord) -> set[UUID]:
@@ -239,7 +249,24 @@ def _outcome(
     if answer.state is not AnswerState.STREAMED or not record.cited_document_ids <= active:
         # A cited source is being deleted: never show statements derived from it.
         return ConversationTurnOutcome.ANSWER_UNAVAILABLE, None
+    if not _evidence_complete(record.statements):
+        # Validation stores a supporting span for every statement; a gap means the stored
+        # answer can no longer be verified, so it is withheld rather than shown uncited.
+        logger.warning("conversation.answer_evidence_incomplete")
+        return ConversationTurnOutcome.ANSWER_UNAVAILABLE, None
     return ConversationTurnOutcome.ANSWERED, _answer_view(answer, record.statements)
+
+
+def _evidence_complete(statements: tuple[ConversationStatementRecord, ...]) -> bool:
+    """Require a validated answer to have statements that each cite a supporting span."""
+
+    return bool(statements) and all(
+        any(
+            citation.relationship is EvidenceRelationship.SUPPORTS
+            for citation in statement.citations
+        )
+        for statement in statements
+    )
 
 
 def _answer_view(

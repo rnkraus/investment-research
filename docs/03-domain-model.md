@@ -237,7 +237,7 @@ turn: PENDING → COMPLETED | FAILED (content-free reason)
 ```
 
 - A `PENDING` turn older than 30 minutes is recorded as `FAILED/INTERRUPTED` when the conversation
-  is read, extended, or deleted, and when its run finishes late; it then no longer blocks
+  is read, extended, or deleted, when its submission key is replayed, and when its run finishes late; it then no longer blocks
   follow-ups or deletion and cannot later become `COMPLETED`.
 - Admission, chat deletion, and document deletion lock rows in one order: documents,
   conversations, research requests, then turns.
@@ -253,8 +253,8 @@ turn: PENDING → COMPLETED | FAILED (content-free reason)
   leave it running. A retried submission key with equal input returns the existing turn instead
   of starting another run.
 - Reading history uses stored records only: prompt exports and source lists are not retained,
-  removed turns stay placeholders, and answers citing a document that is no longer active are
-  withheld. History never regenerates content or calls a provider.
+  removed turns stay placeholders, and answers citing a document that is no longer active, or
+  with a statement lacking a supporting citation, are withheld. History never regenerates content or calls a provider.
 
 ### Processing readiness
 

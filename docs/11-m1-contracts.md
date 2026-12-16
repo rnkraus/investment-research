@@ -938,7 +938,8 @@ fields. Opening a chat, typing, or a spelling preview creates nothing.
 Once the request and its turn are committed, and before any provider call on the dual-lane path,
 the stream sends `research.turn` with `research_request_id`, `conversation_id`, `turn_id`,
 `ordinal`, `state = PENDING`, and `replayed = false`; the mode's normal events follow. A retried
-key with equal input streams only `research.turn` with `replayed = true` and the stored state, and
+key with equal input streams only `research.turn` with `replayed = true` and the stored state
+(a running turn past the 30-minute bound is reported as `FAILED` like on every read), and
 runs no research and no paid call; this also applies to a concurrent duplicate that lost the
 admission race. Read the stored result from the conversation endpoint. Other admission races
 inside the stream end with `research.failed` carrying the same conversation error code. Only
@@ -970,7 +971,8 @@ Each history turn carries `mode`, `state`, `failure`, timestamps, an `outcome`, 
   `GET /api/v1/evidence-spans/{id}`, which rechecks access.
 - `OUTPUT_NOT_RETAINED`: prompt exports and source lists are never stored and are not rebuilt.
 - `ANSWER_UNAVAILABLE`: no stored answer can be shown, including while a cited document is being
-  deleted; statements are withheld rather than shown from a deleted source.
+  deleted or when a stored validated answer has no statements or a statement without a
+  supporting citation; statements are withheld rather than shown unverified.
 - `RUNNING`, `INTERRUPTED`, `FAILED`: no answer content.
 - `REMOVED`: a placeholder with only ordinal, mode, state, and timestamps.
 
@@ -978,7 +980,7 @@ Each history turn carries `mode`, `state`, `failure`, timestamps, an `outcome`, 
 `restorable = false` with a gap (`DOCUMENTS_UNAVAILABLE`, `RETRIEVAL_NOT_RECORDED`) means the
 scope cannot be reproduced exactly and must not be resubmitted unchanged. `usage` reports
 `RECORDED` with the ledger summary and invoked models, `NONE_RECORDED`, or `UNAVAILABLE`; unknown
-cost is never shown as zero. Strict clients must regenerate the contract and extend their stream
+cost is never shown as zero. Usage of all turns is read in one workspace-scoped ledger query. Strict clients must regenerate the contract and extend their stream
 and error-code allowlists before sending `conversation`.
 
 ## 12. Deterministic and live verification boundaries

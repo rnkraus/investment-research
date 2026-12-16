@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import cast
 from unittest.mock import Mock, call, create_autospec
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
@@ -253,6 +253,54 @@ def test_research_usage_report_lists_invoked_models_once_from_owned_attempts_onl
     assert service.report(make_context(), REQUEST_ID) == ResearchUsageReport(
         summary=None, models=()
     )
+
+
+def test_research_usage_reports_read_all_requests_once_and_keep_single_semantics() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    other_request = UUID("30000000-0000-4000-8000-0000000000aa")
+    idle_request = UUID("30000000-0000-4000-8000-0000000000bb")
+    # Research operations correlate by their own request ID, as the ledger records them.
+    start = make_started_operation(reserved_cost_micro_usd=5).model_copy(
+        update={"correlation_id": REQUEST_ID}
+    )
+    other = start.model_copy(
+        update={
+            "id": uuid4(),
+            "correlation_id": other_request,
+            "research_request_id": other_request,
+            "operation": ProviderOperationKind.ANSWER_GENERATION,
+        }
+    )
+    uow.repository_mock.list_by_correlation_ids.return_value = (
+        start,
+        other,
+        start.model_copy(update={"workspace_id": FOREIGN_WORKSPACE_ID}),
+        other.model_copy(update={"research_request_id": None, "owner_deleted": True}),
+    )
+    uow.repository_mock.list_by_correlation_id.return_value = (start,)
+
+    reports = service.reports(make_context(), (REQUEST_ID, other_request, idle_request, REQUEST_ID))
+
+    uow.repository_mock.list_by_correlation_ids.assert_called_once_with(
+        make_context(), (REQUEST_ID, other_request, idle_request)
+    )
+    assert set(reports) == {REQUEST_ID, other_request, idle_request}
+    assert reports[REQUEST_ID] == service.report(make_context(), REQUEST_ID)
+    other_summary = reports[other_request].summary
+    assert other_summary is not None
+    assert other_summary.conservative_cost_micro_usd == 5
+    assert [use.operation for use in reports[other_request].models] == [
+        ProviderOperationKind.ANSWER_GENERATION
+    ]
+    assert reports[idle_request] == ResearchUsageReport(summary=None, models=())
+
+
+def test_research_usage_reports_for_no_requests_read_nothing() -> None:
+    uow = RecordingUnitOfWork()
+
+    assert ReadResearchUsageService(uow.open).reports(make_context(), ()) == {}
+    uow.repository_mock.list_by_correlation_ids.assert_not_called()
 
 
 def test_research_usage_distinguishes_unavailable_and_zero_measurements() -> None:
