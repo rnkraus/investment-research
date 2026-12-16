@@ -34,6 +34,7 @@ from investment_research.modules.research.errors import (
     ResearchSourceIneligibleError,
 )
 from investment_research.modules.research.focus_retrieval import focus_query, merge_hits
+from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.research.luna_reranking import (
     LUNA_RERANK_POOL_LIMIT,
     AccountedLunaReranker,
@@ -52,6 +53,8 @@ from investment_research.modules.search.application import (
     build_lexical_search_query,
 )
 from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    M1_CONTEXT_CHUNK_LIMIT,
     M1_LANE_CANDIDATE_LIMIT,
     M1_PROVIDER_MAX_ATTEMPTS,
     M1_PROVIDER_RETRY_DELAY_SECONDS,
@@ -254,6 +257,7 @@ class RetrieveResearchService:
         luna_reranker: AccountedLunaReranker | None = None,
         expand_text_neighbors: bool = False,
         expand_page_context: bool = False,
+        focus_target: int = 5,
         tracer: OperationTracer | None = None,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
@@ -275,6 +279,7 @@ class RetrieveResearchService:
         self._m1_query_retrieval = m1_query_retrieval
         self._query_planner = query_planner
         self._context_selector = ResearchContextSelector(
+            focus_target=FocusPolicy((), focus_target).target,
             company_priority=company_priority,
             expand_text_neighbors=expand_text_neighbors,
             expand_page_context=expand_page_context,
@@ -435,6 +440,14 @@ class RetrieveResearchService:
                 progress(request.id, "SEARCHING_SOURCES")
             snapshot = self._read_scopes(unit_of_work, context, query)
             hits = snapshot.lexical
+            if query.filters.focus_versions:
+                hits = FocusPolicy(
+                    query.filters.focus_versions, self._context_selector.focus_target
+                ).fit(
+                    hits,
+                    min(query.candidate_limit, M1_CONTEXT_CHUNK_LIMIT),
+                    M1_CONTEXT_CHARACTER_LIMIT,
+                )
             _check_focus_versions(unit_of_work.lexical_search, context, query)
             if progress is not None:
                 progress(request.id, "SELECTING_PASSAGES")
@@ -550,7 +563,11 @@ class RetrieveResearchService:
             current = self._read_lane_snapshot(unit_of_work, context, lanes)
             if provider_reranking is not None:
                 selection = self._revalidate_provider_reranking(
-                    request, current, provider_reranking, dependencies.selection_profile
+                    request,
+                    current,
+                    provider_reranking,
+                    dependencies.selection_profile,
+                    FocusPolicy(query.filters.focus_versions, self._context_selector.focus_target),
                 )
             else:
                 if progress is not None and not rerank_with_luna:
@@ -872,13 +889,24 @@ class RetrieveResearchService:
         fused = self._context_selector.fuse(
             lexical_hits=snapshot.lexical, dense_hits=snapshot.dense
         )
-        for candidate in fused if pointwise else fused[:20]:
+        policy = FocusPolicy(
+            lanes.query.filters.focus_versions, self._context_selector.focus_target
+        )
+        for candidate in fused if pointwise or policy.pins else fused[:20]:
             hit = candidate.hit
             origin = candidate.contributions[0]
-            if hit.chunk_id not in pool and (pointwise or len(pool) < LUNA_RERANK_POOL_LIMIT):
+            if hit.chunk_id not in pool and (
+                pointwise or policy.pins or len(pool) < LUNA_RERANK_POOL_LIMIT
+            ):
                 pool[hit.chunk_id] = SelectedRetrievalCandidate(
                     **hit.model_dump(), origin=origin.origin, rank=origin.rank, selection_rank=1
                 )
+        if policy.pins and not pointwise:
+            # Baseline entries precede additions, protecting them during scope allocation.
+            pool = {
+                hit.chunk_id: hit
+                for hit in policy.fit(tuple(pool.values()), LUNA_RERANK_POOL_LIMIT)
+            }
         # Keep the experiment's original RRF input order and append structured additions.
         ranked_pool = tuple(
             sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
@@ -889,6 +917,7 @@ class RetrieveResearchService:
                 request.id,
                 request.question,
                 ranked_pool,
+                focus=policy if policy.pins else None,
                 chunk_limit=baseline.chunk_limit,
                 character_limit=selection_profile.context_character_limit,
             )
@@ -899,6 +928,7 @@ class RetrieveResearchService:
                 request.question,
                 ranked_pool,
                 protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
+                focus=policy if policy.pins else None,
                 chunk_limit=baseline.chunk_limit,
                 character_limit=selection_profile.context_character_limit,
             )
@@ -912,6 +942,7 @@ class RetrieveResearchService:
         current: _LaneSnapshot,
         provider_reranking: _ProviderReranking,
         selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
+        policy: FocusPolicy,
     ) -> _DualLaneSelection:
         """Accept a provider ranking only if both canonical lanes are unchanged."""
 
@@ -925,15 +956,31 @@ class RetrieveResearchService:
                 request.id, retriable=False
             ) from changed_sources_error
         reranked = provider_reranking.result
+        ranked = tuple(item.candidate for item in reranked.candidates)
+        if policy.pins and reranked.response is not None:
+            # The validated provider response scores the complete deduplicated fusion.
+            by_id = {item.hit.chunk_id: item for item in reranked.prepared.fused_candidates}
+            ranked = tuple(
+                by_id[score.retrieval_candidate_id] for score in reranked.response.results
+            )
+            kept = {
+                hit.chunk_id
+                for hit in policy.fit(
+                    tuple(item.hit for item in ranked),
+                    selection_profile.context_chunk_limit,
+                    selection_profile.context_character_limit,
+                )
+            }
+            ranked = tuple(item for item in ranked if item.hit.chunk_id in kept)
         return _DualLaneSelection(
             candidates=tuple(
                 SelectedRetrievalCandidate(
-                    **item.candidate.hit.model_dump(),
-                    origin=item.candidate.contributions[0].origin,
-                    rank=item.candidate.contributions[0].rank,
-                    selection_rank=item.selection_rank,
+                    **item.hit.model_dump(),
+                    origin=item.contributions[0].origin,
+                    rank=item.contributions[0].rank,
+                    selection_rank=rank,
                 )
-                for item in reranked.candidates
+                for rank, item in enumerate(ranked, 1)
             ),
             fused_ranks={
                 item.hit.chunk_id: item.fused_rank for item in reranked.prepared.fused_candidates

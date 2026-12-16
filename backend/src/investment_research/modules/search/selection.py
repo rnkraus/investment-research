@@ -1,6 +1,6 @@
 """Deterministic bounded context selection for the M1 retrieval slice."""
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from itertools import zip_longest
 from uuid import UUID
 
@@ -25,9 +25,22 @@ def select_m1_context(
     """Interleave canonical lanes and select unique chunks under both context limits."""
 
     selected: list[SelectedRetrievalCandidate] = []
-    seen_chunk_ids: set[UUID] = set()
     selected_character_count = 0
+    for candidate in ranked_m1_candidates(lexical_hits, dense_hits):
+        if len(selected) >= profile.context_chunk_limit:
+            break
+        if selected_character_count + len(candidate.text) > profile.context_character_limit:
+            continue
+        selected.append(candidate.model_copy(update={"selection_rank": len(selected) + 1}))
+        selected_character_count += len(candidate.text)
+    return M1SelectionResult(profile=profile, candidates=tuple(selected))
 
+
+def ranked_m1_candidates(
+    lexical_hits: Sequence[LexicalSearchHit], dense_hits: Sequence[QualifiedDenseHit]
+) -> Iterator[SelectedRetrievalCandidate]:
+    """Yield the unique interleaved pool before character and slot limits."""
+    seen_chunk_ids: set[UUID] = set()
     for origin_rank, (lexical_hit, dense_hit) in enumerate(
         zip_longest(lexical_hits, dense_hits),
         start=1,
@@ -42,28 +55,10 @@ def select_m1_context(
         for origin, hit in lane_hits:
             if hit is None:
                 continue
-            if len(selected) >= profile.context_chunk_limit:
-                return M1SelectionResult(profile=profile, candidates=tuple(selected))
-
             if hit.chunk_id in seen_chunk_ids:
                 continue
             seen_chunk_ids.add(hit.chunk_id)
-
-            character_count = len(hit.text)
-            if selected_character_count + character_count > profile.context_character_limit:
-                continue
-
-            selected.append(
-                _selected_candidate(
-                    hit,
-                    origin=origin,
-                    rank=origin_rank,
-                    selection_rank=len(selected) + 1,
-                )
-            )
-            selected_character_count += character_count
-
-    return M1SelectionResult(profile=profile, candidates=tuple(selected))
+            yield _selected_candidate(hit, origin=origin, rank=origin_rank, selection_rank=1)
 
 
 def _selected_candidate(

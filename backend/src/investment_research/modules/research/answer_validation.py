@@ -76,6 +76,7 @@ from investment_research.modules.research.domain import (
     StatementType,
 )
 from investment_research.modules.research.errors import ResearchSourceIneligibleError
+from investment_research.modules.research.focus_selection import trim_for_budget
 from investment_research.modules.research.ports import (
     AnswerGenerationInputBuilder,
     AnswerGenerationPreflight,
@@ -913,7 +914,7 @@ class GenerateValidatedAnswerService:
     def _fit_generation_input(
         self, context: WorkspaceContext, retrieval_result: ResearchRetrievalResult
     ) -> PreparedGenerationInput:
-        """Drop lowest-ranked sources until local preflight accepts the generation input."""
+        """Fit whole sources with local preflight, protecting both scopes when possible."""
 
         if retrieval_result.request.workspace_id != context.workspace_id:
             raise ResearchScopeError("research result is outside the active workspace")
@@ -942,9 +943,10 @@ class GenerateValidatedAnswerService:
                 ):
                     raise
                 # Rebuild from the remaining canonical sources, preserving rank and unit boundaries.
-                retrieval_result = retrieval_result.model_copy(
-                    update={"sources": retrieval_result.sources[:-1]}
+                remaining = trim_for_budget(
+                    retrieval_result.sources, retrieval_result.retrieval_run.filters.focus_versions
                 )
+                retrieval_result = retrieval_result.model_copy(update={"sources": remaining})
 
     @staticmethod
     def _prepared(

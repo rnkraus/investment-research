@@ -13,6 +13,7 @@ from investment_research.modules.operations.application import (
 )
 from investment_research.modules.operations.ports import OperationSpan, OperationTracer
 from investment_research.modules.research.company_priority import CompanyPriorityReader
+from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.search.application import (
     normalize_lexical_query,
 )
@@ -31,7 +32,11 @@ from investment_research.modules.search.contracts import (
     QualifiedDenseHit,
     SelectedRetrievalCandidate,
 )
-from investment_research.modules.search.fusion import fit_rrf_context, fuse_rrf_hits
+from investment_research.modules.search.fusion import (
+    fit_rrf_context,
+    fuse_rrf_hits,
+    prioritize_documents,
+)
 from investment_research.modules.search.fusion_contracts import (
     COMPANY_PAGE_RRF_SELECTOR_VERSION,
     RrfFusedCandidate,
@@ -75,7 +80,7 @@ from investment_research.modules.search.report_source_context import (
     requested_report_period,
     requested_report_source,
 )
-from investment_research.modules.search.selection import select_m1_context
+from investment_research.modules.search.selection import ranked_m1_candidates, select_m1_context
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_ANCHOR_LIMIT,
     TEXT_NEIGHBOR_CONTEXT_LIMIT,
@@ -102,6 +107,7 @@ class ResearchContextSelector:
     expand_text_neighbors: bool
     expand_page_context: bool
     tracer: OperationTracer | None
+    focus_target: int = 5
 
     def select(
         self,
@@ -122,12 +128,15 @@ class ResearchContextSelector:
         preferred_documents = self._preferred_documents(
             context, query, question, selector_version, lexical_hits, dense_hits, span
         )
+        policy = FocusPolicy(query.filters.focus_versions, self.focus_target)
         selected_candidates, fused_ranks = self._select_context(
+            policy=policy,
             lexical_hits=lexical_hits,
             dense_hits=dense_hits,
             profile=profile,
             preferred_documents=preferred_documents,
         )
+        original = selected_candidates
         if selector_version == PAGE_SELECTOR_VERSION:
             selected_candidates = self._expand_pages(
                 context,
@@ -164,7 +173,35 @@ class ResearchContextSelector:
             )
         if preferred_documents:
             selector_version = COMPANY_PAGE_RRF_SELECTOR_VERSION
+        if policy.pins and selected_candidates != original:
+            selected_candidates = self._fit_expansion(
+                policy, selected_candidates, original, chunk_limit, profile.context_character_limit
+            )
         return ContextSelection(selected_candidates, fused_ranks, selector_version, chunk_limit)
+
+    @staticmethod
+    def _fit_expansion(
+        policy: FocusPolicy,
+        expanded: tuple[SelectedRetrievalCandidate, ...],
+        original: tuple[SelectedRetrievalCandidate, ...],
+        limit: int,
+        characters: int,
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Recover displaced groups while retaining canonical rank order for lane hits."""
+        selected = policy.select((*expanded, *original), limit, characters)
+        positions = {hit.chunk_id: i for i, hit in enumerate(original)}
+        ordered = iter(
+            sorted(
+                (hit for hit in selected if hit.chunk_id in positions),
+                key=lambda hit: positions[hit.chunk_id],
+            )
+        )
+        return tuple(
+            (next(ordered) if hit.chunk_id in positions else hit).model_copy(
+                update={"selection_rank": rank}
+            )
+            for rank, hit in enumerate(selected, 1)
+        )
 
     def _effective_profile[ProfileT: M1SelectionProfile | RrfSelectionProfile](
         self, profile: ProfileT
@@ -677,6 +714,7 @@ class ResearchContextSelector:
     def _select_context(
         self,
         *,
+        policy: FocusPolicy,
         lexical_hits: tuple[LexicalSearchHit, ...],
         dense_hits: tuple[QualifiedDenseHit, ...],
         profile: M1SelectionProfile | RrfSelectionProfile,
@@ -685,12 +723,31 @@ class ResearchContextSelector:
         """Normalize either policy to the existing canonical source contract."""
 
         if isinstance(profile, M1SelectionProfile):
+            if policy.pins:
+                pool = tuple(ranked_m1_candidates(lexical_hits, dense_hits))
+                return policy.select(
+                    pool, profile.context_chunk_limit, profile.context_character_limit
+                ), {}
             result = select_m1_context(
                 lexical_hits=lexical_hits, dense_hits=dense_hits, profile=profile
             )
             return result.candidates, {}
 
         ranked = self.fuse(lexical_hits=lexical_hits, dense_hits=dense_hits)
+        if policy.pins:
+            pool = tuple(
+                SelectedRetrievalCandidate(
+                    **item.hit.model_dump(),
+                    origin=item.contributions[0].origin,
+                    rank=item.contributions[0].rank,
+                    selection_rank=1,
+                )
+                for item in prioritize_documents(ranked, preferred_documents)
+            )
+            selected = policy.select(
+                pool, profile.context_chunk_limit, profile.context_character_limit
+            )
+            return selected, {item.hit.chunk_id: item.fused_rank for item in ranked}
         selected = tuple(
             SelectedRetrievalCandidate(
                 **item.candidate.hit.model_dump(),

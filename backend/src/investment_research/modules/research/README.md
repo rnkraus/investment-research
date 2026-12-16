@@ -103,6 +103,29 @@ scope and origin before admission, including displaced hits. It stores no passag
 scores. The repository extracts this metadata before validating the eligibility filters.
 Only admitted candidates receive contiguous per-origin ranks for selection and persistence.
 
+### Focus context selection
+
+For focused requests, `RetrieveResearchService(focus_target=5)` targets five focus passages
+per eight slots across all pinned documents together. Values 1–7 scale to the effective
+limit with half-up rounding. A single slot prefers focus. The archive remains inclusive,
+but a passage from a pinned document
+always counts as focus. An unexpected version of that document fails closed.
+
+`focus_selection.py` reserves a pair that fits the character limit when possible, fills
+each group's target, then uses remaining capacity in rank order. Membership changes while
+the original ranking stays auditable. Page and text expansions are checked again against
+the same policy. The lexical-only path caps focused results at eight and 24,000 characters.
+RRF and M1 use the active profile limits. BGE and pointwise Luna use all validated scores.
+Listwise Luna receives a bounded, balanced pool and retains only IDs the model chose. Its
+output can therefore be single-scope. An unavailable Luna selection retains the baseline.
+
+Model preflight still operates on whole canonical sources. With both groups present,
+trimming protects the last member of either group until only two sources remain. At three
+sources the shorter alternative in the larger group survives, with rank breaking ties.
+When only one slot remains, focus wins. Context validation repeats this deterministic
+removal sequence to reject displaced sources. Without focus, trimming keeps the original
+ranked prefix. No additional generation or checking call is made.
+
 The service creates all identifiers server-side, retains the exact question, and normalizes only
 its search form. Without M1 query dependencies it preserves the credential-free lexical regression
 path. With those dependencies it first commits the immutable research request in one short

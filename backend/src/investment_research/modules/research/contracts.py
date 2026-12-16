@@ -38,6 +38,7 @@ from investment_research.modules.research.domain import (
     StatementText,
     TemporalMode,
 )
+from investment_research.modules.research.focus_selection import trim_for_budget
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
     LexicalSearchStrategy,
@@ -415,7 +416,12 @@ class ResearchContext(ImmutableResearchContract):
             raise ValueError("trimmed source count must not be negative")
         if self.trimmed_source_count > retrieved_count - kept_count:
             raise ValueError("trimmed source count exceeds the sources removed from the context")
-        budget_prefix = retrieved_count - self.trimmed_source_count
+        retained = retrieval_result.sources
+        for _ in range(self.trimmed_source_count):
+            retained = trim_for_budget(
+                retained, retrieval_result.retrieval_run.filters.focus_versions
+            )
+        allowed = {source.retrieval_candidate_id for source in retained}
         position_by_candidate = {
             source.retrieval_candidate_id: position
             for position, source in enumerate(retrieval_result.sources)
@@ -427,7 +433,7 @@ class ResearchContext(ImmutableResearchContract):
                 raise ValueError("generation input contains a source outside the retrieval result")
             if position <= previous_position:
                 raise ValueError("generation sources must keep the retrieval order")
-            if position >= budget_prefix:
+            if source.retrieval_candidate_id not in allowed:
                 raise ValueError("generation input contains a source the budget removed")
             # Both contracts carry the same canonical fields; compare them without revalidation.
             if source.model_dump() != retrieval_result.sources[position].model_dump():
