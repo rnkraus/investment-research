@@ -16,7 +16,7 @@ from investment_research.modules.research.follow_up import (
 # Keep the experimental language narrow. Never drop a new topic, constraint or entity.
 _REFERENCE = re.compile(
     r"(?:what was it|what about the same metric|and the same metric|the same question)"
-    r" (?:in|for) (?P<period>(?:FY)?[12][0-9]{3})[?]?",
+    r" (?:in|for) (?P<period>(?:FY)?20[0-9]{2})[?]?",
     re.IGNORECASE | re.ASCII,
 )
 _MAX_CHARS = 512
@@ -75,7 +75,7 @@ async def experiment(
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS) as deadline:
             response = await rewrite(INSTRUCTIONS, RewriteInput(previous, request.question))
-    except TimeoutError, OSError, ValueError:
+    except TimeoutError, OSError, ValueError, RuntimeError, KeyError:
         return baseline
     if deadline.expired() or not isinstance(response, dict) or len(response) != 2:
         return baseline
