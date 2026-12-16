@@ -109,70 +109,6 @@
         "title": "AnswerCompletedEvent",
         "type": "object"
       },
-      "AnswerGenerationSource": {
-        "additionalProperties": false,
-        "description": "One ordered retrieval candidate exposed to an untrusted answer generator.",
-        "properties": {
-          "chunk_id": {
-            "format": "uuid",
-            "title": "Chunk Id",
-            "type": "string"
-          },
-          "document_id": {
-            "format": "uuid",
-            "title": "Document Id",
-            "type": "string"
-          },
-          "document_version_id": {
-            "format": "uuid",
-            "title": "Document Version Id",
-            "type": "string"
-          },
-          "page_number": {
-            "anyOf": [
-              {
-                "minimum": 1,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "default": null,
-            "title": "Page Number"
-          },
-          "retrieval_candidate_id": {
-            "format": "uuid",
-            "title": "Retrieval Candidate Id",
-            "type": "string"
-          },
-          "source_locator_kind": {
-            "$ref": "#/components/schemas/SourceLocatorKind"
-          },
-          "structure_block_id": {
-            "format": "uuid",
-            "title": "Structure Block Id",
-            "type": "string"
-          },
-          "text": {
-            "maxLength": 100000,
-            "minLength": 1,
-            "title": "Text",
-            "type": "string"
-          }
-        },
-        "required": [
-          "retrieval_candidate_id",
-          "chunk_id",
-          "document_id",
-          "document_version_id",
-          "structure_block_id",
-          "source_locator_kind",
-          "text"
-        ],
-        "title": "AnswerGenerationSource",
-        "type": "object"
-      },
       "AnswerInsufficientEvent": {
         "additionalProperties": false,
         "description": "Terminal event when eligible archive evidence is insufficient.",
@@ -718,6 +654,86 @@
           "created_at"
         ],
         "title": "CompanySummary",
+        "type": "object"
+      },
+      "ContextPassage": {
+        "additionalProperties": false,
+        "description": "Client-only provenance, excluded from provider inputs.",
+        "properties": {
+          "chunk_id": {
+            "format": "uuid",
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "page_number": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Page Number"
+          },
+          "retrieval_candidate_id": {
+            "format": "uuid",
+            "title": "Retrieval Candidate Id",
+            "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "focus",
+                  "supplementary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope"
+          },
+          "source_locator_kind": {
+            "$ref": "#/components/schemas/SourceLocatorKind"
+          },
+          "structure_block_id": {
+            "format": "uuid",
+            "title": "Structure Block Id",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 100000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "retrieval_candidate_id",
+          "chunk_id",
+          "document_id",
+          "document_version_id",
+          "structure_block_id",
+          "source_locator_kind",
+          "text"
+        ],
+        "title": "ContextPassage",
         "type": "object"
       },
       "CoverageStatus": {
@@ -2088,7 +2104,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/AnswerGenerationSource"
+              "$ref": "#/components/schemas/ContextPassage"
             },
             "maxItems": 32,
             "title": "Sources",
@@ -2549,6 +2565,22 @@
             "title": "Document Ids",
             "type": "array"
           },
+          "focus_document_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "maxItems": 3,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focus Document Ids"
+          },
           "published_from": {
             "anyOf": [
               {
@@ -2760,6 +2792,22 @@
             "format": "uuid",
             "title": "Retrieval Candidate Id",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "enum": [
+                  "focus",
+                  "supplementary"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Scope"
           },
           "source_locator_kind": {
             "$ref": "#/components/schemas/SourceLocatorKind"

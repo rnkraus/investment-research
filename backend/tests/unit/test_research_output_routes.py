@@ -434,3 +434,38 @@ def test_real_output_stream_makes_no_answer_or_evidence_call_and_traces_no_conte
     for content in (traced, log_stream.getvalue()):
         assert SOURCE_TEXT not in content
         assert harness.input.question not in content
+
+
+@pytest.mark.parametrize("mode", ["answer", "sources_only", "prompt_export"])
+def test_focus_forwarded_without_narrowing_archive(
+    output_client: tuple[TestClient, FakeResearchService], mode: str
+) -> None:
+    client, service = output_client
+    doc = UUID(int=7)
+    response = client.post(
+        "/api/v1/research-requests",
+        json={"question": QUESTION, "mode": mode, "context": {"focus_document_ids": [str(doc)]}},
+    )
+    assert response.status_code == 200
+    request = service.calls[0][1] if mode == "answer" else service.output_service.calls[0][2]
+    assert request.focus_document_ids == (doc,)
+    assert request.document_ids == ()
+
+
+@pytest.mark.parametrize("ids", [[1, 1], [1, 2, 3, 4], [5]])
+def test_bad_focus_never_starts_stream(
+    output_client: tuple[TestClient, FakeResearchService], ids: list[int]
+) -> None:
+    client, service = output_client
+    response = client.post(
+        "/api/v1/research-requests",
+        json={
+            "question": QUESTION,
+            "context": {
+                "focus_document_ids": [str(UUID(int=i)) for i in ids],
+                "document_ids": [str(UUID(int=i)) for i in range(1, 5)],
+            },
+        },
+    )
+    assert response.status_code == 422
+    assert not service.calls and not service.output_service.calls

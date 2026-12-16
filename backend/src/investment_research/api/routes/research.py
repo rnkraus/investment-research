@@ -19,6 +19,7 @@ from investment_research.api.contracts import (
     AnswerCompletedEvent,
     AnswerInsufficientEvent,
     AnswerStatementEvent,
+    ContextPassage,
     ErrorCode,
     ErrorDetail,
     ErrorResponse,
@@ -371,7 +372,19 @@ async def stream_research_events(
         channel.publish(
             ResearchContextEvent(
                 research_request_id=generation_input.research_request_id,
-                sources=generation_input.sources,
+                sources=tuple(
+                    ContextPassage(
+                        **source.model_dump(),
+                        scope=(
+                            "focus"
+                            if source.document_id in retrieval_input.focus_document_ids
+                            else "supplementary"
+                        )
+                        if retrieval_input.focus_document_ids
+                        else None,
+                    )
+                    for source in generation_input.sources
+                ),
             )
         )
 
@@ -520,6 +533,7 @@ def answer_research_request(
     retrieval_input = ResearchRetrievalInput(
         question=request.question,
         document_ids=request.context.document_ids,
+        focus_document_ids=request.context.focus_document_ids or (),
         company_id=request.context.company_id,
         source_attribution=request.context.source_attribution,
         source_attribution_kind=request.context.source_attribution_kind,

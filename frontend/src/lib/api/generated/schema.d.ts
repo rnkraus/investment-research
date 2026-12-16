@@ -487,45 +487,6 @@ export interface components {
             readonly schema_version: "1.0";
         };
         /**
-         * AnswerGenerationSource
-         * @description One ordered retrieval candidate exposed to an untrusted answer generator.
-         */
-        readonly AnswerGenerationSource: {
-            /**
-             * Chunk Id
-             * Format: uuid
-             */
-            readonly chunk_id: string;
-            /**
-             * Document Id
-             * Format: uuid
-             */
-            readonly document_id: string;
-            /**
-             * Document Version Id
-             * Format: uuid
-             */
-            readonly document_version_id: string;
-            /**
-             * Page Number
-             * @default null
-             */
-            readonly page_number: number | null;
-            /**
-             * Retrieval Candidate Id
-             * Format: uuid
-             */
-            readonly retrieval_candidate_id: string;
-            readonly source_locator_kind: components["schemas"]["SourceLocatorKind"];
-            /**
-             * Structure Block Id
-             * Format: uuid
-             */
-            readonly structure_block_id: string;
-            /** Text */
-            readonly text: string;
-        };
-        /**
          * AnswerInsufficientEvent
          * @description Terminal event when eligible archive evidence is insufficient.
          */
@@ -742,6 +703,50 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /**
+         * ContextPassage
+         * @description Client-only provenance, excluded from provider inputs.
+         */
+        readonly ContextPassage: {
+            /**
+             * Chunk Id
+             * Format: uuid
+             */
+            readonly chunk_id: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Page Number
+             * @default null
+             */
+            readonly page_number: number | null;
+            /**
+             * Retrieval Candidate Id
+             * Format: uuid
+             */
+            readonly retrieval_candidate_id: string;
+            /**
+             * Scope
+             * @default null
+             */
+            readonly scope: ("focus" | "supplementary") | null;
+            readonly source_locator_kind: components["schemas"]["SourceLocatorKind"];
+            /**
+             * Structure Block Id
+             * Format: uuid
+             */
+            readonly structure_block_id: string;
+            /** Text */
+            readonly text: string;
         };
         /**
          * CoverageStatus
@@ -1366,7 +1371,7 @@ export interface components {
              */
             readonly schema_version: "1.0";
             /** Sources */
-            readonly sources: readonly components["schemas"]["AnswerGenerationSource"][];
+            readonly sources: readonly components["schemas"]["ContextPassage"][];
         };
         /**
          * ResearchContextFallback
@@ -1587,6 +1592,8 @@ export interface components {
              * @default []
              */
             readonly document_ids: readonly string[];
+            /** Focus Document Ids */
+            readonly focus_document_ids?: readonly string[] | null;
             /** Published From */
             readonly published_from?: string | null;
             /** Published To */
@@ -1673,6 +1680,11 @@ export interface components {
              * Format: uuid
              */
             readonly retrieval_candidate_id: string;
+            /**
+             * Scope
+             * @default null
+             */
+            readonly scope: ("focus" | "supplementary") | null;
             readonly source_locator_kind: components["schemas"]["SourceLocatorKind"];
             /**
              * Structure Block Id

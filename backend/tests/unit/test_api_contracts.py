@@ -7,6 +7,7 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from investment_research.api.contracts import (
+    ContextPassage,
     DocumentMetadataInput,
     EvidencePdfPageLocator,
     EvidenceSpanResult,
@@ -16,12 +17,11 @@ from investment_research.api.contracts import (
     ResearchStreamEvent,
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
-from investment_research.modules.research.contracts import AnswerGenerationSource
 from investment_research.modules.research.domain import TemporalMode
 
 
 def test_selected_context_requires_unique_bounded_sources() -> None:
-    source = AnswerGenerationSource(
+    source = ContextPassage(
         retrieval_candidate_id=uuid4(),
         chunk_id=uuid4(),
         document_id=uuid4(),

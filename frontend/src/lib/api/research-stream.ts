@@ -80,6 +80,7 @@ function isResearchSourceHit(value: unknown): value is ResearchSourceHit {
       "document_title",
       "published_at",
       "origin",
+      "scope",
     ]) &&
     Number.isSafeInteger(value.rank) &&
     Number(value.rank) >= 1 &&
@@ -99,6 +100,7 @@ function isResearchSourceHit(value: unknown): value is ResearchSourceHit {
     (value.published_at == null ||
       (typeof value.published_at === "string" &&
         !Number.isNaN(Date.parse(value.published_at)))) &&
+    validScope(value.scope) &&
     isOneOf(value.origin, RETRIEVAL_ORIGINS) &&
     ((value.source_locator_kind === "PDF_PAGE" &&
       isOptionalPositiveInteger(value.page_number) &&
@@ -202,6 +204,15 @@ function isResearchPromptExport(
   );
 }
 
+function validScope(scope: unknown) {
+  return (
+    scope === undefined ||
+    scope === null ||
+    scope === "focus" ||
+    scope === "supplementary"
+  );
+}
+
 function isRetrievalContextSource(
   value: unknown,
 ): value is RetrievalContextSource {
@@ -217,8 +228,10 @@ function isRetrievalContextSource(
     "source_locator_kind",
     "page_number",
     "text",
+    "scope",
   ]);
   return (
+    validScope(value.scope) &&
     Object.keys(value).every((key) => fields.has(key)) &&
     isUuid(value.retrieval_candidate_id) &&
     isUuid(value.chunk_id) &&

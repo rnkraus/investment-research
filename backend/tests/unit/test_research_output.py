@@ -196,8 +196,14 @@ def test_all_three_modes_receive_an_identical_research_context(
         ),
         generation_service=answer_service,
     ).answer(make_context(), harness.input, on_context=observed.append)
-    harness.outputs.export_prompt(make_context(), harness.input)
-    harness.outputs.sources_only(make_context(), harness.input)
+    export = harness.outputs.export_prompt(make_context(), harness.input)
+    summary = harness.outputs.sources_only(make_context(), harness.input)
+    assert export.context == summary
+    assert summary.sources[0].scope == ("focus" if focused else None)
+    assert ("- Scope: focus" in export.chat_prompt) is focused
+    assert export.chat_prompt_version == (
+        "chat-ready-research-prompt-v2" if focused else CHAT_PROMPT_VERSION
+    )
 
     assert len(built) == 3
     assert built[0] == built[1] == built[2]

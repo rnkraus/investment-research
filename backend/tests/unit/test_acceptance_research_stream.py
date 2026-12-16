@@ -6,9 +6,8 @@ from uuid import UUID, uuid4
 import pytest
 from pydantic import ValidationError
 
-from investment_research.api.contracts import ResearchContextEvent
+from investment_research.api.contracts import ContextPassage, ResearchContextEvent
 from investment_research.modules.documents.domain import SourceLocatorKind
-from investment_research.modules.research.contracts import AnswerGenerationSource
 from tests.acceptance.research_stream import parse_answer_events
 
 REQUEST_ID = UUID("10000000-0000-4000-8000-000000000001")
@@ -21,7 +20,7 @@ def frame(event: str, *, request_id: UUID = REQUEST_ID) -> str:
 
 
 def context_frame(*, document_id: UUID = DOCUMENT_ID) -> str:
-    source = AnswerGenerationSource(
+    source = ContextPassage(
         retrieval_candidate_id=uuid4(),
         chunk_id=uuid4(),
         document_id=document_id,
