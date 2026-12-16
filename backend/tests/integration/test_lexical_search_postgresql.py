@@ -11,7 +11,11 @@ from investment_research.infrastructure.database.session import (
     transactional_session,
 )
 from investment_research.infrastructure.search.postgresql import PostgresLexicalSearch
-from investment_research.modules.documents.domain import OriginalMediaType, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    DocumentLifecycleState,
+    OriginalMediaType,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import M1_PROCESSING_PROFILE
@@ -22,7 +26,7 @@ from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     LexicalSearchQuery,
 )
-from investment_research.modules.search.domain import RetrievalFilters
+from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
 from tests.integration.factories import (
     FIXTURE_TIME,
     ResearchSource,
@@ -466,6 +470,37 @@ def test_workspace_document_configuration_and_time_filters_are_applied_in_sql(
     assert too_early_archive_hits == ()
 
 
+def test_focus_versions_apply_scope_before_text_matching(
+    integration_database_engine: Engine,
+) -> None:
+    source = make_research_source(label="Focus eligibility")
+    foreign = make_research_source(label="Other workspace")
+    persist_research_source(integration_database_engine, source)
+    persist_research_source(integration_database_engine, foreign)
+    ids = (source.document.id, foreign.document.id)
+    early = FIXTURE_TIME - timedelta(seconds=1)
+    with create_session_factory(integration_database_engine)() as session:
+        reader = PostgresLexicalSearch(session)
+        query = make_query(source, "unmatchedsyntheticterm")
+        assert not reader.search(source.context, query)
+        assert reader.eligible_focus_versions(source.context, query, ids) == (
+            FocusVersion(document_id=source.document.id, document_version_id=source.version.id),
+        )
+        for filters in (
+            RetrievalFilters(document_ids=(foreign.document.id,)),
+            RetrievalFilters(company_id=uuid4()),
+            RetrievalFilters(available_at_cutoff=early),
+            RetrievalFilters(available_at_cutoff=FIXTURE_TIME, captured_at_cutoff=early),
+        ):
+            scoped = make_query(source, "revenue", filters=filters)
+            assert reader.eligible_focus_versions(source.context, scoped, ids) == ()
+        document = session.scalar(select(DocumentRow).where(DocumentRow.id == source.document.id))
+        assert document is not None
+        document.lifecycle_state = DocumentLifecycleState.PURGE_PENDING
+        session.flush()
+        assert reader.eligible_focus_versions(source.context, query, ids) == ()
+
+
 def test_inactive_chunk_set_and_noncurrent_document_version_are_excluded(
     integration_database_engine: Engine,
 ) -> None:
@@ -508,6 +543,14 @@ def test_inactive_chunk_set_and_noncurrent_document_version_are_excluded(
 
     assert inactive_hits == ()
     assert stale_hits == ()
+    with session_factory() as session:
+        for source in (inactive_source, stale_source):
+            assert (
+                PostgresLexicalSearch(session).eligible_focus_versions(
+                    source.context, make_query(source, "revenue"), (source.document.id,)
+                )
+                == ()
+            )
 
 
 def test_equal_scores_use_chunk_id_tiebreaker_before_applying_limit(

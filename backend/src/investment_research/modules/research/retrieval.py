@@ -29,7 +29,10 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalResult,
 )
 from investment_research.modules.research.domain import ResearchRequest, TemporalMode
-from investment_research.modules.research.errors import ResearchProviderUnavailableError
+from investment_research.modules.research.errors import (
+    ResearchProviderUnavailableError,
+    ResearchSourceIneligibleError,
+)
 from investment_research.modules.research.luna_reranking import (
     LUNA_RERANK_POOL_LIMIT,
     AccountedLunaReranker,
@@ -219,6 +222,20 @@ def build_effective_retrieval_filters(
     )
 
 
+def _check_focus_versions(
+    reader: LexicalSearch, context: WorkspaceContext, query: LexicalSearchQuery
+) -> None:
+    """Reject missing or replaced versions before committing either retrieval path."""
+
+    pins = query.filters.focus_versions
+    if (
+        pins
+        and reader.eligible_focus_versions(context, query, tuple(pin.document_id for pin in pins))
+        != pins
+    ):
+        raise ResearchSourceIneligibleError("focus documents unavailable")
+
+
 class RetrieveResearchService:
     """Create one request and atomically persist its qualified retrieval result."""
 
@@ -315,6 +332,8 @@ class RetrieveResearchService:
             candidate_limit=self._search_profile.candidate_limit,
             lexical_strategy=retrieval_input.lexical_strategy,
         )
+        if retrieval_input.focus_document_ids:
+            query = self._pin_focus(context, query, retrieval_input.focus_document_ids)
         retrieval_run_id = self._identifier_factory()
 
         with trace_operation(
@@ -363,6 +382,20 @@ class RetrieveResearchService:
                 span.set_attribute("chunk.count", len(result.sources))
             return result
 
+    def _pin_focus(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, ids: tuple[UUID, ...]
+    ) -> LexicalSearchQuery:
+        """Resolve the complete focus set before any provider or request write."""
+
+        with self._unit_of_work_factory() as unit_of_work:
+            pins = unit_of_work.lexical_search.eligible_focus_versions(context, query, ids)
+        if tuple(pin.document_id for pin in pins) != ids:
+            raise ResearchSourceIneligibleError("focus documents unavailable")
+        filters = RetrievalFilters.model_validate(
+            {**query.filters.model_dump(), "focus_versions": pins}
+        )
+        return query.model_copy(update={"filters": filters})
+
     def _search_lexical(
         self,
         reader: LexicalSearch,
@@ -397,6 +430,7 @@ class RetrieveResearchService:
             if progress is not None:
                 progress(request.id, "SEARCHING_SOURCES")
             hits = self._search_lexical(unit_of_work.lexical_search, context, query)
+            _check_focus_versions(unit_of_work.lexical_search, context, query)
             if progress is not None:
                 progress(request.id, "SELECTING_PASSAGES")
             completed_at = self._aware_utc_now()
@@ -524,6 +558,7 @@ class RetrieveResearchService:
                     pointwise,
                     span,
                 )
+            _check_focus_versions(unit_of_work.lexical_search, context, query)
             run = RetrievalRun(
                 id=retrieval_run_id,
                 workspace_id=context.workspace_id,

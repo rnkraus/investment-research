@@ -65,7 +65,7 @@ from investment_research.modules.search.contracts import (
     LexicalSearchStrategy,
     QualifiedDenseHit,
 )
-from investment_research.modules.search.domain import RetrievalFilters
+from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
 from investment_research.modules.search.observation_dates import contains_observation_date
 from investment_research.modules.search.page_context import (
     PAGE_CONTEXT_SLOTS,
@@ -111,6 +111,23 @@ class PostgresLexicalSearch:
     def __init__(self, session: Session, *, strategy: LexicalSearchStrategy = "websearch") -> None:
         self._session = session
         self._strategy = strategy
+
+    def eligible_focus_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, document_ids: tuple[UUID, ...]
+    ) -> tuple[FocusVersion, ...]:
+        """Use the archive eligibility predicates, independent of text rank or top-K."""
+
+        statement = (
+            self._eligible_chunks(context, query)
+            .with_only_columns(DocumentVersionRow.document_id, DocumentVersionRow.id)
+            .where(DocumentRow.id.in_(document_ids))
+            .distinct()
+            .order_by(DocumentVersionRow.document_id)
+        )
+        return tuple(
+            FocusVersion(document_id=document_id, document_version_id=version_id)
+            for document_id, version_id in self._session.execute(statement)
+        )
 
     def search(
         self,
