@@ -246,6 +246,7 @@ class Case(BaseModel):
 class Dataset:
     cases: tuple[Case, ...]
     sha256: str
+    version: str = DATASET_VERSION
 
     @property
     def turn_count(self) -> int:
@@ -903,7 +904,7 @@ def render_report(
     lines = [
         "# Follow-up resolution benchmark",
         "",
-        f"- Dataset: `{DATASET_VERSION}`, {len(dataset.cases)} cases, "
+        f"- Dataset: `{dataset.version}`, {len(dataset.cases)} cases, "
         f"{dataset.turn_count} scored turns, sha256 `{dataset.sha256}`",
         f"- Admission controls excluded before resolution (CONVERSATION_BUSY): "
         f"{', '.join(dataset.busy_controls) or 'none'}",
@@ -1014,7 +1015,7 @@ def write_results(
             json.dumps(
                 {
                     "type": "run",
-                    "dataset_version": DATASET_VERSION,
+                    "dataset_version": dataset.version,
                     "excluded_busy_controls": dataset.busy_controls,
                     "dataset_sha256": dataset.sha256,
                     "created_at": created_at.isoformat(),
@@ -1064,7 +1065,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"invalid dataset: {error}", file=sys.stderr)
         return 2
     print(
-        f"dataset {DATASET_VERSION}: {len(dataset.cases)} cases, "
+        f"dataset {dataset.version}: {len(dataset.cases)} cases, "
         f"{dataset.turn_count} scored turns, {len(dataset.busy_controls)} busy controls, "
         f"sha256 {dataset.sha256}"
     )

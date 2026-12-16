@@ -57,3 +57,20 @@ The harness is `backend/scripts/follow_up_benchmark.py`; see the
 [scripts guide](../../backend/scripts/README.md#follow-up-resolution-benchmark). It writes
 `results.jsonl` and `report.md` to the gitignored `output/follow-up-eval/` folder. Do not copy
 results into tracked documentation.
+
+## Separate D1.4f holdout
+
+`holdout.jsonl` contains 50 synthetic cases, each with a supplied history and one scored
+question. Three cases include a previously resolved question in history. This tests reuse
+of a stored search but does not measure error propagation across generated turns. The
+questions differ from the original dataset and follow-up unit tests after normalization.
+The same synthetic issuer directory and some linguistic patterns are shared. This is a
+new question set, not independent human labeling or a test of unseen issuers.
+
+From `backend/`, run `uv run --locked python -m scripts.follow_up_holdout`. The digest
+is pinned separately from the original dataset. A, B and C retain their existing meanings.
+C+ runs the local D-prime path with an in-memory ledger and a mock that always clarifies.
+Its mock count estimates eligible calls. It does not measure model quality. Reports stay
+under the ignored `output/follow-up-eval/` directory. The live runner defaults to the original dataset. Its explicit
+`--holdout` option selects this separately pinned dataset and a separate ledger. Do not tune against this holdout and present a rerun as
+independent validation.

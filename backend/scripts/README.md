@@ -8,7 +8,10 @@ This directory contains small, reviewable development utilities. Scripts support
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
 | `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
+| `follow_up_validation.py`     | Checks experimental rewrites and returns content-free decision codes.                    |
+| `follow_up_holdout.py`        | Validates the separate synthetic holdout and estimates routing with a local mock.          |
 | `follow_up_live.py`           | Runs the opt-in, budgeted Luna trial on the pinned synthetic follow-up dataset.          |
+| `follow_up_optimized.py`      | Compares revised local follow-up rules against earlier versions on both regressions.      |
 | `follow_up_rules.py`          | Tests narrow period and issuer substitutions for offline variant C.                      |
 | `follow_up_benchmark.py`      | Scores follow-up resolution variants offline on the frozen synthetic P2.5 benchmark.     |
 | `docker_secrets.py`           | Creates portable read-only Compose secret files inside a private temporary directory.    |
@@ -148,6 +151,66 @@ on resume and cannot be billed again by the same ledger. Each completed report d
 contains `report.md`, `results.jsonl` and `attempts.jsonl`. Check the latter for original
 call latency and unresolved charges before interpreting quality. Review accepted rewrites
 manually. Lexical checks alone cannot prove semantic equivalence or retrieval quality.
+
+### Separate holdout trial
+
+From `backend/`, run `uv run --locked python -m scripts.follow_up_live --holdout` for preflight.
+To execute the approved 50-case comparison with a development Docker runtime:
+
+```bash
+uv run --locked python -m scripts.follow_up_live --holdout --execute --confirm-public-synthetic
+```
+
+Only D-prime may dispatch. B, C and C+ stay offline. The limit is 12 calls with a combined
+reservation of 5,472 micro-USD at the rates above, within the separate 10,000 micro-USD cap.
+Keep `output/follow-up-eval/live-holdout-cba3dcb468ea/ledger.sqlite3` for replay. A different
+fixture digest fails validation. The holdout shares no reservations with the original trial.
+
+### Isolated diagnostic repeat
+
+Run `uv run --locked python -m scripts.follow_up_live --holdout --diagnostic` from
+`backend/` to preflight the five selected synthetic cases. Append
+`--execute --confirm-public-synthetic` only for an approved new paid trial. Its five
+reservations total at most 2,280 micro-USD at the rates above. Normal runs continue to
+discard rejected wording.
+
+This explicit opt-in retains up to 2,048 characters of each proposed rewrite, including
+rejected text, in the ignored `output/follow-up-eval/diagnostic-cba3dcb468ea/` ledger.
+Each completed diagnostic writes a local `diagnostics.jsonl` with the synthetic inputs,
+reference, new proposal, validation outcome and usage. Keep the ledger for replay.
+These new samples cannot recover prior model responses or establish a new benchmark score.
+
+### Topic changes and diagnostics
+
+For new D-prime attempts only, a self-contained question about a named issuer's disclosure
+can proceed unchanged without contacting the adapter. Pinned sources, unresolved pronouns
+and unavailable scope disable this shortcut. Existing reservations take precedence.
+For a cross-year impact question, validation checks the prior subject and source year
+before the impact phrase, then the requested target year and metric. Ordinary year
+replacement still excludes stale years. These rules apply only to the offline trial.
+
+Each new attempt records a content-free `reason` in the local ledger and
+`attempts.jsonl`. The report groups these codes by variant. A model clarification
+(`model_clarified`) differs from a local check such as `period_mismatch`, an incomplete
+response, or a timeout. No rejected proposal text is retained. The ledger adds a nullable
+column when opening older runs. Historical accepted proposals remain accepted. Other
+settled entries without a recorded reason are marked `legacy_unknown`. Replay does not
+re-evaluate old attempts or measure gains from a changed rule.
+
+### Final offline comparison
+
+From `backend/`, run `uv run --locked python -m scripts.follow_up_optimized`. This writes
+separate regression reports for both known datasets under the ignored output directory.
+E compares local rules for relative quarters, explicit year ranges, cross-period impact
+questions and independent disclosures. It also distinguishes contextual “this” from timing
+expressions such as “this year” and requests clarification for “the other one”. E uses no
+provider. The former holdout informed these changes, so its score is a regression result.
+
+The experimental validator normalizes a short list of punctuation variants while preserving
+issuer and period checks. The revised D-prime prompt requires explicit issuer retention.
+Existing paid entries match their original prompt fingerprint for replay. A replay cannot
+measure the quality of the revised prompt. Neither E nor the experimental adapter runs in
+the production request path.
 
 ## Contract flow
 
