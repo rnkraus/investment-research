@@ -27,8 +27,8 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `conversation_service.py`   | Prepares retry-safe turns, runs and finishes them, and reads, renames, and deletes chats. |
 | `conversation_records.py`   | Holds the canonical records behind a turn that the history read port returns.             |
 | `conversation_history.py`   | Assembles stored chat history and restorable context without any provider call.          |
-| `follow_up_service.py` | Previews scoped follow-ups and rechecks them before admission, after retry detection. |
-| `follow_up.py`              | Resolves English period follow-ups to standalone search questions, or asks for clarification. |
+| `follow_up_service.py` | Previews scoped follow-ups with workspace company mentions and rechecks them before admission. |
+| `follow_up.py`              | Resolves English follow-ups to standalone search questions through narrow rules, or asks for clarification. |
 
 ## Ownership and traceability
 

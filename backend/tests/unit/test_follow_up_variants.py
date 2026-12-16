@@ -66,9 +66,12 @@ def test_uncertain_edits_keep_baseline(prior: str, question: str) -> None:
 
 
 def test_mock_attempts_never_count_as_billed_calls() -> None:
-    data = context("What was inventory in 2024?", "What was it in 2025?")
-    result = asyncio.run(bench.mock_veto(data))
+    from scripts import follow_up_holdout as holdout
+
+    data = context("What was inventory in 2024?", "Why did it fall?")
+    result = asyncio.run(holdout.dry_route(data))
     assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
     assert result.mock_calls == 1 and result.provider_calls == 0 and result.usage is None
-    direct = context("What was inventory in 2024?", "And in 2025?")
-    assert asyncio.run(bench.mock_veto(direct)).mock_calls == 0
+    # Resolved deterministically since D1.5a: the mock is never reached.
+    direct = context("What was inventory in 2024?", "What was it in 2025?")
+    assert asyncio.run(holdout.dry_route(direct)).mock_calls == 0

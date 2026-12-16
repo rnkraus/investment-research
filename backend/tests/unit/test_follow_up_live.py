@@ -31,25 +31,25 @@ def test_full_synthetic_trial_and_restart(tmp_path: Path) -> None:
         attempts = [
             json.loads(line) for line in (directory / "attempts.jsonl").read_text().splitlines()
         ]
-        assert len(attempts) == 16
+        # Since D1.5a "indirect-08" (relative quarter) resolves without the model, and the
+        # retired D1.3 veto variant no longer dispatches; the historical run made 16 calls.
+        assert len(attempts) == 14
         assert all(row["reason"] == "model_clarified" for row in attempts)
-        assert not any(row["case_id"] == "topic-04" for row in attempts)
-        assert "| D-prime | model_clarified | 15 |" in (directory / "report.md").read_text()
-        assert adapter.await_count == 16
+        assert not any(row["case_id"] in {"topic-04", "indirect-08"} for row in attempts)
+        assert "| D-prime | model_clarified | 14 |" in (directory / "report.md").read_text()
+        assert adapter.await_count == 14
         assert all(
             set(json.loads(c.args[1])) == {"previous_search", "question"}
             for c in adapter.await_args_list
         )
     with closing(sqlite3.connect(tmp_path / "ledger")) as db:
         asyncio.run(live.run(data, live.Trial(db, adapter), tmp_path))
-    assert adapter.await_count == 16
+    assert adapter.await_count == 14
     assert live.RESERVE * 17 == 7752 < live.BUDGET
 
 
 def test_rewrite_and_veto_are_distinct() -> None:
-    assert live.validate(GOOD, PREVIOUS, CURRENT, None) == OUT
-    assert live.validate(GOOD, PREVIOUS, CURRENT, "What was inventory in 2025?") is None
-    assert live.validate(GOOD, PREVIOUS, CURRENT, OUT) == OUT
+    assert live.validate(GOOD, PREVIOUS, CURRENT) == OUT
 
 
 @pytest.mark.parametrize(
@@ -65,8 +65,7 @@ def test_rewrite_and_veto_are_distinct() -> None:
 )
 def test_reject_unsafe_rewrites(text: str) -> None:
     assert (
-        live.validate(live.Proposal(decision="rewrite", question=text), PREVIOUS, CURRENT, None)
-        is None
+        live.validate(live.Proposal(decision="rewrite", question=text), PREVIOUS, CURRENT) is None
     )
 
 
@@ -74,10 +73,7 @@ def test_previous_quarter_rolls_over() -> None:
     new = "What was inventory in Q4 2024?"
     previous = "What was inventory in Q1 2025?"
     question = "What about the quarter before?"
-    assert (
-        live.validate(live.Proposal(decision="rewrite", question=new), previous, question, None)
-        == new
-    )
+    assert live.validate(live.Proposal(decision="rewrite", question=new), previous, question) == new
 
 
 def test_uncertain_failure_stays_reserved() -> None:
@@ -120,17 +116,6 @@ def test_concurrent_claim_and_cap(tmp_path: Path) -> None:
             other.assert_not_called()
 
     asyncio.run(both())
-
-
-def test_separate_veto_limit() -> None:
-    data = context(PREVIOUS, "What was it in 2025?")
-    adapter = AsyncMock(return_value=(None, USAGE))
-    with closing(sqlite3.connect(":memory:")) as db:
-        trial = live.Trial(db, adapter)
-        asyncio.run(trial.resolve("D", data))
-        with pytest.raises(RuntimeError, match="cap"):
-            asyncio.run(trial.resolve("D", replace(data, case_id="another")))
-        adapter.assert_awaited_once()
 
 
 def test_real_sdk_serialization_and_usage_without_network() -> None:
@@ -261,13 +246,13 @@ def test_legacy_replay_keeps_paid_outcomes_and_marks_unknown(
             patch.setattr(live, "independent_event", lambda *_: False)
             model = AsyncMock(return_value=(None, USAGE))
             asyncio.run(live.run(data, live.Trial(db, model), tmp_path))
-            assert model.await_count == 17
+            assert model.await_count == 15
         db.execute("ALTER TABLE attempts DROP COLUMN reason")
         replay = AsyncMock()
         folder = asyncio.run(live.run(data, live.Trial(db, replay), tmp_path))
         replay.assert_not_called()
         rows = [json.loads(line) for line in (folder / "attempts.jsonl").read_text().splitlines()]
-        assert len(rows) == 17 and all(row["reason"] == "legacy_unknown" for row in rows)
+        assert len(rows) == 15 and all(row["reason"] == "legacy_unknown" for row in rows)
 
 
 def test_diagnostic_retains_only_selected_synthetic_proposals(tmp_path: Path) -> None:
@@ -285,11 +270,16 @@ def test_diagnostic_retains_only_selected_synthetic_proposals(tmp_path: Path) ->
             path = asyncio.run(live.diagnose(trial, folder))
             rows = [json.loads(line) for line in path.read_text().splitlines()]
             assert {row["case_id"] for row in rows} == live.DIAGNOSTIC_CASES
-            assert len(rows) == model.await_count == 5
+            # "holdout-15" (preceding quarter) resolves deterministically since D1.5a.
+            local = next(row for row in rows if row["case_id"] == "holdout-15")
+            dispatched = [row for row in rows if row is not local]
+            assert local["reason"] == "not_dispatched" and local["proposal"] is None
+            assert local["accepted"] == local["reference"] and local["usage"] is None
+            assert len(dispatched) == model.await_count == 4
             assert all(
-                row["proposal"] == reply.question and row["accepted"] is None for row in rows
+                row["proposal"] == reply.question and row["accepted"] is None for row in dispatched
             )
-            assert all(row["reason"] and row["usage"]["simulated"] for row in rows)
+            assert all(row["reason"] and row["usage"]["simulated"] for row in dispatched)
             with pytest.raises(ValueError, match="outside"):
                 asyncio.run(trial.resolve("D-prime", context(PREVIOUS, CURRENT)))
         assert live.output_root(holdout.DIGEST) != live.DIAGNOSTIC_ROOT

@@ -18,7 +18,7 @@ import statistics
 import sys
 from collections import defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -35,12 +35,12 @@ from investment_research.modules.research.follow_up import (
     ClarificationReason,
     FollowUpDecision,
     FollowUpInput,
+    KnownCompany,
     PriorTurn,
     ResearchScope,
     ScopeField,
     resolve_follow_up,
 )
-from scripts import adaptive_follow_up
 from scripts.follow_up_rules import extended_question
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -379,42 +379,46 @@ async def extended(context: TurnContext) -> VariantResult:
     return with_availability(result, context)
 
 
-async def mock_veto(context: TurnContext) -> VariantResult:
-    """Exercise the adapter boundary without pretending a model judged a question."""
-    calls = 0
+# Synthetic workspace directory for the frozen datasets. Production looks companies up in the
+# requesting workspace; nothing here reaches production code.
+SYNTHETIC_COMPANIES = tuple(
+    KnownCompany(symbol_id(name.casefold()), name)
+    for name in ("Brightwater", "Corvane", "Halden", "Osric")
+)
 
-    async def veto(_: str, data: adaptive_follow_up.RewriteInput) -> object:
-        nonlocal calls
-        calls += 1
-        return {"decision": "clarify"}
 
-    # Block unavailable explicit selections before sending even a synthetic request.
-    base = await deterministic(context)
-    if base.clarification is not ClarificationReason.AMBIGUOUS_REFERENCE:
-        return base
-    scope = base.scope
-    if scope and context.unavailable_document_ids.intersection(
-        scope.document_ids + scope.focus_document_ids
-    ):
-        return base
-    resolved = await adaptive_follow_up.experiment(context.request, enabled=True, rewrite=veto)
-    return with_availability(
-        VariantResult(
-            resolved.decision,
-            resolved.search_question,
-            resolved.scope,
-            resolved.clarification,
-            mock_calls=calls,
-        ),
-        context,
+def mentioned_companies(*texts: str | None) -> tuple[KnownCompany, ...]:
+    """Mirror the service lookup: only companies named in the question or its referent."""
+
+    joined = " ".join(text.casefold() for text in texts if text)
+    return tuple(company for company in SYNTHETIC_COMPANIES if company.name.casefold() in joined)
+
+
+async def production(context: TurnContext) -> VariantResult:
+    """P: the production resolver with the companies the service would report as mentioned."""
+
+    request = context.request
+    prior = request.prior_turns[-1] if request.prior_turns else None
+    companies = mentioned_companies(
+        request.question,
+        None if prior is None else prior.search_question,
+        None if prior is None else prior.question,
     )
+    resolution = resolve_follow_up(replace(request, companies=companies))
+    result = VariantResult(
+        resolution.decision,
+        resolution.search_question,
+        resolution.scope,
+        resolution.clarification,
+    )
+    return with_availability(result, context)
 
 
 VARIANTS: Mapping[str, Variant] = {
     "A": Variant("A", "Unchanged question, no conversation resolution", unchanged),
     "B": Variant("B", "Deterministic resolution (D1.2)", deterministic),
     "C": Variant("C", "Extended deterministic rules (offline)", extended),
-    "D": Variant("D", "Mock only, always vetoes. No model quality measured", mock_veto),
+    "P": Variant("P", "Production resolver with workspace company mentions (D1.5a)", production),
 }
 
 

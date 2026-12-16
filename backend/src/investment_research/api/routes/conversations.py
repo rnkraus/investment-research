@@ -27,6 +27,7 @@ from investment_research.api.conversation_contracts import (
 from investment_research.api.dependencies import (
     ManageConversationsServiceDependency,
     ReadConversationHistoryServiceDependency,
+    ResolveConversationServiceDependency,
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
@@ -38,10 +39,7 @@ from investment_research.modules.research.conversations import (
     ConversationSubmissionConflictError,
     ConversationTurnLimitError,
 )
-from investment_research.modules.research.follow_up_service import (
-    ClarificationRequiredError,
-    ResolveConversationService,
-)
+from investment_research.modules.research.follow_up_service import ClarificationRequiredError
 
 
 def conversation_api_error(error: ConversationError) -> ApiError:
@@ -148,12 +146,12 @@ def list_conversations(
 def resolve_conversation(
     conversation_id: UUID,
     payload: ResolveConversationInput,
-    service: ManageConversationsServiceDependency,
+    resolver: ResolveConversationServiceDependency,
     context: WorkspaceContextDependency,
 ) -> ConversationPreview:
     """Preview a follow-up without writing a turn, retrieving sources or invoking a provider."""
     try:
-        preview = ResolveConversationService(service).preview(
+        preview = resolver.preview(
             context,
             conversation_id,
             payload.expected_ordinal,

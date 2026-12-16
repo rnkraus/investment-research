@@ -7,7 +7,6 @@ This directory contains small, reviewable development utilities. Scripts support
 | File                          | Responsibility                                                                           |
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
-| `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
 | `follow_up_validation.py`     | Checks experimental rewrites and returns content-free decision codes.                    |
 | `follow_up_holdout.py`        | Validates the separate synthetic holdout and estimates routing with a local mock.          |
 | `follow_up_live.py`           | Runs the opt-in, budgeted Luna trial on the pinned synthetic follow-up dataset.          |
@@ -70,30 +69,29 @@ The evidence-support comparison previews its budget without credentials by defau
 mode measures support judgments on fixed statements and citations.
 [Benchmark commands](../../docs/development.md#compare-individual-and-batched-evidence-checks)
 
-## Offline follow-up experiment
+## Follow-up experiment baseline
 
-`adaptive_follow_up.experiment` defaults to deterministic resolution. Only a synthetic new
-turn with explicit opt-in and an injected mock can exercise the extra step. For a narrow
-set of unresolved English references such as “What was it in 2027?”, the resolver first
-checks a period substitution. The mock receives instructions, the previous search and
-the current question (at most 512 characters each). It has one attempt within two seconds.
-Only an exact match to the checked substitution is accepted. An ambiguous reference,
-unexpected response or timeout preserves the original clarification. This tests the
-protocol and its limits. It does not measure a model's ability to resolve intent.
+The D1.3 and D1.4 follow-up results, including variants B, C, D, D-prime, C+, and E, were
+produced against the production resolver at commit `7867636`. To reproduce them, check out that
+commit; its scripts and ledgers belong together.
 
-There is no live adapter, API switch, storage or provider billing. Before any live trial:
+Since D1.5a, the production resolver contains the deterministic rules first evaluated as
+variant E, with company names taken from the workspace's registered companies. Variant B
+therefore changed meaning: it now runs the current production resolver without a company
+directory, and C, D-prime, C+, and E build on it. Label every new report with its commit and
+never compare it with historical B, C, or D-prime results without stating the baseline change.
 
-- Obtain approval for a bounded evaluation. Compare with the same substitutions applied
-  directly, since the model can only veto an existing candidate.
-- Claim one operation per workspace and submission key under the chat lock after replay
-  and position checks. Never dispatch on preview, history reads or retries. Concurrent
-  duplicates must observe the same operation. Keep network I/O outside the transaction.
-- Reserve the maximum input and output cost in the provider ledger before dispatch.
-  Enforce response byte and token caps. Settle actual usage once, including rejected output.
-  Reconcile unknown charges after timeouts before releasing the reservation.
-- Recheck permissions, turn position and source availability before accepting the result.
-  Discard late results after deletion. Retain no raw model payload. Purge dependent wording
-  with its source and detach cost records under ADR-0019. Clarification creates no turn.
+The D1.3 veto experiment (`adaptive_follow_up.py`) and the veto variants D in the benchmark and
+the live trial were removed in D1.5a. Every input their gate admitted is now resolved
+deterministically, so they could no longer reach an adapter. Historical ledgers may still list
+D attempts; the live runner reports them but cannot replay or extend them.
+
+The requirements for a production rewrite remain: claim one operation per workspace and
+submission key after replay and position checks, never dispatch on preview, history reads, or
+retries, reserve the maximum cost in the provider ledger before dispatch with network I/O outside
+any transaction, settle actual usage once including rejected output, recheck permissions, turn
+position, and source availability before accepting a result, retain no raw model payload, and
+create no turn for a clarification.
 
 ## Follow-up resolution benchmark
 
@@ -101,18 +99,20 @@ There is no live adapter, API switch, storage or provider billing. Before any li
 [`fixtures/p2_5_follow_up`](../../fixtures/p2_5_follow_up/README.md). It never retrieves, calls a
 provider, or reads keys. Each variant builds its own history: a proceeding turn is recorded with
 its own search question and scope, and a clarification records nothing. Variant A sends the
-question unchanged with the client's last filters; variant B is the deterministic D1.2 resolver
-with the preview's source-availability check. C adds limited English pronoun, half-year and
-subject substitutions. Its directory lists the four synthetic issuers and has no access to
-the expected answers. D always vetoes via a mock and counts adapter attempts separately from
-provider calls. Its scores only exercise fallback behavior. The default comparison remains A,B.
+question unchanged with the client's last filters; variant B is the current production resolver
+without a company directory, with the preview's source-availability check. C adds limited
+English pronoun, half-year and subject substitutions. Its directory lists the four synthetic
+issuers and has no access to the expected answers. P is the production resolver with the
+companies a workspace lookup would report, taken from the same synthetic directory; a unit test
+holds its regression floor on both frozen datasets. The default comparison remains A,B. See the
+[baseline change](#follow-up-experiment-baseline) before comparing with earlier reports.
 
 ```bash
 cd backend && uv run python -m scripts.follow_up_benchmark --validate-only
 ```
 
 ```bash
-cd backend && uv run python -m scripts.follow_up_benchmark --variants A,B,C,D
+cd backend && uv run python -m scripts.follow_up_benchmark --variants A,B,C,P
 ```
 
 The second command writes `results.jsonl` (run metadata, one record per variant and turn, and
@@ -126,8 +126,8 @@ simulated. Keep results out of tracked documentation.
 
 ## Opt-in synthetic Luna trial
 
-The separate `follow_up_live` runner compares B and C with D (Luna may veto a checked
-substitution) and D-prime (Luna proposes wording after C leaves an ambiguous reference).
+The separate `follow_up_live` runner compares B and C with D-prime (Luna proposes wording after
+C leaves an ambiguous reference). The historical runs also included the retired veto variant D.
 It accepts only the reviewed v2 dataset digest. The trial sends the two synthetic questions
 and instructions, without any archive access, answers, filters or reference labels.
 It never runs from the application or CI.
@@ -139,7 +139,7 @@ The paid invocation requires an approved budget and the development Compose runt
 uv run --locked python -m scripts.follow_up_live --execute --confirm-public-synthetic
 ```
 
-The runner caps D at one dispatch and D-prime at sixteen. The reservation assumes
+The runner caps D-prime at sixteen dispatches. The reservation assumes
 $0.10 input and $0.50 output per million tokens, with a conservative local input check
 and 512 output tokens. Recheck rates before a new trial. The trial has its own $0.01
 cap, independent of application billing. The default SDK retry count is overridden to zero.
@@ -209,8 +209,9 @@ provider. The former holdout informed these changes, so its score is a regressio
 The experimental validator normalizes a short list of punctuation variants while preserving
 issuer and period checks. The revised D-prime prompt requires explicit issuer retention.
 Existing paid entries match their original prompt fingerprint for replay. A replay cannot
-measure the quality of the revised prompt. Neither E nor the experimental adapter runs in
-the production request path.
+measure the quality of the revised prompt. The experimental adapter does not run in the
+production request path. Since D1.5a, production contains E's rules, and E's reports are
+regression results against the [changed baseline](#follow-up-experiment-baseline).
 
 ## Contract flow
 

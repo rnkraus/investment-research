@@ -179,6 +179,7 @@ from investment_research.modules.research.application import (
     QueryEmbeddingAccountingProfile,
     RetrieveResearchService,
 )
+from investment_research.modules.research.company_priority import CompanyMentionReader
 from investment_research.modules.research.contracts import (
     ResearchModel,
 )
@@ -356,6 +357,7 @@ class ApiContainer:
     resolve_evidence_span_service: ResolveEvidenceSpanService
     manage_conversations_service: ManageConversationsService
     read_conversation_history_service: ReadConversationHistoryService
+    company_mention_reader: CompanyMentionReader
 
     _resources: ExitStack = field(repr=False, compare=False)
 
@@ -861,6 +863,7 @@ def _assemble_api_container(
                 create_provider_operation_unit_of_work_factory(database.session_factory)
             ),
         ),
+        company_mention_reader=company_reader,
     )
 
 

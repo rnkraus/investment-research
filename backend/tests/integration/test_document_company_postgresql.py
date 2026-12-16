@@ -17,6 +17,7 @@ from investment_research.modules.companies.persistence import (
 )
 from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
 from investment_research.modules.documents.persistence import DocumentCompanyRow
+from investment_research.modules.research.follow_up import KNOWN_COMPANY_LIMIT
 from tests.integration.factories import ResearchSource
 from tests.integration.test_company_postgresql import make_company
 from tests.integration.test_document_deletion_postgresql import PURGE_TIME, persist_unclaimed_source
@@ -91,6 +92,38 @@ def test_explicit_company_short_name_resolves_only_an_unambiguous_workspace_pref
     ambiguous = reader.resolve(owner.context, "Alder", documents, explicit_mention=True)
     assert not ambiguous.document_ids
     assert (ambiguous.reason, ambiguous.matched_company_count) == ("ambiguous_company_mention", 2)
+
+
+def test_follow_up_company_mentions_are_workspace_scoped_and_fail_closed(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine)
+    foreign = persist_unclaimed_source(engine)
+    halden = CompanyRow.from_domain(make_company(owner.context, "Halden Freight"))
+    corvane = CompanyRow.from_domain(
+        make_company(owner.context, "Corvane").model_copy(update={"ticker": "CRVN"})
+    )
+    foreign_company = CompanyRow.from_domain(make_company(foreign.context, "Osric"))
+    with Session(engine) as session, session.begin():
+        session.add_all([halden, corvane, foreign_company])
+    reader = PostgresCompanyPriorityReader(sessionmaker(engine))
+
+    found = reader.mentioned_companies(
+        owner.context, ["What about CRVN and Osric?", "What was Halden Freight\u2019s revenue?"]
+    )
+
+    assert {(company.company_id, company.name, company.ticker) for company in found} == {
+        (halden.id, "Halden Freight", None),
+        (corvane.id, "Corvane", "CRVN"),
+    }
+    assert reader.mentioned_companies(owner.context, ["What was revenue in 2026?"]) == ()
+    assert reader.mentioned_companies(foreign.context, ["What about Corvane?"]) == ()
+
+    names = [f"Issuer {index:02d}" for index in range(KNOWN_COMPANY_LIMIT + 1)]
+    with Session(engine) as session, session.begin():
+        session.add_all(CompanyRow.from_domain(make_company(owner.context, name)) for name in names)
+    assert reader.mentioned_companies(owner.context, [" and ".join(names)]) == ()
 
 
 def test_document_company_writes_and_permanent_deletion_serialize(

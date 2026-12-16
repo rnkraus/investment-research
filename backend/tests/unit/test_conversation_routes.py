@@ -7,7 +7,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 from investment_research.api.conversation_contracts import encode_conversation_cursor
 from investment_research.api.dependencies import (
     get_answer_research_request_service,
+    get_company_mention_reader,
     get_manage_conversations_service,
     get_read_conversation_history_service,
     get_workspace_context,
@@ -47,6 +48,7 @@ from investment_research.modules.research.conversations import (
 )
 from investment_research.modules.research.domain import ResearchOutputMode
 from investment_research.modules.research.errors import ResearchProviderUnavailableError
+from investment_research.modules.research.follow_up import KnownCompany
 from investment_research.settings import ApiSettings
 from tests.research_fakes import NOW, WORKSPACE_ID
 from tests.research_fakes import QUESTION as STORED_QUESTION
@@ -201,9 +203,29 @@ class OrderedConversations(FakeConversations):
         return tuple(ordered[:limit])
 
 
+@dataclass
+class FakeCompanies:
+    """Report registered names found in the texts, like the workspace-scoped lookup."""
+
+    known: tuple[KnownCompany, ...] = ()
+    calls: list[tuple[UUID, tuple[str, ...]]] = field(default_factory=list)
+
+    def mentioned_companies(
+        self, context: WorkspaceContext, texts: Sequence[str]
+    ) -> tuple[KnownCompany, ...]:
+        self.calls.append((context.workspace_id, tuple(texts)))
+        joined = " ".join(texts).casefold()
+        return tuple(company for company in self.known if company.name.casefold() in joined)
+
+
+@pytest.fixture
+def companies() -> FakeCompanies:
+    return FakeCompanies()
+
+
 @pytest.fixture
 def chat(
-    tmp_path: Path,
+    tmp_path: Path, companies: FakeCompanies
 ) -> Iterator[tuple[TestClient, ChatResearchService, HistoryUnitOfWork, FakeUsage]]:
     application = create_app(
         ApiSettings.model_validate(
@@ -228,6 +250,7 @@ def chat(
     application.dependency_overrides[get_read_conversation_history_service] = lambda: (
         make_history_service(unit_of_work, usage=usage)
     )
+    application.dependency_overrides[get_company_mention_reader] = lambda: companies
     with TestClient(application) as client:
         yield client, service, unit_of_work, usage
 
@@ -818,3 +841,66 @@ def test_unavailable_previous_turn_never_falls_back_or_writes(
     assert preview.json()["resolution"]["clarification"] == "REFERENT_UNAVAILABLE"
     assert tuple(uow.conversations.turns) == before
     assert not service.calls and not service.output_service.calls and not usage.calls
+
+
+VERTIV = KnownCompany(uuid4(), "Vertiv")
+SCHNEIDER = KnownCompany(uuid4(), "Schneider Electric")
+CLEARED: dict[str, object] = {"company_id": None, "document_ids": [], "focus_document_ids": []}
+
+
+def test_preview_reads_workspace_companies_only_to_recognize_names(
+    chat: ChatFixture, companies: FakeCompanies
+) -> None:
+    client, service, uow, usage = chat
+    seed_question(uow)
+    payload = {"question": "how does vertiv expect its margins to develop?", "expected_ordinal": 1}
+
+    unknown = client.post(RESOLVE, json=payload).json()["resolution"]
+    companies.known = (VERTIV,)
+    known = client.post(RESOLVE, json=payload).json()["resolution"]
+
+    assert unknown["clarification"] == "AMBIGUOUS_REFERENCE"
+    assert known["decision"] == "STANDALONE"
+    assert known["search_question"] == payload["question"]
+    # The name never becomes a filter: the company comes only from the inherited scope.
+    assert known["scope_origins"]["COMPANY"] == "INHERITED"
+    assert companies.calls[-1] == (WORKSPACE_ID, (payload["question"], ORIGINAL))
+    assert not service.calls and not service.output_service.calls and not usage.calls
+    assert len(uow.conversations.turns) == 1
+
+
+def test_company_switch_requires_released_filters_and_submits_the_effective_question(
+    chat: ChatFixture, companies: FakeCompanies
+) -> None:
+    client, service, uow, _ = chat
+    seed_question(uow)
+    companies.known = (VERTIV, SCHNEIDER)
+    switch = "What about Schneider Electric?"
+
+    pinned = client.post(RESOLVE, json={"question": switch, "expected_ordinal": 1}).json()
+    preview = client.post(
+        RESOLVE, json={"question": switch, "expected_ordinal": 1, "context": CLEARED}
+    ).json()
+
+    assert pinned["resolution"]["clarification"] == "AMBIGUOUS_REFERENCE"
+    resolution = preview["resolution"]
+    assert resolution["search_question"] == "What does Schneider Electric expect in 2026?"
+    assert resolution["scope"]["company_id"] is None
+    assert resolution["scope_origins"]["COMPANY"] == "CLEARED"
+    request = {
+        **body(
+            uuid4(),
+            conversation_id=str(CONVERSATION_ID),
+            expected_ordinal=1,
+            preview_token=preview["preview_token"],
+        ),
+        "question": switch,
+        "context": CLEARED,
+    }
+    result = client.post(PATH, json=request)
+    assert result.status_code == 200
+    submitted = service.calls[0][1]
+    assert submitted.question == switch
+    assert submitted.conversation_turn is not None
+    assert submitted.conversation_turn.resolved_question == resolution["search_question"]
+    assert submitted.company_id is None and not submitted.document_ids

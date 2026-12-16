@@ -22,15 +22,13 @@ from pydantic import BaseModel, ConfigDict
 from investment_research.modules.research.follow_up import (
     ClarificationReason,
     FollowUpDecision,
-    resolve_follow_up,
 )
-from scripts import adaptive_follow_up as veto
 from scripts import follow_up_benchmark as bench
 from scripts import follow_up_holdout as holdout
 from scripts.follow_up_validation import Reason, Review, independent_event, review_text
 
 DIGEST = "d0d6eb9843395f52b7bc80a4f704d899cce8573dd69dddda7d962fe1bf0119eb"
-LIMITS = {"D": 1, "D-prime": 16}
+LIMITS = {"D-prime": 16}
 HOLDOUT_LIMITS = {"D-prime": 12}
 DIAGNOSTIC_CASES = frozenset({"holdout-14", "holdout-15", "holdout-16", "holdout-17", "holdout-28"})
 DIAGNOSTIC_ROOT = bench.DEFAULT_OUTPUT_ROOT / f"diagnostic-{holdout.DIGEST[:12]}"
@@ -106,20 +104,18 @@ async def send(
     return response.output_parsed if response.status == "completed" else None, measured
 
 
-def review(proposal: Proposal | None, previous: str, question: str, required: str | None) -> Review:
+def review(proposal: Proposal | None, previous: str, question: str) -> Review:
     if proposal is None:
         return Review(Reason.INCOMPLETE)
     if proposal.decision == "clarify":
         return Review(Reason.MODEL_CLARIFIED if proposal.question is None else Reason.MALFORMED)
     if not proposal.question:
         return Review(Reason.MALFORMED)
-    return review_text(proposal.question, previous, question, required)
+    return review_text(proposal.question, previous, question, None)
 
 
-def validate(
-    proposal: Proposal | None, previous: str, question: str, required: str | None
-) -> str | None:
-    return review(proposal, previous, question, required).accepted
+def validate(proposal: Proposal | None, previous: str, question: str) -> str | None:
+    return review(proposal, previous, question).accepted
 
 
 @dataclass
@@ -161,7 +157,7 @@ class Trial:
         if self.diagnostic and (context.case_id not in DIAGNOSTIC_CASES or context.turn_index != 0):
             raise ValueError("case outside diagnostic sample")
         request = context.request
-        base = await (bench.deterministic(context) if variant == "D" else bench.extended(context))
+        base = await bench.extended(context)
         if base.clarification is not ClarificationReason.AMBIGUOUS_REFERENCE or base.scope is None:
             return base
         if context.unavailable_document_ids.intersection(
@@ -171,14 +167,7 @@ class Trial:
         previous = request.prior_turns[-1].search_question or request.prior_turns[-1].question
         if not previous or max(len(previous), len(request.question)) > 512:
             return base
-        required = None
         prompt = PROMPT
-        if variant == "D":
-            candidate = veto.checked_candidate(request, resolve_follow_up(request))
-            if candidate is None or not candidate.search_question:
-                return base
-            required = candidate.search_question
-            prompt = veto.INSTRUCTIONS + ' For clarify include "question":null.'
         payload = json.dumps({"previous_search": previous, "question": request.question})
         # UTF-8 bytes conservatively bound content tokens. Leave space for schema and framing.
         if (
@@ -231,7 +220,7 @@ class Trial:
             outcome, usage = Review(Reason.PROVIDER_ERROR), None
         else:
             outcome = (
-                review(answer, previous, request.question, required)
+                review(answer, previous, request.question)
                 if usage
                 else Review(Reason.MISSING_USAGE)
             )
@@ -298,8 +287,6 @@ async def run(dataset: bench.Dataset, trial: Trial, root: Path) -> Path:
         variants.append(
             bench.Variant("C+", "Local topic shortcut, mock always clarifies", holdout.dry_route)
         )
-    else:
-        variants.append(bench.Variant("D", "Luna veto", partial(trial.resolve, "D")))
     variants.append(
         bench.Variant(
             "D-prime", "Extended rules with Luna proposals", partial(trial.resolve, "D-prime")

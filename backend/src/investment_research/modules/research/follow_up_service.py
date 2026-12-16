@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass, replace
 from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.company_priority import CompanyMentionReader
 from investment_research.modules.research.contracts import ResearchRetrievalInput
 from investment_research.modules.research.conversation_history import (
     ConversationTurnOutcome,
@@ -27,6 +28,7 @@ from investment_research.modules.research.follow_up import (
     FollowUpDecision,
     FollowUpInput,
     FollowUpResolution,
+    KnownCompany,
     PriorTurn,
     ResearchScope,
     ScopeField,
@@ -78,6 +80,7 @@ def _input(
     fields: tuple[str, ...],
     reset: bool,
     prior: PriorTurn | None,
+    companies: tuple[KnownCompany, ...] = (),
 ) -> FollowUpInput:
     supplied: set[ScopeField] = set()
     cleared: set[ScopeField] = set()
@@ -96,12 +99,25 @@ def _input(
         cleared=frozenset(cleared),
         reset_context=reset,
         prior_turns=() if prior is None else (prior,),
+        companies=companies,
     )
 
 
 @dataclass(frozen=True, slots=True)
 class ResolveConversationService:
     conversations: ManageConversationsService
+    # Workspace companies let the rules recognize names; without a reader none are copied.
+    companies: CompanyMentionReader | None = None
+
+    def _mentioned(
+        self, context: WorkspaceContext, question: str, prior: PriorTurn | None
+    ) -> tuple[KnownCompany, ...]:
+        if self.companies is None:
+            return ()
+        texts = [question]
+        if prior is not None:
+            texts.extend(text for text in (prior.search_question, prior.question) if text)
+        return self.companies.mentioned_companies(context, tuple(dict.fromkeys(texts)))
 
     def preview(
         self,
@@ -124,17 +140,25 @@ class ResolveConversationService:
                 if latest is not None and not reset:
                     prior = _prior(uow, context, latest)
                     previous_id = latest.research_request_id
-            resolution = resolve_follow_up(_input(question, scope, fields, reset, prior))
-            if resolution.scope is not None:
-                ids = set(resolution.scope.document_ids + resolution.scope.focus_document_ids)
-                if ids and uow.history.active_document_ids(context, ids) != ids:
-                    resolution = replace(
-                        resolution,
-                        decision=FollowUpDecision.CLARIFICATION_REQUIRED,
-                        search_question=None,
-                        scope=None,
-                        clarification=ClarificationReason.SCOPE_UNAVAILABLE,
-                    )
+        # A separate short read: names are hints, and the preview token binds what they yield.
+        companies = self._mentioned(context, question, prior)
+        resolution = resolve_follow_up(_input(question, scope, fields, reset, prior, companies))
+        ids = (
+            set()
+            if resolution.scope is None
+            else set(resolution.scope.document_ids + resolution.scope.focus_document_ids)
+        )
+        if ids:
+            with self.conversations.unit_of_work_factory() as uow:
+                available = uow.history.active_document_ids(context, ids) == ids
+            if not available:
+                resolution = replace(
+                    resolution,
+                    decision=FollowUpDecision.CLARIFICATION_REQUIRED,
+                    search_question=None,
+                    scope=None,
+                    clarification=ClarificationReason.SCOPE_UNAVAILABLE,
+                )
         # Copy the resolver's read-only mapping for JSON serialization.
         resolution = replace(resolution, scope_origins=dict(resolution.scope_origins))
         payload = [
