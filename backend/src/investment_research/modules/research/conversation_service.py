@@ -53,6 +53,9 @@ class ConversationSubmission:
     mode: ResearchOutputMode
     conversation_id: UUID | None = None
     expected_ordinal: int = 0
+    # Distinguish an explicit clear from an omitted filter even when both parse to defaults.
+    context_fields: tuple[str, ...] = ()
+    reset_context: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +79,7 @@ def submission_fingerprint(
 ) -> str:
     """Hash the complete submitted intent; only equal input may replay a submission key."""
 
-    payload = {
+    payload: dict[str, object] = {
         "conversation_id": None
         if submission.conversation_id is None
         else str(submission.conversation_id),
@@ -84,6 +87,16 @@ def submission_fingerprint(
         "mode": submission.mode.value,
         "input": retrieval_input.model_dump(mode="json", exclude={"conversation_turn"}),
     }
+    # Non-default filters are already in the legacy fingerprint. Only explicit defaults
+    # can change inheritance without changing that payload.
+    if submission.expected_ordinal and submission.context_fields:
+        defaults = set(submission.context_fields).difference(
+            retrieval_input.model_dump(exclude_defaults=True)
+        )
+        if defaults:
+            payload["explicit_defaults"] = sorted(defaults)
+    if submission.reset_context:
+        payload["reset_context"] = True
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 
@@ -146,23 +159,39 @@ class ManageConversationsService:
                     submission_key=submission.submission_key,
                     input_fingerprint=fingerprint,
                 )
-            turns = self._turns(unit_of_work, context, submission.conversation_id)
+            self.checked_latest(
+                unit_of_work, context, submission.conversation_id, submission.expected_ordinal
+            )
 
-        if len(turns) != submission.expected_ordinal:
-            raise ConversationStaleHistoryError("conversation history changed")
-        if any(turn.is_running(self.clock()) for turn in turns):
-            raise ConversationBusyError("a turn of this conversation is still running")
-        if len(turns) >= CONVERSATION_TURN_LIMIT:
-            raise ConversationTurnLimitError("conversation reached its turn limit")
         return ConversationTurnAdmission(
             turn_id=self.identifier_factory(),
             conversation_id=submission.conversation_id,
             starts_conversation=False,
-            ordinal=len(turns),
+            ordinal=submission.expected_ordinal,
             mode=submission.mode,
             submission_key=submission.submission_key,
             input_fingerprint=fingerprint,
         )
+
+    def checked_latest(
+        self,
+        unit_of_work: ConversationUnitOfWork,
+        context: WorkspaceContext,
+        conversation_id: UUID,
+        expected_ordinal: int,
+    ) -> ConversationTurn | None:
+        """Check the head without expiring turns or fetching the entire history."""
+        if unit_of_work.conversations.get(context, conversation_id) is None:
+            raise ConversationNotFoundError("conversation not found")
+        latest = unit_of_work.conversations.latest_turn(context, conversation_id)
+        count = 0 if latest is None else latest.ordinal + 1
+        if count != expected_ordinal:
+            raise ConversationStaleHistoryError("conversation history changed")
+        if latest is not None and latest.is_running(self.clock()):
+            raise ConversationBusyError("a turn of this conversation is still running")
+        if count >= CONVERSATION_TURN_LIMIT:
+            raise ConversationTurnLimitError("conversation reached its turn limit")
+        return latest
 
     def run_turn[T](
         self,

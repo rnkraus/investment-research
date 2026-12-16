@@ -54,6 +54,7 @@ from investment_research.modules.research.conversations import (
     ConversationTurnState,
 )
 from investment_research.modules.research.domain import TemporalMode
+from investment_research.modules.research.follow_up import ResearchScope
 from investment_research.modules.research.spelling import MAX_SPELLING_EDITS, QuestionSpellingEdit
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
@@ -93,6 +94,7 @@ class ErrorCode(StrEnum):
     EVIDENCE_VALIDATION_FAILED = "EVIDENCE_VALIDATION_FAILED"
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     RESEARCH_CONTEXT_LIMIT = "RESEARCH_CONTEXT_LIMIT"
+    CLARIFICATION_REQUIRED = "CLARIFICATION_REQUIRED"
     CONVERSATION_STALE = "CONVERSATION_STALE"
     CONVERSATION_BUSY = "CONVERSATION_BUSY"
     CONVERSATION_TURN_LIMIT = "CONVERSATION_TURN_LIMIT"
@@ -263,6 +265,18 @@ class ResearchRequestContext(StrictContract, PublicationDateBounds, SourceAttrib
             raise ValueError("historical temporal mode requires cutoff_at")
         return self
 
+    def research_scope(self) -> ResearchScope:
+        return ResearchScope(
+            **{**self.model_dump(), "focus_document_ids": self.focus_document_ids or ()}
+        )
+
+    @field_validator("document_ids")
+    @classmethod
+    def unique_documents(cls, value: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("duplicate document identifiers")
+        return value
+
 
 class ResearchConversationInput(StrictContract):
     """Optional chat placement of one research request.
@@ -274,6 +288,8 @@ class ResearchConversationInput(StrictContract):
     """
 
     submission_key: UUID
+    reset_context: bool = False
+    preview_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     conversation_id: UUID | None = None
     expected_ordinal: int = Field(default=0, ge=0, le=CONVERSATION_TURN_LIMIT)
 

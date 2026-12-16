@@ -928,6 +928,24 @@ standalone and its stream is unchanged. With it, the request becomes one chat tu
 | `submission_key` | Client-generated UUID per intended turn; reuse it only to retry that turn |
 | `conversation_id` | Omitted to start a chat (the server assigns the ID); set to continue one |
 | `expected_ordinal` | Number of turns the client has seen; `0` for a new chat |
+| `reset_context` | Optional, defaults to false. Set true to ignore previous wording and filters. |
+| `preview_token` | Optional digest from a preview. A changed resolution returns 409 CONVERSATION_STALE. |
+
+For an existing chat, `POST /api/v1/conversations/{conversation_id}/resolve` accepts
+`question`, `expected_ordinal`, optional `context` and optional `reset_context`. It returns
+`expected_ordinal`, `preview_token` and `resolution` with the decision, search question, scope,
+origins and any clarification reason. Preview runs without writes, retrieval or provider calls.
+For example, after “What was revenue in 2026?” preview the next turn with
+`{"question":"And in 2027?","expected_ordinal":1}`.
+
+Send the original question and the same context on submission. Put the token and reset flag
+inside `conversation`. Omitted groups inherit eligible prior filters. Explicit defaults such as
+`company_id: null`, `document_ids: []` or `focus_document_ids: []` clear their group.
+The server resolves again within the workspace and checks source availability. A submission
+that needs clarification returns `409 CLARIFICATION_REQUIRED` before recording a turn.
+Retries of recorded submissions replay before resolution. History exposes the original
+`question` and optional `search_question`. Search, reranking, generation and prompt export use
+the same effective question. Prior answers never serve as evidence.
 
 Admission runs before the stream starts and returns ordinary error responses: `404 NOT_FOUND`
 for an unknown or foreign chat, `409 CONVERSATION_STALE` when the history changed,

@@ -50,6 +50,7 @@ class FollowUpDecision(StrEnum):
 class ClarificationReason(StrEnum):
     """Why the resolver refuses to guess."""
 
+    QUESTION_TOO_LONG = "QUESTION_TOO_LONG"
     NO_REFERENT = "NO_REFERENT"
     REFERENT_UNAVAILABLE = "REFERENT_UNAVAILABLE"
     AMBIGUOUS_REFERENCE = "AMBIGUOUS_REFERENCE"
@@ -145,7 +146,7 @@ class ResearchScope:
         )
 
 
-_SCOPE_FIELD_ATTRIBUTES: Mapping[ScopeField, tuple[str, ...]] = MappingProxyType(
+SCOPE_FIELD_ATTRIBUTES: Mapping[ScopeField, tuple[str, ...]] = MappingProxyType(
     {
         ScopeField.DOCUMENTS: ("document_ids",),
         ScopeField.FOCUS: ("focus_document_ids",),
@@ -541,7 +542,7 @@ class _ScopeOutcome:
 
 
 def _values(scope: ResearchScope, scope_field: ScopeField) -> dict[str, object]:
-    return {name: getattr(scope, name) for name in _SCOPE_FIELD_ATTRIBUTES[scope_field]}
+    return {name: getattr(scope, name) for name in SCOPE_FIELD_ATTRIBUTES[scope_field]}
 
 
 def _resolve_scope(request: FollowUpInput, referent: PriorTurn | None) -> _ScopeOutcome:
@@ -688,6 +689,8 @@ def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
     substitution = _substitute(referent, follow_up_period)
     if substitution is None:
         return clarify(ClarificationReason.AMBIGUOUS_PERIOD)
+    if len(substitution.question) > FOLLOW_UP_QUESTION_LIMIT:
+        return clarify(ClarificationReason.QUESTION_TOO_LONG)
     return FollowUpResolution(
         decision=FollowUpDecision.RESOLVED,
         original_question=request.question,

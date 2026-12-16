@@ -979,7 +979,7 @@ class GenerateValidatedAnswerService:
 
         return AnswerGenerationInput(
             research_request_id=retrieval_result.request.id,
-            question=retrieval_result.request.question,
+            question=retrieval_result.request.search_question,
             sources=tuple(
                 AnswerGenerationSource(
                     retrieval_candidate_id=source.retrieval_candidate_id,

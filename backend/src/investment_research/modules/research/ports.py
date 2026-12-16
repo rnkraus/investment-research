@@ -203,6 +203,11 @@ class ConversationRepository(Protocol):
     ) -> Sequence[Conversation]:
         """Return conversations by latest activity with deterministic tie breaking."""
 
+    def latest_turn(
+        self, context: WorkspaceContext, conversation_id: UUID
+    ) -> ConversationTurn | None:
+        """Read only the latest scoped turn, including removed placeholders."""
+
     def list_turns(
         self, context: WorkspaceContext, conversation_id: UUID
     ) -> Sequence[ConversationTurn]:

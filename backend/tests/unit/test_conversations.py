@@ -2,7 +2,7 @@
 
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from itertools import count
 from unittest.mock import create_autospec
@@ -114,6 +114,13 @@ class FakeConversations:
         self, context: WorkspaceContext, *, limit: int, after: tuple[datetime, UUID] | None = None
     ) -> Sequence[Conversation]:
         return tuple(self.conversations.values())[:limit]
+
+    def latest_turn(
+        self, context: WorkspaceContext, conversation_id: UUID
+    ) -> ConversationTurn | None:
+        return max(
+            self.list_turns(context, conversation_id), key=lambda turn: turn.ordinal, default=None
+        )
 
     def list_turns(
         self, context: WorkspaceContext, conversation_id: UUID
@@ -353,6 +360,15 @@ def test_fingerprint_is_stable_and_covers_input_mode_and_position() -> None:
     assert base != submission_fingerprint(retrieval_input("Another question?"), start())
     assert base != submission_fingerprint(retrieval_input(), start(ResearchOutputMode.SOURCES_ONLY))
     assert base != submission_fingerprint(retrieval_input(), continue_at(0, KEY))
+
+
+def test_fingerprint_preserves_existing_filters_and_distinguishes_explicit_clear() -> None:
+    submission = continue_at(1)
+    explicit = replace(submission, context_fields=("company_id",))
+    scoped = retrieval_input().model_copy(update={"company_id": UUID(int=1)})
+    assert submission_fingerprint(scoped, submission) == submission_fingerprint(scoped, explicit)
+    cleared = scoped.model_copy(update={"company_id": None})
+    assert submission_fingerprint(cleared, submission) != submission_fingerprint(cleared, explicit)
 
 
 def test_fingerprint_ignores_the_server_prepared_admission() -> None:

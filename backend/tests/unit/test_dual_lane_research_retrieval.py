@@ -40,6 +40,8 @@ from investment_research.modules.research.contracts import (
     QueryDecompositionMode,
     ResearchRetrievalInput,
 )
+from investment_research.modules.research.conversations import ConversationTurnAdmission
+from investment_research.modules.research.domain import ResearchOutputMode
 from investment_research.modules.research.luna_reranking import (
     AccountedLunaReranker,
     ListwiseRanking,
@@ -2103,3 +2105,50 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) 
     assert result.retrieval_run.selector_config_version == (
         "m1-5-rrf-page-luna-pointwise-v1" if valid else PAGE_SELECTOR_VERSION
     )
+
+
+def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranker() -> None:
+    uow = RecordingUnitOfWork(lexical_hits=(make_lexical_hit(),))
+    reranker, accounted = make_accounted_reranker(uow)
+    embedding, dense = make_provider_mocks()
+    planner = create_autospec(AccountedQueryPlanner, instance=True)
+    planner.plan.return_value = ()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfRerankingProfile(),
+        reranking=accounted,
+        query_planner=planner,
+        identifiers=(REQUEST_ID, RUN_ID, LEXICAL_CANDIDATE_ID),
+    )
+    original = "And in 2027?"
+    effective = "What was revenue in 2027?"
+    turn = ConversationTurnAdmission(
+        turn_id=UUID(int=601),
+        conversation_id=UUID(int=602),
+        starts_conversation=False,
+        ordinal=1,
+        mode=ResearchOutputMode.ANSWER,
+        submission_key=UUID(int=603),
+        input_fingerprint="e" * 64,
+        previous_request_id=UUID(int=604),
+        resolved_question=effective,
+    )
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question=original,
+            conversation_turn=turn,
+            query_decomposition_mode=QueryDecompositionMode.ALWAYS,
+        ),
+    )
+    assert result.request.question == original
+    assert result.retrieval_run.query_text == effective
+    planner.plan.assert_called_once_with(make_context(), REQUEST_ID, effective)
+    embedding.embed.assert_called_once()
+    assert embedding.embed.call_args.args[0].inputs[0].text == effective
+    dense.retrieve.assert_called_once()
+    assert uow.lexical_search_mock.search.call_args.args[1].normalized_query == effective.lower()
+    reranker.rerank.assert_called_once()
+    assert reranker.rerank.call_args.args[0].normalized_query == effective.lower()

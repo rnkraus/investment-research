@@ -61,7 +61,7 @@ class CitableGenerationInputBuilder:
             or retrieval_result.retrieval_run.research_request_id != retrieval_result.request.id
         ):
             raise CitableUnitError("source-unit preparation scope is invalid")
-        requested_report = requested_citation_report(retrieval_result.request.question)
+        requested_report = requested_citation_report(retrieval_result.request.search_question)
         company_documents = (
             self._report_company_documents(context, retrieval_result, requested_report.issuer)
             if requested_report is not None
@@ -135,7 +135,7 @@ class CitableGenerationInputBuilder:
             sources=tuple(sources),
         )
         return CitableAnswerGenerationInput.from_catalog(
-            context=context, question=retrieval_result.request.question, catalog=catalog
+            context=context, question=retrieval_result.request.search_question, catalog=catalog
         )
 
     def _report_company_documents(
@@ -154,7 +154,7 @@ class CitableGenerationInputBuilder:
         if issuer is not None:
             match = self.company_reader.resolve(context, issuer, documents, explicit_mention=True)
             return match.document_ids if match.matched_company_count == 1 else None
-        question = retrieval_result.request.question
+        question = retrieval_result.request.search_question
         match = self.company_reader.resolve(context, question, documents)
         without_possessives = question.replace("\u2019s ", " ").replace("'s ", " ")
         if match.reason == "no_company_match" and without_possessives != question:

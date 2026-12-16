@@ -334,6 +334,11 @@ class RetrieveResearchService:
             id=self._identifier_factory(),
             workspace_id=context.workspace_id,
             question=retrieval_input.question,
+            resolved_question=(
+                retrieval_input.conversation_turn.resolved_question
+                if retrieval_input.conversation_turn is not None
+                else None
+            ),
             document_ids=retrieval_input.document_ids,
             temporal_mode=retrieval_input.temporal_mode,
             cutoff_at=retrieval_input.cutoff_at,
@@ -341,7 +346,7 @@ class RetrieveResearchService:
         )
         filters = build_effective_retrieval_filters(retrieval_input)
         query = build_lexical_search_query(
-            query_text=request.question,
+            query_text=request.search_question,
             filters=filters,
             lexical_config_version=self._search_profile.lexical_config_version,
             candidate_limit=self._search_profile.candidate_limit,
@@ -468,7 +473,7 @@ class RetrieveResearchService:
                 id=retrieval_run_id,
                 workspace_id=context.workspace_id,
                 research_request_id=request.id,
-                query_text=request.question,
+                query_text=request.search_question,
                 normalized_query=query.normalized_query,
                 filters=query.filters,
                 mode=RetrievalMode.LEXICAL,
@@ -609,7 +614,7 @@ class RetrieveResearchService:
                 id=retrieval_run_id,
                 workspace_id=context.workspace_id,
                 research_request_id=request.id,
-                query_text=request.question,
+                query_text=request.search_question,
                 normalized_query=query.normalized_query,
                 filters=query.filters,
                 mode=RetrievalMode.DUAL_LANE,
@@ -681,11 +686,13 @@ class RetrieveResearchService:
 
         route = "standard"
         if decomposition_mode is QueryDecompositionMode.AUTO:
-            route = self._automatic_decomposition_route(request.question, query, selection_profile)
+            route = self._automatic_decomposition_route(
+                request.search_question, query, selection_profile
+            )
         elif decomposition_mode is QueryDecompositionMode.ALWAYS:
             route = "planner"
         additional_queries = (
-            self._query_planner.plan(context, request.id, request.question)
+            self._query_planner.plan(context, request.id, request.search_question)
             if route == "planner" and self._query_planner is not None
             else ()
         )
@@ -717,7 +724,7 @@ class RetrieveResearchService:
             embedding_result = self._call_with_retry(
                 lambda: query_embedding.embed(
                     context,
-                    text=request.question,
+                    text=request.search_question,
                     configuration_version=dependencies.dense_profile.embedding_config_version,
                     correlation_id=request.id,
                     research_request_id=request.id,
@@ -901,7 +908,7 @@ class RetrieveResearchService:
                 context,
                 lanes.query,
                 lanes.qualification_request,
-                request.question,
+                request.search_question,
                 selection_profile,
                 unit_of_work.lexical_search,
                 snapshot.lexical,
@@ -937,7 +944,7 @@ class RetrieveResearchService:
             selection = luna_reranker.pointwise(
                 context,
                 request.id,
-                request.question,
+                request.search_question,
                 ranked_pool,
                 focus=policy if policy.pins else None,
                 chunk_limit=baseline.chunk_limit,
@@ -947,7 +954,7 @@ class RetrieveResearchService:
             selection = luna_reranker.select(
                 context,
                 request.id,
-                request.question,
+                request.search_question,
                 ranked_pool,
                 protected_chunk_ids=frozenset(item.chunk_id for item in baseline.candidates),
                 focus=policy if policy.pins else None,
@@ -1037,7 +1044,7 @@ class RetrieveResearchService:
             context,
             lanes.query,
             lanes.qualification_request,
-            request.question,
+            request.search_question,
             selection_profile,
             reader,
             current.lexical,

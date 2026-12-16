@@ -5,6 +5,7 @@ import math
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import cast
+from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
@@ -14,6 +15,7 @@ from investment_research.infrastructure.generation.openai_citable_units import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.application import AnswerResearchRequestService
+from investment_research.modules.research.citable_generation import CitableGenerationInputBuilder
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
 )
@@ -30,7 +32,7 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalResult,
     ResearchSourceHit,
 )
-from investment_research.modules.research.domain import ResearchScopeError
+from investment_research.modules.research.domain import AnswerState, ResearchScopeError
 from investment_research.modules.research.errors import ResearchSourceIneligibleError
 from investment_research.modules.research.research_context import BuildResearchContextService
 from investment_research.modules.research.research_output import (
@@ -156,12 +158,26 @@ def test_exported_prompt_carries_no_verification_status() -> None:
     )
 
 
+@pytest.mark.parametrize("follow_up", [False, True])
 @pytest.mark.parametrize("focused", [False, True])
 def test_all_three_modes_receive_an_identical_research_context(
     monkeypatch: pytest.MonkeyPatch,
     focused: bool,
+    follow_up: bool,
 ) -> None:
     harness = Harness()
+    effective = harness.input.question
+    if follow_up:
+        result = harness.retrieval.result
+        original_question = "And in FY2025?"
+        harness.input = harness.input.model_copy(update={"question": original_question})
+        harness.retrieval.result = result.model_copy(
+            update={
+                "request": result.request.model_copy(
+                    update={"question": original_question, "resolved_question": effective}
+                )
+            }
+        )
     if focused:
         result = harness.retrieval.result
         source = result.sources[0]
@@ -208,6 +224,10 @@ def test_all_three_modes_receive_an_identical_research_context(
     assert len(built) == 3
     assert built[0] == built[1] == built[2]
     assert observed == answer_generator.calls == [built[0].generation_input]
+    assert observed[0].question == effective
+    assert effective in export.chat_prompt
+    if follow_up:
+        assert harness.input.question not in export.chat_prompt
     harness.assert_no_answer_or_evidence_work()
 
 
@@ -415,3 +435,29 @@ def test_chat_prompt_names_each_source_with_ids_title_page_and_publication_date(
     assert "```text\nSynthetic annual report\n```" in prompt
     assert SOURCE_TEXT in prompt
     assert "period" not in prompt.lower()
+
+
+def test_resolved_follow_up_without_fresh_sources_cannot_generate_an_answer() -> None:
+    harness = Harness()
+    result = harness.retrieval.result
+    question = "And in FY2025?"
+    request = result.request.model_copy(
+        update={"question": question, "resolved_question": result.request.question}
+    )
+    harness.retrieval.result = result.model_copy(
+        update={"sources": (), "candidates": (), "request": request}
+    )
+    service, generator = make_service(
+        harness.unit_of_work,
+        make_answer_proposal(),
+        generation_input_builder=CitableGenerationInputBuilder(MagicMock()),
+        support_evaluator=harness.support,
+    )
+    outcome = AnswerResearchRequestService(
+        retrieval_service=cast(RetrieveResearchService, harness.retrieval),
+        generation_service=service,
+    ).answer(make_context(), ResearchRetrievalInput(question=question))
+    assert outcome.answer.state is AnswerState.INSUFFICIENT
+    assert not outcome.statements
+    assert not generator.calls
+    assert harness.support.calls == 0

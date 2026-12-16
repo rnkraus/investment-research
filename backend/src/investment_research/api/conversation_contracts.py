@@ -15,6 +15,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 from investment_research.api.contracts import (
     CoverageStatus,
     EvidenceRelationship,
+    Question,
     ResearchRequestContext,
     RetrievalUsageStatus,
     StrictContract,
@@ -37,6 +38,21 @@ from investment_research.modules.research.conversations import (
     ConversationTurnState,
 )
 from investment_research.modules.research.domain import AnswerState, ResearchOutputMode
+from investment_research.modules.research.follow_up import FollowUpResolution
+
+
+class ResolveConversationInput(StrictContract):
+    question: Question
+    expected_ordinal: int = Field(ge=0, le=CONVERSATION_TURN_LIMIT)
+    context: ResearchRequestContext = Field(default_factory=ResearchRequestContext)
+    reset_context: bool = False
+
+
+class ConversationPreview(StrictContract):
+    expected_ordinal: int
+    preview_token: str
+    resolution: FollowUpResolution
+
 
 CONVERSATION_CURSOR_MAX_LENGTH = 512
 ConversationCursorToken = Annotated[
@@ -162,6 +178,7 @@ class ConversationTurnResult(StrictContract):
     )
     research_request_id: UUID | None
     question: str | None
+    search_question: str | None
     answer: ConversationAnswer | None
     context: ConversationTurnContext | None
     usage: ConversationTurnUsage | None
@@ -249,6 +266,7 @@ def _turn(view: ConversationTurnView) -> ConversationTurnResult:
         output_retained=view.answer is not None,
         research_request_id=turn.research_request_id,
         question=view.question,
+        search_question=view.search_question,
         answer=None if view.answer is None else _answer(view.answer),
         context=None if view.context is None else _context(view.context),
         usage=None

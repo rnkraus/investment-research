@@ -257,7 +257,7 @@ class ResearchRetrievalResult(ImmutableResearchContract):
         if (
             self.retrieval_run.workspace_id != self.request.workspace_id
             or self.retrieval_run.research_request_id != self.request.id
-            or self.retrieval_run.query_text != self.request.question
+            or self.retrieval_run.query_text != self.request.search_question
         ):
             raise ValueError("retrieval run does not belong to the research request")
         candidate_by_id = {candidate.id: candidate for candidate in self.candidates}
@@ -414,7 +414,7 @@ class ResearchContext(ImmutableResearchContract):
         if generation_input.research_request_id != retrieval_result.request.id:
             raise ValueError("generation input does not belong to the research request")
         generation_input.require_scope(retrieval_result.request.workspace_id)
-        if generation_input.question != retrieval_result.request.question:
+        if generation_input.question != retrieval_result.request.search_question:
             raise ValueError("generation input question differs from the research request")
         retrieved_count = len(retrieval_result.sources)
         kept_count = len(generation_input.sources)

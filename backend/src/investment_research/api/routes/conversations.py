@@ -14,9 +14,11 @@ from investment_research.api.conversation_contracts import (
     ConversationDetail,
     ConversationListQuery,
     ConversationPage,
+    ConversationPreview,
     ConversationRenameInput,
     ConversationSummary,
     InvalidConversationCursorError,
+    ResolveConversationInput,
     decode_conversation_cursor,
     encode_conversation_cursor,
     to_conversation_detail,
@@ -36,11 +38,21 @@ from investment_research.modules.research.conversations import (
     ConversationSubmissionConflictError,
     ConversationTurnLimitError,
 )
+from investment_research.modules.research.follow_up_service import (
+    ClarificationRequiredError,
+    ResolveConversationService,
+)
 
 
 def conversation_api_error(error: ConversationError) -> ApiError:
     """Translate a conversation rule violation into its stable public error."""
 
+    if isinstance(error, ClarificationRequiredError):
+        return ApiError(
+            status_code=409,
+            code=ErrorCode.CLARIFICATION_REQUIRED,
+            message=f"{error.reason.value}: clarify the question or reset the context.",
+        )
     if isinstance(error, ConversationNotFoundError):
         return ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="conversation not found")
     if isinstance(error, ConversationStaleHistoryError):
@@ -125,6 +137,43 @@ def list_conversations(
         next_cursor=None
         if page.next_after is None
         else encode_conversation_cursor(*page.next_after),
+    )
+
+
+@router.post(
+    "/{conversation_id}/resolve",
+    response_model=ConversationPreview,
+    responses={**_ERRORS, 409: {"model": ErrorResponse}},
+)
+def resolve_conversation(
+    conversation_id: UUID,
+    payload: ResolveConversationInput,
+    service: ManageConversationsServiceDependency,
+    context: WorkspaceContextDependency,
+) -> ConversationPreview:
+    """Preview a follow-up without writing a turn, retrieving sources or invoking a provider."""
+    try:
+        preview = ResolveConversationService(service).preview(
+            context,
+            conversation_id,
+            payload.expected_ordinal,
+            payload.question,
+            payload.context.research_scope(),
+            tuple(sorted(payload.context.model_fields_set)),
+            payload.reset_context,
+        )
+    except ConversationError as error:
+        raise conversation_api_error(error) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="conversation could not be read",
+        ) from None
+    return ConversationPreview(
+        expected_ordinal=payload.expected_ordinal,
+        preview_token=preview.token,
+        resolution=preview.resolution,
     )
 
 
