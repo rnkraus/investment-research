@@ -119,6 +119,22 @@ class RetrievalFilters(ImmutableSearchModel, PublicationDateBounds, SourceAttrib
         return self
 
 
+class ScopeRanks(ImmutableSearchModel):
+    """Canonical chunk IDs before merging. Tuple position is the one-based rank minus one."""
+
+    archive_lexical: tuple[UUID, ...]
+    focus_lexical: tuple[UUID, ...]
+    archive_dense: tuple[UUID, ...] = ()
+    focus_dense: tuple[UUID, ...] = ()
+
+    @field_validator("*")
+    @classmethod
+    def unique_hits(cls, ids: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        if len(set(ids)) != len(ids):
+            raise ValueError("duplicate chunk in scope ranking")
+        return ids
+
+
 class RetrievalRun(ImmutableSearchModel):
     """One completed, reproducible execution of the retrieval pipeline."""
 
@@ -128,6 +144,7 @@ class RetrievalRun(ImmutableSearchModel):
     query_text: QueryText
     normalized_query: NormalizedQuery
     filters: RetrievalFilters
+    scope_ranks: ScopeRanks | None = Field(default=None, exclude_if=lambda value: value is None)
     mode: RetrievalMode
     lexical_config_version: ConfigurationVersion
     embedding_config_version: ConfigurationVersion | None = None
@@ -139,6 +156,21 @@ class RetrievalRun(ImmutableSearchModel):
     context_character_limit: int | None = Field(default=None, ge=1, le=24_000)
     started_at: AwareDatetime
     completed_at: AwareDatetime
+
+    @model_validator(mode="after")
+    def require_bounded_scope_ranks(self) -> Self:
+        ranks = self.scope_ranks
+        if ranks is not None:
+            if not self.filters.focus_versions:
+                raise ValueError("scope ranking requires focus documents")
+            if (
+                max(len(ranks.archive_lexical), len(ranks.focus_lexical))
+                > self.lexical_candidate_limit
+            ):
+                raise ValueError("lexical scope exceeds candidate limit")
+            if max(len(ranks.archive_dense), len(ranks.focus_dense)) > self.dense_candidate_limit:
+                raise ValueError("dense scope exceeds candidate limit")
+        return self
 
     @field_validator("query_text")
     @classmethod

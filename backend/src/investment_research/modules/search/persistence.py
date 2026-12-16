@@ -31,6 +31,7 @@ from investment_research.modules.search.domain import (
     RetrievalMode,
     RetrievalOrigin,
     RetrievalRun,
+    ScopeRanks,
     SearchRelationshipError,
     SearchScopeError,
 )
@@ -147,13 +148,16 @@ class RetrievalRunRow(Base):
     def from_domain(cls, run: RetrievalRun) -> Self:
         """Translate a completed retrieval run into a pending database row."""
 
+        snapshot = run.filters.model_dump(mode="json")
+        if run.scope_ranks is not None:
+            snapshot["scope_ranks"] = run.scope_ranks.model_dump(mode="json")
         return cls(
             id=run.id,
             workspace_id=run.workspace_id,
             research_request_id=run.research_request_id,
             query_text=run.query_text,
             normalized_query=run.normalized_query,
-            filter_snapshot=run.filters.model_dump(mode="json"),
+            filter_snapshot=snapshot,
             mode=run.mode,
             lexical_config_version=run.lexical_config_version,
             embedding_config_version=run.embedding_config_version,
@@ -170,13 +174,16 @@ class RetrievalRunRow(Base):
     def to_domain(self) -> RetrievalRun:
         """Translate a loaded row into a validated retrieval run snapshot."""
 
+        filters = self.filter_snapshot.copy()
+        ranks = filters.pop("scope_ranks", None)
         return RetrievalRun(
             id=self.id,
             workspace_id=self.workspace_id,
             research_request_id=self.research_request_id,
             query_text=self.query_text,
             normalized_query=self.normalized_query,
-            filters=RetrievalFilters.model_validate(self.filter_snapshot),
+            filters=RetrievalFilters.model_validate(filters),
+            scope_ranks=ScopeRanks.model_validate(ranks) if ranks is not None else None,
             mode=self.mode,
             lexical_config_version=self.lexical_config_version,
             embedding_config_version=self.embedding_config_version,

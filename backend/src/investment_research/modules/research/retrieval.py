@@ -33,6 +33,7 @@ from investment_research.modules.research.errors import (
     ResearchProviderUnavailableError,
     ResearchSourceIneligibleError,
 )
+from investment_research.modules.research.focus_retrieval import focus_query, merge_hits
 from investment_research.modules.research.luna_reranking import (
     LUNA_RERANK_POOL_LIMIT,
     AccountedLunaReranker,
@@ -71,6 +72,7 @@ from investment_research.modules.search.domain import (
     RetrievalMode,
     RetrievalOrigin,
     RetrievalRun,
+    ScopeRanks,
 )
 from investment_research.modules.search.fusion_contracts import (
     LUNA_POINTWISE_SELECTOR_VERSION,
@@ -133,6 +135,7 @@ class _LaneQuery(NamedTuple):
     query: LexicalSearchQuery
     additional_queries: tuple[str, ...]
     qualification_request: DenseQualificationRequest
+    focus_request: DenseQualificationRequest | None
 
 
 class _LaneSnapshot(NamedTuple):
@@ -140,6 +143,7 @@ class _LaneSnapshot(NamedTuple):
 
     lexical: tuple[LexicalSearchHit, ...]
     dense: tuple[QualifiedDenseHit, ...]
+    ranks: ScopeRanks | None = None
 
 
 class _ProviderReranking(NamedTuple):
@@ -429,7 +433,8 @@ class RetrieveResearchService:
             unit_of_work.research.add_request(context, request)
             if progress is not None:
                 progress(request.id, "SEARCHING_SOURCES")
-            hits = self._search_lexical(unit_of_work.lexical_search, context, query)
+            snapshot = self._read_scopes(unit_of_work, context, query)
+            hits = snapshot.lexical
             _check_focus_versions(unit_of_work.lexical_search, context, query)
             if progress is not None:
                 progress(request.id, "SELECTING_PASSAGES")
@@ -442,6 +447,7 @@ class RetrieveResearchService:
                 normalized_query=query.normalized_query,
                 filters=query.filters,
                 mode=RetrievalMode.LEXICAL,
+                scope_ranks=snapshot.ranks,
                 lexical_config_version=query.lexical_config_version,
                 selector_config_version=LEXICAL_ORDER_SELECTOR_CONFIG_VERSION,
                 lexical_candidate_limit=query.candidate_limit,
@@ -522,10 +528,12 @@ class RetrieveResearchService:
             decomposition_mode,
             span,
         )
-        dense_query, qualification_request = self._query_dense_lane(
+        dense_query = self._embed_query(
             context, request, query, document_version_ids, dependencies, progress
         )
-        lanes = _LaneQuery(query, additional_queries, qualification_request)
+        lanes = self._query_scopes(
+            context, request, query, additional_queries, dense_query, dependencies
+        )
 
         provider_reranking: _ProviderReranking | None = None
         if isinstance(dependencies.selection_profile, RrfRerankingProfile):
@@ -567,6 +575,7 @@ class RetrieveResearchService:
                 normalized_query=query.normalized_query,
                 filters=query.filters,
                 mode=RetrievalMode.DUAL_LANE,
+                scope_ranks=current.ranks,
                 lexical_config_version=query.lexical_config_version,
                 embedding_config_version=dense_query.embedding_config_version,
                 dense_index_config_version=dense_query.dense_index_config_version,
@@ -613,9 +622,12 @@ class RetrieveResearchService:
             unit_of_work.research.add_request(context, request)
             if not query.filters.document_ids:
                 return None
-            return unit_of_work.dense_qualifier.current_document_version_ids(
+            versions = unit_of_work.dense_qualifier.current_document_version_ids(
                 context, query.filters.document_ids
             )
+            if any(pin.document_version_id not in versions for pin in query.filters.focus_versions):
+                raise ResearchSourceIneligibleError("focus documents unavailable")
+            return versions
 
     def _plan_additional_queries(
         self,
@@ -644,7 +656,7 @@ class RetrieveResearchService:
             span.set_attribute("query.decomposition.count", len(additional_queries))
         return additional_queries
 
-    def _query_dense_lane(
+    def _embed_query(
         self,
         context: WorkspaceContext,
         request: ResearchRequest,
@@ -652,8 +664,8 @@ class RetrieveResearchService:
         document_version_ids: tuple[UUID, ...] | None,
         dependencies: M1QueryRetrievalDependencies,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
-    ) -> tuple[DenseRetrievalQuery, DenseQualificationRequest]:
-        """Embed the question and query the dense provider outside any transaction."""
+    ) -> DenseRetrievalQuery:
+        """Embed once for both scopes outside any transaction."""
 
         if progress is not None:
             progress(request.id, "EMBEDDING_QUESTION")
@@ -687,6 +699,36 @@ class RetrieveResearchService:
         )
         if progress is not None:
             progress(request.id, "SEARCHING_SOURCES")
+        return dense_query
+
+    def _query_scopes(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+        additional: tuple[str, ...],
+        dense: DenseRetrievalQuery,
+        dependencies: M1QueryRetrievalDependencies,
+    ) -> _LaneQuery:
+        archive = self._dense_lookup(context, request, query, dense, dependencies)
+        focus = None
+        scoped = focus_query(query)
+        if scoped is not None:
+            versions = tuple(pin.document_version_id for pin in scoped.filters.focus_versions)
+            narrowed = dense.model_copy(
+                update={"filters": scoped.filters, "document_version_ids": versions}
+            )
+            focus = self._dense_lookup(context, request, scoped, narrowed, dependencies)
+        return _LaneQuery(query, additional, archive, focus)
+
+    def _dense_lookup(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+        dense_query: DenseRetrievalQuery,
+        dependencies: M1QueryRetrievalDependencies,
+    ) -> DenseQualificationRequest:
         try:
             with trace_operation(
                 self._tracer,
@@ -701,14 +743,13 @@ class RetrieveResearchService:
                     dense_span.set_attribute("candidate.count", len(provider_hits))
         except SearchProviderError as error:
             raise _provider_unavailable(request.id, error) from error
-        qualification_request = DenseQualificationRequest(
+        return DenseQualificationRequest(
             provider_hits=provider_hits,
             filters=query.filters,
             lexical_config_version=query.lexical_config_version,
             embedding_config_version=dense_query.embedding_config_version,
             dense_index_config_version=dense_query.dense_index_config_version,
         )
-        return dense_query, qualification_request
 
     def _read_lane_snapshot(
         self,
@@ -718,11 +759,50 @@ class RetrieveResearchService:
     ) -> _LaneSnapshot:
         """Read both canonical lanes through the caller's scoped transaction."""
 
-        lexical = self._search_lexical(
-            unit_of_work.lexical_search, context, lanes.query, lanes.additional_queries
+        return self._read_scopes(unit_of_work, context, lanes.query, lanes)
+
+    def _read_scopes(
+        self,
+        uow: ResearchRetrievalUnitOfWork,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        lanes: _LaneQuery | None = None,
+    ) -> _LaneSnapshot:
+        """Read both scopes afresh, including when revalidating a detached rerank."""
+        additional = lanes.additional_queries if lanes else ()
+        lexical = self._search_lexical(uow.lexical_search, context, query, additional)
+        dense = (
+            tuple(uow.dense_qualifier.qualify(context, lanes.qualification_request))
+            if lanes
+            else ()
         )
-        dense = tuple(unit_of_work.dense_qualifier.qualify(context, lanes.qualification_request))
-        return _LaneSnapshot(lexical, dense)
+        pins = query.filters.focus_versions
+        if not pins:
+            return _LaneSnapshot(lexical, dense)
+        scoped = focus_query(query)
+        focused_lexical, focused_dense = lexical, dense
+        if scoped is not None:
+            focused_lexical = self._search_lexical(uow.lexical_search, context, scoped, additional)
+            if lanes is not None:
+                if lanes.focus_request is None:
+                    raise RuntimeError("missing focused dense lookup")
+                focused_dense = tuple(uow.dense_qualifier.qualify(context, lanes.focus_request))
+        ranks = ScopeRanks(
+            archive_lexical=tuple(hit.chunk_id for hit in lexical),
+            focus_lexical=tuple(hit.chunk_id for hit in focused_lexical),
+            archive_dense=tuple(hit.chunk_id for hit in dense),
+            focus_dense=tuple(hit.chunk_id for hit in focused_dense),
+        )
+        dense_limit = (
+            self._m1_query_retrieval.dense_profile.candidate_limit
+            if self._m1_query_retrieval
+            else 0
+        )
+        return _LaneSnapshot(
+            merge_hits(lexical, focused_lexical, pins, query.candidate_limit),
+            merge_hits(dense, focused_dense, pins, dense_limit),
+            ranks,
+        )
 
     def _prepare_provider_reranking(
         self,

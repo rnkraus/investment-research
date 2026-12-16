@@ -87,8 +87,21 @@ paths resolve focus IDs against the same workspace, current version, lifecycle, 
 and metadata predicates as lexical search, without matching query terms. Temporal cutoffs
 restrict eligibility of the current version; they do not restore superseded versions.
 The service rechecks the document/version pairs before saving the run and stores them in
-the existing JSON filter snapshot. Empty selections omit this field. This validation step
-does not yet change ranking or expose focus selection through the API.
+the existing JSON filter snapshot. Empty selections omit this field. Focus selection is
+internal until the API work block.
+
+With focus, the full eligible search and a document-restricted search share one query plan
+and, for hybrid retrieval, one embedding. Pinecone receives pinned version IDs before top-K.
+Identical explicit scopes share the archive lookup. PostgreSQL qualifies each scope separately.
+Within each origin, `focus_retrieval.py` alternates focus and supplementary hits starting with
+focus, filling gaps from the remaining group up to the existing lane limit. Shared hits use
+their focus position. Additional focus hits found only in the archive follow focus results.
+This is candidate admission, separate from final context allocation.
+
+For focused runs, `scope_ranks` in the JSON snapshot records ordered qualified chunk IDs per
+scope and origin before admission, including displaced hits. It stores no passage text or
+scores. The repository extracts this metadata before validating the eligibility filters.
+Only admitted candidates receive contiguous per-origin ranks for selection and persistence.
 
 The service creates all identifiers server-side, retains the exact question, and normalizes only
 its search form. Without M1 query dependencies it preserves the credential-free lexical regression
@@ -100,7 +113,7 @@ Exhausted, permanent, or budget failures retain the request for safe correlation
 retrieval run or candidates.
 
 Inside one short transaction the service executes lexical search, reloads dense identifiers through
-canonical PostgreSQL state, applies the versioned selector, and persists every qualified lane
+canonical PostgreSQL state, applies the versioned selector, and persists every admitted lane
 candidate. A chunk found in both lanes retains one `LEXICAL` and one `DENSE` audit record, but only
 its first selected occurrence becomes a `CanonicalCandidateSource`. Empty lanes remain a valid,
 explicit retrieval result and never create invented candidates.
