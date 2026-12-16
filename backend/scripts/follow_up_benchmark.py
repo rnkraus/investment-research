@@ -298,6 +298,8 @@ class TurnContext:
     # edits applied, ignoring eligibility and availability. Used by the unchanged baseline.
     panel_scope: ResearchScope
     unavailable_document_ids: frozenset[UUID]
+    case_id: str = ""
+    turn_index: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -690,6 +692,8 @@ async def run_case(case: Case, variant: Variant, names: Mapping[UUID, str]) -> l
             request,
             _panel(None if latest is None else latest.submitted_scope, turn),
             unavailable,
+            case.id,
+            index,
         )
         started = perf_counter_ns()
         result = await variant.resolve(context)

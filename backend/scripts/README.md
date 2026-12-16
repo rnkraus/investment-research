@@ -8,6 +8,7 @@ This directory contains small, reviewable development utilities. Scripts support
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
 | `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
+| `follow_up_live.py`           | Runs the opt-in, budgeted Luna trial on the pinned synthetic follow-up dataset.          |
 | `follow_up_rules.py`          | Tests narrow period and issuer substitutions for offline variant C.                      |
 | `follow_up_benchmark.py`      | Scores follow-up resolution variants offline on the frozen synthetic P2.5 benchmark.     |
 | `docker_secrets.py`           | Creates portable read-only Compose secret files inside a private temporary directory.    |
@@ -119,6 +120,34 @@ latency. Running chats are listed separately and excluded before resolution. See
 [versioned scoring rules](../../fixtures/p2_5_follow_up/README.md#version-2-review-before-the-first-comparison)
 for the reference checks and conditional expectations. Retrieval evidence coverage is reported as not measured, and mocked usage is labelled
 simulated. Keep results out of tracked documentation.
+
+## Opt-in synthetic Luna trial
+
+The separate `follow_up_live` runner compares B and C with D (Luna may veto a checked
+substitution) and D-prime (Luna proposes wording after C leaves an ambiguous reference).
+It accepts only the reviewed v2 dataset digest. The trial sends the two synthetic questions
+and instructions, without any archive access, answers, filters or reference labels.
+It never runs from the application or CI.
+
+From `backend/`, run `uv run --locked python -m scripts.follow_up_live` for preflight only.
+The paid invocation requires an approved budget and the development Compose runtime:
+
+```bash
+uv run --locked python -m scripts.follow_up_live --execute --confirm-public-synthetic
+```
+
+The runner caps D at one dispatch and D-prime at sixteen. The reservation assumes
+$0.10 input and $0.50 output per million tokens, with a conservative local input check
+and 512 output tokens. Recheck rates before a new trial. The trial has its own $0.01
+cap, independent of application billing. The default SDK retry count is overridden to zero.
+
+Keep `output/follow-up-eval/live-d0d6eb984339/ledger.sqlite3` in place. Rerunning the
+same command replays prior entries. A missing usage record stops the run and retains the
+reservation. Check the provider before resuming. Unsettled entries fall back to clarification
+on resume and cannot be billed again by the same ledger. Each completed report directory
+contains `report.md`, `results.jsonl` and `attempts.jsonl`. Check the latter for original
+call latency and unresolved charges before interpreting quality. Review accepted rewrites
+manually. Lexical checks alone cannot prove semantic equivalence or retrieval quality.
 
 ## Contract flow
 
