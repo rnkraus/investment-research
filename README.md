@@ -56,6 +56,11 @@ passage. The model selects source IDs. The server resolves their exact passages 
 eligibility. A separate model call checks support for all proposed claims in one batch. Where
 evidence is incomplete or conflicting, the app reports that outcome.
 
+Choose **Focus** beside up to three searchable documents to prioritize them while keeping
+the rest of the eligible archive in scope. **Selected documents** restricts the search to
+the checked documents. If you combine both, every focus document must be checked.
+[How the allocation works](docs/02-system-design.md#focus-documents)
+
 The same search can also end without an answer. **Sources only** lists the ranked passages as
 search hits, with page, publication date, and a link to the original. **Export prompt** returns
 a chat-ready Markdown prompt and, when available, the exact API request. You can copy or

@@ -854,6 +854,13 @@ The existing workspace boundary and `private, no-store, no-transform` stream hea
 to source context. Clients must update their runtime allowlists and regenerate TypeScript types;
 the envelope stays `1.0`, and older streams without this additive event remain supported.
 
+The optional research context field `focus_document_ids` accepts up to three unique
+document UUIDs. Omitted, null or empty means ordinary retrieval. When `document_ids`
+is nonempty it must contain all focus IDs. Invalid combinations return 422. Unavailable
+documents produce a safe conflict without widening the scope. Focused requests add
+`scope` (`focus` or `supplementary`) to context passages and source hits. Citation ranks
+refer to the final context. The exact provider payload remains unchanged in structure.
+
 `ResearchRequestInput.mode` selects the output (roadmap P2.1/P2.2). It defaults to `answer`, so
 existing clients keep the stream above unchanged. `prompt_export` and `sources_only` build the
 same shared research context, emit the retrieval progress stages, and end with exactly one
