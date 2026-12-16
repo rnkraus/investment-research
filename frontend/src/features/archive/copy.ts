@@ -16,7 +16,7 @@ export const archiveCopy = {
   workspaceLabel: "Research workspace",
   localOnly: "Local workspace",
   workspace: {
-    addSource: "Add source",
+    addSource: "New document",
     closeImport: "Close import",
     skipToResearch: "Skip to workspace",
     viewsLabel: "Archive workspace",

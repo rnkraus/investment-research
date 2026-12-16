@@ -1,6 +1,13 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import {
   apiClient,
@@ -39,13 +46,26 @@ import {
   type PublicationDates,
 } from "./publication-date-filter";
 
+import { ArchiveSidebarTabs } from "./archive-sidebar-tabs";
+import { WorkspaceSidebar } from "./workspace-sidebar";
+
 export function ArchiveResearch({
+  header,
+  newDocument,
+  importPanel,
+  isImportOpen,
+  footer,
   refreshKey,
 }: {
+  readonly header: ReactNode;
+  readonly newDocument: ReactNode;
+  readonly importPanel: ReactNode;
+  readonly isImportOpen: boolean;
+  readonly footer: ReactNode;
   readonly refreshKey: string;
 }) {
   const scopeName = useId();
-  const documentListId = useId();
+  const [filtersVisible, setFiltersVisible] = useState(true);
   const [isListVisible, setIsListVisible] = useState(true);
   const [workspaceView, setWorkspaceView] = useState<"research" | "search">(
     "research",
@@ -142,21 +162,6 @@ export function ArchiveResearch({
   function selectCompany(nextCompany: CompanySummary | null) {
     setSelection(EMPTY_DOCUMENT_SELECTION);
     setCompany(nextCompany);
-  }
-
-  function toggleDocumentList() {
-    setIsListVisible(!isListVisible);
-    if (isListVisible && window.matchMedia("(width < 64rem)").matches) {
-      window.requestAnimationFrame(() => {
-        document
-          .getElementById(
-            workspaceView === "research"
-              ? "research-heading"
-              : "search-heading",
-          )
-          ?.scrollIntoView();
-      });
-    }
   }
 
   useEffect(() => {
@@ -260,30 +265,20 @@ export function ArchiveResearch({
         : documentIds;
 
   return (
-    <div className="space-y-4">
-      <button
-        type="button"
-        aria-expanded={isListVisible}
-        aria-controls={documentListId}
+    <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <WorkspaceSidebar
+        side="left"
+        expanded={isListVisible}
         disabled={isDeleting}
-        onClick={toggleDocumentList}
-        className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+        onToggle={() => setIsListVisible((current) => !current)}
       >
-        {isListVisible
-          ? archiveCopy.catalog.hideDocuments
-          : archiveCopy.catalog.showDocuments}
-      </button>
-      <div
-        className={`grid items-start gap-5 ${isListVisible ? "lg:grid-cols-[17rem_minmax(0,1fr)]" : "grid-cols-1"}`}
-      >
-        <aside
-          id={documentListId}
-          hidden={!isListVisible}
-          className="min-w-0 lg:sticky lg:top-6"
-        >
+        {header}
+        <ArchiveSidebarTabs>
+          {newDocument}
           <section
             aria-labelledby="catalog-heading"
-            className="rounded-2xl border border-line bg-surface p-4"
+            data-testid="documents-scroll"
+            className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 flex-1"
           >
             <div className="flex items-start justify-between gap-3">
               <h2
@@ -326,7 +321,7 @@ export function ArchiveResearch({
             <fieldset disabled={isResearching || isDeleting}>
               <legend className="sr-only">{archiveCopy.catalog.heading}</legend>
 
-              <div className="mt-4 max-h-[60dvh] overflow-y-auto overscroll-contain">
+              <div className="mt-4">
                 <div className="space-y-2">
                   {groupCatalogDocuments(documents).map((group) => (
                     <details
@@ -501,15 +496,25 @@ export function ArchiveResearch({
               </p>
             </details>
           </section>
-        </aside>
+        </ArchiveSidebarTabs>
+      </WorkspaceSidebar>
+      <div
+        className="flex min-h-0 min-w-0 flex-col flex-1"
+        id="workspace-content"
+        tabIndex={-1}
+      >
         <div
-          className="min-w-0 rounded-2xl border border-line bg-surface p-4 sm:p-6"
-          id="workspace-content"
-          tabIndex={-1}
+          className={`min-h-0 flex-1 max-lg:pt-14 ${isImportOpen ? "flex flex-col" : "hidden"} ${!isListVisible || !filtersVisible ? "pt-12" : ""}`}
+        >
+          {importPanel}
+        </div>
+        <div
+          hidden={isImportOpen}
+          className="flex min-h-0 flex-1 flex-col hidden:hidden"
         >
           <div
             aria-label={archiveCopy.workspace.viewsLabel}
-            className="mb-5 inline-flex flex-wrap gap-1 rounded-xl border border-line bg-canvas p-1"
+            className="flex shrink-0 justify-center gap-1 py-3 max-lg:px-12 max-lg:[&_button]:px-2 max-lg:[&_button]:text-xs"
             role="group"
           >
             {(["research", "search"] as const).map((view) => (
@@ -524,6 +529,52 @@ export function ArchiveResearch({
               </button>
             ))}
           </div>
+          <section
+            aria-labelledby="search-heading"
+            hidden={workspaceView !== "search" || isDeleting}
+            className="min-h-0 overflow-y-auto overscroll-contain p-6"
+          >
+            <h2
+              className="text-2xl font-semibold tracking-tight text-ink"
+              id="search-heading"
+            >
+              {archiveCopy.workspace.views.search}
+            </h2>
+            <ArchivePassageSearch
+              key={`${JSON.stringify(filters)}:${answerResetKey}`}
+              filters={filters}
+              mode={archiveSearchMode}
+              onModeChange={setArchiveSearchMode}
+              lexicalStrategy={archiveKeywordStrategy}
+              onLexicalStrategyChange={setArchiveKeywordStrategy}
+              disabled={isResearching || isDeleting}
+              onSelectCompany={selectCompany}
+            />
+          </section>
+          <div className="min-h-0 flex-1" hidden={workspaceView !== "research"}>
+            <ResearchWorkflow
+              key={answerResetKey}
+              documents={documents}
+              documentIds={researchDocumentIds}
+              focusDocumentIds={focusIds}
+              filters={filters}
+              onBusyChange={setIsResearching}
+            />
+          </div>
+        </div>
+      </div>
+      <WorkspaceSidebar
+        side="right"
+        expanded={filtersVisible}
+        onToggle={() => setFiltersVisible((current) => !current)}
+      >
+        <h2 className="flex min-h-16 items-center pl-14 font-semibold">
+          Filters
+        </h2>
+        <div
+          data-testid="filters-scroll"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6"
+        >
           <fieldset
             disabled={isResearching || isDeleting}
             className="border-b border-line pb-3"
@@ -628,7 +679,7 @@ export function ArchiveResearch({
               )}
             </div>
           </fieldset>
-          <div className="grid gap-3 border-b border-line py-4 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-5 py-5">
             <CompanyFilter
               company={company}
               disabled={isResearching || isDeleting}
@@ -651,40 +702,9 @@ export function ArchiveResearch({
               }}
             />
           </div>
-          <section
-            aria-labelledby="search-heading"
-            hidden={workspaceView !== "search" || isDeleting}
-            className="pt-6"
-          >
-            <h2
-              className="text-2xl font-semibold tracking-tight text-ink"
-              id="search-heading"
-            >
-              {archiveCopy.workspace.views.search}
-            </h2>
-            <ArchivePassageSearch
-              key={`${JSON.stringify(filters)}:${answerResetKey}`}
-              filters={filters}
-              mode={archiveSearchMode}
-              onModeChange={setArchiveSearchMode}
-              lexicalStrategy={archiveKeywordStrategy}
-              onLexicalStrategyChange={setArchiveKeywordStrategy}
-              disabled={isResearching || isDeleting}
-              onSelectCompany={selectCompany}
-            />
-          </section>
-          <div hidden={workspaceView !== "research"}>
-            <ResearchWorkflow
-              key={answerResetKey}
-              documents={documents}
-              documentIds={researchDocumentIds}
-              focusDocumentIds={focusIds}
-              filters={filters}
-              onBusyChange={setIsResearching}
-            />
-          </div>
+          {footer}
         </div>
-      </div>
+      </WorkspaceSidebar>
     </div>
   );
 }

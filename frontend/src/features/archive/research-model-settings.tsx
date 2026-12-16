@@ -33,7 +33,7 @@ function ModelSelect({
       </p>
       <select
         aria-describedby={`${id}-hint`}
-        className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
+        className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-2 py-2 text-xs focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint disabled:opacity-50"
         id={id}
         onChange={(event) => {
           const selected = models.find((model) => model === event.target.value);
@@ -74,7 +74,7 @@ export function ResearchModelSettings({
 }: ResearchModelSettingsProps) {
   return (
     <fieldset
-      className="ml-auto grid w-full min-w-0 max-w-sm grid-cols-2 gap-3"
+      className="grid min-w-0 grow basis-64 max-w-sm grid-cols-2 gap-3"
       disabled={disabled}
     >
       <legend className="sr-only">

@@ -218,7 +218,7 @@ export function DocumentWorkflow({
   return (
     <section
       aria-label="Document import and processing"
-      className="mb-6 rounded-2xl border border-line bg-surface p-5 sm:p-6"
+      className="@container mx-auto max-w-4xl rounded-2xl border border-line bg-surface p-4 sm:p-6"
     >
       <div className="mb-5 flex items-start justify-between gap-4">
         <div>
@@ -237,7 +237,7 @@ export function DocumentWorkflow({
           {archiveCopy.workspace.closeImport}
         </button>
       </div>
-      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]">
         <form className="min-w-0" onSubmit={handleSubmit}>
           <div className="space-y-5">
             <fieldset disabled={isUploading}>

@@ -101,6 +101,7 @@ export function ResearchWorkflow({
   filters,
   onBusyChange,
 }: ResearchWorkflowProps) {
+  const thread = useRef<HTMLDivElement>(null);
   const questionInputId = useId();
   const spellingHeadingId = useId();
   const searchModeId = useId();
@@ -265,6 +266,7 @@ export function ResearchWorkflow({
     researchInput: ResearchRequestInput,
     controller: AbortController,
   ) {
+    if (thread.current) thread.current.scrollTop = 0;
     setSubmittedScope(researchScopeKey(researchInput));
     let currentSession = beginResearchSession(researchInput.mode);
     setSession(currentSession);
@@ -358,110 +360,223 @@ export function ResearchWorkflow({
   );
 
   return (
-    <section aria-labelledby="research-heading" className="pt-6">
-      <h2
-        className="text-3xl font-semibold tracking-tight text-ink"
-        id="research-heading"
-        tabIndex={-1}
+    <section
+      aria-labelledby="research-heading"
+      className="flex h-full min-h-0 flex-col px-4 pb-4"
+    >
+      <div
+        ref={thread}
+        data-testid="research-scroll"
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
       >
-        {archiveCopy.research.heading}
-      </h2>
-      <p className="mt-2 max-w-2xl text-sm leading-6 text-muted">
-        {archiveCopy.research.description}
-      </p>
+        <div className="mx-auto flex min-h-full max-w-[50rem] flex-col py-6 wrap-anywhere">
+          <div
+            className={
+              submittedScope === undefined && !errorMessage
+                ? "my-auto text-center"
+                : "sr-only"
+            }
+          >
+            <svg
+              className="mx-auto mb-4 text-accent"
+              width="40"
+              height="40"
+              viewBox="0 0 40 40"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4 13 20 5l16 8-16 8z" fill="var(--color-accent-tint)" />
+              <path d="m4 20 16 8 16-8M4 27l16 8 16-8" />
+            </svg>
+            <h2
+              className="text-2xl font-semibold tracking-tight"
+              id="research-heading"
+              tabIndex={-1}
+            >
+              {archiveCopy.research.heading}
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-subtle">
+              {archiveCopy.research.description}
+            </p>
+          </div>
+          {submittedScope !== undefined && !scopeChanged && (
+            <p className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-surface-raised px-4 py-3 text-sm leading-6">
+              {question}
+            </p>
+          )}
+          <div aria-live="polite" className="mt-7">
+            {missingFocus.map((item) => (
+              <p key={item.document_id} className="mb-2 text-sm text-muted">
+                {archiveCopy.focus.missing}: {item.title}
+              </p>
+            ))}
+            {session.status === "RUNNING" ? (
+              <ResearchProgress session={session} />
+            ) : null}
 
-      <form className="mt-5" onSubmit={handleSubmit}>
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-          {modelOptions && searchModeAvailable ? (
-            <div className="flex max-w-full items-center gap-2">
-              <label
-                className="shrink-0 text-sm font-semibold text-muted"
-                htmlFor={searchModeId}
+            {scopeChanged ? (
+              <p className="text-sm text-muted">
+                {archiveCopy.research.scopeChanged}
+              </p>
+            ) : null}
+            {!scopeChanged && errorMessage !== undefined ? (
+              <p
+                className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
+                role="alert"
               >
-                {archiveCopy.research.searchModeLabel}
-              </label>
-              <select
-                aria-describedby={
-                  searchMode !== "standard" ? `${searchModeId}-hint` : undefined
+                {errorMessage}
+              </p>
+            ) : null}
+
+            {session.status === "INSUFFICIENT" ? (
+              <article className="rounded-2xl border border-warning-line bg-warning-tint p-5 text-warning">
+                {session.providerUsage !== undefined && (
+                  <ResearchUsageLine usage={session.providerUsage} />
+                )}
+                <h3 className="font-semibold">
+                  {archiveCopy.research.insufficientLabel}
+                </h3>
+                <p className="mt-2 text-sm leading-6">{session.message}</p>
+              </article>
+            ) : null}
+
+            {session.status === "FAILED" ? (
+              <article className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-danger">
+                <h3 className="font-semibold">
+                  {archiveCopy.research.failedLabel}
+                </h3>
+                <p className="mt-2 text-sm leading-6">{session.message}</p>
+                {session.rejectionDiagnostic !== undefined ? (
+                  <RejectionDiagnostic
+                    key={session.researchRequestId}
+                    diagnostic={session.rejectionDiagnostic}
+                    sources={session.retrievalContext ?? []}
+                    documents={documents}
+                  />
+                ) : null}
+              </article>
+            ) : null}
+
+            {session.status === "PROMPT_EXPORTED" &&
+            session.promptExport !== undefined &&
+            session.retrievalUsage !== undefined ? (
+              <PromptExportPanel
+                key={session.researchRequestId}
+                promptExport={session.promptExport}
+                usage={session.retrievalUsage}
+              />
+            ) : null}
+
+            {session.status === "SOURCES_LISTED" &&
+            session.sourceHits !== undefined &&
+            session.retrievalUsage !== undefined ? (
+              <SourcesOnlyPanel
+                context={session.sourceHits}
+                documents={documents}
+                usage={session.retrievalUsage}
+              />
+            ) : null}
+
+            {session.status === "COMPLETED" ? (
+              <div
+                className={
+                  previewSource
+                    ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
+                    : undefined
                 }
-                className="min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
-                disabled={isBusy}
-                id={searchModeId}
-                onChange={(event) => {
-                  const mode = event.target.value;
-                  if (isSearchMode(mode)) {
-                    setSearchMode(mode);
-                  }
-                }}
-                value={searchMode}
               >
-                <option value="standard">
-                  {archiveCopy.research.standardSearch}
-                </option>
-                {modelOptions.automatic_query_decomposition_enabled ? (
-                  <option value="automatic">
-                    {archiveCopy.research.automaticSearch}
-                  </option>
-                ) : null}
-                {modelOptions.query_decomposition_enabled ? (
-                  <option value="decomposition">
-                    {archiveCopy.research.decomposedSearch}
-                  </option>
-                ) : null}
-                {modelOptions.luna_reranking_enabled ? (
-                  <>
-                    <option value="luna">
-                      {archiveCopy.research.lunaRerankedSearch}
-                    </option>
-                    <option value="pointwise">
-                      {archiveCopy.research.pointwiseSearch}
-                    </option>
-                  </>
-                ) : null}
-              </select>
-            </div>
-          ) : null}
-          {modelOptions?.provider_enabled ? (
-            <KeywordStrategySelect
-              value={lexicalStrategy}
-              onChange={setLexicalStrategy}
-              disabled={isBusy}
-            />
+                <article className="min-w-0">
+                  {session.providerUsage !== undefined && (
+                    <ResearchUsageLine usage={session.providerUsage} />
+                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
+                    <h3 className="text-lg font-semibold text-ink">
+                      {archiveCopy.research.resultLabel}
+                    </h3>
+                    <span
+                      className={`rounded-full px-3 py-1 text-xs font-bold ${session.coverage === "PARTIAL" ? "bg-warning-tint text-warning" : "bg-success-tint text-success"}`}
+                    >
+                      {archiveCopy.research.coverageLabel}: {session.coverage}
+                    </span>
+                  </div>
+                  {missingSources && (
+                    <button
+                      type="button"
+                      className="mt-3 text-sm font-semibold text-accent underline"
+                      onClick={() => void retryMissingSources()}
+                    >
+                      {archiveCopy.citation.retryMissing}
+                    </button>
+                  )}
+                  {session.coverage === "PARTIAL" ? (
+                    <p className="mt-4 rounded-2xl border border-warning-line bg-warning-tint px-4 py-3 text-sm text-warning">
+                      {archiveCopy.research.partialCoverageNote}
+                    </p>
+                  ) : null}
+                  <ol className="mt-5 space-y-6">
+                    {session.statements.map((statement) => (
+                      <li key={statement.statementId}>
+                        <p className="text-base leading-7 text-ink">
+                          {statement.text}
+                        </p>
+                        <ol className="mt-3 space-y-3">
+                          {groupAdjacentCitations(statement.citations).map(
+                            (group) => (
+                              <ResearchCitationItem
+                                group={group}
+                                scope={
+                                  group.first.retrievalRank
+                                    ? session.retrievalContext?.[
+                                        group.first.retrievalRank - 1
+                                      ]?.scope
+                                    : undefined
+                                }
+                                isBusy={isBusy}
+                                key={group.first.evidenceSpanId}
+                                onOpen={openCitation}
+                                statementId={statement.statementId}
+                              />
+                            ),
+                          )}
+                        </ol>
+                      </li>
+                    ))}
+                  </ol>
+                </article>
+                {previewSource && (
+                  <CitationPreview
+                    headingRef={previewHeading}
+                    onClose={closeCitation}
+                    source={previewSource}
+                  />
+                )}
+              </div>
+            ) : null}
+          </div>
+          {session.retrievalContext !== undefined ? (
+            <details
+              key={session.researchRequestId}
+              className="mt-6 border-t border-line pt-4"
+              data-testid="research-details"
+            >
+              <summary className="cursor-pointer text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent">
+                {archiveCopy.research.detailsLabel}
+              </summary>
+              <RetrievalContext
+                sources={session.retrievalContext}
+                documents={documents}
+              />
+            </details>
           ) : null}
         </div>
-        {isLunaSearchMode(searchMode) &&
-        modelOptions?.luna_monthly_used != null &&
-        modelOptions.luna_monthly_limit != null ? (
-          <p className="mt-2 text-xs text-muted">
-            Luna calls this month (UTC) · {modelOptions.luna_monthly_used} of{" "}
-            {modelOptions.luna_monthly_limit} used ·{" "}
-            {Math.max(
-              0,
-              modelOptions.luna_monthly_limit - modelOptions.luna_monthly_used,
-            )}{" "}
-            remaining
-            {modelOptions.luna_monthly_used >= modelOptions.luna_monthly_limit
-              ? " · Monthly limit reached. New searches will use standard selection."
-              : null}
-          </p>
-        ) : null}
-        {session.progressStages.includes("LUNA_FALLBACK") ? (
-          <p role="status" className="mt-2 text-xs">
-            Luna reranking was unavailable. This search used standard passage
-            selection.
-          </p>
-        ) : null}
-        {searchModeAvailable && searchMode !== "standard" ? (
-          <p className="mt-2 text-xs text-muted" id={`${searchModeId}-hint`}>
-            {searchMode === "pointwise"
-              ? archiveCopy.research.pointwiseHint
-              : searchMode === "luna"
-                ? archiveCopy.research.lunaRerankedSearchHint
-                : searchMode === "automatic"
-                  ? archiveCopy.research.automaticSearchHint
-                  : archiveCopy.research.decomposedSearchHint}
-          </p>
-        ) : null}
+      </div>{" "}
+      <form
+        className="mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-lg focus-within:border-accent-deep"
+        onSubmit={handleSubmit}
+      >
         {isLoadingModelOptions ? (
           <p className="mt-5 text-sm text-muted" role="status">
             {archiveCopy.research.modelOptionsLoading}
@@ -484,40 +599,150 @@ export function ResearchWorkflow({
             {archiveCopy.research.deterministicMode}
           </p>
         ) : null}
-        <fieldset className="mt-5" aria-describedby={`${outputModeId}-hint`}>
-          <legend className="text-sm font-semibold text-muted">
-            {archiveCopy.researchOutput.modeLegend}
-          </legend>
-          <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-            {OUTPUT_MODES.map((mode) => (
-              <label
-                className="inline-flex items-center gap-2 text-sm text-ink"
-                key={mode}
-              >
-                <input
-                  checked={outputMode === mode}
+        <details className="mb-2 text-xs text-muted">
+          <summary className="w-fit cursor-pointer py-1 font-semibold hover:text-accent">
+            {archiveCopy.researchOutput.modes[outputMode]} · Search settings
+          </summary>
+          <div className="py-3">
+            {" "}
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+              {modelOptions && searchModeAvailable ? (
+                <div className="flex max-w-full items-center gap-2">
+                  <label
+                    className="shrink-0 text-sm font-semibold text-muted"
+                    htmlFor={searchModeId}
+                  >
+                    {archiveCopy.research.searchModeLabel}
+                  </label>
+                  <select
+                    aria-describedby={
+                      searchMode !== "standard"
+                        ? `${searchModeId}-hint`
+                        : undefined
+                    }
+                    className="min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+                    disabled={isBusy}
+                    id={searchModeId}
+                    onChange={(event) => {
+                      const mode = event.target.value;
+                      if (isSearchMode(mode)) {
+                        setSearchMode(mode);
+                      }
+                    }}
+                    value={searchMode}
+                  >
+                    <option value="standard">
+                      {archiveCopy.research.standardSearch}
+                    </option>
+                    {modelOptions.automatic_query_decomposition_enabled ? (
+                      <option value="automatic">
+                        {archiveCopy.research.automaticSearch}
+                      </option>
+                    ) : null}
+                    {modelOptions.query_decomposition_enabled ? (
+                      <option value="decomposition">
+                        {archiveCopy.research.decomposedSearch}
+                      </option>
+                    ) : null}
+                    {modelOptions.luna_reranking_enabled ? (
+                      <>
+                        <option value="luna">
+                          {archiveCopy.research.lunaRerankedSearch}
+                        </option>
+                        <option value="pointwise">
+                          {archiveCopy.research.pointwiseSearch}
+                        </option>
+                      </>
+                    ) : null}
+                  </select>
+                </div>
+              ) : null}
+              {modelOptions?.provider_enabled ? (
+                <KeywordStrategySelect
+                  value={lexicalStrategy}
+                  onChange={setLexicalStrategy}
                   disabled={isBusy}
-                  name={outputModeId}
-                  onChange={() => setOutputMode(mode)}
-                  type="radio"
-                  value={mode}
                 />
-                {archiveCopy.researchOutput.modes[mode]}
-              </label>
-            ))}
+              ) : null}
+            </div>
+            {isLunaSearchMode(searchMode) &&
+            modelOptions?.luna_monthly_used != null &&
+            modelOptions.luna_monthly_limit != null ? (
+              <p className="mt-2 text-xs text-muted">
+                Luna calls this month (UTC) · {modelOptions.luna_monthly_used}{" "}
+                of {modelOptions.luna_monthly_limit} used ·{" "}
+                {Math.max(
+                  0,
+                  modelOptions.luna_monthly_limit -
+                    modelOptions.luna_monthly_used,
+                )}{" "}
+                remaining
+                {modelOptions.luna_monthly_used >=
+                modelOptions.luna_monthly_limit
+                  ? " · Monthly limit reached. New searches will use standard selection."
+                  : null}
+              </p>
+            ) : null}
+            {session.progressStages.includes("LUNA_FALLBACK") ? (
+              <p role="status" className="mt-2 text-xs">
+                Luna reranking was unavailable. This search used standard
+                passage selection.
+              </p>
+            ) : null}
+            {searchModeAvailable && searchMode !== "standard" ? (
+              <p
+                className="mt-2 text-xs text-muted"
+                id={`${searchModeId}-hint`}
+              >
+                {searchMode === "pointwise"
+                  ? archiveCopy.research.pointwiseHint
+                  : searchMode === "luna"
+                    ? archiveCopy.research.lunaRerankedSearchHint
+                    : searchMode === "automatic"
+                      ? archiveCopy.research.automaticSearchHint
+                      : archiveCopy.research.decomposedSearchHint}
+              </p>
+            ) : null}
+            <fieldset
+              className="mt-5"
+              aria-describedby={`${outputModeId}-hint`}
+            >
+              <legend className="text-sm font-semibold text-muted">
+                {archiveCopy.researchOutput.modeLegend}
+              </legend>
+              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
+                {OUTPUT_MODES.map((mode) => (
+                  <label
+                    className="inline-flex items-center gap-2 text-sm text-ink"
+                    key={mode}
+                  >
+                    <input
+                      checked={outputMode === mode}
+                      disabled={isBusy}
+                      name={outputModeId}
+                      onChange={() => setOutputMode(mode)}
+                      type="radio"
+                      value={mode}
+                    />
+                    {archiveCopy.researchOutput.modes[mode]}
+                  </label>
+                ))}
+              </div>
+              <p
+                className="mt-2 text-xs text-muted"
+                id={`${outputModeId}-hint`}
+              >
+                {archiveCopy.researchOutput.modeHints[outputMode]}
+              </p>
+            </fieldset>
           </div>
-          <p className="mt-2 text-xs text-muted" id={`${outputModeId}-hint`}>
-            {archiveCopy.researchOutput.modeHints[outputMode]}
-          </p>
-        </fieldset>
-        <label
-          className="mt-5 block text-sm font-semibold text-ink"
-          htmlFor={questionInputId}
-        >
+        </details>{" "}
+        <label className="sr-only" htmlFor={questionInputId}>
           {archiveCopy.research.questionLabel}
         </label>
         <textarea
-          className="mt-2 block min-h-28 w-full resize-y rounded-xl border border-line-strong bg-canvas px-4 py-3 text-base leading-7 text-ink outline-none placeholder:text-subtle focus:border-accent focus:ring-3 focus:ring-accent-tint"
+          rows={1}
+          className="block min-h-7 max-h-[18dvh] w-full resize-none bg-transparent text-base leading-6 text-ink outline-none placeholder:text-subtle [field-sizing:content]"
           disabled={isBusy}
           id={questionInputId}
           maxLength={2_000}
@@ -570,9 +795,20 @@ export function ResearchWorkflow({
             </div>
           </aside>
         )}
-        <div className="mt-5 flex flex-wrap items-end justify-between gap-4">
+        <div className="mt-2 flex flex-wrap items-end gap-3 border-t border-line pt-2">
+          {modelOptions?.provider_enabled ? (
+            <ResearchModelSettings
+              disabled={isBusy}
+              generationModel={generationModel}
+              generationModels={modelOptions.generation_models}
+              onGenerationModelChange={setGenerationModel}
+              onSupportModelChange={setSupportModel}
+              supportModel={supportModel}
+              supportModels={modelOptions.support_models}
+            />
+          ) : null}
           <button
-            className="inline-flex items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
+            className="ml-auto inline-flex items-center justify-center rounded-xl bg-accent-solid px-4 py-2.5 text-xs font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
             disabled={
               isBusy ||
               !modelSelectionReady ||
@@ -587,184 +823,8 @@ export function ResearchWorkflow({
                 ? archiveCopy.research.submitIdle
                 : archiveCopy.researchOutput.submit[outputMode]}
           </button>
-          {modelOptions?.provider_enabled ? (
-            <ResearchModelSettings
-              disabled={isBusy}
-              generationModel={generationModel}
-              generationModels={modelOptions.generation_models}
-              onGenerationModelChange={setGenerationModel}
-              onSupportModelChange={setSupportModel}
-              supportModel={supportModel}
-              supportModels={modelOptions.support_models}
-            />
-          ) : null}
         </div>
       </form>
-
-      <div aria-live="polite" className="mt-7">
-        {missingFocus.map((item) => (
-          <p key={item.document_id} className="mb-2 text-sm text-muted">
-            {archiveCopy.focus.missing}: {item.title}
-          </p>
-        ))}
-        {session.status === "RUNNING" ? (
-          <ResearchProgress session={session} />
-        ) : null}
-
-        {scopeChanged ? (
-          <p className="text-sm text-muted">
-            {archiveCopy.research.scopeChanged}
-          </p>
-        ) : null}
-        {!scopeChanged && errorMessage !== undefined ? (
-          <p
-            className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
-            role="alert"
-          >
-            {errorMessage}
-          </p>
-        ) : null}
-
-        {session.status === "INSUFFICIENT" ? (
-          <article className="rounded-2xl border border-warning-line bg-warning-tint p-5 text-warning">
-            {session.providerUsage !== undefined && (
-              <ResearchUsageLine usage={session.providerUsage} />
-            )}
-            <h3 className="font-semibold">
-              {archiveCopy.research.insufficientLabel}
-            </h3>
-            <p className="mt-2 text-sm leading-6">{session.message}</p>
-          </article>
-        ) : null}
-
-        {session.status === "FAILED" ? (
-          <article className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-danger">
-            <h3 className="font-semibold">
-              {archiveCopy.research.failedLabel}
-            </h3>
-            <p className="mt-2 text-sm leading-6">{session.message}</p>
-            {session.rejectionDiagnostic !== undefined ? (
-              <RejectionDiagnostic
-                key={session.researchRequestId}
-                diagnostic={session.rejectionDiagnostic}
-                sources={session.retrievalContext ?? []}
-                documents={documents}
-              />
-            ) : null}
-          </article>
-        ) : null}
-
-        {session.status === "PROMPT_EXPORTED" &&
-        session.promptExport !== undefined &&
-        session.retrievalUsage !== undefined ? (
-          <PromptExportPanel
-            key={session.researchRequestId}
-            promptExport={session.promptExport}
-            usage={session.retrievalUsage}
-          />
-        ) : null}
-
-        {session.status === "SOURCES_LISTED" &&
-        session.sourceHits !== undefined &&
-        session.retrievalUsage !== undefined ? (
-          <SourcesOnlyPanel
-            context={session.sourceHits}
-            documents={documents}
-            usage={session.retrievalUsage}
-          />
-        ) : null}
-
-        {session.status === "COMPLETED" ? (
-          <div
-            className={
-              previewSource
-                ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
-                : undefined
-            }
-          >
-            <article className="min-w-0">
-              {session.providerUsage !== undefined && (
-                <ResearchUsageLine usage={session.providerUsage} />
-              )}
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-                <h3 className="text-lg font-semibold text-ink">
-                  {archiveCopy.research.resultLabel}
-                </h3>
-                <span
-                  className={`rounded-full px-3 py-1 text-xs font-bold ${session.coverage === "PARTIAL" ? "bg-warning-tint text-warning" : "bg-success-tint text-success"}`}
-                >
-                  {archiveCopy.research.coverageLabel}: {session.coverage}
-                </span>
-              </div>
-              {missingSources && (
-                <button
-                  type="button"
-                  className="mt-3 text-sm font-semibold text-accent underline"
-                  onClick={() => void retryMissingSources()}
-                >
-                  {archiveCopy.citation.retryMissing}
-                </button>
-              )}
-              {session.coverage === "PARTIAL" ? (
-                <p className="mt-4 rounded-2xl border border-warning-line bg-warning-tint px-4 py-3 text-sm text-warning">
-                  {archiveCopy.research.partialCoverageNote}
-                </p>
-              ) : null}
-              <ol className="mt-5 space-y-6">
-                {session.statements.map((statement) => (
-                  <li key={statement.statementId}>
-                    <p className="text-base leading-7 text-ink">
-                      {statement.text}
-                    </p>
-                    <ol className="mt-3 space-y-3">
-                      {groupAdjacentCitations(statement.citations).map(
-                        (group) => (
-                          <ResearchCitationItem
-                            group={group}
-                            scope={
-                              group.first.retrievalRank
-                                ? session.retrievalContext?.[
-                                    group.first.retrievalRank - 1
-                                  ]?.scope
-                                : undefined
-                            }
-                            isBusy={isBusy}
-                            key={group.first.evidenceSpanId}
-                            onOpen={openCitation}
-                            statementId={statement.statementId}
-                          />
-                        ),
-                      )}
-                    </ol>
-                  </li>
-                ))}
-              </ol>
-            </article>
-            {previewSource && (
-              <CitationPreview
-                headingRef={previewHeading}
-                onClose={closeCitation}
-                source={previewSource}
-              />
-            )}
-          </div>
-        ) : null}
-      </div>
-      {session.retrievalContext !== undefined ? (
-        <details
-          key={session.researchRequestId}
-          className="mt-6 border-t border-line pt-4"
-          data-testid="research-details"
-        >
-          <summary className="cursor-pointer text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent">
-            {archiveCopy.research.detailsLabel}
-          </summary>
-          <RetrievalContext
-            sources={session.retrievalContext}
-            documents={documents}
-          />
-        </details>
-      ) : null}
     </section>
   );
 }
