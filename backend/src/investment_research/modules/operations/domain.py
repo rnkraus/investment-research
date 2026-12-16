@@ -129,6 +129,25 @@ class ResearchUsageSummary(BaseModel):
     unknown_usage_attempts: PublicUsageAmount
 
 
+class ResearchModelUse(BaseModel):
+    """One provider model a research request invoked, without content or cost."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: ProviderOperationKind
+    provider: ProviderIdentifier
+    model: ProviderIdentifier
+
+
+class ResearchUsageReport(BaseModel):
+    """Recorded usage and invoked models of one request; no summary means nothing recorded."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    summary: ResearchUsageSummary | None
+    models: tuple[ResearchModelUse, ...]
+
+
 class ProviderUsage(BaseModel):
     """Provider-reported bounded input and output units for one external call."""
 

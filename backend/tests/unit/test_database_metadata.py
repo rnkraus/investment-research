@@ -9,6 +9,8 @@ EXPECTED_TABLE_NAMES = {
     "chunk_sets",
     "chunks",
     "companies",
+    "conversation_turns",
+    "conversations",
     "document_companies",
     "document_company_revisions",
     "document_source_attribution_edits",

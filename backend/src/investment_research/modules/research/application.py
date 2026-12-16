@@ -94,6 +94,7 @@ class AnswerResearchRequestService:
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
         on_context: Callable[[AnswerGenerationInput], None] | None = None,
         on_rejection: RejectionDiagnostic | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ValidatedAnswerResult:
         """Return only the validated terminal result of one research request."""
 
@@ -105,6 +106,7 @@ class AnswerResearchRequestService:
                     progress=progress,
                     on_context=on_context,
                     on_rejection=on_rejection,
+                    on_recorded=on_recorded,
                 )
             except Exception as error:
                 if span is not None:
@@ -138,13 +140,18 @@ class AnswerResearchRequestService:
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
         on_context: Callable[[AnswerGenerationInput], None] | None,
         on_rejection: RejectionDiagnostic | None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ValidatedAnswerResult:
         """Run the shared context builder and the selected generation service in the span."""
 
         context_service = self.context_service
         generation_service = context_service.generation_service_for(retrieval_input)
         research_context = context_service.build_with_service(
-            generation_service, context, retrieval_input, progress=progress
+            generation_service,
+            context,
+            retrieval_input,
+            progress=progress,
+            on_recorded=on_recorded,
         )
         retrieval_result = research_context.retrieval_result
         try:

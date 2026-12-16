@@ -66,7 +66,13 @@ export type DocumentListFilters = Pick<
 export type ResearchModel = components["schemas"]["ResearchModel"];
 export type ResearchModelOptions =
   components["schemas"]["ResearchModelOptions"];
-export type ResearchStreamEvent = components["schemas"]["ResearchStreamEvent"];
+/** Chat identifiers, sent only for requests that carry `conversation`. */
+export type ResearchTurnEvent = components["schemas"]["ResearchTurnEvent"];
+/** Events of a standalone request; the stream guard still rejects `research.turn`. */
+export type ResearchStreamEvent = Exclude<
+  components["schemas"]["ResearchStreamEvent"],
+  ResearchTurnEvent
+>;
 export type QuestionSpellingSuggestion =
   components["schemas"]["QuestionSpellingSuggestion"];
 export type QuestionSpellingEdit =

@@ -72,6 +72,14 @@ class AnswerState(StrEnum):
         return target in transitions.get(self, set())
 
 
+class ResearchOutputMode(StrEnum):
+    """What the client receives from one research request built on the shared context."""
+
+    ANSWER = "answer"
+    PROMPT_EXPORT = "prompt_export"
+    SOURCES_ONLY = "sources_only"
+
+
 class CoverageStatus(StrEnum):
     """Archive-evidence coverage communicated by a terminal answer."""
 

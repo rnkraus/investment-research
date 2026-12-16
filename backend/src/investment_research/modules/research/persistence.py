@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import Self
 from uuid import UUID, uuid4
 
+from psycopg.errors import UniqueViolation
 from sqlalchemy import (
     CheckConstraint,
     DateTime,
@@ -18,10 +19,19 @@ from sqlalchemy import (
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.conversation_persistence import (
+    SqlAlchemyConversationRepository,
+)
+from investment_research.modules.research.conversations import (
+    ConversationStaleHistoryError,
+    ConversationSubmissionConflictError,
+    ConversationTurnAdmission,
+)
 from investment_research.modules.research.domain import (
     Answer,
     AnswerState,
@@ -35,6 +45,30 @@ from investment_research.modules.research.domain import (
     StatementType,
     TemporalMode,
 )
+
+_SUBMISSION_CONFLICT_CONSTRAINTS = frozenset(
+    {
+        "uq_conversation_turns_workspace_id_submission_key",
+        "pk_conversations",
+        "pk_conversation_turns",
+    }
+)
+_STALE_HISTORY_CONSTRAINTS = frozenset(
+    {"uq_conversation_turns_workspace_id_conversation_id_ordinal"}
+)
+
+
+def _admission_conflict(error: IntegrityError) -> Exception:
+    """Translate only known admission races; any other integrity failure stays visible."""
+
+    constraint = (
+        error.orig.diag.constraint_name if isinstance(error.orig, UniqueViolation) else None
+    )
+    if constraint in _SUBMISSION_CONFLICT_CONSTRAINTS:
+        return ConversationSubmissionConflictError("submission was admitted concurrently")
+    if constraint in _STALE_HISTORY_CONSTRAINTS:
+        return ConversationStaleHistoryError("conversation history changed")
+    return error
 
 
 class ResearchRequestRow(Base):
@@ -323,11 +357,32 @@ class SqlAlchemyResearchRepository:
     def __init__(self, session: Session) -> None:
         self._session = session
 
-    def add_request(self, context: WorkspaceContext, request: ResearchRequest) -> None:
-        """Stage one immutable request inside the active workspace."""
+    def add_request(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        conversation_turn: ConversationTurnAdmission | None = None,
+    ) -> None:
+        """Stage one immutable request, and its conversation turn in the same transaction."""
 
         self._require_scope(context, request.workspace_id)
-        self._session.add(ResearchRequestRow.from_domain(request))
+        if conversation_turn is None:
+            self._session.add(ResearchRequestRow.from_domain(request))
+            return
+
+        conversations = SqlAlchemyConversationRepository(self._session)
+        try:
+            with self._session.begin_nested():
+                # Global lock order: documents, conversations, requests, turns. Inserting the new
+                # request first takes the source-guard document locks before the conversation lock.
+                self._session.add(ResearchRequestRow.from_domain(request))
+                self._session.flush()
+                conversations.lock_for_admission(context, conversation_turn, request.created_at)
+                self._session.flush()
+                conversations.stage_turn(context, conversation_turn, request.id, request.created_at)
+                self._session.flush()
+        except IntegrityError as error:
+            raise _admission_conflict(error) from None
 
     def get_request_by_id(
         self,

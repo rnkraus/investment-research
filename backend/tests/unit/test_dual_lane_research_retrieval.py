@@ -901,10 +901,15 @@ def test_dual_lane_retrieval_persists_request_before_providers_and_result_afterw
             document_ids=(DOCUMENT_ID,),
         ),
         progress=lambda request_id, stage: events.append(f"{request_id}:{stage}"),
+        # A chat announces its identifiers only after the request transaction has closed.
+        on_recorded=lambda request_id: events.append(
+            f"recorded:{request_id}:{unit_of_work.active}"
+        ),
     )
 
     assert events == [
         "database",
+        f"recorded:{REQUEST_ID}:False",
         f"{REQUEST_ID}:EMBEDDING_QUESTION",
         "embedding",
         f"{REQUEST_ID}:SEARCHING_SOURCES",
@@ -938,6 +943,7 @@ def test_dual_lane_retrieval_persists_request_before_providers_and_result_afterw
     unit_of_work.research_mock.add_request.assert_called_once_with(
         make_context(),
         result.request,
+        None,
     )
 
     embedding_request = embedding_mock.embed.call_args.args[0]

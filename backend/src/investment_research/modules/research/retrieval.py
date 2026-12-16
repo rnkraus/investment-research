@@ -28,6 +28,7 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalInput,
     ResearchRetrievalResult,
 )
+from investment_research.modules.research.conversations import ConversationTurnAdmission
 from investment_research.modules.research.domain import ResearchRequest, TemporalMode
 from investment_research.modules.research.errors import (
     ResearchProviderUnavailableError,
@@ -315,8 +316,13 @@ class RetrieveResearchService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchRetrievalResult:
-        """Run the configured bounded retrieval mode and persist one coherent result."""
+        """Run the configured bounded retrieval mode and persist one coherent result.
+
+        ``on_recorded`` receives the request ID once the request and any conversation turn are
+        committed, so a caller can announce durable identifiers before provider calls finish.
+        """
 
         mode = retrieval_input.effective_query_decomposition_mode
         if mode is QueryDecompositionMode.ALWAYS and not self.query_decomposition_enabled:
@@ -370,6 +376,8 @@ class RetrieveResearchService:
                     retrieval_run_id=retrieval_run_id,
                     started_at=started_at,
                     progress=progress,
+                    on_recorded=on_recorded,
+                    conversation_turn=retrieval_input.conversation_turn,
                     decomposition_mode=mode,
                     rerank_with_luna=retrieval_input.rerank_with_luna,
                     pointwise=retrieval_input.luna_strategy == "pointwise",
@@ -383,6 +391,8 @@ class RetrieveResearchService:
                     retrieval_run_id=retrieval_run_id,
                     started_at=started_at,
                     progress=progress,
+                    on_recorded=on_recorded,
+                    conversation_turn=retrieval_input.conversation_turn,
                 )
             if span is not None:
                 span.set_attribute(
@@ -431,11 +441,13 @@ class RetrieveResearchService:
         retrieval_run_id: UUID,
         started_at: datetime,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
+        on_recorded: Callable[[UUID], None] | None,
+        conversation_turn: ConversationTurnAdmission | None,
     ) -> ResearchRetrievalResult:
         """Retain the credential-free lexical regression path."""
 
         with self._unit_of_work_factory() as unit_of_work:
-            unit_of_work.research.add_request(context, request)
+            unit_of_work.research.add_request(context, request, conversation_turn)
             if progress is not None:
                 progress(request.id, "SEARCHING_SOURCES")
             snapshot = self._read_scopes(unit_of_work, context, query)
@@ -486,6 +498,9 @@ class RetrieveResearchService:
                 for candidate, hit in zip(candidates, hits, strict=True)
             )
 
+        # The lexical path has no provider call; its single transaction is now committed.
+        if on_recorded is not None:
+            on_recorded(request.id)
         return ResearchRetrievalResult(
             request=request,
             retrieval_run=run,
@@ -522,6 +537,8 @@ class RetrieveResearchService:
         retrieval_run_id: UUID,
         started_at: datetime,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
+        on_recorded: Callable[[UUID], None] | None,
+        conversation_turn: ConversationTurnAdmission | None,
         decomposition_mode: QueryDecompositionMode,
         rerank_with_luna: bool,
         pointwise: bool,
@@ -532,7 +549,11 @@ class RetrieveResearchService:
         if dependencies is None:
             raise RuntimeError("M1 query retrieval dependencies are required")
 
-        document_version_ids = self._add_dual_lane_request(context, request, query)
+        document_version_ids = self._add_dual_lane_request(
+            context, request, query, conversation_turn
+        )
+        if on_recorded is not None:
+            on_recorded(request.id)
         additional_queries = self._plan_additional_queries(
             context,
             request,
@@ -632,11 +653,12 @@ class RetrieveResearchService:
         context: WorkspaceContext,
         request: ResearchRequest,
         query: LexicalSearchQuery,
+        conversation_turn: ConversationTurnAdmission | None,
     ) -> tuple[UUID, ...] | None:
-        """Persist the request before any provider call and pin requested document versions."""
+        """Persist the request and its turn before any provider call; pin document versions."""
 
         with self._unit_of_work_factory() as unit_of_work:
-            unit_of_work.research.add_request(context, request)
+            unit_of_work.research.add_request(context, request, conversation_turn)
             if not query.filters.document_ids:
                 return None
             versions = unit_of_work.dense_qualifier.current_document_version_ids(

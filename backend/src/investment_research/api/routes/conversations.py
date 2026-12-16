@@ -1,0 +1,197 @@
+"""Workspace-scoped conversation listing, stored history, rename, and permanent deletion.
+
+Every endpoint reads stored records only; none retrieves, generates, or calls a provider.
+"""
+
+from typing import Annotated, Any
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request, Response, status
+from sqlalchemy.exc import SQLAlchemyError
+
+from investment_research.api.contracts import ErrorCode, ErrorResponse
+from investment_research.api.conversation_contracts import (
+    ConversationDetail,
+    ConversationListQuery,
+    ConversationPage,
+    ConversationRenameInput,
+    ConversationSummary,
+    InvalidConversationCursorError,
+    decode_conversation_cursor,
+    encode_conversation_cursor,
+    to_conversation_detail,
+    to_conversation_summary,
+)
+from investment_research.api.dependencies import (
+    ManageConversationsServiceDependency,
+    ReadConversationHistoryServiceDependency,
+    WorkspaceContextDependency,
+)
+from investment_research.api.errors import ApiError
+from investment_research.modules.research.conversations import (
+    ConversationBusyError,
+    ConversationError,
+    ConversationNotFoundError,
+    ConversationStaleHistoryError,
+    ConversationSubmissionConflictError,
+    ConversationTurnLimitError,
+)
+
+
+def conversation_api_error(error: ConversationError) -> ApiError:
+    """Translate a conversation rule violation into its stable public error."""
+
+    if isinstance(error, ConversationNotFoundError):
+        return ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="conversation not found")
+    if isinstance(error, ConversationStaleHistoryError):
+        return ApiError(
+            status_code=409,
+            code=ErrorCode.CONVERSATION_STALE,
+            message="conversation history changed; reload it before continuing",
+        )
+    if isinstance(error, ConversationBusyError):
+        return ApiError(
+            status_code=409,
+            code=ErrorCode.CONVERSATION_BUSY,
+            message="a turn of this conversation is still running",
+        )
+    if isinstance(error, ConversationSubmissionConflictError):
+        return ApiError(
+            status_code=409,
+            code=ErrorCode.SUBMISSION_KEY_REUSED,
+            message="submission key was already used for a different request",
+        )
+    if isinstance(error, ConversationTurnLimitError):
+        return ApiError(
+            status_code=409,
+            code=ErrorCode.CONVERSATION_TURN_LIMIT,
+            message="conversation reached its turn limit; start a new chat",
+        )
+    return ApiError(
+        status_code=500, code=ErrorCode.INTERNAL_ERROR, message="conversation request failed"
+    )
+
+
+def require_single_query_parameters(request: Request) -> None:
+    """Reject repeated scalar query fields instead of choosing an ambiguous last value."""
+
+    if (request.method != "GET" and request.query_params) or any(
+        len(request.query_params.getlist(key)) != 1 for key in request.query_params
+    ):
+        raise ApiError(
+            status_code=422, code=ErrorCode.INVALID_REQUEST, message="conversation query is invalid"
+        )
+
+
+router = APIRouter(
+    prefix="/api/v1/conversations",
+    tags=["conversations"],
+    dependencies=[Depends(require_single_query_parameters)],
+)
+_ERRORS: dict[int | str, dict[str, Any]] = {
+    code: {"model": ErrorResponse} for code in (404, 422, 500)
+}
+
+
+@router.get(
+    "",
+    response_model=ConversationPage,
+    responses={code: {"model": ErrorResponse} for code in (422, 500)},
+)
+def list_conversations(
+    query: Annotated[ConversationListQuery, Query()],
+    service: ManageConversationsServiceDependency,
+    context: WorkspaceContextDependency,
+) -> ConversationPage:
+    """List one page of the workspace's chats by latest activity, metadata only."""
+
+    try:
+        after = None if query.cursor is None else decode_conversation_cursor(query.cursor)
+        page = service.page(context, page_size=query.page_size, after=after)
+    except InvalidConversationCursorError:
+        raise ApiError(
+            status_code=422,
+            code=ErrorCode.INVALID_REQUEST,
+            message="conversation cursor is invalid",
+        ) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="conversations could not be read",
+        ) from None
+    return ConversationPage(
+        items=tuple(to_conversation_summary(item) for item in page.items),
+        next_cursor=None
+        if page.next_after is None
+        else encode_conversation_cursor(*page.next_after),
+    )
+
+
+@router.get("/{conversation_id}", response_model=ConversationDetail, responses=_ERRORS)
+def get_conversation(
+    conversation_id: UUID,
+    service: ReadConversationHistoryServiceDependency,
+    context: WorkspaceContextDependency,
+) -> ConversationDetail:
+    """Return the stored history; nothing is regenerated or re-retrieved."""
+
+    try:
+        history = service.read(context, conversation_id)
+    except ConversationError as error:
+        raise conversation_api_error(error) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="conversation could not be read",
+        ) from None
+    return to_conversation_detail(history)
+
+
+@router.patch("/{conversation_id}", response_model=ConversationSummary, responses=_ERRORS)
+def rename_conversation(
+    conversation_id: UUID,
+    payload: ConversationRenameInput,
+    service: ManageConversationsServiceDependency,
+    context: WorkspaceContextDependency,
+) -> ConversationSummary:
+    """Store a user-chosen title."""
+
+    try:
+        conversation = service.rename(context, conversation_id, payload.title)
+    except ConversationError as error:
+        raise conversation_api_error(error) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="conversation could not be renamed",
+        ) from None
+    return to_conversation_summary(conversation)
+
+
+@router.delete(
+    "/{conversation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses={code: {"model": ErrorResponse} for code in (404, 409, 422, 500)},
+)
+def delete_conversation(
+    conversation_id: UUID,
+    service: ManageConversationsServiceDependency,
+    context: WorkspaceContextDependency,
+) -> Response:
+    """Permanently delete the chat and only the research it owns; a running turn blocks it."""
+
+    try:
+        service.delete(context, conversation_id)
+    except ConversationError as error:
+        raise conversation_api_error(error) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="conversation could not be deleted",
+        ) from None
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

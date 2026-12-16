@@ -141,7 +141,8 @@ the M0 lease does not prematurely create stage records.
 
 | Entity | Meaning | Important properties |
 |---|---|---|
-| `Conversation` | Container for related research turns | Workspace, title, active status |
+| `Conversation` | Container for related research turns | Workspace, title and title source, active status, creation and latest activity |
+| `ConversationTurn` | Ordered membership of one existing `ResearchRequest` in a conversation | Ordinal, output mode, content-free state and failure, submission key, input fingerprint |
 | `ResearchRequest` | Immutable user question and effective context | Question, company/document filters, temporal mode, cutoff time |
 | `ResearchRoute` | Routing decision for a request | Structured lookup, hybrid retrieval, or explicit combination; reason and version |
 | `RetrievalRun` | One reproducible search execution | Query forms, filters, retrieval configuration, timing |
@@ -149,6 +150,13 @@ the M0 lease does not prematurely create stage records.
 | `ContextBundle` | Bounded evidence input sent to generation | Ordered candidate references and token budget |
 
 Conversation context may populate explicit filters for a new request. It never becomes evidence by itself.
+
+A turn references an immutable request instead of copying its question, prompt, or output; the
+derived title is the only text taken from a question. A client submission key admits at most one
+turn per workspace: the same key and input replay the recorded turn without a new run, while
+changed input, an outdated expected ordinal, or a still-running turn is rejected. The turn is
+staged in the same transaction as its request, before any provider call. Legacy requests remain
+standalone and are never wrapped into fabricated conversations.
 
 ### 3.6 Answers and evidence
 
@@ -220,6 +228,33 @@ ACTIVE → PURGE_PENDING → physical content removal
   receipt reads are exposed through the HTTP contract in `docs/11-m1-contracts.md` Section 3.4.
   The website implements explicit batch confirmation and pending/completed receipt tracking.
   Manual browser/build verification and live Pinecone deletion verification remain pending.
+
+### Conversation lifecycle
+
+```text
+turn: PENDING → COMPLETED | FAILED (content-free reason)
+      any state → REMOVED (its request was purged by document deletion)
+```
+
+- A `PENDING` turn older than 30 minutes is recorded as `FAILED/INTERRUPTED` when the conversation
+  is read, extended, or deleted, and when its run finishes late; it then no longer blocks
+  follow-ups or deletion and cannot later become `COMPLETED`.
+- Admission, chat deletion, and document deletion lock rows in one order: documents,
+  conversations, research requests, then turns.
+- Chat deletion is permanent and transactional. It removes the conversation, its turns, and only
+  the requests it owns with their answers, statements, evidence links, validations, and retrieval
+  history. Documents, vectors, and other conversations remain. Provider accounting is detached
+  with `owner_deleted = true` and still counts toward budgets. A running turn blocks deletion.
+- When document deletion purges a turn's request, the turn remains as a `REMOVED` placeholder with
+  only its position, timestamps, and output mode; it has no request, fingerprint, or content and is
+  never used to resolve follow-ups. A title derived from, or edited to contain words of, a removed
+  first question is replaced with a neutral title; a user title without such words is kept.
+- A turn finishes in the thread that runs its research, so a closed client connection does not
+  leave it running. A retried submission key with equal input returns the existing turn instead
+  of starting another run.
+- Reading history uses stored records only: prompt exports and source lists are not retained,
+  removed turns stay placeholders, and answers citing a document that is no longer active are
+  withheld. History never regenerates content or calls a provider.
 
 ### Processing readiness
 

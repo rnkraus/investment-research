@@ -58,6 +58,7 @@ class BuildResearchContextService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchContext:
         """Persist one retrieval result and fit its eligible sources to the generation budget."""
 
@@ -66,6 +67,7 @@ class BuildResearchContextService:
             context,
             retrieval_input,
             progress=progress,
+            on_recorded=on_recorded,
         )
 
     def build_with_service(
@@ -75,14 +77,19 @@ class BuildResearchContextService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchContext:
         """Build the context with a service the caller already resolved for this input."""
 
-        if progress is None:
+        if progress is None and on_recorded is None:
             retrieval_result = self.retrieval_service.retrieve(context, retrieval_input)
-        else:
+        elif on_recorded is None:
             retrieval_result = self.retrieval_service.retrieve(
                 context, retrieval_input, progress=progress
+            )
+        else:
+            retrieval_result = self.retrieval_service.retrieve(
+                context, retrieval_input, progress=progress, on_recorded=on_recorded
             )
         prepared = generation_service.prepare_traced_generation_input(context, retrieval_result)
         return ResearchContext(

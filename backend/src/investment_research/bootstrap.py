@@ -56,6 +56,7 @@ from investment_research.infrastructure.database.session import (
 )
 from investment_research.infrastructure.database.unit_of_work import (
     create_capture_unit_of_work_factory,
+    create_conversation_unit_of_work_factory,
     create_document_read_unit_of_work_factory,
     create_evidence_read_unit_of_work_factory,
     create_processing_read_unit_of_work_factory,
@@ -181,6 +182,10 @@ from investment_research.modules.research.application import (
 from investment_research.modules.research.contracts import (
     ResearchModel,
 )
+from investment_research.modules.research.conversation_history import (
+    ReadConversationHistoryService,
+)
+from investment_research.modules.research.conversation_service import ManageConversationsService
 from investment_research.modules.research.luna_reranking import AccountedLunaReranker
 from investment_research.modules.research.query_planning import AccountedQueryPlanner
 from investment_research.modules.search.archive import (
@@ -349,6 +354,8 @@ class ApiContainer:
     answer_research_request_service: AnswerResearchRequestService
     research_usage_service: ReadResearchUsageService | None
     resolve_evidence_span_service: ResolveEvidenceSpanService
+    manage_conversations_service: ManageConversationsService
+    read_conversation_history_service: ReadConversationHistoryService
 
     _resources: ExitStack = field(repr=False, compare=False)
 
@@ -843,6 +850,16 @@ def _assemble_api_container(
         ),
         resolve_evidence_span_service=ResolveEvidenceSpanService(
             create_evidence_read_unit_of_work_factory(database.session_factory)
+        ),
+        manage_conversations_service=ManageConversationsService(
+            create_conversation_unit_of_work_factory(database.session_factory)
+        ),
+        read_conversation_history_service=ReadConversationHistoryService(
+            create_conversation_unit_of_work_factory(database.session_factory),
+            # The ledger is canonical even without providers; empty means nothing was recorded.
+            usage_reader=ReadResearchUsageService(
+                create_provider_operation_unit_of_work_factory(database.session_factory)
+            ),
         ),
     )
 

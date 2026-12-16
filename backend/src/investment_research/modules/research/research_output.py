@@ -62,11 +62,14 @@ class PrepareResearchOutputService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchContextSummary:
         """Return the final context as ranked search hits, not confirmed evidence."""
 
         with self._span("research.sources_only") as span:
-            _, summary = self._prepare(context, retrieval_input, progress=progress)
+            _, summary = self._prepare(
+                context, retrieval_input, progress=progress, on_recorded=on_recorded
+            )
             _record_outcome(span, summary)
             return summary
 
@@ -76,11 +79,14 @@ class PrepareResearchOutputService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None = None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchPromptExport:
         """Return the exact API request and a chat-ready prompt for the final context."""
 
         with self._span("research.prompt_export") as span:
-            export = self._export_prompt(context, retrieval_input, progress=progress)
+            export = self._export_prompt(
+                context, retrieval_input, progress=progress, on_recorded=on_recorded
+            )
             _record_outcome(span, export.context)
             return export
 
@@ -90,10 +96,15 @@ class PrepareResearchOutputService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
+        on_recorded: Callable[[UUID], None] | None = None,
     ) -> ResearchPromptExport:
         generation_service = self.context_service.generation_service_for(retrieval_input)
         research_context, summary = self._prepare(
-            context, retrieval_input, progress=progress, generation_service=generation_service
+            context,
+            retrieval_input,
+            progress=progress,
+            on_recorded=on_recorded,
+            generation_service=generation_service,
         )
         exact_request = generation_service.render_answer_request(research_context.generation_input)
         chat_prompt = render_chat_prompt(research_context, summary)
@@ -131,13 +142,20 @@ class PrepareResearchOutputService:
         retrieval_input: ResearchRetrievalInput,
         *,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
+        on_recorded: Callable[[UUID], None] | None = None,
         generation_service: GenerateValidatedAnswerService | None = None,
     ) -> tuple[ResearchContext, ResearchContextSummary]:
         """Build the shared context once and recheck its sources canonically."""
 
         service = generation_service or self.context_service.generation_service_for(retrieval_input)
-        research_context = self.context_service.build_with_service(
-            service, context, retrieval_input, progress=progress
+        research_context = (
+            self.context_service.build_with_service(
+                service, context, retrieval_input, progress=progress
+            )
+            if on_recorded is None
+            else self.context_service.build_with_service(
+                service, context, retrieval_input, progress=progress, on_recorded=on_recorded
+            )
         )
         sources = service.read_context_sources(context, research_context)
         return research_context, ResearchContextSummary(

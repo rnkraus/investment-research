@@ -22,6 +22,10 @@ from investment_research.modules.evidence.application import ResolveEvidenceSpan
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import GetProcessingRunService
 from investment_research.modules.research.application import AnswerResearchRequestService
+from investment_research.modules.research.conversation_history import (
+    ReadConversationHistoryService,
+)
+from investment_research.modules.research.conversation_service import ManageConversationsService
 from investment_research.modules.search.archive import SearchArchiveService
 
 
@@ -187,6 +191,30 @@ def get_answer_research_request_service(
 AnswerResearchRequestServiceDependency = Annotated[
     AnswerResearchRequestService,
     Depends(get_answer_research_request_service),
+]
+
+
+def get_manage_conversations_service(container: ContainerDependency) -> ManageConversationsService:
+    """Return the content-free conversation lifecycle use cases."""
+
+    return container.manage_conversations_service
+
+
+ManageConversationsServiceDependency = Annotated[
+    ManageConversationsService, Depends(get_manage_conversations_service)
+]
+
+
+def get_read_conversation_history_service(
+    container: ContainerDependency,
+) -> ReadConversationHistoryService:
+    """Return the provider-free stored-history reader."""
+
+    return container.read_conversation_history_service
+
+
+ReadConversationHistoryServiceDependency = Annotated[
+    ReadConversationHistoryService, Depends(get_read_conversation_history_service)
 ]
 
 

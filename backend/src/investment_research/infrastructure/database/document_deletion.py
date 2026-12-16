@@ -11,6 +11,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
+from investment_research.infrastructure.database.research_purge import (
+    lock_conversations_of_requests,
+    purge_research_requests,
+)
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
@@ -40,7 +44,6 @@ from investment_research.modules.documents.persistence import (
     OriginalArtifactRow,
 )
 from investment_research.modules.evidence.persistence import (
-    AnswerValidationRow,
     EvidenceSpanRow,
     StatementEvidenceRow,
 )
@@ -418,62 +421,20 @@ class PostgresDocumentDeletionRepository:
                 EvidenceSpanRow.document_version_id.in_(version_ids),
             )
         )
+        affected = select(ResearchRequestRow.id).where(
+            ResearchRequestRow.workspace_id == workspace_id,
+            or_(
+                ResearchRequestRow.document_ids.op("@>")([document_id]),
+                ResearchRequestRow.id.in_(candidates),
+                ResearchRequestRow.id.in_(cited),
+            ),
+        )
+        # Global lock order: documents, conversations, requests, turns (see research_purge.py).
+        lock_conversations_of_requests(self._session, workspace_id, affected)
         request_ids = tuple(
-            self._session.scalars(
-                select(ResearchRequestRow.id)
-                .where(
-                    ResearchRequestRow.workspace_id == workspace_id,
-                    or_(
-                        ResearchRequestRow.document_ids.op("@>")([document_id]),
-                        ResearchRequestRow.id.in_(candidates),
-                        ResearchRequestRow.id.in_(cited),
-                    ),
-                )
-                .order_by(ResearchRequestRow.id)
-                .with_for_update()
-            )
+            self._session.scalars(affected.order_by(ResearchRequestRow.id).with_for_update())
         )
-        answer_ids = tuple(
-            self._session.scalars(
-                select(AnswerRow.id).where(
-                    AnswerRow.workspace_id == workspace_id,
-                    AnswerRow.research_request_id.in_(request_ids),
-                )
-            )
-        )
-        statement_ids = select(AnswerStatementRow.id).where(
-            AnswerStatementRow.workspace_id == workspace_id,
-            AnswerStatementRow.answer_id.in_(answer_ids),
-        )
-        retrieval_ids = select(RetrievalRunRow.id).where(
-            RetrievalRunRow.workspace_id == workspace_id,
-            RetrievalRunRow.research_request_id.in_(request_ids),
-        )
-        self._session.execute(
-            update(ProviderOperationRow)
-            .where(
-                ProviderOperationRow.workspace_id == workspace_id,
-                ProviderOperationRow.research_request_id.in_(request_ids),
-            )
-            .values(owner_deleted=True, research_request_id=None, processing_run_id=None)
-        )
-        for model, condition in (
-            (AnswerValidationRow, AnswerValidationRow.answer_id.in_(answer_ids)),
-            (StatementEvidenceRow, StatementEvidenceRow.answer_statement_id.in_(statement_ids)),
-            (AnswerStatementRow, AnswerStatementRow.answer_id.in_(answer_ids)),
-            (AnswerRow, AnswerRow.id.in_(answer_ids)),
-            (RetrievalCandidateRow, RetrievalCandidateRow.retrieval_run_id.in_(retrieval_ids)),
-            (RetrievalRunRow, RetrievalRunRow.research_request_id.in_(request_ids)),
-            (ResearchRequestRow, ResearchRequestRow.id.in_(request_ids)),
-        ):
-            self._session.execute(
-                delete(model)
-                .where(
-                    model.workspace_id == workspace_id,
-                    condition,
-                )
-                .execution_options(synchronize_session=False)
-            )
+        purge_research_requests(self._session, workspace_id, request_ids)
 
 
 @dataclass(frozen=True, slots=True)

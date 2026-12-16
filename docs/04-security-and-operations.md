@@ -249,6 +249,11 @@ Later LangGraph workflows require separate approval criteria, tool allowlists, s
   Bounded status reads and same-batch manual retry are implemented; page-local tracking and its
   reload limitation are visible. Manual UI/build and live Pinecone purge verification remain open.
   This local policy does not approve public or multi-user retention; review it before such deployment.
+- Chat deletion is permanent, transactional, and limited to the research records the conversation
+  owns; it never removes documents, vectors, or other conversations. Provider accounting is
+  detached rather than deleted, and a running turn blocks deletion. Turns whose request is purged
+  by document deletion become content-free placeholders, and question-derived titles are
+  neutralized. See `docs/03-domain-model.md` Section 5.
 
 **Accepted M2 retention supplement (2026-10-14; not yet implemented):**
 [ADR-0021](./adr/0021-content-free-capture-replay-retention.md) retains only scoped operation/request

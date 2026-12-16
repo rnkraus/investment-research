@@ -49,6 +49,10 @@ from investment_research.modules.research.contracts import (
     ResearchProgressStage,
     ResearchPromptExport,
 )
+from investment_research.modules.research.conversations import (
+    CONVERSATION_TURN_LIMIT,
+    ConversationTurnState,
+)
 from investment_research.modules.research.domain import TemporalMode
 from investment_research.modules.research.spelling import MAX_SPELLING_EDITS, QuestionSpellingEdit
 from investment_research.modules.search.contracts import (
@@ -89,6 +93,10 @@ class ErrorCode(StrEnum):
     EVIDENCE_VALIDATION_FAILED = "EVIDENCE_VALIDATION_FAILED"
     PROVIDER_UNAVAILABLE = "PROVIDER_UNAVAILABLE"
     RESEARCH_CONTEXT_LIMIT = "RESEARCH_CONTEXT_LIMIT"
+    CONVERSATION_STALE = "CONVERSATION_STALE"
+    CONVERSATION_BUSY = "CONVERSATION_BUSY"
+    CONVERSATION_TURN_LIMIT = "CONVERSATION_TURN_LIMIT"
+    SUBMISSION_KEY_REUSED = "SUBMISSION_KEY_REUSED"
     INTERNAL_ERROR = "INTERNAL_ERROR"
 
 
@@ -256,6 +264,20 @@ class ResearchRequestContext(StrictContract, PublicationDateBounds, SourceAttrib
         return self
 
 
+class ResearchConversationInput(StrictContract):
+    """Optional chat placement of one research request.
+
+    Send a new random ``submission_key`` per intended turn and reuse it only to retry that
+    turn. Omit ``conversation_id`` to start a chat; the server assigns its identifier. Set
+    ``expected_ordinal`` to the number of turns the client has seen, so a changed history is
+    rejected instead of silently extended.
+    """
+
+    submission_key: UUID
+    conversation_id: UUID | None = None
+    expected_ordinal: int = Field(default=0, ge=0, le=CONVERSATION_TURN_LIMIT)
+
+
 class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     """Question and explicit context accepted by the research endpoint."""
 
@@ -271,6 +293,12 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
         description=(
             "answer streams a validated answer; prompt_export and sources_only stop after the "
             "shared research context and never generate or validate an answer"
+        ),
+    )
+    conversation: ResearchConversationInput | None = Field(
+        default=None,
+        description=(
+            "Absent for a standalone request; present to start a chat or add a turn to one"
         ),
     )
 
@@ -508,6 +536,25 @@ class ResearchRejectionDiagnostic(StrictContract):
     findings: tuple[RejectedFindingDiagnostic, ...] = Field(min_length=1, max_length=64)
 
 
+class ResearchTurnEvent(StrictContract):
+    """Durable chat identifiers, sent only for requests that carry a conversation.
+
+    Sent once the request and its turn are committed and before any answer content. A replayed
+    submission key yields only this event with ``replayed`` set; no research runs again, and the
+    stored result is read from the conversation endpoint. A turn whose content was removed has
+    no research request identifier.
+    """
+
+    schema_version: Literal["1.0"] = "1.0"
+    event: Literal["research.turn"] = "research.turn"
+    research_request_id: UUID | None
+    conversation_id: UUID
+    turn_id: UUID
+    ordinal: int = Field(ge=0)
+    state: ConversationTurnState
+    replayed: bool
+
+
 class ResearchFailedEvent(StreamEventBase):
     """Terminal event for a safely reported research failure."""
 
@@ -589,7 +636,8 @@ ResearchStreamEvent = Annotated[
     | AnswerInsufficientEvent
     | ResearchSourcesEvent
     | ResearchPromptExportEvent
-    | ResearchFailedEvent,
+    | ResearchFailedEvent
+    | ResearchTurnEvent,
     Field(discriminator="event"),
 ]
 
@@ -610,4 +658,5 @@ PUBLIC_CONTRACT_MODELS: tuple[type[BaseModel], ...] = (
     ResearchSourcesEvent,
     ResearchPromptExportEvent,
     ResearchFailedEvent,
+    ResearchTurnEvent,
 )

@@ -88,6 +88,54 @@ export interface paths {
         readonly patch: operations["update_company_ticker_api_v1_companies__company_id__ticker_patch"];
         readonly trace?: never;
     };
+    readonly "/api/v1/conversations": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List Conversations
+         * @description List one page of the workspace's chats by latest activity, metadata only.
+         */
+        readonly get: operations["list_conversations_api_v1_conversations_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/conversations/{conversation_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Get Conversation
+         * @description Return the stored history; nothing is regenerated or re-retrieved.
+         */
+        readonly get: operations["get_conversation_api_v1_conversations__conversation_id__get"];
+        readonly put?: never;
+        readonly post?: never;
+        /**
+         * Delete Conversation
+         * @description Permanently delete the chat and only the research it owns; a running turn blocks it.
+         */
+        readonly delete: operations["delete_conversation_api_v1_conversations__conversation_id__delete"];
+        readonly options?: never;
+        readonly head?: never;
+        /**
+         * Rename Conversation
+         * @description Store a user-chosen title.
+         */
+        readonly patch: operations["rename_conversation_api_v1_conversations__conversation_id__patch"];
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents": {
         readonly parameters: {
             readonly query?: never;
@@ -328,6 +376,9 @@ export interface paths {
         /**
          * Answer Research Request
          * @description Stream one research request in the requested output mode.
+         *
+         *     With ``conversation`` the request becomes a chat turn: admission is checked before the
+         *     stream starts, and a retried submission key replays its stored turn without new research.
          */
         readonly post: operations["answer_research_request_api_v1_research_requests_post"];
         readonly delete?: never;
@@ -749,6 +800,206 @@ export interface components {
             readonly text: string;
         };
         /**
+         * ConversationAnswer
+         * @description The latest stored answer version as validated when it was produced.
+         */
+        readonly ConversationAnswer: {
+            /** Completed At */
+            readonly completed_at: string | null;
+            readonly coverage: components["schemas"]["CoverageStatus"] | null;
+            /** Generator Version */
+            readonly generator_version: string;
+            /** Insufficient Message */
+            readonly insufficient_message?: string | null;
+            /** Prompt Version */
+            readonly prompt_version: string;
+            /** Statements */
+            readonly statements: readonly components["schemas"]["ConversationStatement"][];
+            /**
+             * Validation
+             * @enum {string}
+             */
+            readonly validation: "VALIDATED" | "INSUFFICIENT" | "REJECTED";
+        };
+        /**
+         * ConversationCitation
+         * @description Reference to an evidence span; resolve its text through the evidence-span endpoint.
+         */
+        readonly ConversationCitation: {
+            /** Display Order */
+            readonly display_order: number;
+            /**
+             * Evidence Span Id
+             * Format: uuid
+             */
+            readonly evidence_span_id: string;
+            readonly relationship: components["schemas"]["EvidenceRelationship"];
+        };
+        /**
+         * ConversationDetail
+         * @description One conversation and its full ordered history, read without provider calls.
+         */
+        readonly ConversationDetail: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            readonly last_activity_at: string;
+            /** Title */
+            readonly title: string;
+            /** Turns */
+            readonly turns: readonly components["schemas"]["ConversationTurnResult"][];
+        };
+        /**
+         * ConversationPage
+         * @description One page by latest activity, newest first, with identifier as tie breaker.
+         */
+        readonly ConversationPage: {
+            /** Items */
+            readonly items: readonly components["schemas"]["ConversationSummary"][];
+            /** Next Cursor */
+            readonly next_cursor?: string | null;
+        };
+        /**
+         * ConversationRenameInput
+         * @description A user-chosen title, trimmed and limited like every stored title.
+         */
+        readonly ConversationRenameInput: {
+            /** Title */
+            readonly title: string;
+        };
+        /**
+         * ConversationStatement
+         * @description One validated statement of a stored answer.
+         */
+        readonly ConversationStatement: {
+            /** Citations */
+            readonly citations: readonly components["schemas"]["ConversationCitation"][];
+            /** Order */
+            readonly order: number;
+            /**
+             * Statement Id
+             * Format: uuid
+             */
+            readonly statement_id: string;
+            /** Text */
+            readonly text: string;
+        };
+        /**
+         * ConversationSummary
+         * @description List metadata only; questions and answers are read from the detail endpoint.
+         */
+        readonly ConversationSummary: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            /**
+             * Last Activity At
+             * Format: date-time
+             */
+            readonly last_activity_at: string;
+            /** Title */
+            readonly title: string;
+        };
+        /**
+         * ConversationTurnContext
+         * @description The explicit filters a turn ran with, limited to documents that are still active.
+         *
+         *     ``restorable`` is false when the stored scope cannot be reproduced exactly; a client must not
+         *     resubmit such a context unchanged, because dropping documents could broaden the search.
+         */
+        readonly ConversationTurnContext: {
+            readonly filters: components["schemas"]["ResearchRequestContext"];
+            /** Gaps */
+            readonly gaps: readonly components["schemas"]["RestoredContextGap"][];
+            /** Restorable */
+            readonly restorable: boolean;
+        };
+        /**
+         * ConversationTurnFailure
+         * @description Content-free reason recorded for a failed turn.
+         * @enum {string}
+         */
+        readonly ConversationTurnFailure: "PROVIDER_UNAVAILABLE" | "CONTEXT_LIMIT" | "SOURCE_CONFLICT" | "INTERRUPTED" | "INTERNAL_ERROR";
+        /**
+         * ConversationTurnOutcome
+         * @description What a stored turn can show after reload.
+         * @enum {string}
+         */
+        readonly ConversationTurnOutcome: "RUNNING" | "INTERRUPTED" | "FAILED" | "ANSWERED" | "INSUFFICIENT" | "REJECTED" | "OUTPUT_NOT_RETAINED" | "ANSWER_UNAVAILABLE" | "REMOVED";
+        /**
+         * ConversationTurnResult
+         * @description One stored turn; removed turns carry only position, mode, state, and timestamps.
+         */
+        readonly ConversationTurnResult: {
+            readonly answer: components["schemas"]["ConversationAnswer"] | null;
+            /** Completed At */
+            readonly completed_at: string | null;
+            readonly context: components["schemas"]["ConversationTurnContext"] | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            readonly created_at: string;
+            readonly failure: components["schemas"]["ConversationTurnFailure"] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            readonly id: string;
+            readonly mode: components["schemas"]["ResearchOutputMode"];
+            /** Ordinal */
+            readonly ordinal: number;
+            readonly outcome: components["schemas"]["ConversationTurnOutcome"];
+            /**
+             * Output Retained
+             * @description false when the turn's output cannot be shown again: prompt exports and sources-only results are never stored, and removed or unavailable answers are not rebuilt
+             */
+            readonly output_retained: boolean;
+            /** Question */
+            readonly question: string | null;
+            /** Research Request Id */
+            readonly research_request_id: string | null;
+            readonly state: components["schemas"]["ConversationTurnState"];
+            readonly usage: components["schemas"]["ConversationTurnUsage"] | null;
+        };
+        /**
+         * ConversationTurnState
+         * @description Content-free lifecycle of one submitted turn.
+         * @enum {string}
+         */
+        readonly ConversationTurnState: "PENDING" | "COMPLETED" | "FAILED" | "REMOVED";
+        /**
+         * ConversationTurnUsage
+         * @description Recorded provider usage; UNAVAILABLE means unknown, never zero.
+         */
+        readonly ConversationTurnUsage: {
+            /**
+             * Models
+             * @default []
+             */
+            readonly models: readonly components["schemas"]["ResearchModelUse"][];
+            readonly status: components["schemas"]["RetrievalUsageStatus"];
+            readonly summary?: components["schemas"]["ResearchUsageSummary"] | null;
+        };
+        /**
          * CoverageStatus
          * @description Evidence coverage reported after validation.
          * @enum {string}
@@ -1021,7 +1272,7 @@ export interface components {
          * @description Stable public error categories without internal details.
          * @enum {string}
          */
-        readonly ErrorCode: "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "PROCESSING_FAILED" | "EVIDENCE_VALIDATION_FAILED" | "PROVIDER_UNAVAILABLE" | "RESEARCH_CONTEXT_LIMIT" | "INTERNAL_ERROR";
+        readonly ErrorCode: "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "PROCESSING_FAILED" | "EVIDENCE_VALIDATION_FAILED" | "PROVIDER_UNAVAILABLE" | "RESEARCH_CONTEXT_LIMIT" | "CONVERSATION_STALE" | "CONVERSATION_BUSY" | "CONVERSATION_TURN_LIMIT" | "SUBMISSION_KEY_REUSED" | "INTERNAL_ERROR";
         /**
          * ErrorDetail
          * @description Safe machine-readable error detail.
@@ -1232,6 +1483,12 @@ export interface components {
          */
         readonly ProcessingState: "CAPTURED" | "PARSING" | "LEXICAL_READY" | "INDEXING" | "SEARCHABLE" | "FAILED";
         /**
+         * ProviderOperationKind
+         * @description External provider operations attributable to a workspace.
+         * @enum {string}
+         */
+        readonly ProviderOperationKind: "DOCUMENT_EMBEDDING" | "QUERY_EMBEDDING" | "ARCHIVE_QUERY_EMBEDDING" | "QUERY_PLANNING" | "RERANKING" | "ANSWER_GENERATION" | "STATEMENT_SUPPORT";
+        /**
          * QueryDecompositionMode
          * @description Control when retrieval asks the query planner for lexical refinements.
          * @enum {string}
@@ -1413,6 +1670,29 @@ export interface components {
             readonly trimmed_source_count: number;
         };
         /**
+         * ResearchConversationInput
+         * @description Optional chat placement of one research request.
+         *
+         *     Send a new random ``submission_key`` per intended turn and reuse it only to retry that
+         *     turn. Omit ``conversation_id`` to start a chat; the server assigns its identifier. Set
+         *     ``expected_ordinal`` to the number of turns the client has seen, so a changed history is
+         *     rejected instead of silently extended.
+         */
+        readonly ResearchConversationInput: {
+            /** Conversation Id */
+            readonly conversation_id?: string | null;
+            /**
+             * Expected Ordinal
+             * @default 0
+             */
+            readonly expected_ordinal: number;
+            /**
+             * Submission Key
+             * Format: uuid
+             */
+            readonly submission_key: string;
+        };
+        /**
          * ResearchFailedEvent
          * @description Terminal event for a safely reported research failure.
          */
@@ -1475,6 +1755,17 @@ export interface components {
             readonly query_decomposition_enabled: boolean;
             /** Support Models */
             readonly support_models: readonly components["schemas"]["ResearchModel"][];
+        };
+        /**
+         * ResearchModelUse
+         * @description One provider model a research request invoked, without content or cost.
+         */
+        readonly ResearchModelUse: {
+            /** Model */
+            readonly model: string;
+            readonly operation: components["schemas"]["ProviderOperationKind"];
+            /** Provider */
+            readonly provider: string;
         };
         /**
          * ResearchOutputMode
@@ -1611,6 +1902,8 @@ export interface components {
          */
         readonly ResearchRequestInput: {
             readonly context?: components["schemas"]["ResearchRequestContext"];
+            /** @description Absent for a standalone request; present to start a chat or add a turn to one */
+            readonly conversation?: components["schemas"]["ResearchConversationInput"] | null;
             /**
              * Decompose Query
              * @default false
@@ -1726,7 +2019,46 @@ export interface components {
              */
             readonly skipped_steps: readonly ("ANSWER_GENERATION" | "EVIDENCE_VALIDATION")[];
         };
-        readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchSourcesEvent"] | components["schemas"]["ResearchPromptExportEvent"] | components["schemas"]["ResearchFailedEvent"];
+        readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchSourcesEvent"] | components["schemas"]["ResearchPromptExportEvent"] | components["schemas"]["ResearchFailedEvent"] | components["schemas"]["ResearchTurnEvent"];
+        /**
+         * ResearchTurnEvent
+         * @description Durable chat identifiers, sent only for requests that carry a conversation.
+         *
+         *     Sent once the request and its turn are committed and before any answer content. A replayed
+         *     submission key yields only this event with ``replayed`` set; no research runs again, and the
+         *     stored result is read from the conversation endpoint. A turn whose content was removed has
+         *     no research request identifier.
+         */
+        readonly ResearchTurnEvent: {
+            /**
+             * Conversation Id
+             * Format: uuid
+             */
+            readonly conversation_id: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly event: "research.turn";
+            /** Ordinal */
+            readonly ordinal: number;
+            /** Replayed */
+            readonly replayed: boolean;
+            /** Research Request Id */
+            readonly research_request_id: string | null;
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            readonly schema_version: "1.0";
+            readonly state: components["schemas"]["ConversationTurnState"];
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            readonly turn_id: string;
+        };
         /**
          * ResearchUsageSummary
          * @description Content-free provider usage for one completed research request.
@@ -1745,6 +2077,12 @@ export interface components {
             /** Unknown Usage Attempts */
             readonly unknown_usage_attempts: number;
         };
+        /**
+         * RestoredContextGap
+         * @description Why a stored research context cannot be resubmitted unchanged.
+         * @enum {string}
+         */
+        readonly RestoredContextGap: "RETRIEVAL_NOT_RECORDED" | "DOCUMENTS_UNAVAILABLE";
         /**
          * RetrievalOrigin
          * @description Candidate-producing routes in the target retrieval pipeline.
@@ -2109,6 +2447,205 @@ export interface operations {
             };
             /** @description Content Too Large */
             readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly list_conversations_api_v1_conversations_get: {
+        readonly parameters: {
+            readonly query?: {
+                readonly page_size?: number;
+                readonly cursor?: string | null;
+            };
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly get_conversation_api_v1_conversations__conversation_id__get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly conversation_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationDetail"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly delete_conversation_api_v1_conversations__conversation_id__delete: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly conversation_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly rename_conversation_api_v1_conversations__conversation_id__patch: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly conversation_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConversationRenameInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationSummary"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -2887,6 +3424,24 @@ export interface operations {
                 };
                 content: {
                     readonly "text/event-stream": components["schemas"]["ResearchStreamEvent"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unprocessable Content */
