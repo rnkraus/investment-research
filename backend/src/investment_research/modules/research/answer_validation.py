@@ -512,6 +512,7 @@ class GenerateValidatedAnswerService:
             raise ResearchScopeError("research result is outside the active workspace")
         research_context.require_consistency()
         retrieval_run_id = retrieval_result.retrieval_run.id
+        pins = retrieval_result.retrieval_run.filters.focus_versions
         hits: list[ResearchSourceHit] = []
         with self._unit_of_work_factory() as unit_of_work:
             for rank, source in enumerate(research_context.generation_input.sources, start=1):
@@ -542,6 +543,15 @@ class GenerateValidatedAnswerService:
                         document_title=canonical.document_title,
                         published_at=canonical.version_published_at,
                         origin=canonical.origin,
+                        scope=(
+                            "focus"
+                            if any(
+                                p.document_version_id == source.document_version_id for p in pins
+                            )
+                            else "supplementary"
+                        )
+                        if pins
+                        else None,
                     )
                 )
         return tuple(hits)

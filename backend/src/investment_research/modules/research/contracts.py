@@ -484,6 +484,9 @@ class ResearchSourceHit(ImmutableResearchContract):
     document_title: DocumentTitle | None = None
     published_at: AwareDatetime | None = None
     origin: RetrievalOrigin
+    scope: Literal["focus", "supplementary"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
 
 
 class ExactAnswerRequest(ImmutableResearchContract):

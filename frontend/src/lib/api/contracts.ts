@@ -75,8 +75,7 @@ export type ResearchUsageSummary =
   components["schemas"]["ResearchUsageSummary"];
 export type ResearchRejectionDiagnostic =
   components["schemas"]["ResearchRejectionDiagnostic"];
-export type RetrievalContextSource =
-  components["schemas"]["AnswerGenerationSource"];
+export type RetrievalContextSource = components["schemas"]["ContextPassage"];
 export type ResearchOutputMode = components["schemas"]["ResearchOutputMode"];
 export type ResearchSourceHit = components["schemas"]["ResearchSourceHit"];
 export type ResearchContextSummary =

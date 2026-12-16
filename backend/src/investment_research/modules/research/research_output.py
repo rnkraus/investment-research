@@ -106,7 +106,9 @@ class PrepareResearchOutputService:
                 else estimate_tokens(json.dumps(exact_request.body, ensure_ascii=False))
             ),
             chat_prompt=chat_prompt,
-            chat_prompt_version=CHAT_PROMPT_VERSION,
+            chat_prompt_version="chat-ready-research-prompt-v2"
+            if retrieval_input.focus_document_ids
+            else CHAT_PROMPT_VERSION,
             chat_prompt_estimated_tokens=estimate_tokens(chat_prompt),
         )
 
@@ -178,7 +180,10 @@ def render_chat_prompt(research_context: ResearchContext, summary: ResearchConte
         "",
         "## Evidence gaps",
         "",
-        *_evidence_gaps(summary),
+        *_evidence_gaps(
+            summary,
+            focused=bool(research_context.retrieval_result.retrieval_run.filters.focus_versions),
+        ),
         "",
         "## Sources",
     ]
@@ -188,13 +193,13 @@ def render_chat_prompt(research_context: ResearchContext, summary: ResearchConte
     return "\n".join(lines)
 
 
-def _evidence_gaps(summary: ResearchContextSummary) -> list[str]:
+def _evidence_gaps(summary: ResearchContextSummary, *, focused: bool = False) -> list[str]:
     gaps: list[str] = []
     for reason in summary.fallback_reasons:
         if reason is ResearchContextFallback.SOURCES_TRIMMED_TO_BUDGET:
             gaps.append(
-                f"- {summary.trimmed_source_count} lower-ranked passages were removed to fit "
-                "the context budget."
+                f"- {summary.trimmed_source_count} {'' if focused else 'lower-ranked '}"
+                "passages were removed to fit the context budget."
             )
         else:
             gaps.append(f"- {_FALLBACK_GAP_TEXT[reason]}")
@@ -214,6 +219,7 @@ def _source_section(source: ResearchSourceHit) -> list[str]:
         f"### Source S{source.rank}",
         "",
         f"- Citation label: [S{source.rank}]",
+        *([f"- Scope: {source.scope}"] if source.scope else []),
         f"- Source ID: {source.retrieval_candidate_id}",
         f"- Document: {source.document_id} (version {source.document_version_id})",
         f"- Page: {source.page_number if source.page_number is not None else 'not paginated'}",

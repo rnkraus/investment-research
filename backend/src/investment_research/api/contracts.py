@@ -230,6 +230,17 @@ class ResearchRequestContext(StrictContract, PublicationDateBounds, SourceAttrib
     """Explicit archive filters supplied with a research question."""
 
     document_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
+    focus_document_ids: tuple[UUID, ...] | None = Field(default=None, max_length=3)
+
+    @model_validator(mode="after")
+    def require_focus_scope(self) -> Self:
+        ids = self.focus_document_ids or ()
+        if len(set(ids)) != len(ids) or (
+            self.document_ids and not set(ids).issubset(self.document_ids)
+        ):
+            raise ValueError("invalid focus selection")
+        return self
+
     company_id: UUID | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: AwareDatetime | None = None
@@ -372,11 +383,19 @@ class ResearchProgressEvent(StreamEventBase):
     stage: ResearchProgressStage
 
 
+class ContextPassage(AnswerGenerationSource):
+    """Client-only provenance, excluded from provider inputs."""
+
+    scope: Literal["focus", "supplementary"] | None = Field(
+        default=None, exclude_if=lambda v: v is None
+    )
+
+
 class ResearchContextEvent(StreamEventBase):
     """Ordered canonical passages selected for generation, not validated answer evidence."""
 
     event: Literal["research.context"] = "research.context"
-    sources: tuple[AnswerGenerationSource, ...] = Field(max_length=MAX_CONTEXT_CHUNKS, repr=False)
+    sources: tuple[ContextPassage, ...] = Field(max_length=MAX_CONTEXT_CHUNKS, repr=False)
 
     @field_validator("sources")
     @classmethod
