@@ -16,7 +16,7 @@ Rules, in order of precedence:
   become publication bounds or a temporal cutoff. Unsupported constructions need clarification.
 - Omitted scope fields inherit from the referent turn; supplied and cleared fields win. A company
   change drops an inherited focus, never silently widens an inherited exclusive document scope,
-  and is not combined with inherited wording that may name another company.
+  and never reuses earlier wording, which may name the previous company in any spelling.
 """
 
 import re
@@ -260,10 +260,14 @@ _CONTINUATION_STARTS = (
 )  # fmt: skip
 # Words that point back to earlier turns wherever they appear.
 _ANAPHORS = frozenset({"those", "these", "aforementioned", "same"})
-# Pronouns that need an antecedent; they count only when the question names no subject itself.
+# Pronouns that need an antecedent; they count only when the question names none before them.
 _PRONOUNS = frozenset(
     {"it", "its", "they", "them", "their", "theirs", "he", "him", "his", "she", "her", "hers"}
 )
+_AUXILIARIES = frozenset(
+    {"is", "was", "are", "were", "do", "does", "did", "has", "have", "had", "will", "would",
+     "can", "could", "should", "might"}
+)  # fmt: skip
 
 
 class _Kind(StrEnum):
@@ -351,21 +355,39 @@ class _Analysis:
     def has_unsupported_period(self) -> bool:
         return any(token.unsupported_period for token in self.tokens)
 
-    @property
-    def names_a_subject(self) -> bool:
-        return _names_subject(self.tokens)
+
+def _unresolved_pronoun(tokens: tuple[_Token, ...]) -> bool:
+    """Whether the first pronoun lacks a possible antecedent earlier in the same question.
+
+    A capitalized word after the first word and before the pronoun ("How did Vertiv grow its
+    sales?") may be its antecedent; a later word ("How did they grow AI sales?") cannot be.
+    """
+
+    for index, token in enumerate(tokens):
+        if token.word in _PRONOUNS:
+            return not any(
+                candidate.kind is None
+                and not candidate.unsupported_period
+                and candidate.text[:1].isupper()
+                and candidate.word not in {"i", "fy"}
+                for candidate in tokens[1:index]
+            )
+    return False
 
 
-def _names_subject(tokens: tuple[_Token, ...]) -> bool:
-    """Whether a capitalized word other than the first could be a named subject, like "Vertiv"."""
+def _demonstrative_that(tokens: tuple[_Token, ...]) -> bool:
+    """Whether "that" points back: as the last word or right after an auxiliary verb.
 
-    return any(
-        token.kind is None
-        and not token.unsupported_period
-        and token.text[:1].isupper()
-        and token.word not in {"i", "fy"}
-        for token in tokens[1:]
-    )
+    "What caused that?" and "What does that mean?" point back; "What did Vertiv say that it
+    expects?" uses "that" as a conjunction and does not.
+    """
+
+    for index, token in enumerate(tokens):
+        if token.word != "that":
+            continue
+        if index == len(tokens) - 1 or (index > 0 and tokens[index - 1].word in _AUXILIARIES):
+            return True
+    return False
 
 
 def _kind(text: str) -> _Kind | None:
@@ -434,7 +456,8 @@ def _analyze(text: str) -> _Analysis:
     elif (
         _starts_with_continuation(words)
         or any(word in _ANAPHORS for word in words)
-        or (any(word in _PRONOUNS for word in words) and not _names_subject(tokens))
+        or _unresolved_pronoun(tokens)
+        or _demonstrative_that(tokens)
     ):
         shape = _Shape.CONTEXT_DEPENDENT
     else:
@@ -647,6 +670,12 @@ def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
         return clarify(ClarificationReason.NO_REFERENT)
     if latest.outcome not in ELIGIBLE_REFERENT_OUTCOMES:
         return clarify(ClarificationReason.REFERENT_UNAVAILABLE)
+    if scope.issue is not None:
+        return clarify(scope.issue)
+    if scope.company_changed:
+        # Earlier wording may name the previous company in any spelling; reusing it under
+        # another company filter could contradict that filter, so no wording is carried over.
+        return clarify(ClarificationReason.COMPANY_CONFLICT)
     if analysis.shape is _Shape.CONTEXT_DEPENDENT:
         return clarify(ClarificationReason.AMBIGUOUS_REFERENCE)
     if analysis.shape is _Shape.UNSUPPORTED_PERIOD:
@@ -659,11 +688,6 @@ def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
     substitution = _substitute(referent, follow_up_period)
     if substitution is None:
         return clarify(ClarificationReason.AMBIGUOUS_PERIOD)
-    if scope.issue is not None:
-        return clarify(scope.issue)
-    if scope.company_changed and referent.names_a_subject:
-        # The inherited wording may name the previous company; rewriting it would invent one.
-        return clarify(ClarificationReason.COMPANY_CONFLICT)
     return FollowUpResolution(
         decision=FollowUpDecision.RESOLVED,
         original_question=request.question,

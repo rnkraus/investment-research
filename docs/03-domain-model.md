@@ -164,13 +164,14 @@ not yet wired into requests) reads only user questions, recorded search question
 restorable filters, never answers. It resolves only follow-ups that consist of a reporting period,
 such as "And in 2027?" or "What about fiscal year 2027 to 2029?", by a minimal substitution in the
 immediately preceding eligible turn; period expressions are kept verbatim. Questions that point back
-through continuation words, demonstratives, or pronouns without a named subject, removed or
+through continuation words, demonstratives, or pronouns without an earlier antecedent, removed or
 unfinished referents, several or unsupported periods, and filters that cannot be restored exactly
 lead to a typed clarification instead of a guess. Reporting periods named in text never set
 publication bounds or the cutoff; a company name in text never sets a company filter. Omitted
 filters inherit from the referent turn, supplied and cleared filters win, and an explicit reset
 inherits nothing. A company change drops inherited focus, rejects an inherited document selection
-instead of widening it, and is not combined with inherited wording that names a subject.
+instead of widening it, and never reuses earlier wording, so a follow-up that needs it asks for
+clarification instead.
 
 ### 3.6 Answers and evidence
 
