@@ -137,6 +137,7 @@ class ResearchRetrievalInput(
 
     question: QueryText
     document_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
+    focus_document_ids: tuple[UUID, ...] = Field(default=(), max_length=3)
     company_id: UUID | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: AwareDatetime | None = None
@@ -145,6 +146,19 @@ class ResearchRetrievalInput(
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+
+    @field_validator("focus_document_ids")
+    @classmethod
+    def canonical_focus_ids(cls, value: tuple[UUID, ...]) -> tuple[UUID, ...]:
+        if len(set(value)) != len(value):
+            raise ValueError("focus_document_ids must be unique")
+        return tuple(sorted(value))
+
+    @model_validator(mode="after")
+    def require_focus_in_scope(self) -> Self:
+        if self.document_ids and not set(self.focus_document_ids).issubset(self.document_ids):
+            raise ValueError("focus documents must be within the selected scope")
+        return self
 
     @model_validator(mode="after")
     def require_luna_for_strategy(self) -> Self:

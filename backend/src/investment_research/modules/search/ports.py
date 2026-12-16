@@ -21,7 +21,7 @@ from investment_research.modules.search.contracts import (
     RerankRequest,
     RerankResponse,
 )
-from investment_research.modules.search.domain import RetrievalCandidate, RetrievalRun
+from investment_research.modules.search.domain import FocusVersion, RetrievalCandidate, RetrievalRun
 from investment_research.modules.search.page_context import PdfNeighbor
 from investment_research.modules.search.quarter_context import QuarterPassage, QuarterReport
 from investment_research.modules.search.text_neighbors import TextNeighbor
@@ -49,6 +49,11 @@ class SearchProviderUnavailableError(SearchProviderError):
 
 class LexicalSearch(Protocol):
     """Select bounded, eligible PostgreSQL full-text candidates."""
+
+    def eligible_focus_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, document_ids: tuple[UUID, ...]
+    ) -> tuple[FocusVersion, ...]:
+        """Resolve eligible versions in document order without matching query terms."""
 
     def search(
         self,

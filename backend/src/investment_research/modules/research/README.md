@@ -81,6 +81,15 @@ flowchart TD
     GENERATE --> OUTPUT[ValidatedAnswerResult]
 ```
 
+The internal retrieval input optionally accepts up to three distinct `focus_document_ids`.
+An explicit `document_ids` allowlist remains binding. Before provider work, both retrieval
+paths resolve focus IDs against the same workspace, current version, lifecycle, processing
+and metadata predicates as lexical search, without matching query terms. Temporal cutoffs
+restrict eligibility of the current version; they do not restore superseded versions.
+The service rechecks the document/version pairs before saving the run and stores them in
+the existing JSON filter snapshot. Empty selections omit this field. This validation step
+does not yet change ranking or expose focus selection through the API.
+
 The service creates all identifiers server-side, retains the exact question, and normalizes only
 its search form. Without M1 query dependencies it preserves the credential-free lexical regression
 path. With those dependencies it first commits the immutable research request in one short

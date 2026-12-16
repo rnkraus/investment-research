@@ -66,10 +66,20 @@ class ImmutableSearchModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+class FocusVersion(ImmutableSearchModel):
+    """Canonical identity of an eligible focus document at retrieval time."""
+
+    document_id: UUID
+    document_version_id: UUID
+
+
 class RetrievalFilters(ImmutableSearchModel, PublicationDateBounds, SourceAttributionScope):
     """Typed snapshot of the explicit filters applied to a retrieval run."""
 
     document_ids: tuple[UUID, ...] = ()
+    focus_versions: tuple[FocusVersion, ...] = Field(
+        default=(), max_length=3, exclude_if=lambda pins: not pins
+    )
     company_id: UUID | None = None
     available_at_cutoff: AwareDatetime | None = None
     captured_at_cutoff: AwareDatetime | None = None
@@ -96,6 +106,16 @@ class RetrievalFilters(ImmutableSearchModel, PublicationDateBounds, SourceAttrib
 
         if self.captured_at_cutoff is not None and self.available_at_cutoff is None:
             raise ValueError("captured_at_cutoff requires available_at_cutoff")
+        return self
+
+    @model_validator(mode="after")
+    def require_unique_scoped_versions(self) -> Self:
+        documents = {pin.document_id for pin in self.focus_versions}
+        versions = {pin.document_version_id for pin in self.focus_versions}
+        if len(documents) != len(self.focus_versions) or len(versions) != len(documents):
+            raise ValueError("focus documents and versions must be unique")
+        if self.document_ids and not documents.issubset(self.document_ids):
+            raise ValueError("focus documents outside retrieval scope")
         return self
 
 
