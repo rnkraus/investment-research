@@ -1,0 +1,213 @@
+"""PostgreSQL tests for reading stored conversation history without provider calls."""
+
+from dataclasses import replace
+from io import BytesIO
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+from sqlalchemy import Engine
+
+from investment_research.infrastructure.database.document_deletion import (
+    create_document_deletion_unit_of_work_factory,
+)
+from investment_research.infrastructure.database.session import (
+    create_session_factory,
+    transactional_session,
+)
+from investment_research.infrastructure.database.unit_of_work import (
+    create_conversation_unit_of_work_factory,
+    create_provider_operation_unit_of_work_factory,
+)
+from investment_research.infrastructure.object_storage.local import LocalObjectStorage
+from investment_research.modules.documents.deletion import (
+    PurgeDocumentService,
+    RequestDocumentDeletionService,
+)
+from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
+from investment_research.modules.evidence.domain import EvidenceRelationship, StatementEvidence
+from investment_research.modules.evidence.persistence import SqlAlchemyEvidenceRepository
+from investment_research.modules.operations.application import ReadResearchUsageService
+from investment_research.modules.operations.domain import (
+    ProviderOperation,
+    ProviderOperationKind,
+    ProviderOperationState,
+)
+from investment_research.modules.operations.persistence import (
+    SqlAlchemyProviderOperationRepository,
+)
+from investment_research.modules.research.conversation_history import (
+    ConversationTurnOutcome,
+    ReadConversationHistoryService,
+    RestoredContextGap,
+    UsageAvailability,
+)
+from investment_research.modules.research.conversations import ConversationNotFoundError
+from investment_research.modules.research.domain import ResearchOutputMode, ResearchRequest
+from tests.integration.factories import (
+    FIXTURE_TIME,
+    AnswerResultFixture,
+    ResearchSource,
+    make_answer_result,
+    make_retrieval_result,
+    persist_answer_result,
+    persist_retrieval_result,
+)
+from tests.integration.test_conversations_postgresql import (
+    LATER,
+    admission,
+    admit,
+    finish,
+    make_request,
+    seeded,
+)
+from tests.integration.test_evidence_postgresql import make_span
+
+
+def reader(engine: Engine) -> ReadConversationHistoryService:
+    factory = create_session_factory(engine)
+    return ReadConversationHistoryService(
+        create_conversation_unit_of_work_factory(factory),
+        usage_reader=ReadResearchUsageService(
+            create_provider_operation_unit_of_work_factory(factory)
+        ),
+        clock=lambda: LATER,
+    )
+
+
+def persist_cited_answer(
+    engine: Engine, source: ResearchSource, request: ResearchRequest
+) -> tuple[AnswerResultFixture, UUID]:
+    """Store a validated answer whose first statement cites an exact source span."""
+
+    owned = replace(source, request=request)
+    retrieval = make_retrieval_result(owned)
+    persist_retrieval_result(engine, owned, retrieval)
+    answer = make_answer_result(owned, retrieval)
+    persist_answer_result(engine, owned, answer)
+    span = make_span(source, block_index=0)
+    with transactional_session(create_session_factory(engine)) as session:
+        repository = SqlAlchemyEvidenceRepository(session)
+        repository.add_span(source.context, span)
+        session.flush()
+        repository.add_statement_evidence(
+            source.context,
+            answer.statements[0].id,
+            (
+                StatementEvidence(
+                    id=uuid4(),
+                    workspace_id=source.context.workspace_id,
+                    answer_statement_id=answer.statements[0].id,
+                    evidence_span_id=span.id,
+                    relationship=EvidenceRelationship.SUPPORTS,
+                    display_order=0,
+                    created_at=FIXTURE_TIME,
+                ),
+            ),
+        )
+    return answer, span.id
+
+
+def record_ledger_attempt(engine: Engine, source: ResearchSource, request_id: UUID) -> None:
+    with transactional_session(create_session_factory(engine)) as session:
+        SqlAlchemyProviderOperationRepository(session).add(
+            source.context,
+            ProviderOperation(
+                id=uuid4(),
+                workspace_id=source.context.workspace_id,
+                correlation_id=request_id,
+                research_request_id=request_id,
+                operation=ProviderOperationKind.ANSWER_GENERATION,
+                provider="openai",
+                model="synthetic-model",
+                configuration_version="conversation-history-v1",
+                state=ProviderOperationState.STARTED,
+                reserved_cost_micro_usd=100,
+                started_at=FIXTURE_TIME,
+                trace_id=uuid4().hex,
+            ),
+        )
+
+
+def test_history_reads_answers_citations_filters_and_ledger_in_workspace_scope(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Conversation history")
+    foreign = seeded(engine, "Foreign history")
+    conversation_id = uuid4()
+    first = admission(conversation_id, 0)
+    request = admit(engine, source, first, make_request(source, on_document=True))
+    answer, span_id = persist_cited_answer(engine, source, request)
+    record_ledger_attempt(engine, source, request.id)
+    finish(engine, source, first.turn_id, FIXTURE_TIME)
+    export = admission(conversation_id, 1, mode=ResearchOutputMode.PROMPT_EXPORT)
+    admit(engine, source, export, make_request(source, at=FIXTURE_TIME))
+    finish(engine, source, export.turn_id, FIXTURE_TIME)
+
+    history = reader(engine).read(source.context, conversation_id)
+
+    answered, exported = history.turns
+    assert answered.outcome is ConversationTurnOutcome.ANSWERED
+    assert answered.question == request.question
+    assert answered.answer is not None
+    assert len(answered.answer.statements) == len(answer.statements)
+    citation = answered.answer.statements[0].citations[0]
+    assert (citation.evidence_span_id, citation.relationship) == (
+        span_id,
+        EvidenceRelationship.SUPPORTS,
+    )
+    assert answered.answer.statements[1].citations == ()
+    assert answered.context is not None
+    assert answered.context.document_ids == (source.document.id,)
+    assert answered.context.gaps == ()
+    assert answered.usage_availability is UsageAvailability.RECORDED
+    assert answered.usage is not None
+    assert [use.model for use in answered.usage.models] == ["synthetic-model"]
+    assert exported.outcome is ConversationTurnOutcome.OUTPUT_NOT_RETAINED
+    assert exported.answer is None
+    assert exported.context is not None
+    assert exported.context.gaps == (RestoredContextGap.RETRIEVAL_NOT_RECORDED,)
+    assert exported.usage_availability is UsageAvailability.NONE_RECORDED
+    with pytest.raises(ConversationNotFoundError):
+        reader(engine).read(foreign.context, conversation_id)
+
+
+def test_history_hides_answers_during_source_deletion_and_shows_placeholders_after(
+    integration_database_engine: Engine,
+    tmp_path: Path,
+) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "History deletion")
+    conversation_id = uuid4()
+    first = admission(conversation_id, 0)
+    request = admit(engine, source, first, make_request(source, on_document=True))
+    persist_cited_answer(engine, source, request)
+    finish(engine, source, first.turn_id, FIXTURE_TIME)
+    factory = create_session_factory(engine)
+    uow = create_document_deletion_unit_of_work_factory(factory)
+    command = DeleteDocumentsCommand(document_ids=(source.document.id,))
+    RequestDocumentDeletionService(uow, clock=lambda: LATER).request(source.context, command)
+
+    pending = reader(engine).read(source.context, conversation_id).turns[0]
+
+    assert pending.outcome is ConversationTurnOutcome.ANSWER_UNAVAILABLE
+    assert pending.answer is None
+    assert pending.context is not None
+    assert pending.context.document_ids == ()
+    assert pending.context.gaps == (RestoredContextGap.DOCUMENTS_UNAVAILABLE,)
+
+    storage = LocalObjectStorage(tmp_path)
+    storage.store_immutable(source.context, source.original.storage_key, BytesIO(b"synthetic"))
+    PurgeDocumentService(uow, storage, clock=lambda: LATER).purge(
+        source.context, source.document.id
+    )
+
+    removed = reader(engine).read(source.context, conversation_id).turns[0]
+    assert removed.outcome is ConversationTurnOutcome.REMOVED
+    assert (removed.question, removed.answer, removed.context, removed.usage) == (
+        None,
+        None,
+        None,
+        None,
+    )

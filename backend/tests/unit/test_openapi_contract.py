@@ -31,6 +31,8 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/api/v1/companies",
         "/api/v1/companies/{company_id}",
         "/api/v1/companies/{company_id}/ticker",
+        "/api/v1/conversations",
+        "/api/v1/conversations/{conversation_id}",
         "/api/v1/documents",
         "/api/v1/documents/text",
         "/api/v1/documents/deletions",
@@ -383,8 +385,45 @@ def test_openapi_exposes_discriminated_research_stream_union() -> None:
         "research.sources",
         "research.prompt_export",
         "research.failed",
+        "research.turn",
     }
-    assert len(stream_event["oneOf"]) == 9
+    assert len(stream_event["oneOf"]) == 10
     request_mode = schema["components"]["schemas"]["ResearchRequestInput"]["properties"]["mode"]
     assert request_mode["default"] == "answer"
     assert "mode" not in schema["components"]["schemas"]["ResearchRequestInput"].get("required", [])
+    # Chat placement stays optional, so standalone clients keep their exact request shape.
+    assert "conversation" not in schema["components"]["schemas"]["ResearchRequestInput"].get(
+        "required", []
+    )
+
+
+def test_conversation_api_lists_metadata_only_and_marks_unretained_history() -> None:
+    schema = create_app(ApiSettings(environment="test")).openapi()
+    models = schema["components"]["schemas"]
+    collection = schema["paths"]["/api/v1/conversations"]
+    item = schema["paths"]["/api/v1/conversations/{conversation_id}"]
+
+    assert set(collection) == {"get"}
+    assert set(item) == {"get", "patch", "delete"}
+    assert {parameter["name"] for parameter in collection["get"]["parameters"]} == {
+        "page_size",
+        "cursor",
+    }
+    assert set(models["ConversationSummary"]["properties"]) == {
+        "id",
+        "title",
+        "created_at",
+        "last_activity_at",
+    }
+    assert set(models["ConversationRenameInput"]["properties"]) == {"title"}
+    assert "409" in item["delete"]["responses"]
+    turn = models["ConversationTurnResult"]["properties"]
+    assert {"outcome", "output_retained", "question", "answer", "context", "usage"} <= set(turn)
+    assert "workspace_id" not in json.dumps(models["ConversationDetail"])
+    assert set(models["ConversationTurnOutcome"]["enum"]) >= {"OUTPUT_NOT_RETAINED", "REMOVED"}
+    assert set(models["ErrorCode"]["enum"]) >= {
+        "CONVERSATION_STALE",
+        "CONVERSATION_BUSY",
+        "CONVERSATION_TURN_LIMIT",
+        "SUBMISSION_KEY_REUSED",
+    }

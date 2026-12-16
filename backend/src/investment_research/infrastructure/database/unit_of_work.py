@@ -8,6 +8,12 @@ from typing import Literal
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.conversation_deletion import (
+    PostgresConversationDeletionRepository,
+)
+from investment_research.infrastructure.database.conversation_history import (
+    PostgresConversationHistoryReader,
+)
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
 from investment_research.infrastructure.database.session import (
     SessionFactory,
@@ -61,10 +67,18 @@ from investment_research.modules.research.citable_generation import (
     CitableSourceUnitOfWork,
     CitableSourceUnitOfWorkFactory,
 )
+from investment_research.modules.research.conversation_persistence import (
+    SqlAlchemyConversationRepository,
+)
 from investment_research.modules.research.persistence import SqlAlchemyResearchRepository
 from investment_research.modules.research.ports import (
     AnswerValidationUnitOfWork,
     AnswerValidationUnitOfWorkFactory,
+    ConversationDeletion,
+    ConversationHistoryReader,
+    ConversationRepository,
+    ConversationUnitOfWork,
+    ConversationUnitOfWorkFactory,
     ResearchRepository,
     ResearchRetrievalUnitOfWork,
     ResearchRetrievalUnitOfWorkFactory,
@@ -129,6 +143,16 @@ class SqlAlchemyResearchRetrievalRepositories:
     lexical_search: LexicalSearch
     dense_qualifier: DenseCandidateQualifier
     retrieval: RetrievalRepository
+
+
+@dataclass(frozen=True, slots=True)
+class SqlAlchemyConversationRepositories:
+    """Conversation collaborators bound to one short SQLAlchemy transaction."""
+
+    conversations: ConversationRepository
+    research: ResearchRepository
+    deletion: ConversationDeletion
+    history: ConversationHistoryReader
 
 
 @dataclass(frozen=True, slots=True)
@@ -389,3 +413,29 @@ def create_answer_validation_unit_of_work_factory(
         )
 
     return create_unit_of_work
+
+
+@contextmanager
+def sqlalchemy_conversation_unit_of_work(
+    session_factory: SessionFactory,
+) -> Iterator[ConversationUnitOfWork]:
+    """Commit one conversation lifecycle change, or roll it back completely."""
+
+    with transactional_session(session_factory) as session:
+        yield SqlAlchemyConversationRepositories(
+            conversations=SqlAlchemyConversationRepository(session),
+            research=SqlAlchemyResearchRepository(session),
+            deletion=PostgresConversationDeletionRepository(session),
+            history=PostgresConversationHistoryReader(session),
+        )
+
+
+def create_conversation_unit_of_work_factory(
+    session_factory: SessionFactory,
+) -> ConversationUnitOfWorkFactory:
+    """Bind conversation transactions to one process-wide session factory."""
+
+    def create() -> AbstractContextManager[ConversationUnitOfWork]:
+        return sqlalchemy_conversation_unit_of_work(session_factory)
+
+    return create

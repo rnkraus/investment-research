@@ -27,6 +27,7 @@ from investment_research.modules.evidence.domain import (
     StatementEvidence,
 )
 from investment_research.modules.operations.domain import ProviderUsage
+from investment_research.modules.research.conversations import ConversationTurnAdmission
 from investment_research.modules.research.domain import (
     Answer,
     AnswerState,
@@ -37,6 +38,9 @@ from investment_research.modules.research.domain import (
     ResearchRequest,
     StatementText,
     TemporalMode,
+)
+from investment_research.modules.research.domain import (
+    ResearchOutputMode as ResearchOutputMode,
 )
 from investment_research.modules.research.focus_selection import trim_for_budget
 from investment_research.modules.search.contracts import (
@@ -147,6 +151,8 @@ class ResearchRetrievalInput(
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+    # Staged with the request in one transaction; None keeps the legacy standalone request.
+    conversation_turn: ConversationTurnAdmission | None = None
 
     @field_validator("focus_document_ids")
     @classmethod
@@ -459,14 +465,6 @@ class ResearchContext(ImmutableResearchContract):
             in LUNA_SELECTOR_VERSIONS
         ):
             raise ValueError("Luna fallback reason contradicts a Luna-selected retrieval run")
-
-
-class ResearchOutputMode(StrEnum):
-    """What the client receives from one research request built on the shared context."""
-
-    ANSWER = "answer"
-    PROMPT_EXPORT = "prompt_export"
-    SOURCES_ONLY = "sources_only"
 
 
 class ResearchSourceHit(ImmutableResearchContract):

@@ -21,7 +21,12 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `citable_generation.py`     | Reloads eligible canonical blocks in a short read scope and builds detached generation input. |
 | `domain.py`                 | Defines requests, temporal modes, answer states, coverage, statements, and invariants.    |
 | `ports.py`                  | Defines repositories, units of work, and the answer-generator contract.                   |
-| `persistence.py`            | Maps three PostgreSQL tables and implements workspace-scoped repository behavior.         |
+| `persistence.py`            | Maps requests and answers, stages optional turns, and scopes repository access.           |
+| `conversations.py`          | Defines conversations, content-free turn states, admission contracts, and title rules.    |
+| `conversation_persistence.py` | Maps conversations and turns and implements scoped admission, listing, and renaming.   |
+| `conversation_service.py`   | Prepares retry-safe turns, runs and finishes them, and reads, renames, and deletes chats. |
+| `conversation_records.py`   | Holds the canonical records behind a turn that the history read port returns.             |
+| `conversation_history.py`   | Assembles stored chat history and restorable context without any provider call.          |
 
 ## Ownership and traceability
 

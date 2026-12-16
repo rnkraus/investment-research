@@ -36,6 +36,8 @@ from investment_research.modules.operations.domain import (
     ProviderOperationScopeError,
     ProviderOperationState,
     ProviderUsage,
+    ResearchModelUse,
+    ResearchUsageReport,
     ResearchUsageSummary,
 )
 from investment_research.modules.operations.ports import (
@@ -217,6 +219,40 @@ def test_research_usage_separates_measured_units_and_retry_reservations() -> Non
         unknown_usage_attempts=1,
     )
     uow.repository_mock.list_by_correlation_id.assert_called_once_with(make_context(), REQUEST_ID)
+
+
+def test_research_usage_report_lists_invoked_models_once_from_owned_attempts_only() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    start = make_started_operation(reserved_cost_micro_usd=5)
+    uow.repository_mock.list_by_correlation_id.return_value = (
+        start,
+        start.model_copy(update={"operation": ProviderOperationKind.ANSWER_GENERATION}),
+        start,
+        start.model_copy(update={"model": "foreign-model", "workspace_id": FOREIGN_WORKSPACE_ID}),
+        start.model_copy(update={"model": "detached-model", "research_request_id": None}),
+    )
+
+    report = service.report(make_context(), REQUEST_ID)
+
+    assert report.summary == service.summarize(make_context(), REQUEST_ID)
+    assert report.models == (
+        ResearchModelUse(
+            operation=ProviderOperationKind.QUERY_EMBEDDING,
+            provider="openai",
+            model="text-embedding-3-small",
+        ),
+        ResearchModelUse(
+            operation=ProviderOperationKind.ANSWER_GENERATION,
+            provider="openai",
+            model="text-embedding-3-small",
+        ),
+    )
+
+    uow.repository_mock.list_by_correlation_id.return_value = ()
+    assert service.report(make_context(), REQUEST_ID) == ResearchUsageReport(
+        summary=None, models=()
+    )
 
 
 def test_research_usage_distinguishes_unavailable_and_zero_measurements() -> None:

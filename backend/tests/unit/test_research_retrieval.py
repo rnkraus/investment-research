@@ -167,7 +167,9 @@ def test_retrieve_preserves_request_and_maps_ordered_hits_to_candidates() -> Non
     assert [source.page_number for source in result.sources] == [2, 3]
     assert [source.text for source in result.sources] == [hit.text for hit in hits]
 
-    unit_of_work.research_mock.add_request.assert_called_once_with(make_context(), result.request)
+    unit_of_work.research_mock.add_request.assert_called_once_with(
+        make_context(), result.request, None
+    )
     search_context, query = unit_of_work.lexical_search_mock.search.call_args.args
     assert search_context == make_context()
     assert query.normalized_query == "what was fy2025 revenue?"
@@ -175,6 +177,29 @@ def test_retrieve_preserves_request_and_maps_ordered_hits_to_candidates() -> Non
     unit_of_work.retrieval_mock.add_result.assert_called_once_with(
         make_context(), result.retrieval_run, result.candidates
     )
+
+
+def test_lexical_retrieval_reports_the_request_only_after_its_transaction_closes() -> None:
+    unit_of_work = RecordingUnitOfWork()
+    events: list[str] = []
+    record_transaction = unit_of_work.open
+
+    @contextmanager
+    def tracking_open() -> Iterator[ResearchRetrievalUnitOfWork]:
+        with record_transaction() as opened:
+            yield opened
+        events.append("closed")
+
+    unit_of_work.open = tracking_open  # type: ignore[method-assign]
+    service = make_service(unit_of_work)
+
+    service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(question="What was FY2025 revenue?"),
+        on_recorded=lambda request_id: events.append(f"recorded:{request_id}"),
+    )
+
+    assert events == ["closed", f"recorded:{REQUEST_ID}"]
 
 
 @pytest.mark.parametrize(

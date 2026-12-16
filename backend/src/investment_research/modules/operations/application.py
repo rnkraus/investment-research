@@ -17,6 +17,8 @@ from investment_research.modules.operations.domain import (
     ProviderOperationScopeError,
     ProviderOperationState,
     ProviderUsage,
+    ResearchModelUse,
+    ResearchUsageReport,
     ResearchUsageSummary,
 )
 from investment_research.modules.operations.ports import (
@@ -113,55 +115,80 @@ class ReadResearchUsageService:
     def summarize(
         self, context: WorkspaceContext, research_request_id: UUID
     ) -> ResearchUsageSummary | None:
+        return _summarize_attempts(self._owned_attempts(context, research_request_id))
+
+    def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
+        """Return the usage summary and every model the request invoked, from one ledger read."""
+
+        attempts = self._owned_attempts(context, research_request_id)
+        models: list[ResearchModelUse] = []
+        for attempt in attempts:
+            use = ResearchModelUse(
+                operation=attempt.operation, provider=attempt.provider, model=attempt.model
+            )
+            if use not in models:
+                models.append(use)
+        return ResearchUsageReport(summary=_summarize_attempts(attempts), models=tuple(models))
+
+    def _owned_attempts(
+        self, context: WorkspaceContext, research_request_id: UUID
+    ) -> tuple[ProviderOperation, ...]:
         with self.unit_of_work_factory() as unit_of_work:
             attempts = unit_of_work.provider_operations.list_by_correlation_id(
                 context, research_request_id
             )
         # Research calls use the request ID for correlation. Require its canonical ownership too.
-        owned_attempts = tuple(
+        return tuple(
             attempt
             for attempt in attempts
             if attempt.workspace_id == context.workspace_id
             and attempt.research_request_id == research_request_id
         )
-        if not owned_attempts:
-            return None
 
-        generation_model: str | None = None
-        input_tokens: int | None = None
-        output_tokens: int | None = None
-        estimated_cost: int | None = None
-        conservative_cost = 0
-        unknown_usage_attempts = 0
-        for attempt in owned_attempts:
-            if attempt.state is not ProviderOperationState.SUCCEEDED:
-                unknown_usage_attempts += 1
-                conservative_cost += (
-                    attempt.reserved_cost_micro_usd
-                    if attempt.actual_cost_micro_usd is None
-                    else attempt.actual_cost_micro_usd
-                )
-                continue
-            if attempt.operation is ProviderOperationKind.ANSWER_GENERATION:
-                generation_model = attempt.model
-            if attempt.input_units is None or attempt.output_units is None:
-                unknown_usage_attempts += 1
-                continue
-            if attempt.actual_cost_micro_usd is None:
-                raise RuntimeError("succeeded provider operation with usage has no actual cost")
-            estimated_cost = (estimated_cost or 0) + attempt.actual_cost_micro_usd
-            if attempt.provider in TOKEN_USAGE_PROVIDERS:
-                input_tokens = (input_tokens or 0) + attempt.input_units
-                output_tokens = (output_tokens or 0) + attempt.output_units
 
-        return ResearchUsageSummary(
-            generation_model=generation_model,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            estimated_cost_micro_usd=estimated_cost,
-            conservative_cost_micro_usd=conservative_cost,
-            unknown_usage_attempts=unknown_usage_attempts,
-        )
+def _summarize_attempts(
+    owned_attempts: tuple[ProviderOperation, ...],
+) -> ResearchUsageSummary | None:
+    """Sum recorded usage; failed or unmetered attempts stay counted as unknown, never zero."""
+
+    if not owned_attempts:
+        return None
+
+    generation_model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    estimated_cost: int | None = None
+    conservative_cost = 0
+    unknown_usage_attempts = 0
+    for attempt in owned_attempts:
+        if attempt.state is not ProviderOperationState.SUCCEEDED:
+            unknown_usage_attempts += 1
+            conservative_cost += (
+                attempt.reserved_cost_micro_usd
+                if attempt.actual_cost_micro_usd is None
+                else attempt.actual_cost_micro_usd
+            )
+            continue
+        if attempt.operation is ProviderOperationKind.ANSWER_GENERATION:
+            generation_model = attempt.model
+        if attempt.input_units is None or attempt.output_units is None:
+            unknown_usage_attempts += 1
+            continue
+        if attempt.actual_cost_micro_usd is None:
+            raise RuntimeError("succeeded provider operation with usage has no actual cost")
+        estimated_cost = (estimated_cost or 0) + attempt.actual_cost_micro_usd
+        if attempt.provider in TOKEN_USAGE_PROVIDERS:
+            input_tokens = (input_tokens or 0) + attempt.input_units
+            output_tokens = (output_tokens or 0) + attempt.output_units
+
+    return ResearchUsageSummary(
+        generation_model=generation_model,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        estimated_cost_micro_usd=estimated_cost,
+        conservative_cost_micro_usd=conservative_cost,
+        unknown_usage_attempts=unknown_usage_attempts,
+    )
 
 
 @dataclass(frozen=True, slots=True)

@@ -918,6 +918,69 @@ This is not insufficient evidence or a provider outage. The SSE envelope and sch
 unchanged; strict clients must regenerate the enum and update their runtime allowlist together
 with the API. The retained M1 generation/evidence contract remains unchanged.
 
+### Conversation turns and stored history
+
+`ResearchRequestInput.conversation` is optional (roadmap P2.5). Without it the request is
+standalone and its stream is unchanged. With it, the request becomes one chat turn:
+
+| Field | Meaning |
+| --- | --- |
+| `submission_key` | Client-generated UUID per intended turn; reuse it only to retry that turn |
+| `conversation_id` | Omitted to start a chat (the server assigns the ID); set to continue one |
+| `expected_ordinal` | Number of turns the client has seen; `0` for a new chat |
+
+Admission runs before the stream starts and returns ordinary error responses: `404 NOT_FOUND`
+for an unknown or foreign chat, `409 CONVERSATION_STALE` when the history changed,
+`409 CONVERSATION_BUSY` while a turn is running, `409 SUBMISSION_KEY_REUSED` for a known key with
+different input, `409 CONVERSATION_TURN_LIMIT` at 200 turns, and `422 INVALID_REQUEST` for invalid
+fields. Opening a chat, typing, or a spelling preview creates nothing.
+
+Once the request and its turn are committed, and before any provider call on the dual-lane path,
+the stream sends `research.turn` with `research_request_id`, `conversation_id`, `turn_id`,
+`ordinal`, `state = PENDING`, and `replayed = false`; the mode's normal events follow. A retried
+key with equal input streams only `research.turn` with `replayed = true` and the stored state, and
+runs no research and no paid call; this also applies to a concurrent duplicate that lost the
+admission race. Read the stored result from the conversation endpoint. Other admission races
+inside the stream end with `research.failed` carrying the same conversation error code. Only
+requests with `conversation` can receive `research.turn` or these codes.
+
+The turn is finished in the worker thread that runs the research, so it completes even when the
+client disconnects: `COMPLETED` for any validated answer state, prompt export, or source list;
+`FAILED` with a content-free reason (`PROVIDER_UNAVAILABLE`, `CONTEXT_LIMIT`, `SOURCE_CONFLICT`,
+`INTERNAL_ERROR`, `INTERRUPTED`) otherwise. No transaction stays open across a provider call. A
+turn that is never finished expires to `INTERRUPTED` after 30 minutes
+([Conversation lifecycle](./03-domain-model.md#conversation-lifecycle)).
+
+Conversation endpoints read stored records only. They never retrieve, generate, validate, or call
+a provider, and the workspace always comes from the trusted server context:
+
+| Endpoint | Result |
+| --- | --- |
+| `GET /api/v1/conversations?page_size=&cursor=` | Metadata only (`id`, `title`, `created_at`, `last_activity_at`), newest activity first with ID tie-break; opaque `next_cursor` |
+| `GET /api/v1/conversations/{id}` | Full ordered history |
+| `PATCH /api/v1/conversations/{id}` | `{title}` with the stored title rules; returns metadata |
+| `DELETE /api/v1/conversations/{id}` | `204`; permanent; `409 CONVERSATION_BUSY` while a turn runs |
+
+Each history turn carries `mode`, `state`, `failure`, timestamps, an `outcome`, and
+`output_retained`:
+
+- `ANSWERED`, `INSUFFICIENT`, `REJECTED`: the latest stored answer version with its validation,
+  coverage, configuration versions, and validated statements. Citations are references
+  (`evidence_span_id`, relationship, display order); span text is resolved through
+  `GET /api/v1/evidence-spans/{id}`, which rechecks access.
+- `OUTPUT_NOT_RETAINED`: prompt exports and source lists are never stored and are not rebuilt.
+- `ANSWER_UNAVAILABLE`: no stored answer can be shown, including while a cited document is being
+  deleted; statements are withheld rather than shown from a deleted source.
+- `RUNNING`, `INTERRUPTED`, `FAILED`: no answer content.
+- `REMOVED`: a placeholder with only ordinal, mode, state, and timestamps.
+
+`context.filters` restores the explicit request filters, limited to still-active documents.
+`restorable = false` with a gap (`DOCUMENTS_UNAVAILABLE`, `RETRIEVAL_NOT_RECORDED`) means the
+scope cannot be reproduced exactly and must not be resubmitted unchanged. `usage` reports
+`RECORDED` with the ledger summary and invoked models, `NONE_RECORDED`, or `UNAVAILABLE`; unknown
+cost is never shown as zero. Strict clients must regenerate the contract and extend their stream
+and error-code allowlists before sending `conversation`.
+
 ## 12. Deterministic and live verification boundaries
 
 Normal tests inject deterministic implementations for embeddings, dense indexing/retrieval,

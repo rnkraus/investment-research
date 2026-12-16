@@ -4,6 +4,8 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 from uuid import UUID, uuid4
 
@@ -34,6 +36,7 @@ from investment_research.api.contracts import (
     ResearchRequestInput,
     ResearchSourcesEvent,
     ResearchStreamEvent,
+    ResearchTurnEvent,
     RetrievalUsage,
     RetrievalUsageStatus,
 )
@@ -45,6 +48,7 @@ from investment_research.api.dependencies import (
     AnswerResearchRequestServiceDependency,
     CompanyServiceDependency,
     ContainerDependency,
+    ManageConversationsServiceDependency,
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
@@ -52,6 +56,7 @@ from investment_research.api.research_diagnostics import (
     build_rejection_diagnostic,
     evidence_rejection_message,
 )
+from investment_research.api.routes.conversations import conversation_api_error
 from investment_research.infrastructure.logging import current_request_id
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -69,6 +74,17 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalInput,
     UnvalidatedGeneratedAnswer,
     ValidatedAnswerResult,
+)
+from investment_research.modules.research.conversation_service import (
+    ConversationSubmission,
+    ManageConversationsService,
+)
+from investment_research.modules.research.conversations import (
+    ConversationBusyError,
+    ConversationError,
+    ConversationTurn,
+    ConversationTurnAdmission,
+    ConversationTurnState,
 )
 from investment_research.modules.research.domain import AnswerState
 from investment_research.modules.research.errors import ResearchSourceIneligibleError
@@ -232,7 +248,8 @@ class _ResearchEventChannel:
     def publish(self, event: ResearchStreamEvent) -> None:
         """Hand one event to the event loop from any thread."""
 
-        self.research_request_id = event.research_request_id
+        if event.research_request_id is not None:
+            self.research_request_id = event.research_request_id
         # The client may disconnect while a bounded provider call is still running.
         with suppress(RuntimeError):
             self._loop.call_soon_threadsafe(self.queue.put_nowait, event)
@@ -243,12 +260,86 @@ class _ResearchEventChannel:
         self.publish(ResearchProgressEvent(research_request_id=request_id, stage=stage))
 
 
+@dataclass(frozen=True, slots=True)
+class _ConversationTurnRun:
+    """One admitted chat turn whose research runs and finishes in the worker thread."""
+
+    service: ManageConversationsService
+    context: WorkspaceContext
+    admission: ConversationTurnAdmission
+
+    def recorded_event(self, research_request_id: UUID) -> ResearchTurnEvent:
+        """Announce identifiers once the request and turn are committed."""
+
+        return ResearchTurnEvent(
+            research_request_id=research_request_id,
+            conversation_id=self.admission.conversation_id,
+            turn_id=self.admission.turn_id,
+            ordinal=self.admission.ordinal,
+            state=ConversationTurnState.PENDING,
+            replayed=False,
+        )
+
+
+def _replayed_turn_event(turn: ConversationTurn) -> ResearchTurnEvent:
+    """Point a retried submission at its stored turn without running research again."""
+
+    return ResearchTurnEvent(
+        research_request_id=turn.research_request_id,
+        conversation_id=turn.conversation_id,
+        turn_id=turn.id,
+        ordinal=turn.ordinal,
+        state=turn.state,
+        replayed=True,
+    )
+
+
+async def _run_research[T](
+    operation: Callable[..., T],
+    channel: _ResearchEventChannel,
+    turn: _ConversationTurnRun | None,
+    **kwargs: object,
+) -> T | ConversationTurn:
+    """Run one research operation; a chat turn also records its outcome in the same thread.
+
+    The worker thread keeps running after a client disconnect, so finishing the turn there
+    survives the cancelled stream.
+    """
+
+    if turn is None:
+        return await run_in_threadpool(operation, **kwargs)
+
+    def announce(research_request_id: UUID) -> None:
+        channel.publish(turn.recorded_event(research_request_id))
+
+    return await run_in_threadpool(
+        turn.service.run_turn,
+        turn.context,
+        turn.admission,
+        partial(operation, **kwargs, on_recorded=announce),
+    )
+
+
 def _failure_events(
     error: Exception, research_request_id: UUID | None, http_request_id: UUID | None
 ) -> tuple[ResearchStreamEvent, ...]:
     """Map a failure after the stream started to one safe terminal event."""
 
     request_id = research_request_id or uuid4()
+    if isinstance(error, ConversationError):
+        # Admission lost a race inside the request transaction; no turn was created.
+        api_error = conversation_api_error(error)
+        return (
+            ResearchFailedEvent(
+                research_request_id=request_id,
+                error=ErrorDetail(
+                    code=api_error.code,
+                    message=api_error.safe_message,
+                    request_id=http_request_id,
+                ),
+                retriable=isinstance(error, ConversationBusyError),
+            ),
+        )
     if isinstance(error, ResearchProviderUnavailableError):
         return (
             ResearchFailedEvent(
@@ -358,6 +449,7 @@ async def stream_research_events(
     *,
     rejection_details_enabled: bool = False,
     usage_service: ReadResearchUsageService | None = None,
+    turn: _ConversationTurnRun | None = None,
 ) -> AsyncGenerator[bytes]:
     """Deliver real progress while bounded synchronous research runs in a worker thread."""
 
@@ -402,14 +494,16 @@ async def stream_research_events(
         )
 
     async def produce() -> tuple[ResearchStreamEvent, ...]:
-        result = await run_in_threadpool(
-            service.answer,
-            context,
-            retrieval_input,
+        result = await _run_research(
+            partial(service.answer, context, retrieval_input),
+            channel,
+            turn,
             progress=channel.progress,
             on_context=publish_context,
             on_rejection=capture_rejection if rejection_details_enabled else None,
         )
+        if isinstance(result, ConversationTurn):
+            return (_replayed_turn_event(result),)
         provider_usage = None
         if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
             try:
@@ -453,6 +547,7 @@ async def stream_research_output_events(
     *,
     mode: Literal[ResearchOutputMode.PROMPT_EXPORT, ResearchOutputMode.SOURCES_ONLY],
     usage_service: ReadResearchUsageService | None = None,
+    turn: _ConversationTurnRun | None = None,
 ) -> AsyncGenerator[bytes]:
     """Stream progress and one terminal prompt-export or sources-only event, without answering."""
 
@@ -461,9 +556,14 @@ async def stream_research_output_events(
 
     async def produce() -> tuple[ResearchStreamEvent, ...]:
         if mode is ResearchOutputMode.PROMPT_EXPORT:
-            export = await run_in_threadpool(
-                outputs.export_prompt, context, retrieval_input, progress=channel.progress
+            export = await _run_research(
+                partial(outputs.export_prompt, context, retrieval_input),
+                channel,
+                turn,
+                progress=channel.progress,
             )
+            if isinstance(export, ConversationTurn):
+                return (_replayed_turn_event(export),)
             request_id = export.context.research_request_id
             usage = await _retrieval_usage(usage_service, context, request_id)
             return (
@@ -471,9 +571,14 @@ async def stream_research_output_events(
                     research_request_id=request_id, export=export, retrieval_usage=usage
                 ),
             )
-        summary = await run_in_threadpool(
-            outputs.sources_only, context, retrieval_input, progress=channel.progress
+        summary = await _run_research(
+            partial(outputs.sources_only, context, retrieval_input),
+            channel,
+            turn,
+            progress=channel.progress,
         )
+        if isinstance(summary, ConversationTurn):
+            return (_replayed_turn_event(summary),)
         usage = await _retrieval_usage(usage_service, context, summary.research_request_id)
         return (
             ResearchSourcesEvent(
@@ -503,6 +608,8 @@ async def stream_research_output_events(
                 "event (sources_only)"
             ),
         },
+        status.HTTP_404_NOT_FOUND: {"model": ErrorResponse},
+        status.HTTP_409_CONFLICT: {"model": ErrorResponse},
         status.HTTP_422_UNPROCESSABLE_CONTENT: {"model": ErrorResponse},
         status.HTTP_500_INTERNAL_SERVER_ERROR: {"model": ErrorResponse},
     },
@@ -512,8 +619,13 @@ def answer_research_request(
     service: AnswerResearchRequestServiceDependency,
     context: WorkspaceContextDependency,
     container: ContainerDependency,
+    conversations: ManageConversationsServiceDependency,
 ) -> StreamingResponse:
-    """Stream one research request in the requested output mode."""
+    """Stream one research request in the requested output mode.
+
+    With ``conversation`` the request becomes a chat turn: admission is checked before the
+    stream starts, and a retried submission key replays its stored turn without new research.
+    """
 
     if (
         request.effective_query_decomposition_mode is QueryDecompositionMode.ALWAYS
@@ -549,6 +661,28 @@ def answer_research_request(
         luna_strategy=request.luna_strategy,
         lexical_strategy=request.lexical_strategy,
     )
+    turn: _ConversationTurnRun | None = None
+    if request.conversation is not None:
+        submission = ConversationSubmission(
+            submission_key=request.conversation.submission_key,
+            mode=request.mode,
+            conversation_id=request.conversation.conversation_id,
+            expected_ordinal=request.conversation.expected_ordinal,
+        )
+        try:
+            prepared = conversations.prepare_turn(context, retrieval_input, submission)
+        except ConversationError as error:
+            raise conversation_api_error(error) from None
+        except SQLAlchemyError:
+            raise ApiError(
+                status_code=500,
+                code=ErrorCode.INTERNAL_ERROR,
+                message="conversation could not be read",
+            ) from None
+        if isinstance(prepared, ConversationTurn):
+            return _event_stream_response(_single_event(_replayed_turn_event(prepared)))
+        retrieval_input = retrieval_input.model_copy(update={"conversation_turn": prepared})
+        turn = _ConversationTurnRun(service=conversations, context=context, admission=prepared)
     events = (
         stream_research_events(
             service,
@@ -560,6 +694,7 @@ def answer_research_request(
                 or container.settings.local_model_failure_output
             ),
             usage_service=container.research_usage_service,
+            turn=turn,
         )
         if request.mode is ResearchOutputMode.ANSWER
         else stream_research_output_events(
@@ -569,8 +704,17 @@ def answer_research_request(
             current_request_id(),
             mode=request.mode,
             usage_service=container.research_usage_service,
+            turn=turn,
         )
     )
+    return _event_stream_response(events)
+
+
+async def _single_event(event: ResearchStreamEvent) -> AsyncGenerator[bytes]:
+    yield encode_server_sent_event(event)
+
+
+def _event_stream_response(events: AsyncGenerator[bytes]) -> StreamingResponse:
     return StreamingResponse(
         events,
         media_type="text/event-stream",
