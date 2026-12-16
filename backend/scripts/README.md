@@ -8,6 +8,7 @@ This directory contains small, reviewable development utilities. Scripts support
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
 | `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
+| `follow_up_benchmark.py`      | Scores follow-up resolution variants offline on the frozen synthetic P2.5 benchmark.     |
 | `docker_secrets.py`           | Creates portable read-only Compose secret files inside a private temporary directory.    |
 | `compose_health.py`           | Requires an existing isolated service to become healthy within one bounded deadline.     |
 | `export_openapi.py`           | Exports the FastAPI OpenAPI document or verifies that the committed snapshot is current. |
@@ -88,6 +89,32 @@ There is no live adapter, API switch, storage or provider billing. Before any li
 - Recheck permissions, turn position and source availability before accepting the result.
   Discard late results after deletion. Retain no raw model payload. Purge dependent wording
   with its source and detach cost records under ADR-0019. Clarification creates no turn.
+
+## Follow-up resolution benchmark
+
+`follow_up_benchmark.py` compares follow-up resolution variants on the frozen synthetic cases in
+[`fixtures/p2_5_follow_up`](../../fixtures/p2_5_follow_up/README.md). It never retrieves, calls a
+provider, or reads keys. Each variant builds its own history: a proceeding turn is recorded with
+its own search question and scope, and a clarification records nothing. Variant A sends the
+question unchanged with the client's last filters; variant B is the deterministic D1.2 resolver
+with the preview's source-availability check.
+
+```bash
+cd backend && uv run python -m scripts.follow_up_benchmark --validate-only
+```
+
+```bash
+cd backend && uv run python -m scripts.follow_up_benchmark --variants A,B
+```
+
+The second command writes `results.jsonl` (run metadata, one record per variant and turn, and
+per-variant summaries) and `report.md` to a new directory under the gitignored
+`output/follow-up-eval/`. Metrics cover intent resolution, clarifications, context inheritance,
+filter preservation, unlicensed words, standalone regressions, provider calls, usage, and
+latency. Running chats are listed separately and excluded before resolution. See the
+[versioned scoring rules](../../fixtures/p2_5_follow_up/README.md#version-2-review-before-the-first-comparison)
+for the reference checks and conditional expectations. Retrieval evidence coverage is reported as not measured, and mocked usage is labelled
+simulated. Keep results out of tracked documentation.
 
 ## Contract flow
 
