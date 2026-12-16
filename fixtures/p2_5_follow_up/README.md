@@ -3,8 +3,10 @@
 `cases.jsonl` is the frozen, synthetic English benchmark for P2.5 D1.4. It compares
 conversation follow-up resolution variants on the same multi-turn cases. All companies,
 documents, and questions are fictional; no archive content, private data, or provider output is
-included. The cases are held out: they reuse no question from the resolver or adaptive-rewrite
-unit tests, which a unit test checks.
+included. The cases are held out: they reuse no question from the resolver unit tests, which a
+unit test checks. Since D1.5a, both this file and `holdout.jsonl` also serve as regression
+floors for the production resolver; they make no claim about unseen wording, issuers, or
+retrieval quality. Results before D1.5a refer to the resolver at commit `7867636`.
 
 ## Freeze rule
 

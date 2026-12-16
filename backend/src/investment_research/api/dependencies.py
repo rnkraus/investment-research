@@ -22,10 +22,12 @@ from investment_research.modules.evidence.application import ResolveEvidenceSpan
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import GetProcessingRunService
 from investment_research.modules.research.application import AnswerResearchRequestService
+from investment_research.modules.research.company_priority import CompanyMentionReader
 from investment_research.modules.research.conversation_history import (
     ReadConversationHistoryService,
 )
 from investment_research.modules.research.conversation_service import ManageConversationsService
+from investment_research.modules.research.follow_up_service import ResolveConversationService
 from investment_research.modules.search.archive import SearchArchiveService
 
 
@@ -202,6 +204,26 @@ def get_manage_conversations_service(container: ContainerDependency) -> ManageCo
 
 ManageConversationsServiceDependency = Annotated[
     ManageConversationsService, Depends(get_manage_conversations_service)
+]
+
+
+def get_company_mention_reader(container: ContainerDependency) -> CompanyMentionReader:
+    """Return the workspace-scoped company name lookup used by follow-up resolution."""
+
+    return container.company_mention_reader
+
+
+def get_resolve_conversation_service(
+    conversations: Annotated[ManageConversationsService, Depends(get_manage_conversations_service)],
+    companies: Annotated[CompanyMentionReader, Depends(get_company_mention_reader)],
+) -> ResolveConversationService:
+    """Return the provider-free follow-up preview and admission use cases."""
+
+    return ResolveConversationService(conversations, companies)
+
+
+ResolveConversationServiceDependency = Annotated[
+    ResolveConversationService, Depends(get_resolve_conversation_service)
 ]
 
 

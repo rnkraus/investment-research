@@ -159,18 +159,36 @@ staged in the same transaction as its request, before any provider call. Legacy 
 standalone and are never wrapped into fabricated conversations.
 
 Follow-up resolution keeps the user's original question beside a separate standalone search
-question. The deterministic resolver in `modules/research/follow_up.py` (English only) reads only user questions, recorded search questions, outcomes, and
-restorable filters, never answers. It resolves only follow-ups that consist of a reporting period,
-such as "And in 2027?" or "What about fiscal year 2027 to 2029?", by a minimal substitution in the
-immediately preceding eligible turn; period expressions are kept verbatim. Questions that point back
-through continuation words, demonstratives, or pronouns without an earlier antecedent, removed or
-unfinished referents, several or unsupported periods, and filters that cannot be restored exactly
-lead to a typed clarification instead of a guess. Reporting periods named in text never set
-publication bounds or the cutoff; a company name in text never sets a company filter. Omitted
-filters inherit from the referent turn, supplied and cleared filters win, and an explicit reset
-inherits nothing. A company change drops inherited focus, rejects an inherited document selection
-instead of widening it, and never reuses earlier wording, so a follow-up that needs it asks for
-clarification instead.
+question. The deterministic resolver in `modules/research/follow_up.py` (English only) reads only
+user questions, recorded search questions, outcomes, and restorable filters, never answers. It
+resolves a follow-up against the immediately preceding eligible turn only through narrow, minimal
+substitutions:
+
+- a reporting period, such as "And in 2027?", "And H2?", "What about fiscal year 2027 to 2029?",
+  or "And from 2027 to 2029?", including period-only references such as "How much was it in
+  2027?" or "And the same metric for 2028?"; period expressions are kept verbatim;
+- the preceding quarter ("the prior quarter", "the quarter before"), rolling Q1 over into Q4 of
+  the previous year, but only from one explicit quarter;
+- another named company ("What about <company>?") when the referent names exactly one company
+  and no company filter, document selection, focus, or source attribution applies;
+- an impact question ("How could that affect <target>?") whose referent has the form "What did
+  <company> say about <topic> in <period>?", which keeps both periods on their own subjects;
+- an independent disclosure ("And what about the <topic> disclosed by <company>?"), which stays
+  standalone unless inherited sources would silently restrict it.
+
+Company names are recognized only through the workspace's registered companies (exact
+normalized name or ticker), never from capitalization; tickers shorter than three characters
+need a `$` prefix. A recognized name only lets a rule copy it into the search question. It never
+becomes a company filter, so third-party sources about the company stay eligible. Typographic
+apostrophes, hyphens, and spaces are read as plain characters. Questions that point back through
+continuation words, demonstratives such as "this" (but not "this year") or "that", "the other
+one", pronouns without an earlier antecedent, a singular reference to a referent with several
+subjects, removed or unfinished referents, several or unsupported periods, and filters that
+cannot be restored exactly lead to a typed clarification instead of a guess. Reporting periods
+named in text never set publication bounds or the cutoff. Omitted filters inherit from the
+referent turn, supplied and cleared filters win, and an explicit reset inherits nothing. A company
+filter change drops inherited focus, rejects an inherited document selection instead of widening
+it, and never reuses earlier wording, so a follow-up that needs it asks for clarification instead.
 
 A chat request stores the original wording. Its first retrieval run records the effective query
 for the next turn, including after reload. A resolved turn sets `inherits_question` to mark a

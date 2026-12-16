@@ -49,6 +49,7 @@ from investment_research.api.dependencies import (
     CompanyServiceDependency,
     ContainerDependency,
     ManageConversationsServiceDependency,
+    ResolveConversationServiceDependency,
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
@@ -88,7 +89,6 @@ from investment_research.modules.research.conversations import (
 )
 from investment_research.modules.research.domain import AnswerState
 from investment_research.modules.research.errors import ResearchSourceIneligibleError
-from investment_research.modules.research.follow_up_service import ResolveConversationService
 from investment_research.modules.research.spelling import suggest_question_spelling
 
 router = APIRouter(prefix="/api/v1/research-requests", tags=["research"])
@@ -621,6 +621,7 @@ def answer_research_request(
     context: WorkspaceContextDependency,
     container: ContainerDependency,
     conversations: ManageConversationsServiceDependency,
+    resolver: ResolveConversationServiceDependency,
 ) -> StreamingResponse:
     """Stream one research request in the requested output mode.
 
@@ -673,7 +674,7 @@ def answer_research_request(
             reset_context=request.conversation.reset_context,
         )
         try:
-            prepared = ResolveConversationService(conversations).prepare(
+            prepared = resolver.prepare(
                 context,
                 retrieval_input,
                 submission,

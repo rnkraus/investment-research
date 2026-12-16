@@ -2,7 +2,7 @@
 
 import re
 import unicodedata
-from collections.abc import Set
+from collections.abc import Sequence, Set
 from dataclasses import dataclass
 from typing import Literal, Protocol
 from uuid import UUID
@@ -13,6 +13,7 @@ from investment_research.modules.companies.domain import (
     company_name_key,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.follow_up import KnownCompany
 
 _NAME_WORD = re.compile(r"(?<!\w)[\w][\w.'\u2019&-]*")
 _TICKER = re.compile(r"(?<![\w.-])\$?([A-Z0-9]+(?:[.-][A-Z0-9]+)*)(?!\w)")
@@ -78,3 +79,13 @@ class CompanyPriorityReader(Protocol):
         explicit_mention: bool = False,
     ) -> CompanyPriorityMatch:
         """Resolve an unambiguous company mention and report why it can be prioritized."""
+
+
+class CompanyMentionReader(Protocol):
+    def mentioned_companies(
+        self, context: WorkspaceContext, texts: Sequence[str]
+    ) -> tuple[KnownCompany, ...]:
+        """Return workspace companies named in the texts, or none when there are too many.
+
+        The result only lets follow-up rules recognize names; it never becomes a filter.
+        """

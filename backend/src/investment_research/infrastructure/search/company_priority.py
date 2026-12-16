@@ -1,6 +1,7 @@
 """Resolve company mentions against workspace-scoped canonical metadata."""
 
-from collections.abc import Set
+import re
+from collections.abc import Sequence, Set
 from uuid import UUID
 
 from sqlalchemy import or_, select
@@ -13,6 +14,10 @@ from investment_research.modules.research.company_priority import (
     CompanyPriorityMatch,
     company_lookup_terms,
 )
+from investment_research.modules.research.follow_up import KNOWN_COMPANY_LIMIT, KnownCompany
+
+# "Halden's margins" names Halden; the lookup terms keep the possessive as part of the word.
+_POSSESSIVE = re.compile(r"(?<=\w)['\u2019]s(?!\w)", re.IGNORECASE)
 
 
 class PostgresCompanyPriorityReader:
@@ -84,3 +89,36 @@ class PostgresCompanyPriorityReader:
                 else "no_reviewed_candidate_documents",
                 1,
             )
+
+    def mentioned_companies(
+        self, context: WorkspaceContext, texts: Sequence[str]
+    ) -> tuple[KnownCompany, ...]:
+        """Match exact name keys and tickers in the trusted workspace, failing closed when many."""
+
+        names: set[str] = set()
+        tickers: set[str] = set()
+        for text in texts:
+            for variant in {text, _POSSESSIVE.sub("", text)}:
+                found_names, found_tickers = company_lookup_terms(variant)
+                names |= found_names
+                tickers |= found_tickers
+        if not names and not tickers:
+            return ()
+        with self._session_factory() as session:
+            rows = (
+                session.execute(
+                    select(CompanyRow.id, CompanyRow.name, CompanyRow.ticker)
+                    .where(
+                        CompanyRow.workspace_id == context.workspace_id,
+                        or_(CompanyRow.normalized_name.in_(names), CompanyRow.ticker.in_(tickers)),
+                    )
+                    .order_by(CompanyRow.normalized_name.asc(), CompanyRow.id.asc())
+                    .limit(KNOWN_COMPANY_LIMIT + 1)
+                )
+                .tuples()
+                .all()
+            )
+        if len(rows) > KNOWN_COMPANY_LIMIT:
+            # Too many candidates to tell which is meant: no name is copied.
+            return ()
+        return tuple(KnownCompany(company_id, name, ticker) for company_id, name, ticker in rows)

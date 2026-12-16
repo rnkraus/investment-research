@@ -19,10 +19,7 @@ from scripts import follow_up_benchmark as bench
 
 # Changing the frozen cases requires changing this digest in the same reviewed diff.
 FROZEN_DATASET_SHA256 = "d0d6eb9843395f52b7bc80a4f704d899cce8573dd69dddda7d962fe1bf0119eb"
-UNIT_TEST_SOURCES = (
-    Path(__file__).parent / "test_follow_up.py",
-    Path(__file__).parent / "test_adaptive_follow_up.py",
-)
+UNIT_TEST_SOURCES = (Path(__file__).parent / "test_follow_up.py",)
 
 PERIOD_CASE: dict[str, Any] = {
     "id": "period-01",
@@ -245,11 +242,12 @@ def test_variants_build_their_own_history(tmp_path: Path) -> None:
     first = by_key[("B", "period-01", 0)]
     assert first.search_question == "What did Acme say about widget demand in 2027?"
     assert first.score.correct_intent and first.score.exact_intent
-    # The pronoun follow-up clarifies; the benchmark marks that as acceptable, not unnecessary.
+    # Since D1.5a the production resolver also resolves the pronoun follow-up; before, it
+    # clarified, which the benchmark scored as acceptable (see the scoring tests below).
     second = by_key[("B", "period-01", 1)]
-    assert second.decision is FollowUpDecision.CLARIFICATION_REQUIRED
-    assert second.score.acceptable_clarification
-    assert not second.score.unnecessary_clarification
+    assert second.decision is FollowUpDecision.RESOLVED
+    assert second.search_question == "What did Acme say about widget demand in 2028?"
+    assert second.score.correct_intent and second.score.exact_intent
     assert all(record.provider_calls == 0 and record.usage is None for record in records)
     assert all(record.latency_ns >= 0 for record in records)
 
@@ -411,7 +409,7 @@ def test_summary_counts_and_percentages(tmp_path: Path) -> None:
     summary = bench.summarize(records)
 
     assert summary.turns == 4
-    assert str(summary.correct_intent) == "2/3 (66.7%)"
+    assert str(summary.correct_intent) == "3/3 (100.0%)"
     assert str(summary.correct_clarification) == "1/1 (100.0%)"
     assert summary.standalone_regression.total == 1
     assert summary.retrieval_evidence_coverage == "not measured"
@@ -572,3 +570,35 @@ def test_licensed_quarter_is_not_a_blanket_exception() -> None:
     assert not score(
         gold, result("What did Acme say about widget demand in Q1 2027?")
     ).correct_intent
+
+
+@pytest.mark.parametrize(
+    ("dataset", "minimum_intent", "turns", "clarifications"),
+    [("benchmark", 53, 60, 23), ("holdout", 36, 38, 12)],
+)
+def test_production_resolver_keeps_the_frozen_regression_floor(
+    dataset: str, minimum_intent: int, turns: int, clarifications: int
+) -> None:
+    """Both frozen synthetic datasets guard the production rules; no generalization claim."""
+
+    from scripts import follow_up_holdout as holdout
+
+    data = bench.load_dataset() if dataset == "benchmark" else holdout.dataset()
+    records = asyncio.run(bench.run_benchmark(data, [bench.VARIANTS["P"]]))
+    summary = bench.summarize(records, nested=False)
+
+    assert summary.correct_intent.total == turns
+    assert summary.correct_intent.count >= minimum_intent
+    assert summary.correct_clarification == bench.Ratio(clarifications, clarifications)
+    assert summary.missed_clarification.count == 0
+    assert summary.unnecessary_clarification.count == 0
+    assert summary.incorrect_inheritance.count == 0
+    assert summary.filter_preservation.count == summary.filter_preservation.total
+    assert summary.provider_calls == summary.mock_calls == 0
+
+
+def test_synthetic_company_directory_only_reports_named_companies() -> None:
+    named = bench.mentioned_companies("What about Halden?", None, "What did Osric say?")
+
+    assert {company.name for company in named} == {"Halden", "Osric"}
+    assert bench.mentioned_companies("What was revenue?") == ()

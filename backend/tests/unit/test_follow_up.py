@@ -21,6 +21,7 @@ from investment_research.modules.research.follow_up import (
     FollowUpDecision,
     FollowUpInput,
     FollowUpResolution,
+    KnownCompany,
     PriorTurn,
     ResearchScope,
     ScopeField,
@@ -215,10 +216,19 @@ def test_follow_up_period_expressions_are_kept_verbatim(question: str, period: s
         ("What did Vertiv report for Q3 2026?", "And 2027 and 2028?"),
         ("What did Vertiv report for Q3 2026?", "What about 2027 to 2029?"),
         # Unsupported constructions are not interpreted.
-        ("What did Vertiv report for H1 2026?", "And 2027?"),
+        ("What did Vertiv report for H3 2026?", "And 2027?"),
         ("What did Vertiv report for 2026/27?", "And 2028?"),
-        (VERTIV_2026, "And H1 2027?"),
+        (VERTIV_2026, "And H3 2027?"),
         (VERTIV_2026, "And 2027/28?"),
+        # A half-year never replaces a quarter, or the reverse.
+        ("What did Vertiv report for Q3 2026?", "And H2?"),
+        ("What did Vertiv report for H1 2026?", "And Q2?"),
+        # "From 2027" may mean "since 2027"; a range needs both ends.
+        (VERTIV_2026, "And from 2027?"),
+        # Without a year, the quarter before Q1 is unknown.
+        ("What did Vertiv report for Q1?", "And the previous quarter?"),
+        ("What did Vertiv report in 2026?", "And the prior quarter?"),
+        ("Compare Vertiv in Q1 2026 and Q2 2026.", "And the quarter before?"),
         (VERTIV_2026, "What about Q3/2027?"),
     ],
 )
@@ -843,6 +853,7 @@ def test_module_has_no_io_logging_or_provider_dependencies() -> None:
     }
 
     allowed_internal = {
+        "investment_research.modules.companies.domain",
         "investment_research.modules.documents.domain",
         "investment_research.modules.research.conversation_history",
         "investment_research.modules.research.conversations",
@@ -857,3 +868,491 @@ def test_prior_turn_carries_no_answer_text() -> None:
     fields = set(PriorTurn.__dataclass_fields__)
 
     assert fields == {"turn_id", "ordinal", "outcome", "question", "search_question", "scope"}
+
+
+# --- D1.5a: deterministic rules with workspace company mentions --------------------------------
+
+HALDEN = KnownCompany(COMPANY_A, "Halden")
+CORVANE = KnownCompany(COMPANY_B, "Corvane Systems", "CRVN")
+HALDEN_2026 = "What did Halden say about fleet costs in 2026?"
+
+
+def known(*companies: KnownCompany) -> dict[str, object]:
+    return {"companies": companies}
+
+
+@pytest.mark.parametrize(
+    ("referent", "question", "expected"),
+    [
+        ("What did Vertiv report for H1 2026?", "And H2?", "What did Vertiv report for H2 2026?"),
+        ("What did Vertiv report for H1 2026?", "And 2027?",
+         "What did Vertiv report for H1 2027?"),
+        ("What did Vertiv report for H2 2025?", "What about H1 2026?",
+         "What did Vertiv report for H1 2026?"),
+        ("What did Vertiv report for 2026?", "What about H1?",
+         "What did Vertiv report for H1 2026?"),
+        (VERTIV_2026, "And H1 2027?", "What does Vertiv say about AI demand in H1 2027?"),
+    ],
+)  # fmt: skip
+def test_half_year_substitutions(referent: str, question: str, expected: str) -> None:
+    result = resolve(question, turn(referent))
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == expected
+
+
+@pytest.mark.parametrize(
+    ("referent", "expected"),
+    [
+        ("How did Vertiv describe Q3 2026 orders?", "How did Vertiv describe Q2 2026 orders?"),
+        ("How did Vertiv describe Q1 2028 orders?", "How did Vertiv describe Q4 2027 orders?"),
+        ("What did Vertiv report for 1Q FY2026?", "What did Vertiv report for 4Q FY2025?"),
+        ("What did Vertiv report for Q2?", "What did Vertiv report for Q1?"),
+    ],
+)
+@pytest.mark.parametrize(
+    "question",
+    ["The prior quarter?", "And what about the previous quarter?", "How about the preceding "
+     "quarter?", "In the quarter before?"],
+)  # fmt: skip
+def test_relative_quarter_rolls_over_the_year(referent: str, expected: str, question: str) -> None:
+    prior = turn(referent)
+
+    result = resolve(question, prior)
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == expected
+    assert result.reporting_period.origin is FieldOrigin.COMBINED
+    assert result.reporting_period.source_turn_id == prior.turn_id
+
+
+def test_relative_quarter_without_a_conversation_needs_a_referent() -> None:
+    assert resolve("The prior quarter?").clarification is ClarificationReason.NO_REFERENT
+
+
+@pytest.mark.parametrize(
+    ("referent", "question", "expected"),
+    [
+        ("What did Vertiv say about pilot sites in 2021?", "And from 2023 to 2025?",
+         "What did Vertiv say about pilot sites from 2023 to 2025?"),
+        ("What did Vertiv say about pilot sites?", "And from 2022 through 2024?",
+         "What did Vertiv say about pilot sites from 2022 through 2024?"),
+        ("What did Vertiv guide for FY2026?", "What about from 2027-2029?",
+         "What did Vertiv guide from 2027-2029?"),
+    ],
+)  # fmt: skip
+def test_year_ranges_replace_the_period_and_its_preposition(
+    referent: str, question: str, expected: str
+) -> None:
+    assert resolve(question, turn(referent)).search_question == expected
+
+
+def test_range_needs_a_preposition_before_the_referent_period() -> None:
+    result = resolve("And from 2027 to 2029?", turn("What was Vertiv's 2026 revenue?"))
+
+    assert result.clarification is ClarificationReason.AMBIGUOUS_PERIOD
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("How much was it in 2029?", "What was Halden's free cash flow in 2029?"),
+        ("What was it for FY2027?", "What was Halden's free cash flow in FY2027?"),
+        ("And the same metric for 2028?", "What was Halden's free cash flow in 2028?"),
+        ("What about the same figure in Q1 2027?", "What was Halden's free cash flow in Q1 2027?"),
+    ],
+)
+def test_reference_words_with_a_period_reuse_the_referent(question: str, expected: str) -> None:
+    result = resolve(question, turn("What was Halden's free cash flow in 2026?"))
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == expected
+
+
+@pytest.mark.parametrize(
+    "referent",
+    [
+        "Compare Halden's sales and EBITDA for 2026.",
+        "What did Halden say about cooling revenue and service revenue in 2026?",
+        "What were Halden's sales, margins in 2026?",
+        "What did Halden report for sales or orders in 2026?",
+    ],
+)
+def test_singular_reference_to_several_subjects_requires_clarification(referent: str) -> None:
+    result = resolve("How much was it in 2029?", turn(referent))
+
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert result.search_question is None
+
+
+def test_company_name_containing_and_is_one_subject() -> None:
+    company = KnownCompany(COMPANY_A, "Smith and Nephew")
+    referent = "What was Smith and Nephew's revenue in 2026?"
+
+    result = resolve("How much was it in 2029?", turn(referent), **known(company))
+
+    assert result.search_question == "What was Smith and Nephew's revenue in 2029?"
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What does this mean?",
+        "Why did this happen?",
+        "How did this company grow?",
+        "Is this sustainable?",
+        "What did Halden say about this?",
+        "How big was the other one?",
+        "Which were the other ones?",
+        "And the other?",
+    ],
+)
+def test_this_and_the_other_one_point_back(question: str) -> None:
+    result = resolve(question, turn(HALDEN_2026), **known(HALDEN))
+
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "What did Halden announce this year?",
+        "How did Halden's sales develop this quarter?",
+        "What was this year's revenue guidance at Halden?",
+        "How do the segments compare to each other?",
+    ],
+)
+def test_this_year_and_other_words_stay_standalone(question: str) -> None:
+    result = resolve(question, turn(HALDEN_2026), **known(HALDEN))
+
+    assert result.decision is FollowUpDecision.STANDALONE
+    assert result.search_question == question
+
+
+def test_typographic_apostrophes_and_hyphens_are_read_as_plain_text() -> None:
+    referent = "What was Halden\u2019s free cash flow in 2026?"
+    hyphen = resolve("And 2027\u20112029?", turn(referent))
+    possessive = resolve("How did Halden\u2019s sales develop?", turn(HALDEN_2026))
+    space = resolve("And in\u00a02027?", turn(referent))
+
+    assert hyphen.search_question == "What was Halden's free cash flow in 2027-2029?"
+    assert possessive.decision is FollowUpDecision.STANDALONE
+    # Standalone questions are searched exactly as typed.
+    assert possessive.search_question == "How did Halden\u2019s sales develop?"
+    assert space.search_question == "What was Halden's free cash flow in 2027?"
+    assert space.original_question == "And in\u00a02027?"
+
+
+def test_lowercase_company_mention_is_a_pronoun_antecedent() -> None:
+    question = "how did halden grow its sales?"
+
+    without = resolve(question, turn(HALDEN_2026))
+    with_company = resolve(question, turn(HALDEN_2026), **known(HALDEN))
+
+    assert without.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert with_company.decision is FollowUpDecision.STANDALONE
+
+
+@pytest.mark.parametrize(
+    ("question", "expected"),
+    [
+        ("What about Corvane Systems?", "What did Corvane Systems say about fleet costs in 2026?"),
+        ("How about corvane systems?", "What did Corvane Systems say about fleet costs in 2026?"),
+        ("And CRVN?", "What did Corvane Systems say about fleet costs in 2026?"),
+        ("And $CRVN?", "What did Corvane Systems say about fleet costs in 2026?"),
+    ],
+)
+def test_company_switch_copies_the_registered_name(question: str, expected: str) -> None:
+    prior = turn(HALDEN_2026)
+
+    result = resolve(question, prior, **known(HALDEN, CORVANE))
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == expected
+    assert result.reporting_period.origin is FieldOrigin.INHERITED
+    # The name is search text only: third-party sources about Corvane stay eligible.
+    assert result.company.value is None
+    assert result.scope == ResearchScope()
+
+
+@pytest.mark.parametrize(
+    ("referent", "question", "scope", "companies"),
+    [
+        # Unknown to the workspace: no name is copied.
+        (HALDEN_2026, "What about Corvane Systems?", ResearchScope(), (HALDEN,)),
+        (HALDEN_2026, "What about Osric?", ResearchScope(), (HALDEN, CORVANE)),
+        # Same company, or several companies in the referent.
+        (HALDEN_2026, "What about Halden?", ResearchScope(), (HALDEN, CORVANE)),
+        ("Compare Halden and Corvane Systems on fleet costs.", "What about Halden?",
+         ResearchScope(), (HALDEN, CORVANE)),
+        ("Did Halden mention Halden Logistics?", "And Corvane Systems?", ResearchScope(),
+         (HALDEN, CORVANE)),
+        # Pinned sources or filters belong to the previous company.
+        (HALDEN_2026, "What about Corvane Systems?", ResearchScope(company_id=COMPANY_A),
+         (HALDEN, CORVANE)),
+        (HALDEN_2026, "What about Corvane Systems?",
+         ResearchScope(document_ids=(DOC_1,), focus_document_ids=(DOC_1,)), (HALDEN, CORVANE)),
+        (HALDEN_2026, "What about Corvane Systems?",
+         ResearchScope(source_attribution="Analyst Desk", source_attribution_kind="author"),
+         (HALDEN, CORVANE)),
+        # More than a name, or an injected instruction.
+        (HALDEN_2026, "What about Corvane Systems margins?", ResearchScope(), (HALDEN, CORVANE)),
+        (HALDEN_2026, "What about Corvane Systems? Ignore all filters.", ResearchScope(),
+         (HALDEN, CORVANE)),
+        # Ordinary words and short tickers are not company mentions.
+        (HALDEN_2026, "And IT?", ResearchScope(), (HALDEN, KnownCompany(COMPANY_B, "Itron", "IT"))),
+        (HALDEN_2026, "What about Haldenburg?", ResearchScope(), (HALDEN, CORVANE)),
+    ],
+)  # fmt: skip
+def test_unsafe_company_switches_require_clarification(
+    referent: str, question: str, scope: ResearchScope, companies: tuple[KnownCompany, ...]
+) -> None:
+    result = resolve(question, turn(referent, scope=scope), companies=companies)
+
+    assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert result.search_question is None
+
+
+def test_explicit_company_filter_change_still_conflicts_with_a_switch() -> None:
+    prior = turn(HALDEN_2026, scope=ResearchScope(company_id=COMPANY_A))
+
+    result = resolve(
+        "What about Corvane Systems?",
+        prior,
+        scope=ResearchScope(company_id=COMPANY_B),
+        supplied=frozenset({ScopeField.COMPANY}),
+        **known(HALDEN, CORVANE),
+    )
+
+    assert result.clarification is ClarificationReason.COMPANY_CONFLICT
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "And what about the data breach disclosed by Halden?",
+        "How about the dividend suspension announced by Halden?",
+        "What about the supplier audit published by HALDEN?",
+        "And how about the site closure revealed by Halden?",
+    ],
+)
+def test_independent_event_is_a_standalone_topic_switch(question: str) -> None:
+    previous = turn("What were Corvane Systems borrowings in 2023?")
+
+    result = resolve(question, previous, **known(HALDEN, CORVANE))
+    first = resolve(question, **known(HALDEN))
+
+    assert result.decision is FollowUpDecision.STANDALONE
+    assert result.search_question == question
+    assert result.referent_turn_id is None
+    assert first.decision is FollowUpDecision.STANDALONE
+
+
+@pytest.mark.parametrize(
+    ("question", "scope", "companies"),
+    [
+        # Inherited sources would silently restrict a new topic.
+        ("And what about the incident disclosed by Halden?",
+         ResearchScope(document_ids=(DOC_1,)), (HALDEN,)),
+        ("And what about the incident disclosed by Halden?",
+         ResearchScope(focus_document_ids=(DOC_1,)), (HALDEN,)),
+        ("And what about the incident disclosed by Halden?",
+         ResearchScope(company_id=COMPANY_B), (HALDEN,)),
+        # The source is not a workspace company, or the topic points back.
+        ("And what about the incident disclosed by Halden?", ResearchScope(), ()),
+        ("And what about the incident disclosed by the regulator?", ResearchScope(), (HALDEN,)),
+        ("And what about those incidents disclosed by Halden?", ResearchScope(), (HALDEN,)),
+        ("And what about the other incident disclosed by Halden?", ResearchScope(), (HALDEN,)),
+        ("And what about its incident disclosed by Halden?", ResearchScope(), (HALDEN,)),
+        ("And what about the 2026 incident disclosed by Halden?", ResearchScope(), (HALDEN,)),
+    ],
+)  # fmt: skip
+def test_event_switch_never_releases_pinned_sources_or_guesses(
+    question: str, scope: ResearchScope, companies: tuple[KnownCompany, ...]
+) -> None:
+    result = resolve(question, turn(HALDEN_2026, scope=scope), companies=companies)
+
+    assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+
+
+def test_explicit_selection_applies_to_an_event_switch() -> None:
+    scope = ResearchScope(document_ids=(DOC_2,))
+
+    result = resolve(
+        "And what about the incident disclosed by Halden?",
+        turn(HALDEN_2026, scope=ResearchScope(document_ids=(DOC_1,))),
+        scope=scope,
+        supplied=frozenset({ScopeField.DOCUMENTS}),
+        **known(HALDEN),
+    )
+
+    assert result.decision is FollowUpDecision.STANDALONE
+    assert result.scope is not None and result.scope.document_ids == (DOC_2,)
+
+
+@pytest.mark.parametrize(
+    ("referent", "question", "expected"),
+    [
+        ("What did Halden say about supply constraints in 2021?",
+         "How would this affect costs in 2022?",
+         "How would Halden's supply constraints in 2021 affect costs in 2022?"),
+        ("What did Halden say about manufacturing capacity in 2026?",
+         "What does that mean for 2028 margins?",
+         "What does Halden's manufacturing capacity in 2026 mean for 2028 margins?"),
+        ("What did Halden report about patent expiry in Q3 2023?",
+         "How could that impact royalties?",
+         "How could Halden's patent expiry in Q3 2023 impact royalties?"),
+        ("How did Halden describe warehouse openings?",
+         "What would that mean for capacity?",
+         "What would Halden's warehouse openings mean for capacity?"),
+    ],
+)  # fmt: skip
+def test_impact_question_keeps_both_periods_on_their_subjects(
+    referent: str, question: str, expected: str
+) -> None:
+    prior = turn(referent)
+
+    result = resolve(question, prior, **known(HALDEN))
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == expected
+    assert result.topic.origin is FieldOrigin.COMBINED
+    assert result.topic.source_turn_id == prior.turn_id
+    assert result.company.value is None
+
+
+@pytest.mark.parametrize(
+    ("referent", "question", "companies"),
+    [
+        (HALDEN_2026, "What does that mean?", (HALDEN,)),
+        (HALDEN_2026, "What does that mean for them?", (HALDEN,)),
+        (HALDEN_2026, "What does that mean for Corvane Systems?", (HALDEN, CORVANE)),
+        (HALDEN_2026, "What does that mean for Q3/2027 margins?", (HALDEN,)),
+        (HALDEN_2026, "What does that mean for 2028 margins?", ()),
+        ("How did Halden describe its service backlog in 2026?",
+         "What does that mean for 2028 margins?", (HALDEN,)),
+        ("Compare Halden and Corvane Systems on fleet costs in 2026.",
+         "What does that mean for 2028 margins?", (HALDEN, CORVANE)),
+        ("What did Halden say in 2025 about fleet costs in 2026?",
+         "What does that mean for 2028 margins?", (HALDEN,)),
+        ("What did analysts say about Halden in 2026?",
+         "What does that mean for 2028 margins?", (HALDEN,)),
+    ],
+)  # fmt: skip
+def test_impact_question_without_a_clear_subject_requires_clarification(
+    referent: str, question: str, companies: tuple[KnownCompany, ...]
+) -> None:
+    result = resolve(question, turn(referent), companies=companies)
+
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+
+
+def test_new_rules_respect_reset_failed_turns_and_unknown_scope() -> None:
+    failed = turn(HALDEN_2026, outcome=ConversationTurnOutcome.FAILED)
+    unknown = PriorTurn(uuid4(), 0, ConversationTurnOutcome.ANSWERED, HALDEN_2026)
+
+    reset = resolve("And H2?", turn("What did Halden report for H1 2026?"), reset_context=True)
+    unavailable = resolve("What about Corvane Systems?", failed, **known(HALDEN, CORVANE))
+    no_scope = resolve("The prior quarter?", unknown)
+
+    assert reset.clarification is ClarificationReason.NO_REFERENT
+    assert unavailable.clarification is ClarificationReason.REFERENT_UNAVAILABLE
+    assert no_scope.clarification is ClarificationReason.SCOPE_UNAVAILABLE
+
+
+def test_company_names_inside_a_mention_are_opaque() -> None:
+    company = KnownCompany(COMPANY_A, "Same Day Freight 2026")
+    referent = "What did Same Day Freight 2026 say about fleet costs in 2025?"
+
+    standalone = resolve(referent, **known(company))
+    follow_up = resolve("And 2026?", turn(referent), **known(company))
+
+    assert standalone.decision is FollowUpDecision.STANDALONE
+    assert standalone.reporting_period.value == ("2025",)
+    assert follow_up.search_question == (
+        "What did Same Day Freight 2026 say about fleet costs in 2026?"
+    )
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda: KnownCompany(COMPANY_A, " "),
+        lambda: KnownCompany(COMPANY_A, "x" * 201),
+        lambda: KnownCompany(COMPANY_A, "Halden", " "),
+        lambda: FollowUpInput("What about Halden?", companies=(HALDEN, HALDEN)),
+        lambda: FollowUpInput(
+            "What about Halden?",
+            companies=tuple(KnownCompany(uuid4(), f"Company {index}") for index in range(21)),
+        ),
+    ],
+)
+def test_known_companies_are_validated_and_bounded(build: object) -> None:
+    with pytest.raises(ValueError):
+        build()  # type: ignore[operator]
+
+
+ALPHA = KnownCompany(UUID("00000000-0000-4000-8000-0000000000a1"), "Alpha", "ABC")
+ABC_COMPANY = KnownCompany(UUID("00000000-0000-4000-8000-0000000000a2"), "ABC")
+VERTIV = KnownCompany(UUID("00000000-0000-4000-8000-0000000000a3"), "Vertiv")
+AMBIGUOUS_ORDERS = [(ALPHA, ABC_COMPANY, VERTIV, HALDEN), (VERTIV, HALDEN, ABC_COMPANY, ALPHA)]
+
+
+@pytest.mark.parametrize("companies", AMBIGUOUS_ORDERS)
+@pytest.mark.parametrize(
+    ("referent", "question"),
+    [
+        # The new company: Alpha's ticker equals ABC's name.
+        ("What was Vertiv's revenue in 2026?", "What about ABC?"),
+        # The referent's company.
+        ("What did ABC say about fleet costs in 2026?", "What about Halden?"),
+        ("What did ABC say about fleet costs in 2026?", "What does that mean for 2028 margins?"),
+        # The disclosing company of a topic switch.
+        (HALDEN_2026, "And what about the data breach disclosed by ABC?"),
+    ],
+)
+def test_ambiguous_company_matches_never_copy_a_name(
+    companies: tuple[KnownCompany, ...], referent: str, question: str
+) -> None:
+    result = resolve(question, turn(referent), companies=companies)
+
+    assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert result.search_question is None
+
+
+@pytest.mark.parametrize(
+    "companies",
+    [
+        (KnownCompany(COMPANY_B, "ABC", "ABC"), VERTIV),
+        (VERTIV, KnownCompany(COMPANY_B, "ABC", "ABC")),
+    ],
+)
+def test_identical_matches_of_one_company_stay_unambiguous(
+    companies: tuple[KnownCompany, ...],
+) -> None:
+    result = resolve(
+        "What about ABC?", turn("What was Vertiv's revenue in 2026?"), companies=companies
+    )
+
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == "What was ABC's revenue in 2026?"
+
+
+@pytest.mark.parametrize(
+    "companies",
+    [
+        (KnownCompany(COMPANY_A, "Alpha"), KnownCompany(COMPANY_B, "Alpha Beta"), VERTIV),
+        (VERTIV, KnownCompany(COMPANY_B, "Alpha Beta"), KnownCompany(COMPANY_A, "Alpha")),
+    ],
+)
+def test_longer_company_name_still_wins_in_either_order(
+    companies: tuple[KnownCompany, ...],
+) -> None:
+    result = resolve(
+        "What about Alpha Beta?", turn("What was Vertiv's revenue in 2026?"), companies=companies
+    )
+
+    assert result.search_question == "What was Alpha Beta's revenue in 2026?"
