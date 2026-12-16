@@ -14,7 +14,7 @@ locks the affected requests.
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import Select, delete, select, update
+from sqlalchemy import Select, and_, delete, select, update
 from sqlalchemy.orm import Session
 
 from investment_research.modules.evidence.persistence import (
@@ -54,6 +54,32 @@ def lock_conversations_of_requests(
         .order_by(ConversationRow.id)
         .with_for_update()
     ).all()
+
+
+def including_follow_ups(workspace_id: UUID, affected: Select[tuple[UUID]]) -> Select[tuple[UUID]]:
+    """Follow immediate wording dependencies only, stopping at every independent question."""
+
+    turn = ConversationTurnRow
+    chain = (
+        select(turn.conversation_id, turn.ordinal, turn.research_request_id)
+        .where(turn.workspace_id == workspace_id, turn.research_request_id.in_(affected))
+        .cte("dependent_turns", recursive=True)
+    )
+    chain = chain.union(
+        select(turn.conversation_id, turn.ordinal, turn.research_request_id)
+        .join(
+            chain,
+            and_(
+                turn.conversation_id == chain.c.conversation_id,
+                turn.ordinal == chain.c.ordinal + 1,
+            ),
+        )
+        .where(turn.workspace_id == workspace_id, turn.inherits_question.is_(True))
+    )
+    return select(ResearchRequestRow.id).where(
+        ResearchRequestRow.workspace_id == workspace_id,
+        ResearchRequestRow.id.in_(affected.union(select(chain.c.research_request_id))),
+    )
 
 
 def purge_research_requests(
@@ -122,6 +148,7 @@ def _remove_conversation_content(
             state=ConversationTurnState.REMOVED,
             research_request_id=None,
             input_fingerprint=None,
+            inherits_question=False,
         )
         .returning(ConversationTurnRow.conversation_id, ConversationTurnRow.ordinal)
         .execution_options(synchronize_session=False)

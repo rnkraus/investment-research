@@ -125,10 +125,17 @@ class ResearchRequest(ImmutableResearchModel):
     id: UUID
     workspace_id: UUID
     question: QuestionText
+    # The retrieval run owns the durable query text. The request keeps the original wording.
+    resolved_question: QuestionText | None = None
+
     document_ids: tuple[UUID, ...] = ()
     temporal_mode: TemporalMode
     cutoff_at: AwareDatetime | None = None
     created_at: AwareDatetime
+
+    @property
+    def search_question(self) -> str:
+        return self.resolved_question if self.resolved_question is not None else self.question
 
     @field_validator("question")
     @classmethod

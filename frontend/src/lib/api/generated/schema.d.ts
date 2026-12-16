@@ -136,6 +136,26 @@ export interface paths {
         readonly patch: operations["rename_conversation_api_v1_conversations__conversation_id__patch"];
         readonly trace?: never;
     };
+    readonly "/api/v1/conversations/{conversation_id}/resolve": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Resolve Conversation
+         * @description Preview a follow-up without writing a turn, retrieving sources or invoking a provider.
+         */
+        readonly post: operations["resolve_conversation_api_v1_conversations__conversation_id__resolve_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents": {
         readonly parameters: {
             readonly query?: never;
@@ -716,6 +736,12 @@ export interface components {
             readonly username?: string | null;
         };
         /**
+         * ClarificationReason
+         * @description Why the resolver refuses to guess.
+         * @enum {string}
+         */
+        readonly ClarificationReason: "QUESTION_TOO_LONG" | "NO_REFERENT" | "REFERENT_UNAVAILABLE" | "AMBIGUOUS_REFERENCE" | "AMBIGUOUS_PERIOD" | "SCOPE_UNAVAILABLE" | "SCOPE_CONFLICT" | "COMPANY_CONFLICT";
+        /**
          * CompanyCatalogPage
          * @description Expose safe summaries and an opaque position without internal comparison keys.
          */
@@ -870,6 +896,14 @@ export interface components {
             /** Next Cursor */
             readonly next_cursor?: string | null;
         };
+        /** ConversationPreview */
+        readonly ConversationPreview: {
+            /** Expected Ordinal */
+            readonly expected_ordinal: number;
+            /** Preview Token */
+            readonly preview_token: string;
+            readonly resolution: components["schemas"]["FollowUpResolution"];
+        };
         /**
          * ConversationRenameInput
          * @description A user-chosen title, trimmed and limited like every stored title.
@@ -977,6 +1011,8 @@ export interface components {
             readonly question: string | null;
             /** Research Request Id */
             readonly research_request_id: string | null;
+            /** Search Question */
+            readonly search_question: string | null;
             readonly state: components["schemas"]["ConversationTurnState"];
             readonly usage: components["schemas"]["ConversationTurnUsage"] | null;
         };
@@ -1272,7 +1308,7 @@ export interface components {
          * @description Stable public error categories without internal details.
          * @enum {string}
          */
-        readonly ErrorCode: "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "PROCESSING_FAILED" | "EVIDENCE_VALIDATION_FAILED" | "PROVIDER_UNAVAILABLE" | "RESEARCH_CONTEXT_LIMIT" | "CONVERSATION_STALE" | "CONVERSATION_BUSY" | "CONVERSATION_TURN_LIMIT" | "SUBMISSION_KEY_REUSED" | "INTERNAL_ERROR";
+        readonly ErrorCode: "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "PAYLOAD_TOO_LARGE" | "UNSUPPORTED_MEDIA_TYPE" | "PROCESSING_FAILED" | "EVIDENCE_VALIDATION_FAILED" | "PROVIDER_UNAVAILABLE" | "RESEARCH_CONTEXT_LIMIT" | "CLARIFICATION_REQUIRED" | "CONVERSATION_STALE" | "CONVERSATION_BUSY" | "CONVERSATION_TURN_LIMIT" | "SUBMISSION_KEY_REUSED" | "INTERNAL_ERROR";
         /**
          * ErrorDetail
          * @description Safe machine-readable error detail.
@@ -1405,6 +1441,40 @@ export interface components {
              * @constant
              */
             readonly provider: "openai";
+        };
+        /**
+         * FieldOrigin
+         * @description Where a resolved value comes from.
+         * @enum {string}
+         */
+        readonly FieldOrigin: "QUESTION" | "EXPLICIT" | "CLEARED" | "INHERITED" | "COMBINED" | "INVALIDATED" | "DEFAULT" | "UNKNOWN";
+        /**
+         * FollowUpDecision
+         * @description How the accepted question relates to the conversation.
+         * @enum {string}
+         */
+        readonly FollowUpDecision: "STANDALONE" | "RESOLVED" | "CLARIFICATION_REQUIRED";
+        /**
+         * FollowUpResolution
+         * @description Typed result; the original question is kept unchanged beside the search question.
+         */
+        readonly FollowUpResolution: {
+            readonly clarification?: components["schemas"]["ClarificationReason"] | null;
+            readonly company: components["schemas"]["ResolvedField_UUID_"];
+            readonly decision: components["schemas"]["FollowUpDecision"];
+            /** Original Question */
+            readonly original_question: string;
+            /** Referent Turn Id */
+            readonly referent_turn_id: string | null;
+            readonly reporting_period: components["schemas"]["ResolvedField_tuple_str__________"];
+            readonly scope: components["schemas"]["ResearchScope"] | null;
+            /** Scope Origins */
+            readonly scope_origins: {
+                readonly [key: string]: components["schemas"]["FieldOrigin"];
+            };
+            /** Search Question */
+            readonly search_question: string | null;
+            readonly topic: components["schemas"]["ResolvedField_str_"];
         };
         /**
          * HealthResponse
@@ -1686,6 +1756,13 @@ export interface components {
              * @default 0
              */
             readonly expected_ordinal: number;
+            /** Preview Token */
+            readonly preview_token?: string | null;
+            /**
+             * Reset Context
+             * @default false
+             */
+            readonly reset_context: boolean;
             /**
              * Submission Key
              * Format: uuid
@@ -1931,6 +2008,36 @@ export interface components {
             readonly support_model: components["schemas"]["ResearchModel"];
         };
         /**
+         * ResearchScope
+         * @description Explicit research filters; reporting periods are deliberately not part of it.
+         */
+        readonly ResearchScope: {
+            /** Company Id */
+            readonly company_id?: string | null;
+            /** Cutoff At */
+            readonly cutoff_at?: string | null;
+            /**
+             * Document Ids
+             * @default []
+             */
+            readonly document_ids: readonly string[];
+            /**
+             * Focus Document Ids
+             * @default []
+             */
+            readonly focus_document_ids: readonly string[];
+            /** Published From */
+            readonly published_from?: string | null;
+            /** Published To */
+            readonly published_to?: string | null;
+            /** Source Attribution */
+            readonly source_attribution?: string | null;
+            /** Source Attribution Kind */
+            readonly source_attribution_kind?: ("author" | "handle") | null;
+            /** @default CURRENT */
+            readonly temporal_mode: components["schemas"]["TemporalMode"];
+        };
+        /**
          * ResearchSourceHit
          * @description One final-context passage with canonical display metadata; a search hit, not evidence.
          */
@@ -2077,6 +2184,52 @@ export interface components {
             /** Unknown Usage Attempts */
             readonly unknown_usage_attempts: number;
         };
+        /** ResolveConversationInput */
+        readonly ResolveConversationInput: {
+            readonly context?: components["schemas"]["ResearchRequestContext"];
+            /** Expected Ordinal */
+            readonly expected_ordinal: number;
+            /** Question */
+            readonly question: string;
+            /**
+             * Reset Context
+             * @default false
+             */
+            readonly reset_context: boolean;
+        };
+        /**
+         * ResolvedField
+         * @description A resolved value with its origin; the turn reference is set for inherited values.
+         */
+        readonly ResolvedField_UUID_: {
+            readonly origin: components["schemas"]["FieldOrigin"];
+            /** Source Turn Id */
+            readonly source_turn_id?: string | null;
+            /** Value */
+            readonly value: string | null;
+        };
+        /**
+         * ResolvedField
+         * @description A resolved value with its origin; the turn reference is set for inherited values.
+         */
+        readonly ResolvedField_str_: {
+            readonly origin: components["schemas"]["FieldOrigin"];
+            /** Source Turn Id */
+            readonly source_turn_id?: string | null;
+            /** Value */
+            readonly value: string | null;
+        };
+        /**
+         * ResolvedField
+         * @description A resolved value with its origin; the turn reference is set for inherited values.
+         */
+        readonly ResolvedField_tuple_str__________: {
+            readonly origin: components["schemas"]["FieldOrigin"];
+            /** Source Turn Id */
+            readonly source_turn_id?: string | null;
+            /** Value */
+            readonly value: readonly string[] | null;
+        };
         /**
          * RestoredContextGap
          * @description Why a stored research context cannot be resubmitted unchanged.
@@ -2108,6 +2261,12 @@ export interface components {
          * @enum {string}
          */
         readonly RetrievalUsageStatus: "RECORDED" | "NONE_RECORDED" | "UNAVAILABLE";
+        /**
+         * ScopeField
+         * @description Independently editable groups of explicit research filters.
+         * @enum {string}
+         */
+        readonly ScopeField: "DOCUMENTS" | "FOCUS" | "COMPANY" | "SOURCE_ATTRIBUTION" | "PUBLICATION" | "TEMPORAL";
         /** SourceAttributionChoice */
         readonly SourceAttributionChoice: {
             /**
@@ -2646,6 +2805,68 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly resolve_conversation_api_v1_conversations__conversation_id__resolve_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly conversation_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ResolveConversationInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ConversationPreview"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

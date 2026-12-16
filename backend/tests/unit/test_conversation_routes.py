@@ -7,7 +7,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -294,6 +294,8 @@ def test_first_question_starts_a_server_identified_chat_and_completes_the_turn(
 def test_follow_up_continues_at_the_expected_position(chat: ChatFixture) -> None:
     client, service, unit_of_work, _ = chat
     with_existing_chat(unit_of_work, make_turn(0))
+    record = make_record()
+    unit_of_work.history.records[record.request.id] = record
 
     response = client.post(
         PATH, json=body(uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1)
@@ -597,6 +599,7 @@ def test_detail_returns_stored_history_without_research_or_regeneration(
         "output_retained": False,
         "research_request_id": None,
         "question": None,
+        "search_question": None,
         "answer": None,
         "context": None,
         "usage": None,
@@ -648,3 +651,170 @@ def test_delete_removes_the_chat_and_respects_running_turns(
     assert unknown.status_code == 404
     assert blocked.status_code == 409
     assert blocked.json()["error"]["code"] == "CONVERSATION_BUSY"
+
+
+RESOLVE = f"/api/v1/conversations/{CONVERSATION_ID}/resolve"
+FOLLOW_UP = "And in 2027?"
+ORIGINAL = "What does Vertiv expect in 2026?"
+EFFECTIVE = "What does Vertiv expect in 2027?"
+
+
+def seed_question(uow: HistoryUnitOfWork) -> None:
+    record = make_record()
+    with_existing_chat(uow, make_turn(0))
+    uow.history.records[record.request.id] = replace(
+        record, request=record.request.model_copy(update={"question": ORIGINAL})
+    )
+
+
+@pytest.mark.parametrize("mode", ["answer", "prompt_export", "sources_only"])
+def test_resolve_and_submit_once_in_every_mode(chat: ChatFixture, mode: str) -> None:
+    client, service, uow, usage = chat
+    seed_question(uow)
+    payload = {"question": FOLLOW_UP, "expected_ordinal": 1}
+    response = client.post(RESOLVE, json=payload)
+    assert response.status_code == 200
+    preview = response.json()
+    resolution = preview["resolution"]
+    assert resolution["search_question"] == EFFECTIVE
+    assert resolution["original_question"] == FOLLOW_UP
+    assert resolution["scope"]["published_from"] is None
+    assert resolution["scope_origins"]["COMPANY"] == "INHERITED"
+    assert resolution["reporting_period"]["value"] == ["2027"]
+    assert len(uow.conversations.turns) == 1
+    assert not service.calls and not service.output_service.calls and not usage.calls
+    request = {
+        **body(
+            uuid4(),
+            conversation_id=str(CONVERSATION_ID),
+            expected_ordinal=1,
+            preview_token=preview["preview_token"],
+        ),
+        "question": FOLLOW_UP,
+        "mode": mode,
+    }
+    result = client.post(PATH, json=request)
+    assert result.status_code == 200
+    assert parse_server_sent_events(result.text)[0]["event_name"] == "research.turn"
+    submitted = service.calls[0][1] if mode == "answer" else service.output_service.calls[0][2]
+    assert submitted.question == FOLLOW_UP
+    assert submitted.conversation_turn is not None
+    assert submitted.conversation_turn.resolved_question == EFFECTIVE
+    assert submitted.focus_document_ids
+    assert submitted.document_ids
+    assert str(submitted.company_id) == resolution["scope"]["company_id"]
+    reads = list(uow.history.reads)
+    retry = client.post(PATH, json=request)
+    assert parse_server_sent_events(retry.text)[0]["payload"]["replayed"] is True
+    assert uow.history.reads == reads
+    assert len(service.calls) == int(mode == "answer")
+    assert len(service.output_service.calls) == int(mode != "answer")
+    assert client.post(PATH, json={**request, "context": {"company_id": None}}).status_code == 409
+
+
+def test_preview_is_read_only_and_rejects_stale_input(chat: ChatFixture) -> None:
+    client, service, uow, usage = chat
+    seed_question(uow)
+    payload = {"question": FOLLOW_UP, "expected_ordinal": 1}
+    preview = client.post(RESOLVE, json=payload).json()
+    assert client.post(RESOLVE, json={**payload, "expected_ordinal": 2}).status_code == 409
+    assert client.post(RESOLVE, json={**payload, "search_question": "forged"}).status_code == 422
+    assert client.post(f"/api/v1/conversations/{uuid4()}/resolve", json=payload).status_code == 404
+    uow.history.active = next(iter(uow.history.records.values())).cited_document_ids
+    assert (
+        client.post(RESOLVE, json=payload).json()["resolution"]["clarification"]
+        == "SCOPE_UNAVAILABLE"
+    )
+    uow.history.active = frozenset()
+    request = {
+        **body(
+            uuid4(),
+            conversation_id=str(CONVERSATION_ID),
+            expected_ordinal=1,
+            preview_token=preview["preview_token"],
+        ),
+        "question": FOLLOW_UP,
+    }
+    stale = client.post(PATH, json=request)
+    assert stale.status_code == 409 and stale.json()["error"]["code"] == "CONVERSATION_STALE"
+    assert (
+        client.post(RESOLVE, json=payload).json()["resolution"]["clarification"]
+        == "REFERENT_UNAVAILABLE"
+    )
+    assert not service.calls and not service.output_service.calls and not usage.calls
+    assert len(uow.conversations.turns) == 1
+
+
+def test_clarify_or_reset_before_admission(chat: ChatFixture) -> None:
+    client, service, uow, usage = chat
+    seed_question(uow)
+    request = body(uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1)
+    for question, filters in [("What caused that?", {}), (FOLLOW_UP, {"company_id": str(uuid4())})]:
+        response = client.post(PATH, json={**request, "question": question, "context": filters})
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "CLARIFICATION_REQUIRED"
+    assert not service.calls and not service.output_service.calls and not usage.calls
+    assert len(uow.conversations.turns) == 1
+    result = client.post(
+        PATH,
+        json=body(
+            uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1, reset_context=True
+        ),
+    )
+    assert result.status_code == 200
+    submitted = service.calls[0][1]
+    assert not submitted.document_ids and not submitted.focus_document_ids
+    assert submitted.company_id is None
+
+
+def test_reloaded_question_chains_from_recorded_query_and_respects_clears(
+    chat: ChatFixture,
+) -> None:
+    client, _, uow, _ = chat
+    seed_question(uow)
+    record = make_record()
+    uow.history.records[record.request.id] = replace(
+        record,
+        request=record.request.model_copy(
+            update={"question": FOLLOW_UP, "resolved_question": EFFECTIVE}
+        ),
+    )
+    payload = {
+        "question": "And in 2028?",
+        "expected_ordinal": 1,
+        "context": {"company_id": None, "document_ids": [], "focus_document_ids": []},
+    }
+    resolution = client.post(RESOLVE, json=payload).json()["resolution"]
+    assert resolution["search_question"] == "What does Vertiv expect in 2028?"
+    assert resolution["scope"]["company_id"] is None
+    assert resolution["scope"]["document_ids"] == []
+    assert resolution["scope_origins"]["FOCUS"] == "CLEARED"
+    history = client.get(f"/api/v1/conversations/{CONVERSATION_ID}").json()
+    assert history["turns"][0]["question"] == FOLLOW_UP
+    assert history["turns"][0]["search_question"] == EFFECTIVE
+
+
+@pytest.mark.parametrize(
+    "state",
+    [ConversationTurnState.REMOVED, ConversationTurnState.FAILED, ConversationTurnState.PENDING],
+)
+def test_unavailable_previous_turn_never_falls_back_or_writes(
+    chat: ChatFixture, state: ConversationTurnState
+) -> None:
+    client, service, uow, usage = chat
+    seed_question(uow)
+    removed = state is ConversationTurnState.REMOVED
+    last = make_turn(
+        1,
+        state=state,
+        submission_key=uuid4(),
+        created_at=NOW - timedelta(days=1),
+        research_request_id=None if removed else next(iter(uow.history.records)),
+        fingerprint=None if removed else "a" * 64,
+    )
+    uow.conversations.turns.append(last)
+    before = tuple(uow.conversations.turns)
+    preview = client.post(RESOLVE, json={"question": FOLLOW_UP, "expected_ordinal": 2})
+    assert preview.json()["resolution"]["clarification"] == "REFERENT_UNAVAILABLE"
+    assert tuple(uow.conversations.turns) == before
+    assert not service.calls and not service.output_service.calls and not usage.calls

@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
 from investment_research.infrastructure.database.research_purge import (
+    including_follow_ups,
     lock_conversations_of_requests,
     purge_research_requests,
 )
@@ -431,6 +432,8 @@ class PostgresDocumentDeletionRepository:
         )
         # Global lock order: documents, conversations, requests, turns (see research_purge.py).
         lock_conversations_of_requests(self._session, workspace_id, affected)
+        # Re-read after locking so a concurrent follow-up cannot escape its parent purge.
+        affected = including_follow_ups(workspace_id, affected)
         request_ids = tuple(
             self._session.scalars(affected.order_by(ResearchRequestRow.id).with_for_update())
         )

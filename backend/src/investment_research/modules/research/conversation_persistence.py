@@ -6,6 +6,7 @@ from typing import Self
 from uuid import UUID
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     ColumnElement,
     DateTime,
@@ -16,6 +17,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     and_,
+    false,
     func,
     or_,
     select,
@@ -131,6 +133,10 @@ class ConversationTurnRow(Base):
             ["research_requests.workspace_id", "research_requests.id"],
             ondelete="RESTRICT",
         ),
+        CheckConstraint(
+            "NOT inherits_question OR (ordinal > 0 AND research_request_id IS NOT NULL)",
+            name="valid_question_origin",
+        ),
         CheckConstraint("ordinal >= 0", name="non_negative_ordinal"),
         CheckConstraint(
             "mode IN ('answer', 'prompt_export', 'sources_only')", name="conversation_turn_mode"
@@ -183,6 +189,7 @@ class ConversationTurnRow(Base):
     )
     research_request_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     submission_key: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    inherits_question: Mapped[bool] = mapped_column(Boolean, server_default=false())
     input_fingerprint: Mapped[str | None] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -253,6 +260,20 @@ class SqlAlchemyConversationRepository:
             ).limit(limit)
         )
         return tuple(row.to_domain() for row in rows)
+
+    def latest_turn(
+        self, context: WorkspaceContext, conversation_id: UUID
+    ) -> ConversationTurn | None:
+        row = self._session.scalar(
+            select(ConversationTurnRow)
+            .where(
+                ConversationTurnRow.workspace_id == context.workspace_id,
+                ConversationTurnRow.conversation_id == conversation_id,
+            )
+            .order_by(ConversationTurnRow.ordinal.desc())
+            .limit(1)
+        )
+        return None if row is None else row.to_domain()
 
     def list_turns(
         self, context: WorkspaceContext, conversation_id: UUID
@@ -330,6 +351,10 @@ class SqlAlchemyConversationRepository:
             raise ConversationStaleHistoryError("conversation history changed")
         if any(turn.is_running(now) for turn in turns):
             raise ConversationBusyError("a turn of this conversation is still running")
+        if admission.previous_request_id is not None and (
+            not turns or turns[-1].research_request_id != admission.previous_request_id
+        ):
+            raise ConversationStaleHistoryError("the preceding question was removed")
         row.last_activity_at = max(row.last_activity_at, now)
 
     def stage_turn(
@@ -353,6 +378,7 @@ class SqlAlchemyConversationRepository:
                 research_request_id=research_request_id,
                 submission_key=admission.submission_key,
                 input_fingerprint=admission.input_fingerprint,
+                inherits_question=admission.resolved_question is not None,
                 created_at=created_at,
                 completed_at=None,
             )

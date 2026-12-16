@@ -88,6 +88,7 @@ from investment_research.modules.research.conversations import (
 )
 from investment_research.modules.research.domain import AnswerState
 from investment_research.modules.research.errors import ResearchSourceIneligibleError
+from investment_research.modules.research.follow_up_service import ResolveConversationService
 from investment_research.modules.research.spelling import suggest_question_spelling
 
 router = APIRouter(prefix="/api/v1/research-requests", tags=["research"])
@@ -668,9 +669,17 @@ def answer_research_request(
             mode=request.mode,
             conversation_id=request.conversation.conversation_id,
             expected_ordinal=request.conversation.expected_ordinal,
+            context_fields=tuple(sorted(request.context.model_fields_set)),
+            reset_context=request.conversation.reset_context,
         )
         try:
-            prepared = conversations.prepare_turn(context, retrieval_input, submission)
+            prepared = ResolveConversationService(conversations).prepare(
+                context,
+                retrieval_input,
+                submission,
+                request.context.research_scope(),
+                request.conversation.preview_token,
+            )
         except ConversationError as error:
             raise conversation_api_error(error) from None
         except SQLAlchemyError:
@@ -681,8 +690,11 @@ def answer_research_request(
             ) from None
         if isinstance(prepared, ConversationTurn):
             return _event_stream_response(_single_event(_replayed_turn_event(prepared)))
-        retrieval_input = retrieval_input.model_copy(update={"conversation_turn": prepared})
-        turn = _ConversationTurnRun(service=conversations, context=context, admission=prepared)
+        retrieval_input = prepared
+        assert prepared.conversation_turn is not None
+        turn = _ConversationTurnRun(
+            service=conversations, context=context, admission=prepared.conversation_turn
+        )
     events = (
         stream_research_events(
             service,

@@ -282,6 +282,9 @@ class ConversationTurnAdmission(ImmutableResearchModel):
     mode: ResearchOutputMode
     submission_key: UUID
     input_fingerprint: SubmissionFingerprint
+    # Server-only precondition, rechecked under the conversation lock.
+    previous_request_id: UUID | None = None
+    resolved_question: str | None = None
 
     @model_validator(mode="after")
     def require_consistent_start(self) -> Self:

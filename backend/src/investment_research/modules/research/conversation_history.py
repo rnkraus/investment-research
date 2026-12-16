@@ -112,6 +112,7 @@ class ConversationTurnView:
     context: RestoredResearchContext | None
     usage_availability: UsageAvailability | None
     usage: ResearchUsageReport | None
+    search_question: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +151,7 @@ class ReadConversationHistoryService:
             referenced = {
                 document_id
                 for record in records.values()
-                for document_id in _referenced_document_ids(record)
+                for document_id in referenced_document_ids(record)
             }
             active = unit_of_work.history.active_document_ids(context, referenced)
 
@@ -158,11 +159,11 @@ class ReadConversationHistoryService:
         usage = self._usage(context, tuple(records))
         return ConversationHistory(
             conversation=conversation,
-            turns=tuple(self._view(turn, records, active, usage) for turn in turns),
+            turns=tuple(self.turn_view(turn, records, active, usage) for turn in turns),
         )
 
     @staticmethod
-    def _view(
+    def turn_view(
         turn: ConversationTurn,
         records: Mapping[UUID, ResearchTurnRecord],
         active: frozenset[UUID],
@@ -193,6 +194,17 @@ class ReadConversationHistoryService:
             turn=turn,
             outcome=outcome,
             question=record.request.question,
+            search_question=(
+                record.request.search_question
+                if record.filters is not None
+                and outcome
+                in {
+                    ConversationTurnOutcome.ANSWERED,
+                    ConversationTurnOutcome.INSUFFICIENT,
+                    ConversationTurnOutcome.OUTPUT_NOT_RETAINED,
+                }
+                else None
+            ),
             answer=answer,
             context=_restored_context(record, active),
             usage_availability=availability,
@@ -219,7 +231,7 @@ class ReadConversationHistoryService:
             return None
 
 
-def _referenced_document_ids(record: ResearchTurnRecord) -> set[UUID]:
+def referenced_document_ids(record: ResearchTurnRecord) -> set[UUID]:
     ids = set(record.request.document_ids) | set(record.cited_document_ids)
     if record.filters is not None:
         ids |= set(record.filters.document_ids)

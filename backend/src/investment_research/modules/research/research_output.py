@@ -181,7 +181,7 @@ def _record_outcome(span: OperationSpan | None, summary: ResearchContextSummary)
 def render_chat_prompt(research_context: ResearchContext, summary: ResearchContextSummary) -> str:
     """Render a deterministic Markdown prompt for pasting into an external chat assistant."""
 
-    question = research_context.retrieval_result.request.question
+    question = research_context.retrieval_result.request.search_question
     lines = [
         "# Research question",
         "",

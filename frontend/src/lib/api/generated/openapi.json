@@ -549,6 +549,21 @@
         "title": "Body_capture_document_api_v1_documents_post",
         "type": "object"
       },
+      "ClarificationReason": {
+        "description": "Why the resolver refuses to guess.",
+        "enum": [
+          "QUESTION_TOO_LONG",
+          "NO_REFERENT",
+          "REFERENT_UNAVAILABLE",
+          "AMBIGUOUS_REFERENCE",
+          "AMBIGUOUS_PERIOD",
+          "SCOPE_UNAVAILABLE",
+          "SCOPE_CONFLICT",
+          "COMPANY_CONFLICT"
+        ],
+        "title": "ClarificationReason",
+        "type": "string"
+      },
       "CompanyCatalogPage": {
         "additionalProperties": false,
         "description": "Expose safe summaries and an opaque position without internal comparison keys.",
@@ -910,6 +925,29 @@
         "title": "ConversationPage",
         "type": "object"
       },
+      "ConversationPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_ordinal": {
+            "title": "Expected Ordinal",
+            "type": "integer"
+          },
+          "preview_token": {
+            "title": "Preview Token",
+            "type": "string"
+          },
+          "resolution": {
+            "$ref": "#/components/schemas/FollowUpResolution"
+          }
+        },
+        "required": [
+          "expected_ordinal",
+          "preview_token",
+          "resolution"
+        ],
+        "title": "ConversationPreview",
+        "type": "object"
+      },
       "ConversationRenameInput": {
         "additionalProperties": false,
         "description": "A user-chosen title, trimmed and limited like every stored title.",
@@ -1147,6 +1185,17 @@
             ],
             "title": "Research Request Id"
           },
+          "search_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Question"
+          },
           "state": {
             "$ref": "#/components/schemas/ConversationTurnState"
           },
@@ -1171,6 +1220,7 @@
           "output_retained",
           "research_request_id",
           "question",
+          "search_question",
           "answer",
           "context",
           "usage",
@@ -1800,6 +1850,7 @@
           "EVIDENCE_VALIDATION_FAILED",
           "PROVIDER_UNAVAILABLE",
           "RESEARCH_CONTEXT_LIMIT",
+          "CLARIFICATION_REQUIRED",
           "CONVERSATION_STALE",
           "CONVERSATION_BUSY",
           "CONVERSATION_TURN_LIMIT",
@@ -2112,6 +2163,118 @@
           "body"
         ],
         "title": "ExactAnswerRequest",
+        "type": "object"
+      },
+      "FieldOrigin": {
+        "description": "Where a resolved value comes from.",
+        "enum": [
+          "QUESTION",
+          "EXPLICIT",
+          "CLEARED",
+          "INHERITED",
+          "COMBINED",
+          "INVALIDATED",
+          "DEFAULT",
+          "UNKNOWN"
+        ],
+        "title": "FieldOrigin",
+        "type": "string"
+      },
+      "FollowUpDecision": {
+        "description": "How the accepted question relates to the conversation.",
+        "enum": [
+          "STANDALONE",
+          "RESOLVED",
+          "CLARIFICATION_REQUIRED"
+        ],
+        "title": "FollowUpDecision",
+        "type": "string"
+      },
+      "FollowUpResolution": {
+        "description": "Typed result; the original question is kept unchanged beside the search question.",
+        "properties": {
+          "clarification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClarificationReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "company": {
+            "$ref": "#/components/schemas/ResolvedField_UUID_"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/FollowUpDecision"
+          },
+          "original_question": {
+            "title": "Original Question",
+            "type": "string"
+          },
+          "referent_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referent Turn Id"
+          },
+          "reporting_period": {
+            "$ref": "#/components/schemas/ResolvedField_tuple_str__________"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_origins": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldOrigin"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ScopeField"
+            },
+            "title": "Scope Origins",
+            "type": "object"
+          },
+          "search_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Question"
+          },
+          "topic": {
+            "$ref": "#/components/schemas/ResolvedField_str_"
+          }
+        },
+        "required": [
+          "decision",
+          "original_question",
+          "search_question",
+          "referent_turn_id",
+          "topic",
+          "reporting_period",
+          "company",
+          "scope",
+          "scope_origins"
+        ],
+        "title": "FollowUpResolution",
         "type": "object"
       },
       "HealthResponse": {
@@ -2723,6 +2886,23 @@
             "title": "Expected Ordinal",
             "type": "integer"
           },
+          "preview_token": {
+            "anyOf": [
+              {
+                "pattern": "^[a-f0-9]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview Token"
+          },
+          "reset_context": {
+            "default": false,
+            "title": "Reset Context",
+            "type": "boolean"
+          },
           "submission_key": {
             "format": "uuid",
             "title": "Submission Key",
@@ -3301,6 +3481,109 @@
         "title": "ResearchRequestInput",
         "type": "object"
       },
+      "ResearchScope": {
+        "description": "Explicit research filters; reporting periods are deliberately not part of it.",
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "cutoff_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cutoff At"
+          },
+          "document_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Document Ids",
+            "type": "array"
+          },
+          "focus_document_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Focus Document Ids",
+            "type": "array"
+          },
+          "published_from": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published From"
+          },
+          "published_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published To"
+          },
+          "source_attribution": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Attribution"
+          },
+          "source_attribution_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "author",
+                  "handle"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Attribution Kind"
+          },
+          "temporal_mode": {
+            "$ref": "#/components/schemas/TemporalMode",
+            "default": "CURRENT"
+          }
+        },
+        "title": "ResearchScope",
+        "type": "object"
+      },
       "ResearchSourceHit": {
         "additionalProperties": false,
         "description": "One final-context passage with canonical display metadata; a search hit, not evidence.",
@@ -3662,6 +3945,152 @@
         "title": "ResearchUsageSummary",
         "type": "object"
       },
+      "ResolveConversationInput": {
+        "additionalProperties": false,
+        "properties": {
+          "context": {
+            "$ref": "#/components/schemas/ResearchRequestContext"
+          },
+          "expected_ordinal": {
+            "maximum": 200.0,
+            "minimum": 0.0,
+            "title": "Expected Ordinal",
+            "type": "integer"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "reset_context": {
+            "default": false,
+            "title": "Reset Context",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "question",
+          "expected_ordinal"
+        ],
+        "title": "ResolveConversationInput",
+        "type": "object"
+      },
+      "ResolvedField_UUID_": {
+        "description": "A resolved value with its origin; the turn reference is set for inherited values.",
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/FieldOrigin"
+          },
+          "source_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Turn Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "origin"
+        ],
+        "title": "ResolvedField",
+        "type": "object"
+      },
+      "ResolvedField_str_": {
+        "description": "A resolved value with its origin; the turn reference is set for inherited values.",
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/FieldOrigin"
+          },
+          "source_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Turn Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "origin"
+        ],
+        "title": "ResolvedField",
+        "type": "object"
+      },
+      "ResolvedField_tuple_str__________": {
+        "description": "A resolved value with its origin; the turn reference is set for inherited values.",
+        "properties": {
+          "origin": {
+            "$ref": "#/components/schemas/FieldOrigin"
+          },
+          "source_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Turn Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "required": [
+          "value",
+          "origin"
+        ],
+        "title": "ResolvedField",
+        "type": "object"
+      },
       "RestoredContextGap": {
         "description": "Why a stored research context cannot be resubmitted unchanged.",
         "enum": [
@@ -3714,6 +4143,19 @@
           "UNAVAILABLE"
         ],
         "title": "RetrievalUsageStatus",
+        "type": "string"
+      },
+      "ScopeField": {
+        "description": "Independently editable groups of explicit research filters.",
+        "enum": [
+          "DOCUMENTS",
+          "FOCUS",
+          "COMPANY",
+          "SOURCE_ATTRIBUTION",
+          "PUBLICATION",
+          "TEMPORAL"
+        ],
+        "title": "ScopeField",
         "type": "string"
       },
       "SourceAttributionChoice": {
@@ -4563,6 +5005,90 @@
           }
         },
         "summary": "Rename Conversation",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/api/v1/conversations/{conversation_id}/resolve": {
+      "post": {
+        "description": "Preview a follow-up without writing a turn, retrieving sources or invoking a provider.",
+        "operationId": "resolve_conversation_api_v1_conversations__conversation_id__resolve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveConversationInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Resolve Conversation",
         "tags": [
           "conversations"
         ]

@@ -159,8 +159,7 @@ staged in the same transaction as its request, before any provider call. Legacy 
 standalone and are never wrapped into fabricated conversations.
 
 Follow-up resolution keeps the user's original question beside a separate standalone search
-question. The deterministic resolver in `modules/research/follow_up.py` (P2.5 D1.1, English only,
-not yet wired into requests) reads only user questions, recorded search questions, outcomes, and
+question. The deterministic resolver in `modules/research/follow_up.py` (English only) reads only user questions, recorded search questions, outcomes, and
 restorable filters, never answers. It resolves only follow-ups that consist of a reporting period,
 such as "And in 2027?" or "What about fiscal year 2027 to 2029?", by a minimal substitution in the
 immediately preceding eligible turn; period expressions are kept verbatim. Questions that point back
@@ -172,6 +171,13 @@ filters inherit from the referent turn, supplied and cleared filters win, and an
 inherits nothing. A company change drops inherited focus, rejects an inherited document selection
 instead of widening it, and never reuses earlier wording, so a follow-up that needs it asks for
 clarification instead.
+
+A chat request stores the original wording. Its first retrieval run records the effective query
+for the next turn, including after reload. A resolved turn sets `inherits_question` to mark a
+dependency on its immediate predecessor. Document purge follows these links within the same
+workspace and chat, replacing dependent turns with content-free placeholders until an independent
+turn breaks the chain. Reset starts a fresh context. No additional copy of the prompt is stored.
+Each turn needs fresh retrieval and validated evidence for its own answer.
 
 ### 3.6 Answers and evidence
 

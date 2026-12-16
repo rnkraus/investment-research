@@ -67,7 +67,14 @@ class PostgresConversationHistoryReader:
             .order_by(RetrievalRunRow.started_at, RetrievalRunRow.id)
         ):
             # The first run carries the filters the request was submitted with.
-            filters.setdefault(run.research_request_id, run.to_domain().filters)
+            request_id = run.research_request_id
+            if request_id not in filters:
+                filters[request_id] = run.to_domain().filters
+                request = requests[request_id]
+                if run.query_text != request.question:
+                    requests[request_id] = request.model_copy(
+                        update={"resolved_question": run.query_text}
+                    )
 
         answers: dict[UUID, Answer] = {}
         for answer_row in self._session.scalars(

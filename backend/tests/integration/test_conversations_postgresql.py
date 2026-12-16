@@ -66,11 +66,14 @@ from investment_research.modules.research.domain import (
     ResearchRequest,
     ResearchScopeError,
 )
+from investment_research.modules.research.follow_up import ResearchScope
+from investment_research.modules.research.follow_up_service import ResolveConversationService
 from investment_research.modules.research.persistence import (
     AnswerRow,
     ResearchRequestRow,
     SqlAlchemyResearchRepository,
 )
+from investment_research.modules.search.domain import RetrievalFilters
 from investment_research.modules.search.persistence import RetrievalRunRow
 from tests.integration.factories import (
     FIXTURE_TIME,
@@ -597,3 +600,56 @@ def test_turn_admission_takes_document_locks_before_the_conversation_lock(
         0,
         1,
     ]
+
+
+def test_follow_up_chain_survives_reload_and_is_purged_until_independent_turn(
+    integration_database_engine: Engine,
+    tmp_path: Path,
+) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Follow-up deletion")
+    conversation_id = uuid4()
+    mode = ResearchOutputMode.SOURCES_ONLY
+    first = admission(conversation_id, 0, mode=mode)
+    previous = admit(engine, source, first, make_request(source, on_document=True))
+    finish(engine, source, first.turn_id, FIXTURE_TIME)
+    # No direct document references on these turns. Only their wording depends on the source.
+    for ordinal, year in enumerate((2027, 2028), start=1):
+        effective = f"How did synthetic deployments develop in {year}?"
+        turn = admission(conversation_id, ordinal, mode=mode).model_copy(
+            update={"previous_request_id": previous.id, "resolved_question": effective}
+        )
+        request = make_request(source).model_copy(update={"question": f"And in {year}?"})
+        previous = admit(engine, source, turn, request)
+        owned = replace(source, request=previous)
+        retrieval = make_retrieval_result(owned)
+        run = retrieval.run.model_copy(
+            update={
+                "query_text": effective,
+                "normalized_query": effective.lower(),
+                "filters": RetrievalFilters(),
+            }
+        )
+        persist_retrieval_result(engine, owned, replace(retrieval, run=run, candidates=()))
+        finish(engine, source, turn.turn_id, FIXTURE_TIME)
+    preview = ResolveConversationService(service(engine)).preview(
+        source.context, conversation_id, 3, "And in 2029?", ResearchScope(), (), False
+    )
+    assert preview.resolution.search_question == "How did synthetic deployments develop in 2029?"
+    independent = admission(conversation_id, 3, mode=mode)
+    admit(engine, source, independent)
+    finish(engine, source, independent.turn_id, FIXTURE_TIME)
+    storage = LocalObjectStorage(tmp_path)
+    storage.store_immutable(source.context, source.original.storage_key, BytesIO(b"synthetic"))
+    factory = create_session_factory(engine)
+    uow = create_document_deletion_unit_of_work_factory(factory)
+    command = DeleteDocumentsCommand(document_ids=(source.document.id,))
+    RequestDocumentDeletionService(uow, clock=lambda: LATER).request(source.context, command)
+    PurgeDocumentService(uow, storage, clock=lambda: LATER).purge(
+        source.context, source.document.id
+    )
+
+    turns = service(engine).get(source.context, conversation_id).turns
+    assert len(turns) == 4
+    assert all(t.state is ConversationTurnState.REMOVED for t in turns[:3])
+    assert turns[3].state is ConversationTurnState.COMPLETED
