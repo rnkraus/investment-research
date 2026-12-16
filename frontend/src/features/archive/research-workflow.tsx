@@ -60,6 +60,7 @@ import { useResearchModelOptions } from "./use-research-model-options";
 
 interface ResearchWorkflowProps {
   readonly documents?: readonly DocumentCatalogEntry[];
+  readonly focusDocumentIds?: readonly string[];
   readonly documentIds: readonly string[] | undefined;
   readonly filters: ArchiveFilters;
   readonly onBusyChange: (busy: boolean) => void;
@@ -95,6 +96,7 @@ function ResearchUsageLine({
 
 export function ResearchWorkflow({
   documents = [],
+  focusDocumentIds = [],
   documentIds,
   filters,
   onBusyChange,
@@ -143,6 +145,7 @@ export function ResearchWorkflow({
       supportModel,
       filters,
       documentIds,
+      focusDocumentIds,
       outputMode,
     },
     modelOptions,
@@ -150,6 +153,21 @@ export function ResearchWorkflow({
   const scope = input && researchScopeKey(input);
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
+  const finalHits =
+    session.sourceHits?.sources ??
+    session.promptExport?.context.sources ??
+    session.retrievalContext;
+  const missingFocus =
+    finalHits &&
+    ["COMPLETED", "INSUFFICIENT", "PROMPT_EXPORTED", "SOURCES_LISTED"].includes(
+      session.status,
+    )
+      ? documents.filter(
+          (doc) =>
+            focusDocumentIds.includes(doc.document_id) &&
+            !finalHits.some((hit) => hit.document_id === doc.document_id),
+        )
+      : [];
   const spellingPreview =
     spellingEdits && spellingSegments(question, spellingEdits);
 
@@ -584,6 +602,11 @@ export function ResearchWorkflow({
       </form>
 
       <div aria-live="polite" className="mt-7">
+        {missingFocus.map((item) => (
+          <p key={item.document_id} className="mb-2 text-sm text-muted">
+            {archiveCopy.focus.missing}: {item.title}
+          </p>
+        ))}
         {session.status === "RUNNING" ? (
           <ResearchProgress session={session} />
         ) : null}
@@ -698,6 +721,13 @@ export function ResearchWorkflow({
                         (group) => (
                           <ResearchCitationItem
                             group={group}
+                            scope={
+                              group.first.retrievalRank
+                                ? session.retrievalContext?.[
+                                    group.first.retrievalRank - 1
+                                  ]?.scope
+                                : undefined
+                            }
                             isBusy={isBusy}
                             key={group.first.evidenceSpanId}
                             onOpen={openCitation}

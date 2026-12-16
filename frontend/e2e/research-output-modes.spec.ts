@@ -257,3 +257,76 @@ test("sources only lists labeled search hits with a page link and inert titles",
   );
   await expect(page.getByTestId("research-details")).toHaveCount(0);
 });
+
+test("focus selection stays separate from exclusive search and survives a result", async ({
+  page,
+  context: browser,
+}) => {
+  const items = Array.from({ length: 4 }, (_, i) => {
+    const id = "10000000-0000-4000-8000-" + String(i + 2).padStart(12, "0");
+    const version =
+      "10000000-0000-4000-8000-" + String(i + 3).padStart(12, "0");
+    return {
+      document_id: id,
+      document_version_id: version,
+      title: "Example " + i,
+      language: "en",
+      document_type: "earnings_brief",
+      media_type: "text/plain",
+      byte_size: 32,
+      created_at: "2026-10-11T12:00:00Z",
+      captured_at: "2026-10-11T12:00:00Z",
+      processing: {
+        processing_run_id: id,
+        document_version_id: version,
+        state: "SEARCHABLE",
+        error_summary: null,
+      },
+      original_url: `/api/v1/documents/${id}/versions/${version}/original`,
+    };
+  });
+  await routeResearch(
+    browser,
+    frame({
+      event: "research.sources",
+      schema_version: "1.0",
+      research_request_id: REQUEST_ID,
+      context: { ...context, sources: [{ ...hit, scope: "focus" }] },
+      retrieval_usage: { status: "NONE_RECORDED" },
+      skipped_steps: skipped,
+    }),
+  );
+  await page.route("**/api/v1/documents?*", (route) =>
+    route.fulfill({ json: { items, next_cursor: null } }),
+  );
+  await page.goto("/");
+  const focus = (i: number) =>
+    page.getByRole("button", { name: "Focus: Example " + i, exact: true });
+  for (const i of [0, 1, 2]) await focus(i).click();
+  await expect(focus(3)).toBeDisabled();
+  await page.getByRole("button", { name: "Remove focus: Example 2" }).click();
+  await expect(focus(3)).toBeEnabled();
+  await page.getByRole("radio", { name: "Sources only" }).check();
+  await page.getByLabel("Research question").fill(QUESTION);
+  const request = page.waitForRequest("**/api/v1/research-requests");
+  const submitButton = page.getByRole("button", {
+    name: "Find sources",
+    exact: true,
+  });
+  await submitButton.click();
+  expect((await request).postDataJSON().context).toMatchObject({
+    document_ids: [],
+    focus_document_ids: [items[0].document_id, items[1].document_id],
+  });
+  await expect(page.getByTestId("sources-only")).toContainText(
+    "Focus · Rank 1",
+  );
+  await expect(
+    page.getByText("No selected passage from: Example 1"),
+  ).toBeVisible();
+  await page.getByRole("radio", { name: "Selected documents" }).check();
+  await expect(submitButton).toBeDisabled();
+  await expect(page.getByTestId("sources-only")).toHaveCount(0);
+  await page.getByRole("button", { name: "Clear focus" }).click();
+  await expect(focus(0)).toHaveAttribute("aria-pressed", "false");
+});

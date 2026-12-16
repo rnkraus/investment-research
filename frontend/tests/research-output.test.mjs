@@ -373,7 +373,7 @@ test("context gaps are named explicitly", () => {
     ),
     [
       "Luna reranking was unavailable; standard ranking selected these passages.",
-      "2 lower-ranked passages were removed to fit the context budget.",
+      "2 passages were removed to fit the context budget.",
     ],
   );
   assert.deepEqual(describeContextGaps(summary()), []);
@@ -453,4 +453,20 @@ test("copying reports failure when the clipboard is missing, throws, or rejects"
     }),
     false,
   );
+});
+
+test("focus labels are strict and change result identity", async () => {
+  const withRole = (scope) =>
+    sourcesEvent({ context: summary({ sources: [hit(1, { scope })] }) });
+  for (const scope of ["focus", "supplementary"])
+    assert.deepEqual(await decode(withRole(scope)), [withRole(scope)]);
+  for (const scope of ["unknown", ["focus"], true])
+    await assert.rejects(decode(withRole(scope)), ApiProtocolError);
+  const key = (ids) =>
+    researchScopeKey({
+      question: "Revenue?",
+      context: { focus_document_ids: ids },
+    });
+  assert.notEqual(key([]), key([DOCUMENT_ID]));
+  assert.equal(key([DOCUMENT_ID, VERSION_ID]), key([VERSION_ID, DOCUMENT_ID]));
 });

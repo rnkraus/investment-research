@@ -9,6 +9,7 @@ import { citationLocation, citationRankLabel } from "./research-request";
 import { formatSourceAttribution } from "./source-attribution";
 
 interface ResearchCitationItemProps {
+  readonly scope?: "focus" | "supplementary" | null;
   readonly statementId: string;
   readonly group: CitationGroup;
   readonly isBusy: boolean;
@@ -21,6 +22,7 @@ interface ResearchCitationItemProps {
 /** Render one grouped citation with its original link, cited text, and individual excerpts. */
 export function ResearchCitationItem({
   statementId,
+  scope,
   group: { first: citation, following, text },
   isBusy,
   onOpen,
@@ -37,6 +39,11 @@ export function ResearchCitationItem({
     : undefined;
   return (
     <li className="rounded-xl border border-line bg-canvas px-3 py-2.5">
+      {scope && (
+        <strong className="text-xs text-accent">
+          {archiveCopy.focus[scope]}
+        </strong>
+      )}
       {source === undefined ? (
         <p className="text-sm text-muted">
           {isBusy

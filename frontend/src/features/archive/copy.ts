@@ -252,6 +252,16 @@ export const archiveCopy = {
     insufficientLabel: "Insufficient evidence",
     failedLabel: "Research stopped safely",
   },
+  focus: {
+    focus: "Focus",
+    supplementary: "Supplementary",
+    clear: "Clear focus",
+    remove: "Remove focus",
+    hint: "Prioritize up to three documents. Other eligible sources can still contribute.",
+    conflict:
+      "Some focus documents are unavailable or outside your selection. Restore the scope or remove them before searching.",
+    missing: "No selected passage from",
+  },
   researchOutput: {
     modeLegend: "Result",
     modes: {
@@ -277,8 +287,8 @@ export const archiveCopy = {
       count === 1 ? "1 source" : `${count} sources`,
     trimmed: (count: number) =>
       count === 1
-        ? "1 lower-ranked passage was removed to fit the context budget."
-        : `${count} lower-ranked passages were removed to fit the context budget.`,
+        ? "1 passage was removed to fit the context budget."
+        : `${count} passages were removed to fit the context budget.`,
     fallbacks: {
       LUNA_RERANKING_UNAVAILABLE:
         "Luna reranking was unavailable; standard ranking selected these passages.",

@@ -20,6 +20,9 @@ interface DocumentCatalogRowProps {
   readonly selected: boolean;
   readonly selectionDisabled: boolean;
   readonly editingCompanies: boolean;
+  readonly focused?: boolean;
+  readonly onFocusToggle?: () => void;
+  readonly focusDisabled?: boolean;
   readonly onSelect: () => void;
   readonly onToggleCompanies: () => void;
   readonly onCategorySaved: (category: DocumentCategory) => void;
@@ -40,6 +43,9 @@ export function DocumentCatalogRow({
   selectionDisabled,
   editingCompanies,
   onSelect,
+  focused,
+  onFocusToggle,
+  focusDisabled,
   onToggleCompanies,
   onCategorySaved,
   onAttributionSaved,
@@ -75,6 +81,19 @@ export function DocumentCatalogRow({
           {document.title}
         </label>
       </div>
+      {onFocusToggle && (
+        <button
+          type="button"
+          aria-pressed={focused}
+          aria-label={archiveCopy.focus.focus + ": " + document.title}
+          disabled={focusDisabled}
+          onClick={onFocusToggle}
+          className="ml-6 rounded-lg border border-line px-2 py-1 text-xs font-medium text-muted aria-pressed:bg-accent aria-pressed:text-white disabled:opacity-40"
+        >
+          {focused ? "✓ " : ""}
+          {archiveCopy.focus.focus}
+        </button>
+      )}
       <details className="group/actions">
         <summary
           aria-label={`${copy.documentActions} ${document.title}`}
