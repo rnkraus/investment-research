@@ -80,8 +80,8 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | **Phase 2 — Research workflow** | | | |
 | P2.1 | Prompt export (exact API and chat-ready) | A | P1.3 |
 | P2.2 | Sources only | A | P1.3 |
-| P2.3 | Transcript source decision | A | — |
-| P2.4 | Focus documents plus archive | B | P1.3, P2.3 |
+| P2.3 | Transcript API evaluation (deferred to external data integration) | A | — |
+| P2.4 | Focus documents plus archive | B | P1.3 |
 | P2.5 | Chat layout, follow-up questions and conversation context | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
 | P3.1 | SEC EDGAR client and filing import | A | P1.3 |
@@ -183,9 +183,9 @@ mechanically would hide their ordering or only move argument lists):
   evidence span.
 
 **P2.3 Transcript source decision.**
-- A written decision names the transcript source for the archive and the demo, including
-  redistribution rights. Without such a source, the demo uses filings, releases, and
-  presentations only.
+- Keep manual uploads. Revisit automatic import during external data integration only if a
+  free API offers full transcripts and permits the intended archive use. Until redistribution
+  rights are confirmed, the public demo uses filings, releases, and presentations only.
 
 **P2.4 Focus documents plus archive.**
 - One to three focus documents plus the rest of the eligible archive in one search; workspace,
@@ -333,7 +333,7 @@ source type with provider, timestamp, and data state, and respects plan and redi
 
 | Topic | Needed before | Note |
 | --- | --- | --- |
-| Transcript source and rights | P2.4, P3.3 | P2.3 |
+| Transcript source and rights | Before any public transcript demo | P2.3 deferred. No dependency for focus documents. |
 | Runtime tools for models | P5.1 | `AGENTS.md` currently allows V1 runtime models no web-search or write-capable tools. Read-only archive and SEC tools fit this rule; external MCP tools (P6.1) need an explicit scope change in `01-product-scope.md`. |
 | Market data in scope | P6.1 | Scope excludes trading and advice; market data is reference data only. Licensing for the hosted demo must be confirmed. |
 | Skills touching advice | P6.4 | Skills such as investment theses or management credibility need a scope review before scheduling. |
