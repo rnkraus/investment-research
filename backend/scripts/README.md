@@ -7,6 +7,7 @@ This directory contains small, reviewable development utilities. Scripts support
 | File                          | Responsibility                                                                           |
 | ----------------------------- | ---------------------------------------------------------------------------------------- |
 | `__init__.py`                 | Makes development commands importable for tests and `python -m` execution.               |
+| `adaptive_follow_up.py`       | Evaluates bounded English follow-up rewrites offline with an injected mock.              |
 | `docker_secrets.py`           | Creates portable read-only Compose secret files inside a private temporary directory.    |
 | `compose_health.py`           | Requires an existing isolated service to become healthy within one bounded deadline.     |
 | `export_openapi.py`           | Exports the FastAPI OpenAPI document or verifies that the committed snapshot is current. |
@@ -62,6 +63,31 @@ for the verified workflow, observations, and limitations.
 The evidence-support comparison previews its budget without credentials by default. Its live
 mode measures support judgments on fixed statements and citations.
 [Benchmark commands](../../docs/development.md#compare-individual-and-batched-evidence-checks)
+
+## Offline follow-up experiment
+
+`adaptive_follow_up.experiment` defaults to deterministic resolution. Only a synthetic new
+turn with explicit opt-in and an injected mock can exercise the extra step. For a narrow
+set of unresolved English references such as “What was it in 2027?”, the resolver first
+checks a period substitution. The mock receives instructions, the previous search and
+the current question (at most 512 characters each). It has one attempt within two seconds.
+Only an exact match to the checked substitution is accepted. An ambiguous reference,
+unexpected response or timeout preserves the original clarification. This tests the
+protocol and its limits. It does not measure a model's ability to resolve intent.
+
+There is no live adapter, API switch, storage or provider billing. Before any live trial:
+
+- Obtain approval for a bounded evaluation. Compare with the same substitutions applied
+  directly, since the model can only veto an existing candidate.
+- Claim one operation per workspace and submission key under the chat lock after replay
+  and position checks. Never dispatch on preview, history reads or retries. Concurrent
+  duplicates must observe the same operation. Keep network I/O outside the transaction.
+- Reserve the maximum input and output cost in the provider ledger before dispatch.
+  Enforce response byte and token caps. Settle actual usage once, including rejected output.
+  Reconcile unknown charges after timeouts before releasing the reservation.
+- Recheck permissions, turn position and source availability before accepting the result.
+  Discard late results after deletion. Retain no raw model payload. Purge dependent wording
+  with its source and detach cost records under ADR-0019. Clarification creates no turn.
 
 ## Contract flow
 
