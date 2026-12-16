@@ -28,7 +28,6 @@ from investment_research.modules.research.follow_up import (
 )
 
 VERTIV_2026 = "What does Vertiv say about AI demand in 2026?"
-# Names no company, so a company filter change cannot contradict its wording.
 UNNAMED_2026 = "What was revenue growth in 2026?"
 COMPANY_A = UUID("00000000-0000-4000-8000-00000000000a")
 COMPANY_B = UUID("00000000-0000-4000-8000-00000000000b")
@@ -266,6 +265,12 @@ def test_reporting_periods_in_text_never_become_publication_or_cutoff_filters() 
         "Did the same trend continue in 2027?",
         "What did management say about their margins in the latest annual report?",
         "And how did the cooling backlog develop across all reported segments in 2026?",
+        # Regression: demonstrative "that" and a pronoun before a later acronym.
+        "What does that mean?",
+        "What caused that?",
+        "Why is that important?",
+        "How did they grow AI sales?",
+        "Did it beat the AI guidance?",
     ],
 )
 def test_context_dependent_questions_require_clarification(question: str) -> None:
@@ -286,6 +291,10 @@ def test_context_dependent_questions_require_clarification(question: str) -> Non
         "What was revenue?",
         "Did margins grow 20% in 2026?",
         "Which risks does Schneider Electric list?",
+        # "that" as a conjunction or relative pronoun, not a back-reference.
+        "What did Vertiv say that it expects in 2027?",
+        "What is the risk that Vertiv mentioned in 2026?",
+        "Which segments did Vertiv report that grew fastest?",
     ],
 )
 def test_self_contained_questions_are_standalone(question: str) -> None:
@@ -553,35 +562,53 @@ def test_explicitly_cleared_company_is_not_inherited() -> None:
     assert result.company.origin is FieldOrigin.CLEARED
 
 
+NEW_COMPANY_QUESTION = "What does Schneider Electric say about AI demand in 2027?"
+
+
 def test_explicit_company_change_invalidates_inherited_focus() -> None:
     prior = turn(
         UNNAMED_2026,
         scope=ResearchScope(company_id=COMPANY_A, focus_document_ids=(DOC_1,)),
     )
 
-    result = resolve(
-        "And 2027?",
-        prior,
-        scope=ResearchScope(company_id=COMPANY_B),
-        supplied=frozenset({ScopeField.COMPANY}),
-    )
+    for question in (NEW_COMPANY_QUESTION, "And 2027?"):
+        result = resolve(
+            question,
+            prior,
+            scope=ResearchScope(company_id=COMPANY_B),
+            supplied=frozenset({ScopeField.COMPANY}),
+        )
 
-    assert result.decision is FollowUpDecision.RESOLVED
-    assert result.search_question == "What was revenue growth in 2027?"
-    assert result.scope == ResearchScope(company_id=COMPANY_B)
-    assert result.scope_origins[ScopeField.FOCUS] is FieldOrigin.INVALIDATED
-    assert result.company.origin is FieldOrigin.EXPLICIT
+        assert result.scope == ResearchScope(company_id=COMPANY_B)
+        assert result.scope_origins[ScopeField.FOCUS] is FieldOrigin.INVALIDATED
+        assert result.company.origin is FieldOrigin.EXPLICIT
+        expected = (
+            FollowUpDecision.STANDALONE
+            if question == NEW_COMPANY_QUESTION
+            else FollowUpDecision.CLARIFICATION_REQUIRED
+        )
+        assert result.decision is expected
 
 
+@pytest.mark.parametrize(
+    "referent",
+    [
+        VERTIV_2026,
+        # Regression: names in any position or spelling, or none at all, were once reused.
+        "Vertiv demand in 2026?",
+        "what does vertiv expect in 2026?",
+        "What was revenue in 2026?",
+    ],
+)
 @pytest.mark.parametrize("inherited_company", [COMPANY_A, None])
-def test_company_change_with_named_referent_requires_clarification(
-    inherited_company: UUID | None,
+@pytest.mark.parametrize("question", ["And in 2027?", "What about their margins?"])
+def test_company_change_never_reuses_earlier_wording(
+    referent: str, inherited_company: UUID | None, question: str
 ) -> None:
-    # Regression: the inherited wording once kept "Vertiv" under another company's filter.
-    prior = turn(VERTIV_2026, scope=ResearchScope(company_id=inherited_company))
+    prior = turn(referent, scope=ResearchScope(company_id=inherited_company))
 
     result = resolve(
-        "And 2027?",
+        question,
         prior,
         scope=ResearchScope(company_id=COMPANY_B),
         supplied=frozenset({ScopeField.COMPANY}),
@@ -590,36 +617,58 @@ def test_company_change_with_named_referent_requires_clarification(
     assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
     assert result.clarification is ClarificationReason.COMPANY_CONFLICT
     assert result.search_question is None
+    assert result.referent_turn_id is None
     assert result.company.value == COMPANY_B
+
+
+def test_company_change_after_unavailable_referent_reports_availability_first() -> None:
+    older = turn(VERTIV_2026, ordinal=0, scope=ResearchScope(company_id=COMPANY_A))
+    removed = turn(None, ordinal=1, outcome=ConversationTurnOutcome.REMOVED)
+
+    result = resolve(
+        "And in 2027?",
+        older,
+        removed,
+        scope=ResearchScope(company_id=COMPANY_B),
+        supplied=frozenset({ScopeField.COMPANY}),
+    )
+
+    assert result.clarification is ClarificationReason.REFERENT_UNAVAILABLE
 
 
 def test_company_change_with_a_new_standalone_question_is_accepted() -> None:
     prior = turn(VERTIV_2026, scope=ResearchScope(company_id=COMPANY_A))
 
     result = resolve(
-        "What does Schneider Electric say about AI demand in 2027?",
+        NEW_COMPANY_QUESTION,
         prior,
         scope=ResearchScope(company_id=COMPANY_B),
         supplied=frozenset({ScopeField.COMPANY}),
     )
 
     assert result.decision is FollowUpDecision.STANDALONE
+    assert result.search_question == NEW_COMPANY_QUESTION
     assert result.company.value == COMPANY_B
 
 
-def test_cleared_or_unchanged_company_keeps_the_named_referent() -> None:
-    prior = turn(VERTIV_2026, scope=ResearchScope(company_id=COMPANY_A))
+@pytest.mark.parametrize(
+    "referent", [VERTIV_2026, "Vertiv demand in 2026?", "what does vertiv expect in 2026?"]
+)
+def test_cleared_or_reselected_company_keeps_the_referent(referent: str) -> None:
+    prior = turn(referent, scope=ResearchScope(company_id=COMPANY_A))
 
-    cleared = resolve("And 2027?", prior, cleared=frozenset({ScopeField.COMPANY}))
+    cleared = resolve("And in 2027?", prior, cleared=frozenset({ScopeField.COMPANY}))
     same = resolve(
-        "And 2027?",
+        "And in 2027?",
         prior,
         scope=ResearchScope(company_id=COMPANY_A),
         supplied=frozenset({ScopeField.COMPANY}),
     )
 
-    assert cleared.search_question == "What does Vertiv say about AI demand in 2027?"
-    assert same.search_question == "What does Vertiv say about AI demand in 2027?"
+    expected = referent.replace("2026", "2027")
+    assert cleared.search_question == expected
+    assert same.search_question == expected
+    assert same.company.value == COMPANY_A
 
 
 def test_company_change_with_inherited_exclusive_documents_is_a_conflict() -> None:
@@ -628,33 +677,44 @@ def test_company_change_with_inherited_exclusive_documents_is_a_conflict() -> No
         scope=ResearchScope(company_id=COMPANY_A, document_ids=(DOC_1, DOC_2)),
     )
 
-    result = resolve(
-        "And 2027?",
-        prior,
-        scope=ResearchScope(company_id=COMPANY_B),
-        supplied=frozenset({ScopeField.COMPANY}),
-    )
+    for question in ("And 2027?", NEW_COMPANY_QUESTION):
+        result = resolve(
+            question,
+            prior,
+            scope=ResearchScope(company_id=COMPANY_B),
+            supplied=frozenset({ScopeField.COMPANY}),
+        )
 
-    assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
-    assert result.clarification is ClarificationReason.SCOPE_CONFLICT
-    assert result.scope is None
+        # The scope conflict takes precedence over the company conflict.
+        assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
+        assert result.clarification is ClarificationReason.SCOPE_CONFLICT
+        assert result.scope is None
 
 
-def test_company_change_with_explicit_documents_is_accepted() -> None:
+def test_company_change_with_explicit_documents_keeps_the_new_scope() -> None:
     prior = turn(
         UNNAMED_2026,
         scope=ResearchScope(company_id=COMPANY_A, document_ids=(DOC_1,)),
     )
 
-    result = resolve(
+    standalone = resolve(
+        NEW_COMPANY_QUESTION,
+        prior,
+        scope=ResearchScope(company_id=COMPANY_B, document_ids=(DOC_3,)),
+        supplied=frozenset({ScopeField.COMPANY, ScopeField.DOCUMENTS}),
+    )
+    follow = resolve(
         "And 2027?",
         prior,
         scope=ResearchScope(company_id=COMPANY_B, document_ids=(DOC_3,)),
         supplied=frozenset({ScopeField.COMPANY, ScopeField.DOCUMENTS}),
     )
 
-    assert result.decision is FollowUpDecision.RESOLVED
-    assert result.scope == ResearchScope(company_id=COMPANY_B, document_ids=(DOC_3,))
+    new_scope = ResearchScope(company_id=COMPANY_B, document_ids=(DOC_3,))
+    assert standalone.decision is FollowUpDecision.STANDALONE
+    assert standalone.scope == new_scope
+    assert follow.clarification is ClarificationReason.COMPANY_CONFLICT
+    assert follow.scope == new_scope
 
 
 def test_inherited_focus_outside_new_document_selection_is_invalidated() -> None:
