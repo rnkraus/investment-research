@@ -1,3 +1,4 @@
+import type { Turn } from "@/lib/api/conversations";
 import type {
   ResearchContextSummary,
   ResearchOutputMode,
@@ -156,6 +157,35 @@ export const EMPTY_RESEARCH_SESSION: ResearchSession = {
   progressStages: [],
   statements: [],
 };
+
+/** Restore only validated statements. Review warnings stay outside the citation list. */
+export function savedEvidenceSession(
+  answer: NonNullable<Turn["answer"]>,
+): ResearchSession {
+  return {
+    ...EMPTY_RESEARCH_SESSION,
+    status: "COMPLETED",
+    statements:
+      answer.validation === "VALIDATED"
+        ? answer.statements.map((statement, index) => ({
+            statementId: statement.statement_id,
+            order: statement.order ?? index,
+            text: statement.text,
+            citations: statement.citations.map((citation, position) => ({
+              evidenceSpanId: citation.evidence_span_id,
+              relationship: citation.relationship,
+              displayOrder: citation.display_order ?? position,
+            })),
+          }))
+        : [],
+  };
+}
+
+export function hasMissingCitations(session: ResearchSession) {
+  return session.statements.some((statement) =>
+    statement.citations.some((citation) => !citation.source),
+  );
+}
 
 export function beginResearchSession(
   mode: ResearchOutputMode = "answer",

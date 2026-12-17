@@ -16,7 +16,6 @@ import {
 import {
   type ReactNode,
   type FormEvent,
-  type MouseEvent,
   useEffect,
   useId,
   useRef,
@@ -28,18 +27,15 @@ import {
   ApiRequestError,
   ApiTransportError,
   apiClient,
-  requireLocalSourcePath,
   type ArchiveFilters,
   type DocumentCatalogEntry,
-  type EvidenceSpanResult,
   type QuestionSpellingEdit,
   type ResearchOutputMode,
   type ResearchRequestInput,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
-import { ResearchEvidence } from "./research-evidence";
-import { CitationPreview } from "./citation-preview";
+import { readCitationSource, ResearchEvidence } from "./research-evidence";
 import { archiveCopy } from "./copy";
 import {
   DEFAULT_KEYWORD_STRATEGY,
@@ -66,6 +62,7 @@ import {
   applyResearchEvent,
   researchScopeKey,
   resolveMissingCitations,
+  hasMissingCitations,
   beginResearchSession,
   isSupportWarning,
   EMPTY_RESEARCH_SESSION,
@@ -137,10 +134,7 @@ export function ResearchWorkflow({
   const searchModeId = useId();
   const outputModeId = useId();
   const requestController = useRef<AbortController | null>(null);
-  const previewHeading = useRef<HTMLHeadingElement>(null);
-  const previewTrigger = useRef<HTMLAnchorElement>(null);
   const acceptSpellingButton = useRef<HTMLButtonElement>(null);
-  const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
   const { question, draft: setQuestion, active } = chat;
   const incognito = active.incognito === true;
   const [temporaryTurns, setTemporaryTurns] = useState<IncognitoTurn[]>([]);
@@ -301,38 +295,6 @@ export function ResearchWorkflow({
   }, [spellingEdits]);
 
   useEffect(() => {
-    if (previewSource !== undefined) {
-      previewHeading.current?.focus();
-    }
-  }, [previewSource]);
-
-  function openCitation(
-    event: MouseEvent<HTMLAnchorElement>,
-    source: EvidenceSpanResult,
-  ) {
-    if (
-      event.metaKey ||
-      event.ctrlKey ||
-      event.shiftKey ||
-      event.altKey ||
-      !window.matchMedia("(min-width: 80rem)").matches
-    ) {
-      return;
-    }
-    event.preventDefault();
-    previewTrigger.current = event.currentTarget;
-    setPreviewSource(source);
-    if (previewSource === source) {
-      previewHeading.current?.focus();
-    }
-  }
-
-  function closeCitation() {
-    setPreviewSource(undefined);
-    previewTrigger.current?.focus();
-  }
-
-  useEffect(() => {
     return () => {
       const controller = requestController.current;
       requestController.current = null;
@@ -361,16 +323,7 @@ export function ResearchWorkflow({
   async function loadSources(completed: ResearchSession, signal: AbortSignal) {
     await resolveMissingCitations(
       completed,
-      async (id, requestSignal) => {
-        const source = await apiClient.resolveEvidenceSpan(
-          id,
-          AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)]),
-        );
-        return {
-          ...source,
-          viewer_url: requireLocalSourcePath(source.viewer_url),
-        };
-      },
+      readCitationSource,
       signal,
       setSession,
     );
@@ -571,7 +524,6 @@ export function ResearchWorkflow({
     setSubmittedScope(researchScopeKey(researchInput));
     let currentSession = beginResearchSession(researchInput.mode);
     setSession(currentSession);
-    setPreviewSource(undefined);
     setErrorMessage(undefined);
 
     try {
@@ -714,11 +666,7 @@ export function ResearchWorkflow({
     void prepare({ ...input, question: chosen }, startRequest());
   }
 
-  const missingSources =
-    !isBusy &&
-    session.statements.some((statement) =>
-      statement.citations.some((citation) => citation.source === undefined),
-    );
+  const missingSources = !isBusy && hasMissingCitations(session);
   const searchModeAvailable =
     modelOptions?.query_decomposition_enabled ||
     modelOptions?.automatic_query_decomposition_enabled ||
@@ -897,7 +845,6 @@ export function ResearchWorkflow({
                   session={session}
                   documents={documents}
                   isBusy={isBusy}
-                  onOpen={openCitation}
                 />
               </article>
             ) : session.status === "FAILED" ? (
@@ -938,14 +885,13 @@ export function ResearchWorkflow({
             ) : null}
 
             {session.status === "COMPLETED" ? (
-              <div
-                className={
-                  previewSource
-                    ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
-                    : undefined
-                }
-              >
-                <article className="min-w-0">
+              <article>
+                <ResearchEvidence
+                  key={session.researchRequestId}
+                  session={session}
+                  documents={documents}
+                  isBusy={isBusy}
+                >
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-subtle">
                     <h3 className="inline-flex items-center gap-1 font-medium text-accent">
                       {session.rejectionDiagnostic ? (
@@ -998,22 +944,8 @@ export function ResearchWorkflow({
                       {archiveCopy.research.partialCoverageNote}
                     </p>
                   ) : null}
-                  <ResearchEvidence
-                    documents={documents}
-                    key={session.researchRequestId}
-                    session={session}
-                    isBusy={isBusy}
-                    onOpen={openCitation}
-                  />
-                </article>
-                {previewSource && (
-                  <CitationPreview
-                    headingRef={previewHeading}
-                    onClose={closeCitation}
-                    source={previewSource}
-                  />
-                )}
-              </div>
+                </ResearchEvidence>
+              </article>
             ) : null}
           </div>
           {session.retrievalContext !== undefined ? (
@@ -1036,24 +968,20 @@ export function ResearchWorkflow({
       <div
         className={`mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain ${totalUsage ? "@min-[44rem]:mr-[max(8rem,calc(50%_-_25rem))] @min-[44rem]:w-[calc(100%_-_8rem)]" : ""}`}
       >
-        {hasPrevious && (
-          <div className="mb-2 flex items-center gap-3 text-xs text-muted">
-            {scopeWarning
-              ? "Saved filters cannot be restored. Reset context before sending."
-              : active.waiting && !isBusy
-                ? "Refresh this chat to check the last request."
-                : reset
-                  ? "Independent question"
-                  : "Using previous turn"}
-            {!isBusy && (scopeWarning || !reset) && (
-              <button
-                type="button"
-                className="text-accent"
-                onClick={clearContext}
-              >
-                Start fresh
-              </button>
-            )}
+        {scopeWarning && (
+          <div
+            role="alert"
+            className="mb-2 flex items-center gap-3 text-xs text-warning"
+          >
+            Saved filters could not be restored. Reset the context to continue.
+            <button
+              type="button"
+              className="shrink-0 text-accent"
+              disabled={isBusy}
+              onClick={clearContext}
+            >
+              Reset context
+            </button>
           </div>
         )}
         {chat.error && (

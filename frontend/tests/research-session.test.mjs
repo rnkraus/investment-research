@@ -9,6 +9,8 @@ import {
   getResearchDisplaySteps,
   researchScopeKey,
   resolveMissingCitations,
+  savedEvidenceSession,
+  hasMissingCitations,
 } from "../src/features/archive/research-session.ts";
 
 const REQUEST_ID = "10000000-0000-4000-8000-000000000001";
@@ -753,4 +755,63 @@ test("partial support warnings cannot replace or renumber validated citations", 
       ResearchSequenceError,
     );
   }
+});
+
+test("history restores citation buttons without treating review warnings as citations", async () => {
+  const answer = {
+    validation: "VALIDATED",
+    support_warnings: [{ ordinal: 0, text: "Unverified" }],
+    statements: [
+      {
+        statement_id: STATEMENT_ID,
+        order: 0,
+        text: "Verified",
+        citations: [
+          {
+            evidence_span_id: SPAN_ID,
+            display_order: 0,
+            relationship: "SUPPORTS",
+          },
+          {
+            evidence_span_id: OTHER_REQUEST_ID,
+            display_order: 1,
+            relationship: "CONFLICTS",
+          },
+        ],
+      },
+    ],
+  };
+  const session = savedEvidenceSession(answer);
+  assert.equal(session.statements.length, 1);
+  assert.equal(session.statements[0].statementId, STATEMENT_ID);
+  assert.deepEqual(
+    session.statements[0].citations.map((c) => [
+      c.evidenceSpanId,
+      c.displayOrder,
+      c.relationship,
+    ]),
+    [
+      [SPAN_ID, 0, "SUPPORTS"],
+      [OTHER_REQUEST_ID, 1, "CONFLICTS"],
+    ],
+  );
+  assert.equal(hasMissingCitations(session), true);
+  let restored = session;
+  await resolveMissingCitations(
+    session,
+    async (id) => resolvedSource(id),
+    new AbortController().signal,
+    (next) => {
+      restored = next;
+    },
+  );
+  assert.equal(hasMissingCitations(restored), false);
+  assert.equal(
+    restored.statements[0].citations[0].source.viewer_url,
+    `/sources/${SPAN_ID}`,
+  );
+  assert.deepEqual(
+    savedEvidenceSession({ ...answer, validation: "REJECTED" }).statements,
+    [],
+  );
 });
