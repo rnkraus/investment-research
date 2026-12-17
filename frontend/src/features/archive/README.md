@@ -93,7 +93,8 @@ citation links. Exported prompts and sources-only results are not regenerated on
 
 **Follow-ups** defaults to Standard in saved chats. The server previews the interpretation
 before research. Confirm or edit a resolved question, or clarify an ambiguous one. Off
-requests an independent question. AI-assisted resolution remains unavailable in production. The **Result** selector beside submit shows both model controls
+requests an independent question. The API supports optional rewrites, but the web client
+still sends `ai_assisted: false`. The **Result** selector beside submit shows both model controls
 for validated answers, only the answer model for prompt export, and neither for sources only.
 **Search mode** starts at **Standard** and can offer **Automatic**, query decomposition,
 or Luna reranking when the API advertises them.

@@ -172,6 +172,7 @@ def resolve_conversation(
         expected_ordinal=payload.expected_ordinal,
         preview_token=preview.token,
         resolution=preview.resolution,
+        rewrite_eligible=preview.candidate is not None,
     )
 
 

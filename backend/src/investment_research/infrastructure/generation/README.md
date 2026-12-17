@@ -16,17 +16,18 @@ but they cannot validate, persist, or publish them.
 
 ## Follow-up proposals
 
-The adapter is tested offline and is not connected to the API. The existing preview and
-history paths remain provider-free. The local resolver must first return `AMBIGUOUS_REFERENCE`
+The API configures the adapter with the Luna client when query providers are configured
+under `m1-5-citable-units`. Only explicitly opted-in chat submissions may call it.
+Preview and history remain provider-free. The local resolver must first return `AMBIGUOUS_REFERENCE`
 with an available scope. Only the latest eligible search question and the new question may
 enter the model input. The adapter limits each to 512 characters and checks a conservative
 2,000-token input budget including schema and framing. Output is capped at 512 tokens.
 
 The adapter returns reported usage even for a refusal, incomplete generation or invalid
 proposal. Missing usage raises an error. A parsed proposal remains untrusted and cannot
-authorize retrieval, select filters or supply evidence. Before runtime activation, enforce
-the [operation and accounting requirements](../../../../scripts/README.md#follow-up-experiment-baseline)
-and pass the result through [research validation](../../modules/research/README.md#follow-up-rewrite-validation)
+authorize retrieval, select filters or supply evidence. The caller enforces the
+[operation and accounting requirements](../../../../scripts/README.md#follow-up-experiment-baseline)
+and passes the result through [research validation](../../modules/research/README.md#follow-up-rewrite-validation)
 with a fresh local resolution.
 
 ## Trust boundary

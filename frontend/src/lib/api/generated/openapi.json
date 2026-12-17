@@ -938,6 +938,11 @@
           },
           "resolution": {
             "$ref": "#/components/schemas/FollowUpResolution"
+          },
+          "rewrite_eligible": {
+            "default": false,
+            "title": "Rewrite Eligible",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2868,6 +2873,12 @@
         "additionalProperties": false,
         "description": "Optional chat placement of one research request.\n\nSend a new random ``submission_key`` per intended turn and reuse it only to retry that\nturn. Omit ``conversation_id`` to start a chat; the server assigns its identifier. Set\n``expected_ordinal`` to the number of turns the client has seen, so a changed history is\nrejected instead of silently extended.",
         "properties": {
+          "ai_assisted": {
+            "default": false,
+            "description": "Allow one billed rewrite of an eligible ambiguous follow-up on submission.",
+            "title": "Ai Assisted",
+            "type": "boolean"
+          },
           "conversation_id": {
             "anyOf": [
               {

@@ -52,6 +52,7 @@ class ConversationPreview(StrictContract):
     expected_ordinal: int
     preview_token: str
     resolution: FollowUpResolution
+    rewrite_eligible: bool = False
 
 
 CONVERSATION_CURSOR_MAX_LENGTH = 512

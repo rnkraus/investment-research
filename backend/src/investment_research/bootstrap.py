@@ -81,6 +81,7 @@ from investment_research.infrastructure.generation.openai import (
 from investment_research.infrastructure.generation.openai_citable_units import (
     create_openai_citable_unit_answer_generator,
 )
+from investment_research.infrastructure.generation.openai_follow_up import OpenAIFollowUpRewriter
 from investment_research.infrastructure.generation.openai_luna_reranker import OpenAILunaReranker
 from investment_research.infrastructure.generation.openai_query_planner import OpenAIQueryPlanner
 from investment_research.infrastructure.health import (
@@ -187,6 +188,7 @@ from investment_research.modules.research.conversation_history import (
     ReadConversationHistoryService,
 )
 from investment_research.modules.research.conversation_service import ManageConversationsService
+from investment_research.modules.research.follow_up_rewriting import AccountedFollowUpRewriter
 from investment_research.modules.research.luna_reranking import AccountedLunaReranker
 from investment_research.modules.research.query_planning import AccountedQueryPlanner
 from investment_research.modules.search.archive import (
@@ -358,6 +360,7 @@ class ApiContainer:
     manage_conversations_service: ManageConversationsService
     read_conversation_history_service: ReadConversationHistoryService
     company_mention_reader: CompanyMentionReader
+    follow_up_rewriter: AccountedFollowUpRewriter | None
 
     _resources: ExitStack = field(repr=False, compare=False)
 
@@ -604,8 +607,8 @@ def _build_query_providers(
 def _build_research_planning(
     providers: _QueryProviders,
     provider_operation_executor: ExecuteProviderOperationService,
-) -> tuple[AccountedQueryPlanner, AccountedLunaReranker]:
-    """Wire the accounted query planner and Luna reranker for citable-unit research."""
+) -> tuple[AccountedQueryPlanner, AccountedLunaReranker, AccountedFollowUpRewriter]:
+    """Wire accounted planning, reranking and chat rewriting for citable-unit research."""
 
     answer_generator = _require(
         providers.generators.get(ResearchModel.TERRA), "default answer generator"
@@ -623,18 +626,24 @@ def _build_research_planning(
         providers.generators.get(ResearchModel.LUNA_6), "Luna answer generator"
     )
     luna_price = RESEARCH_MODEL_PRICES[ResearchModel.LUNA_6]
+    luna_cost_policy = ProviderCostPolicy(
+        input_micro_usd_per_million_units=luna_price.input_micro_usd_per_million_tokens,
+        output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
+    )
     luna_adapter = OpenAILunaReranker(luna_generator.client, ResearchModel.LUNA_6)
     luna_reranker = AccountedLunaReranker(
         provider=luna_adapter,
         grade_provider=luna_adapter.grade,
         executor=provider_operation_executor,
         model=ResearchModel.LUNA_6,
-        cost_policy=ProviderCostPolicy(
-            input_micro_usd_per_million_units=luna_price.input_micro_usd_per_million_tokens,
-            output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
-        ),
+        cost_policy=luna_cost_policy,
     )
-    return query_planner, luna_reranker
+    rewriter = AccountedFollowUpRewriter(
+        provider=OpenAIFollowUpRewriter(luna_generator.client),
+        executor=provider_operation_executor,
+        cost_policy=luna_cost_policy,
+    )
+    return query_planner, luna_reranker, rewriter
 
 
 def _assemble_api_container(
@@ -718,8 +727,9 @@ def _assemble_api_container(
     evaluators = providers.evaluators
     query_planner = None
     luna_reranker = None
+    follow_up_rewriter = None
     if settings.query_providers is not None and citable_units_enabled:
-        query_planner, luna_reranker = _build_research_planning(
+        query_planner, luna_reranker, follow_up_rewriter = _build_research_planning(
             providers, _require(provider_operation_executor, "provider operation executor")
         )
     lexical_strategy = options.lexical_strategy or (
@@ -864,6 +874,7 @@ def _assemble_api_container(
             ),
         ),
         company_mention_reader=company_reader,
+        follow_up_rewriter=follow_up_rewriter,
     )
 
 

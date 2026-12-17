@@ -11,9 +11,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from investment_research.api.conversation_contracts import encode_conversation_cursor
@@ -27,6 +29,7 @@ from investment_research.api.dependencies import (
 from investment_research.api.routes.research import _ConversationTurnRun, stream_research_events
 from investment_research.main import create_app
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.research.application import AnswerResearchRequestService
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
@@ -49,10 +52,12 @@ from investment_research.modules.research.conversations import (
 from investment_research.modules.research.domain import ResearchOutputMode
 from investment_research.modules.research.errors import ResearchProviderUnavailableError
 from investment_research.modules.research.follow_up import KnownCompany
+from investment_research.modules.research.follow_up_rewriting import RewriteInput, RewriteResult
 from investment_research.settings import ApiSettings
 from tests.research_fakes import NOW, WORKSPACE_ID
 from tests.research_fakes import QUESTION as STORED_QUESTION
 from tests.unit.test_conversation_history import (
+    COMPANY_ID,
     FakeUsage,
     HistoryUnitOfWork,
     make_history_service,
@@ -904,3 +909,116 @@ def test_company_switch_requires_released_filters_and_submits_the_effective_ques
     assert submitted.conversation_turn is not None
     assert submitted.conversation_turn.resolved_question == resolution["search_question"]
     assert submitted.company_id is None and not submitted.document_ids
+
+
+AI_PRIOR = "What was Vertiv's revenue in 2026?"
+AI_QUESTION = "How did it change in 2027?"
+AI_PROPOSAL = "How did Vertiv's revenue change in 2027?"
+
+
+@pytest.fixture
+def rewrite(chat: ChatFixture, companies: FakeCompanies) -> Mock:
+    client, _, uow, _ = chat
+    seed_question(uow)
+    record = next(iter(uow.history.records.values()))
+    uow.history.records[record.request.id] = replace(
+        record, request=record.request.model_copy(update={"question": AI_PRIOR})
+    )
+    companies.known = (KnownCompany(COMPANY_ID, "Vertiv"),)
+    rewriter = Mock()
+    rewriter.propose.return_value = RewriteResult(
+        ProviderUsage(input_units=100, output_units=10), AI_PROPOSAL
+    )
+    state = cast(FastAPI, client.app).state
+    state.container = replace(
+        state.container,
+        follow_up_rewriter=rewriter,
+        identity_context_provider=Mock(resolve=make_context),
+    )
+    return rewriter
+
+
+def test_ai_submission_only_after_local_preview_and_replay_checks(
+    chat: ChatFixture, rewrite: Mock
+) -> None:
+    client, service, uow, _ = chat
+    preview = client.post(RESOLVE, json={"question": AI_QUESTION, "expected_ordinal": 1}).json()
+    assert preview["rewrite_eligible"]
+    assert preview["resolution"]["clarification"] == "AMBIGUOUS_REFERENCE"
+    assert client.get(f"/api/v1/conversations/{CONVERSATION_ID}").status_code == 200
+    key = uuid4()
+    placement = dict(conversation_id=str(CONVERSATION_ID), expected_ordinal=1)
+
+    def submit(**options: object) -> Any:
+        return client.post(
+            PATH, json={**body(key, **placement, **options), "question": AI_QUESTION}
+        )
+
+    assert submit().status_code == 409
+    assert submit(ai_assisted="true").status_code == 422
+    assert submit(ai_assisted=True, preview_token="0" * 64).status_code == 409
+    rewrite.propose.assert_not_called()
+    assert len(uow.conversations.turns) == 1
+    assert submit(ai_assisted=True, preview_token=preview["preview_token"]).status_code == 200
+    submitted = service.calls[0][1]
+    assert submitted.question == AI_QUESTION
+    assert submitted.company_id == COMPANY_ID and submitted.document_ids
+    assert submitted.conversation_turn is not None
+    assert submitted.conversation_turn.resolved_question == AI_PROPOSAL
+    retry = submit(ai_assisted=True)
+    assert parse_server_sent_events(retry.text)[0]["payload"]["replayed"] is True
+    assert submit().status_code == 409
+    assert len(service.calls) == 1
+    rewrite.propose.assert_called_once_with(
+        make_context(), key, RewriteInput(AI_PRIOR, AI_QUESTION)
+    )
+
+
+@pytest.mark.parametrize("failure", ["invalid", "budget", "sources", "identity", "turn"])
+def test_failed_rewrite_never_admits_research(
+    chat: ChatFixture, rewrite: Mock, failure: str
+) -> None:
+    client, service, uow, _ = chat
+
+    def propose(*args: object) -> RewriteResult | None:
+        if failure == "budget":
+            return None
+        if failure == "sources":
+            uow.history.active = frozenset()
+        if failure == "identity":
+            cast(FastAPI, client.app).state.container.identity_context_provider.resolve = lambda: (
+                WorkspaceContext(workspace_id=uuid4(), user_id=uuid4())
+            )
+        if failure == "turn":
+            uow.conversations.turns[0] = uow.conversations.turns[0].model_copy(
+                update={"id": uuid4()}
+            )
+        return RewriteResult(
+            ProviderUsage(input_units=100, output_units=10),
+            "What was Vertiv's profit in 2027?" if failure == "invalid" else AI_PROPOSAL,
+        )
+
+    rewrite.propose.side_effect = propose
+    request = body(
+        uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1, ai_assisted=True
+    )
+    result = client.post(PATH, json={**request, "question": AI_QUESTION})
+    assert result.status_code == (404 if failure == "identity" else 409)
+    rewrite.propose.assert_called_once()
+    assert len(uow.conversations.turns) == 1
+    assert not service.calls and not service.output_service.calls
+
+
+def test_ai_opt_in_keeps_deterministic_resolution_free(chat: ChatFixture, rewrite: Mock) -> None:
+    client, service, _, _ = chat
+    preview = client.post(RESOLVE, json={"question": FOLLOW_UP, "expected_ordinal": 1}).json()
+    assert not preview["rewrite_eligible"]
+    assert preview["resolution"]["decision"] == "RESOLVED"
+    request = body(
+        uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1, ai_assisted=True
+    )
+    assert client.post(PATH, json={**request, "question": FOLLOW_UP}).status_code == 200
+    rewrite.propose.assert_not_called()
+    admission = service.calls[0][1].conversation_turn
+    assert admission is not None
+    assert admission.resolved_question == preview["resolution"]["search_question"]

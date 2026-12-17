@@ -903,6 +903,11 @@ export interface components {
             /** Preview Token */
             readonly preview_token: string;
             readonly resolution: components["schemas"]["FollowUpResolution"];
+            /**
+             * Rewrite Eligible
+             * @default false
+             */
+            readonly rewrite_eligible: boolean;
         };
         /**
          * ConversationRenameInput
@@ -1749,6 +1754,12 @@ export interface components {
          *     rejected instead of silently extended.
          */
         readonly ResearchConversationInput: {
+            /**
+             * Ai Assisted
+             * @description Allow one billed rewrite of an eligible ambiguous follow-up on submission.
+             * @default false
+             */
+            readonly ai_assisted: boolean;
             /** Conversation Id */
             readonly conversation_id?: string | null;
             /**

@@ -366,6 +366,7 @@ export function ResearchWorkflow({
         : crypto.randomUUID();
     const conversation = {
       submission_key: submission,
+      ai_assisted: false,
       expected_ordinal,
       conversation_id: active.id,
       reset_context: reset,

@@ -289,6 +289,11 @@ class ResearchConversationInput(StrictContract):
 
     submission_key: UUID
     reset_context: bool = False
+    ai_assisted: bool = Field(
+        default=False,
+        strict=True,
+        description="Allow one billed rewrite of an eligible ambiguous follow-up on submission.",
+    )
     preview_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     conversation_id: UUID | None = None
     expected_ordinal: int = Field(default=0, ge=0, le=CONVERSATION_TURN_LIMIT)
