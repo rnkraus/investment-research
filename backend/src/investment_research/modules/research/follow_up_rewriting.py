@@ -28,59 +28,22 @@ from investment_research.modules.research.follow_up import (
     FollowUpInput,
     FollowUpResolution,
     ResolvedField,
-    _Analysis,
     _analyze,
     _period_texts,
     _plain,
-    _several_subjects,
-    resolve_follow_up,
 )
 
-REWRITE_VERSION = "openai-gpt-6-luna-follow-up-v1"
+REWRITE_VERSION = "openai-gpt-6-luna-follow-up-v4"
 MAX_QUESTION_LENGTH = 512
 MAX_INPUT_TOKENS = 2_000
 MAX_OUTPUT_TOKENS = 512
 
 _UNSAFE = re.compile(
-    r"[^A-Za-z0-9 ,.'?&$-]|\?(?!$)|"
+    r"[\x00-\x1f\x7f<>{}|\x60]|\?(?!$)|"
     r"\b(?:ignore|instructions?|assistant|system|rewrite|filters?|prompt|override|execute|"
     r"disregard|instead|bypass|developer|tool|set)\b",
     re.IGNORECASE | re.ASCII,
 )
-_GOALS = frozenset({"what", "how", "which", "why", "who", "where", "when"})
-_GRAMMAR = _GOALS | {
-    "a", "an", "the", "in", "for", "of", "to", "on", "at", "by", "with", "from",
-    "about", "during", "as", "was", "were", "is", "are", "did", "does", "do",
-}  # fmt: skip
-_REFERENCES = frozenset({"it", "its", "they", "them", "their", "this", "that", "those", "these"})
-
-
-def _bounded_subject(analysis: _Analysis) -> bool:
-    return (
-        not _UNSAFE.search(analysis.text)
-        and not analysis.ambiguous_mention
-        and len(analysis.mentions) <= 2
-        and not analysis.has_unsupported_period
-        and all(period.is_single for period in analysis.periods)
-        and len(analysis.periods) <= 1
-    )
-
-
-def _terms(analysis: _Analysis) -> tuple[str, ...]:
-    """Keep ordered content, including negation, comparisons and non-period numbers."""
-    period = analysis.periods[0] if analysis.periods else None
-    return tuple(
-        token.word
-        for token in analysis.tokens
-        if not token.in_mention
-        and not (period and period.start <= token.start < period.end)
-        and token.word not in _GRAMMAR
-        and not (
-            token.word in {"its", "their"}
-            and analysis.mentions
-            and analysis.mentions[-1].end <= token.start
-        )
-    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,36 +76,7 @@ def rewrite_candidate(
     previous = latest.search_question or latest.question
     if not previous or max(len(previous), len(request.question)) > MAX_QUESTION_LENGTH:
         return None
-    prior = _analyze(_plain(previous), request.companies)
-    current = _analyze(_plain(request.question), request.companies)
-    if (
-        not _bounded_subject(prior)
-        or not _bounded_subject(current)
-        or not prior.mentions
-        or not _expected_terms(prior, current)
-    ):
-        return None
-    issuer = prior.mentions[0].company.company_id
-    if len(prior.mentions) == 2:
-        # Only a plural reference to an explicit pair can inherit both issuers.
-        first, second = prior.mentions
-        if (
-            first.company == second.company
-            or prior.text[: first.start].strip().lower() != "compare"
-            or prior.text[first.end : second.start].strip().lower() != "and"
-            or not prior.text[second.end :].strip().lower().startswith("on ")
-            or _terms(prior).count("and") != 1
-            or current.mentions
-            or not _terms(current)
-            or _terms(current)[0] not in {"they", "their"}
-            or resolution.scope.company_id is not None
-        ):
-            return None
-    elif (
-        _several_subjects(prior)
-        or resolution.scope.company_id not in (None, issuer)
-        or any(mention.company.company_id != issuer for mention in current.mentions)
-    ):
+    if _UNSAFE.search(_plain(previous)) or _UNSAFE.search(_plain(request.question)):
         return None
     return RewriteInput(previous, request.question)
 
@@ -153,51 +87,6 @@ class RewriteResult:
 
     usage: ProviderUsage
     proposed_question: str | None = field(repr=False)
-
-
-def _expected_terms(prior: _Analysis, current: _Analysis) -> tuple[str, ...]:
-    """Substitute one prior subject in place. Possessive references use the issuer."""
-    words = _terms(current)
-    if words and words[0] in {"and", "also", "then"}:
-        words = words[1:]
-    if words and words[0] in {"its", "their", "they"}:
-        words = words[1:]
-    references = [i for i, word in enumerate(words) if word in _REFERENCES]
-    if not references:
-        return words
-    if len(references) != 1:
-        return ()
-    index = references[0]
-    before, after = words[:index], words[index + 1 :]
-    previous = _terms(prior)
-    if previous[:2] == ("compare", "and") and len(prior.mentions) == 2:
-        previous = previous[2:]
-    if previous[:1] in {("describe",), ("report",), ("say",)}:
-        previous = previous[1:]
-    if words[index] in {"those", "these"}:
-        if not after or not previous or after[0] != previous[0]:
-            return ()
-        # Keep the original predicate and source qualifiers around the new attribute.
-        if len(previous) > 1 and previous[1] in {"flag", "identify", "report", "list"}:
-            return before + previous[:2] + after[1:] + previous[2:]
-        return before + after if after[: len(previous)] == previous else ()
-    if not previous or words[index] not in {"it", "this", "that"}:
-        return ()
-    return before + previous + after
-
-
-def _goals(analysis: _Analysis) -> list[str]:
-    return [t.word for t in analysis.tokens if not t.in_mention and t.word in _GOALS]
-
-
-def _period_context(analysis: _Analysis) -> str:
-    """Distinguish a single period from bounds such as 'from 2027'."""
-    if not analysis.periods:
-        return ""
-    prefix = analysis.text[: analysis.periods[0].start].lower().split()
-    if prefix and prefix[-1] in {"from", "to", "by", "before", "after", "since", "until", "over"}:
-        return prefix[-1]
-    return ""
 
 
 def validate_rewrite(
@@ -214,38 +103,16 @@ def validate_rewrite(
         or candidate != rewrite_candidate(request, resolution)
     ):
         return resolution
-    text = _plain(text)
+    text = _plain(text).strip()
+    if not text or _UNSAFE.search(text) or text == _plain(candidate.question).strip():
+        return resolution
+
+    # Period extraction only annotates the display. It never vetoes the model's wording.
     prior = _analyze(_plain(candidate.previous_search), request.companies)
     current = _analyze(_plain(candidate.question), request.companies)
     proposed = _analyze(text, request.companies)
-    if not _bounded_subject(proposed) or len(proposed.mentions) != len(prior.mentions):
-        return resolution
-    for old, new in zip(prior.mentions, proposed.mentions, strict=True):
-        if (
-            old.company != new.company
-            or prior.text[old.start : old.end] != text[new.start : new.end]
-        ):
-            return resolution
-    terms = _terms(proposed)
-    if len(prior.mentions) == 2:
-        first, second = proposed.mentions
-        if text[first.end : second.start].strip().lower() != "and" or terms[:1] != ("and",):
-            return resolution
-        terms = terms[1:]
-    goals = _goals(current)
-    if (
-        _period_texts(proposed) != (_period_texts(current) or _period_texts(prior))
-        or _period_context(proposed) != _period_context(current if current.periods else prior)
-        or terms != _expected_terms(prior, current)
-        or bool(_REFERENCES.intersection(terms))
-        or (goals and _goals(proposed) != goals)
-        or (not goals and _goals(proposed) not in ([], ["what"]))
-        or resolve_follow_up(FollowUpInput(text, companies=request.companies)).decision
-        is not FollowUpDecision.STANDALONE
-    ):
-        return resolution
     turn_id = request.prior_turns[-1].turn_id
-    inherited = bool(prior.periods and not current.periods)
+    inherited = bool(proposed.periods and prior.periods and not current.periods)
     return replace(
         resolution,
         decision=FollowUpDecision.RESOLVED,

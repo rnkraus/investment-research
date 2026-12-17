@@ -9,9 +9,9 @@ Rules, in order of precedence:
 
 - Only the latest prior turn can be a referent. When it is removed, running, failed, rejected, or
   unavailable, a follow-up needs clarification; older turns are never searched for a substitute.
-- Only follow-ups that consist of a reporting period are resolved. Other questions that depend on
-  earlier turns ("What about their margins?", "Which of those risks ...?") need clarification;
-  word count alone never decides this.
+- Resolve bounded period, company and topic references from the previous search. A definite
+  amount in a calculation question may refer back to the prior issuer. Unclear references
+  need clarification or an explicitly enabled rewrite.
 - Period expressions stay verbatim, so ranges and "fiscal year" keep their meaning. They never
   become publication bounds or a temporal cutoff. Unsupported constructions need clarification.
 - Omitted scope fields inherit from the referent turn; supplied and cleared fields win. A company
@@ -1032,6 +1032,31 @@ def _inherits_selection(scope: _ScopeOutcome) -> bool:
     )
 
 
+_AMOUNT_REFERENCE = re.compile(
+    r"^(?:how (?:is|was|are|were)|where (?:does|did)|what (?:is|was) behind) "
+    r"(?:the|this|that)\s*(?:[$€£¥]|(?:usd|eur|gbp)\s+)\s*\d",
+    re.IGNORECASE,
+)
+
+
+def _amount_follow_up(
+    current: _Analysis, prior: _Analysis, scope: ResearchScope
+) -> _Substitution | None:
+    """Bind the user's amount to one prior issuer without copying any answer text."""
+    if len(prior.mentions) != 1 or prior.ambiguous_mention or current.ambiguous_mention:
+        return None
+    issuer = prior.mentions[0]
+    if scope.company_id not in (None, issuer.company.company_id):
+        return None
+    name = prior.text[issuer.start : issuer.end]
+    question = re.sub(r"\b(the|this|that)(?=[$€£¥])", r"\1 ", current.text, flags=re.I)
+    return _Substitution(
+        f"For {name}, {question[0].lower()}{question[1:]}",
+        FieldOrigin.QUESTION if current.periods else FieldOrigin.UNKNOWN,
+        FieldOrigin.COMBINED,
+    )
+
+
 def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
     """Classify the question and resolve it against the latest prior turn when it is safe."""
 
@@ -1060,7 +1085,13 @@ def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
         and _independent_event(analysis)
         and not _inherits_selection(scope)
     )
-    if standalone:
+    amount_reference = (
+        latest is not None
+        and not request.reset_context
+        and not analysis.mentions
+        and _AMOUNT_REFERENCE.match(analysis.text) is not None
+    )
+    if standalone and not amount_reference:
         if scope.issue is not None:
             return clarify(scope.issue)
         return FollowUpResolution(
@@ -1095,7 +1126,11 @@ def resolve_follow_up(request: FollowUpInput) -> FollowUpResolution:
         return clarify(ClarificationReason.AMBIGUOUS_REFERENCE)
     referent = _analyze(referent_text, request.companies)
     assert scope.scope is not None
-    if analysis.shape is _Shape.CONTEXT_DEPENDENT:
+    if amount_reference:
+        substitution = _amount_follow_up(analysis, referent, scope.scope)
+        if substitution is None:
+            return clarify(ClarificationReason.AMBIGUOUS_REFERENCE)
+    elif analysis.shape is _Shape.CONTEXT_DEPENDENT:
         if analysis.ambiguous_mention or referent.ambiguous_mention:
             # Copying either company's name would be a guess.
             return clarify(ClarificationReason.AMBIGUOUS_REFERENCE)

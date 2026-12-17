@@ -1356,3 +1356,35 @@ def test_longer_company_name_still_wins_in_either_order(
     )
 
     assert result.search_question == "What was Alpha Beta's revenue in 2026?"
+
+
+@pytest.mark.parametrize("gap", ["", " "])
+def test_amount_calculation_uses_last_search_issuer_without_changing_filters(gap: str) -> None:
+    company = KnownCompany(COMPANY_A, "IREN Limited", "IREN")
+    previous = turn("What about revenue?", search_question="What was IREN's revenue in Q2 2026?")
+    question = (
+        f"How is the{gap}$3.4 billion in annualized run-rate revenue "
+        "by the end of calendar year 2026 calculated?"
+    )
+    result = resolve(question, previous, companies=(company,))
+    assert result.decision is FollowUpDecision.RESOLVED
+    assert result.search_question == (
+        "For IREN, how is the $3.4 billion in annualized run-rate revenue "
+        "by the end of calendar year 2026 calculated?"
+    )
+    assert result.original_question == question
+    assert result.referent_turn_id == previous.turn_id
+    assert result.scope == previous.scope
+    assert resolve(question, previous).clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert resolve(question, previous, reset_context=True).decision is FollowUpDecision.STANDALONE
+    assert resolve(question).decision is FollowUpDecision.STANDALONE
+
+
+def test_amount_reference_never_overrides_an_explicit_company_or_chooses_between_two() -> None:
+    companies = (HALDEN, CORVANE)
+    previous = turn("What was Halden's revenue?")
+    explicit = "How is the $42 million calculated by Corvane Systems?"
+    assert resolve(explicit, previous, companies=companies).search_question == explicit
+    pair = turn("Compare Halden and Corvane Systems on revenue.")
+    ambiguous = resolve("How was the $42 million calculated?", pair, companies=companies)
+    assert ambiguous.clarification is ClarificationReason.AMBIGUOUS_REFERENCE

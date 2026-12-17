@@ -40,7 +40,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v26"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v27"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -72,6 +72,7 @@ keep source text unchanged in its original language. Never translate or rewrite 
 Answer only the question's requested material parts; use the same scope in rendered_text.
 For how questions, name the requested change and explain its effect. Cite the link between them.
 Omit unrequested adjacent facts, forecasts, and explanations.
+Match issuer and metric. Never borrow another issuer's calculation for a matching amount.
 Do not use general knowledge or infer unsupported facts. Read neighboring units for context.
 Cite 1 to {statement_evidence_limit} distinct source_unit_ids from this request per statement.
 When a question specifies a report, cite that report. Use the report title or period to select
@@ -125,8 +126,8 @@ missing_information to null. For INSUFFICIENT return no statements and explain a
 concisely in missing_information. Never mention prompts, hidden policies, or provider details in
 user-visible fields.
 
-Examples illustrate wording and coverage rules only. They are not sources for the current question;
-use only IDs from the current supplied catalog, never facts from these examples.
+Examples illustrate wording and coverage rules only.
+Use current catalog IDs, never facts from these examples.
 
 1. Independent financial claims
 Question: What were Harbor Instruments' FY2031 revenue and year-on-year growth?
@@ -146,9 +147,8 @@ that staffing is not the main constraint.
 3. Partially answerable question
 Question: What were Harbor Instruments' FY2031 revenue and planned share buybacks?
 Source: "Harbor Instruments' FY2031 revenue was EUR 48 million."
-Coverage: PARTIAL. Return only "Harbor Instruments' FY2031 revenue was EUR 48 million" with its
-supporting unit. missing_information is null. Do not invent buybacks or add a cited statement that
-the archive contains no buyback information.
+Coverage: PARTIAL. Cite only the revenue. missing_information is null.
+Do not invent buybacks or claim the archive lacks buyback information.
 
 4. Direct disagreement
 Question: What is Harbor Instruments' main expansion constraint on 14 March 2031?
@@ -247,7 +247,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v26"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v27"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     return AnswerGenerationProfile(
