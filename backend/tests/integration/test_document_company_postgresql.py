@@ -105,7 +105,7 @@ def test_follow_up_company_mentions_are_workspace_scoped_and_fail_closed(
         make_company(owner.context, "Corvane").model_copy(update={"ticker": "CRVN"})
     )
     foreign_company = CompanyRow.from_domain(make_company(foreign.context, "Osric"))
-    with Session(engine) as session, session.begin():
+    with Session(engine, expire_on_commit=False) as session, session.begin():
         session.add_all([halden, corvane, foreign_company])
     reader = PostgresCompanyPriorityReader(sessionmaker(engine))
 
