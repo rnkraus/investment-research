@@ -86,18 +86,38 @@ Permanent deletion controls remain at the top of the sidebar.
 
 **Search scope** comes first in the right sidebar, followed by company, publication date,
 author and focus documents. **Search settings** beside submit opens the available research
-search modes and keyword strategies. **Chats → New chat** starts a local draft. The first accepted request creates the
-saved conversation. Unsent drafts survive chat switches in memory until reload. Opening
+search modes and keyword strategies. Research opens in a new chat. **Chats → New chat**
+starts another local draft. The first accepted request creates the saved conversation.
+Unsent regular drafts survive chat switches in memory until reload. Opening
 history fetches saved turns without submitting research. Only validated statements have
 citation links. Exported prompts and sources-only results are not regenerated on reopen.
 
-**Follow-ups** defaults to Standard in saved chats. The server previews the interpretation
-before research. Confirm or edit a resolved question, or clarify an ambiguous one. Off
-requests an independent question. The API supports optional rewrites, but the web client
-still sends `ai_assisted: false`. The **Result** selector beside submit shows both model controls
+The hat-and-glasses button beside **New chat** in the **Chats** sidebar starts a separate
+**Incognito chat**. The center header shows the icon only while incognito is active.
+Click it to leave. Leaving the chat or reloading discards its draft and transcript.
+Temporary follow-ups send only the preceding search question, the current question,
+explicit scope and control fields to the temporary resolver. Research uses `incognito: true`
+without a conversation ID, including for prompt export and sources only. A failed
+temporary request never retries as a saved turn. See [retention limits](../../../../docs/04-security-and-operations.md#incognito-research).
+
+**Follow-ups** defaults to **AI-assisted** in new and reopened chats. Select **Standard**
+to review a rule-based interpretation before searching or **Off** for an independent question. **AI-assisted** submits
+resolved follow-ups automatically and allows one potentially billed Luna rewrite for
+eligible ambiguous references. Only the preceding search question and current question
+are sent for rewriting. Luna interprets the wording without a second semantic check.
+The draft stays editable if no rewrite is available. The clarification explains whether
+the preview skipped AI, the attempt was unavailable, Luna returned no usable proposal,
+or the output failed safety or format checks.
+
+Hover over or focus the information icon after a rephrased question to see the search
+interpretation. **Edit question** copies it to the composer without sending it. The icon
+also appears in saved chats. It covers both rule-based and AI-assisted interpretations.
+
+The **Result** selector beside submit shows both model controls
 for validated answers, only the answer model for prompt export, and neither for sources only.
-**Search mode** starts at **Standard** and can offer **Automatic**, query decomposition,
-or Luna reranking when the API advertises them.
+**Search mode** defaults to **Luna pointwise** when the API enables Luna reranking
+and **Standard** otherwise. Pointwise reranking can incur additional model charges.
+Other available modes can include **Automatic**, query decomposition and listwise Luna reranking.
 Automatic lets the backend decide whether to add targeted searches.
 
 Starter questions fill the draft without submitting a request. Progress, validated
@@ -243,6 +263,8 @@ The UI groups six actual progress events into four stable, English display steps
 | Drafting an answer from the selected passages | `GENERATING_ANSWER`                       |
 | Checking the answer and its evidence          | `VALIDATING_EVIDENCE`, `SAVING_RESULT`    |
 
+The steps appear immediately, including on the first turn in a new chat. A reopened
+running turn without a live event stream shows pending steps until refreshed.
 A step is active or complete only after its corresponding event arrives; no percentage or timed
 animation implies unobserved progress. The credential-free lexical path omits the embedding step.
 The answer and citations remain hidden until the terminal validated events arrive.
@@ -413,8 +435,8 @@ work. A pending batch stays visible until confirmed complete rather than being s
 Usage accounting, exported copies, provider-held copies, and backups are not claimed erased.
 
 In provider mode, the form independently selects the answer and evidence-check models from the
-backend-advertised choices. Both default to GPT-6.2 Sol, with GPT-6.1 Terra and GPT-6 Luna also
-available. In deterministic mode, the paid-model controls are absent. An unavailable or invalid
+backend-advertised choices. Both initially select GPT-6 Luna when available. Each selector falls
+back to its first offered model if Luna is unavailable. In deterministic mode, the paid-model controls are absent. An unavailable or invalid
 choices response disables submission. The UI never treats streamed partial text as a usable answer.
 After a validated terminal event, each unique evidence span is resolved through the
 workspace-scoped API. The resulting viewer URL must still pass the frontend's stable local

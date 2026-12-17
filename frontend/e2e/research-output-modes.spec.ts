@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { startIncognito } from "./incognito";
 
 const REQUEST_ID = "10000000-0000-4000-8000-000000000001";
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000002";
@@ -74,6 +75,7 @@ async function routeResearch(
     (route) => route.fulfill({ json: { edits: [] } }),
   );
   await browserContext.route("**/api/v1/research-requests", (route) => {
+    expect(route.request().postDataJSON().incognito).toBe(true);
     modes.push(route.request().postDataJSON().mode);
     return route.fulfill({
       contentType: "text/event-stream",
@@ -85,6 +87,7 @@ async function routeResearch(
 
 async function submit(page: Page, mode: string, button: string) {
   await page.goto("/");
+  await startIncognito(page);
   await page
     .getByLabel("Result", { exact: true })
     .selectOption({ label: mode });
@@ -302,6 +305,7 @@ test("focus selection stays separate from exclusive search and survives a result
     route.fulfill({ json: { items, next_cursor: null } }),
   );
   await page.goto("/");
+  await startIncognito(page);
   const focus = (i: number) =>
     page.getByRole("button", { name: "Focus: Example " + i, exact: true });
   await focus(0).click();
@@ -367,5 +371,8 @@ test("focus selection stays separate from exclusive search and survives a result
   await expect(
     page.getByRole("radio", { name: "All saved documents" }),
   ).toBeChecked();
-  await expect(page.getByLabel("Research question")).toHaveValue(QUESTION);
+  await expect(page.getByLabel("Research question")).toHaveValue("");
+  await expect(
+    page.getByTestId("research-scroll").getByText(QUESTION, { exact: true }),
+  ).toBeVisible();
 });

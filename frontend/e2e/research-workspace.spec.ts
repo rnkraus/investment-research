@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { startIncognito } from "./incognito";
 
 test.beforeEach(async ({ context }) => {
   await context.route("**/api/v1/documents?*", (route) =>
@@ -73,6 +74,7 @@ for (const choice of [
       await page.getByRole("tab", { name: "Chats" }).click();
       await page.getByRole("button", { name: "New chat", exact: true }).click();
     }
+    await startIncognito(page);
     await question.fill(original);
     await expect(ask).toBeEnabled();
     const initialY = (await question.boundingBox())!.y;
@@ -114,7 +116,10 @@ for (const choice of [
       choice === "Accept correction" || choice === "Edit question"
         ? corrected
         : original;
-    await expect(question).toHaveValue(selected);
+    await expect(question).toHaveValue("");
+    await expect(
+      page.getByTestId("research-scroll").getByText(selected, { exact: true }),
+    ).toBeVisible();
     await expect(preview).toHaveCount(0);
     expect(checked).toEqual(
       choice === "Edit question" ? [original, corrected] : [original],
@@ -163,6 +168,7 @@ test("Automatic search and the keyword strategy are independent request choices"
   });
 
   await page.goto("/");
+  await startIncognito(page);
   const research = page.getByRole("region", { name: "Ask the archive" });
   const settings = research.getByRole("button", { name: "Search settings" });
   const followUps = research.getByRole("button", { name: "Follow-ups" });
@@ -174,10 +180,10 @@ test("Automatic search and the keyword strategy are independent request choices"
   await followUps.click();
   await expect(
     research.getByRole("radio", { name: "Off", exact: true }),
-  ).toBeChecked();
+  ).not.toBeChecked();
   await expect(
     research.getByRole("radio", { name: "AI-assisted" }),
-  ).toBeDisabled();
+  ).toBeChecked();
   await settings.click();
   const filters = research.getByRole("group", { name: "Search settings" });
   const mode = filters.getByLabel("Search mode", { exact: true });
@@ -323,6 +329,7 @@ test("adjacent citations stay compact and open the correct original on desktop a
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto("/");
+  await startIncognito(page);
   await page
     .getByLabel("Research question")
     .fill("What did the release report?");
@@ -399,7 +406,20 @@ test("evidence rejection diagnostics are visible without expanding research deta
   const requestId = "10000000-0000-4000-8000-000000000001";
   const candidateId = "10000000-0000-4000-8000-000000000003";
   const evidenceText = "Revenue increased by 22.0%.";
+  await context.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({ status: 503 }),
+  );
   const events = [
+    {
+      event: "research.turn",
+      schema_version: "1.0",
+      research_request_id: requestId,
+      conversation_id: "10000000-0000-4000-8000-000000000011",
+      turn_id: "10000000-0000-4000-8000-000000000012",
+      ordinal: 0,
+      state: "PENDING",
+      replayed: false,
+    },
     {
       event: "research.context",
       schema_version: "1.0",

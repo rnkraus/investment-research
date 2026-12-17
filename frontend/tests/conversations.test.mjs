@@ -148,3 +148,61 @@ test("chat reads reject another conversation; previews bind to question and ordi
       ApiProtocolError,
     );
 });
+
+test("only ambiguous references may advertise an AI rewrite", async () => {
+  const input = { expected_ordinal: 1, question: "How did it change?" };
+  const resolution = {
+    original_question: input.question,
+    decision: "CLARIFICATION_REQUIRED",
+    clarification: "AMBIGUOUS_REFERENCE",
+    search_question: null,
+  };
+  const resolve = (eligible, patch = {}) =>
+    createApiClient(async () =>
+      Response.json({
+        expected_ordinal: 1,
+        preview_token: "b".repeat(64),
+        resolution: { ...resolution, ...patch },
+        rewrite_eligible: eligible,
+      }),
+    ).conversations.resolve(id(1), input);
+  assert.equal((await resolve(true)).rewrite_eligible, true);
+  assert.equal((await resolve(false)).rewrite_eligible, false);
+  await assert.rejects(resolve("true"), ApiProtocolError);
+  await assert.rejects(
+    resolve(true, { clarification: "SCOPE_CONFLICT" }),
+    ApiProtocolError,
+  );
+});
+
+test("incognito follow-ups never target saved history and reject mixed-up replies", async () => {
+  const input = {
+    submission_key: id(4),
+    previous_search: "Revenue for Example in 2026?",
+    question: "And 2027?",
+    ai_assisted: true,
+  };
+  const resolution = {
+    decision: "RESOLVED",
+    original_question: input.question,
+    search_question: "Revenue for Example in 2027?",
+    scope: { temporal_mode: "CURRENT", document_ids: [] },
+  };
+  const api = createApiClient(async (url, init) => {
+    assert.equal(url, "/api/v1/conversations/incognito/resolve");
+    assert.equal(init.cache, "no-store");
+    assert.deepEqual(JSON.parse(init.body), input);
+    return Response.json(resolution);
+  });
+  assert.deepEqual(await api.conversations.resolveIncognito(input), resolution);
+  await assert.rejects(
+    createApiClient(async () =>
+      Response.json({ ...resolution, original_question: "Other?" }),
+    ).conversations.resolveIncognito(input),
+    ApiProtocolError,
+  );
+  await assert.rejects(
+    run([admission, result], { incognito: true }),
+    ApiProtocolError,
+  );
+});

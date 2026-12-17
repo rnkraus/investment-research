@@ -6,6 +6,7 @@ import {
   acceptedSpelling,
   availableModel,
   buildResearchRequestInput,
+  defaultSearchMode,
   citationLocation,
   citationRankLabel,
   formatResearchUsage,
@@ -16,6 +17,15 @@ import {
 } from "../src/features/archive/research-request.ts";
 
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000001";
+
+test("research defaults to pointwise only when Luna reranking is offered", () => {
+  assert.equal(defaultSearchMode(), "standard");
+  assert.equal(
+    defaultSearchMode(options({ luna_reranking_enabled: false })),
+    "standard",
+  );
+  assert.equal(defaultSearchMode(options()), "pointwise");
+});
 
 function options(overrides = {}) {
   return {
@@ -34,6 +44,7 @@ function options(overrides = {}) {
 function choices(overrides = {}) {
   return {
     question: "What was revenue?",
+    incognito: false,
     searchMode: "standard",
     lexicalStrategy: "weighted_or",
     generationModel: "gpt-6-luna",
@@ -52,10 +63,22 @@ test("research input waits for both the document scope and model options", () =>
   );
 });
 
+test("incognito stays explicit across every research output mode", () => {
+  for (const outputMode of ["answer", "prompt_export", "sources_only"]) {
+    const input = buildResearchRequestInput(
+      choices({ incognito: true, outputMode }),
+      options(),
+    );
+    assert.equal(input.incognito, true);
+    assert.equal(input.conversation, undefined);
+  }
+});
+
 test("standard provider search keeps the chosen models and current scope", () => {
   const input = buildResearchRequestInput(choices(), options());
   assert.deepEqual(input, {
     question: "What was revenue?",
+    incognito: false,
     mode: "answer",
     lexical_strategy: "weighted_or",
     decompose_query: false,

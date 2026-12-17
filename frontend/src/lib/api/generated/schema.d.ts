@@ -108,6 +108,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/conversations/incognito/resolve": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Resolve Incognito
+         * @description Resolve untrusted temporary context without reading or writing conversation history.
+         */
+        readonly post: operations["resolve_incognito_api_v1_conversations_incognito_resolve_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/conversations/{conversation_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -1999,6 +2019,12 @@ export interface components {
             readonly decompose_query: boolean;
             /** @default gpt-6.2-sol */
             readonly generation_model: components["schemas"]["ResearchModel"];
+            /**
+             * Incognito
+             * @description Do not store question or answer text.
+             * @default false
+             */
+            readonly incognito: boolean;
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             /** Luna Strategy */
             readonly luna_strategy?: ("listwise" | "pointwise") | null;
@@ -2207,6 +2233,24 @@ export interface components {
              * @default false
              */
             readonly reset_context: boolean;
+        };
+        /** ResolveIncognitoInput */
+        readonly ResolveIncognitoInput: {
+            /**
+             * Ai Assisted
+             * @default false
+             */
+            readonly ai_assisted: boolean;
+            readonly context?: components["schemas"]["ResearchRequestContext"];
+            /** Previous Search */
+            readonly previous_search: string;
+            /** Question */
+            readonly question: string;
+            /**
+             * Submission Key
+             * Format: uuid
+             */
+            readonly submission_key: string;
         };
         /**
          * ResolvedField
@@ -2663,6 +2707,57 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ConversationPage"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly resolve_incognito_api_v1_conversations_incognito_resolve_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ResolveIncognitoInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["FollowUpResolution"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
                 };
             };
             /** @description Unprocessable Content */

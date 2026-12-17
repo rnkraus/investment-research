@@ -57,7 +57,7 @@ from investment_research.api.research_diagnostics import (
     build_rejection_diagnostic,
     evidence_rejection_message,
 )
-from investment_research.api.routes.conversations import conversation_api_error
+from investment_research.api.routes.conversations import conversation_api_error, require_incognito
 from investment_research.infrastructure.logging import current_request_id
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -629,6 +629,8 @@ def answer_research_request(
     stream starts, and a retried submission key replays its stored turn without new research.
     """
 
+    if request.incognito:
+        require_incognito(container)
     if (
         request.effective_query_decomposition_mode is QueryDecompositionMode.ALWAYS
         and not service.retrieval_service.query_decomposition_enabled
@@ -646,6 +648,7 @@ def answer_research_request(
         )
     retrieval_input = ResearchRetrievalInput(
         question=request.question,
+        incognito=request.incognito,
         document_ids=request.context.document_ids,
         focus_document_ids=request.context.focus_document_ids or (),
         company_id=request.context.company_id,
@@ -703,7 +706,8 @@ def answer_research_request(
             context,
             retrieval_input,
             current_request_id(),
-            rejection_details_enabled=(
+            rejection_details_enabled=not request.incognito
+            and (
                 container.settings.research_profile == "m1-5-citable-units"
                 or container.settings.local_model_failure_output
             ),

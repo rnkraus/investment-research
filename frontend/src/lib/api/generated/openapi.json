@@ -3431,6 +3431,12 @@
             "$ref": "#/components/schemas/ResearchModel",
             "default": "gpt-6.2-sol"
           },
+          "incognito": {
+            "default": false,
+            "description": "Do not store question or answer text.",
+            "title": "Incognito",
+            "type": "boolean"
+          },
           "lexical_strategy": {
             "anyOf": [
               {
@@ -3986,6 +3992,43 @@
           "expected_ordinal"
         ],
         "title": "ResolveConversationInput",
+        "type": "object"
+      },
+      "ResolveIncognitoInput": {
+        "additionalProperties": false,
+        "properties": {
+          "ai_assisted": {
+            "default": false,
+            "title": "Ai Assisted",
+            "type": "boolean"
+          },
+          "context": {
+            "$ref": "#/components/schemas/ResearchRequestContext"
+          },
+          "previous_search": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Previous Search",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "submission_key": {
+            "format": "uuid",
+            "title": "Submission Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "previous_search",
+          "submission_key"
+        ],
+        "title": "ResolveIncognitoInput",
         "type": "object"
       },
       "ResolvedField_UUID_": {
@@ -4816,6 +4859,68 @@
           }
         },
         "summary": "List Conversations",
+        "tags": [
+          "conversations"
+        ]
+      }
+    },
+    "/api/v1/conversations/incognito/resolve": {
+      "post": {
+        "description": "Resolve untrusted temporary context without reading or writing conversation history.",
+        "operationId": "resolve_incognito_api_v1_conversations_incognito_resolve_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResolveIncognitoInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FollowUpResolution"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Resolve Incognito",
         "tags": [
           "conversations"
         ]

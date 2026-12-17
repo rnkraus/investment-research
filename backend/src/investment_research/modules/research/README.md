@@ -31,7 +31,26 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `follow_up.py`              | Resolves English follow-ups to standalone search questions through narrow rules, or asks for clarification. |
 | `follow_up_rewriting.py` | Selects ambiguous references for optional rewriting and defines the [provider boundary](../../infrastructure/generation/README.md#follow-up-proposals). |
 
+## Incognito research
+
+`POST /api/v1/research-requests` accepts `incognito: true` without `conversation`.
+Retrieval redacts both durable query representations and retains an accounting anchor.
+The answer service performs canonical evidence validation and returns its terminal result
+in memory. Only canonical archive spans may be created during this validation.
+See the [domain rules](../../../../../docs/03-domain-model.md) for retained metadata.
+
+`POST /api/v1/conversations/incognito/resolve` resolves a client-provided previous search
+against the current question without reading saved history. With `ai_assisted: true`,
+this endpoint can invoke one accounted rewrite per submission key. The browser sends the
+resulting search question to the incognito research endpoint with its current filters.
+
 ## Follow-up rewrite validation
+
+A calculation question referring to a definite currency amount in a chat uses the latest
+eligible search question, including a stored rewrite. A single known issuer can qualify
+the new search without changing document or company filters. Unclear references go to
+clarification or the optional rewrite. Explicit company mentions, fresh starts and
+standalone research do not inherit an issuer from this rule.
 
 The conversation preview is provider-free. It returns `rewrite_eligible` when the configured
 resolver has a candidate. This is not a budget guarantee. On submission to
@@ -41,11 +60,9 @@ same submission key and mode for a retry. The server checks replay, position and
 preview token before dispatch. A validated proposal proceeds directly to research.
 Unavailable or rejected proposals leave the clarification in place and create no turn.
 
-`rewrite_candidate` requires a local ambiguous
-reference, a restorable prior scope and a registered issuer in the preceding search.
-A plural reference may also point to an explicit “Compare A and B on …” request when
-no company filter is pinned. The validator uses workspace company mentions, never a
-benchmark name list.
+`rewrite_candidate` requires a local ambiguous reference and a restorable prior scope.
+Company registration, subject count and local term recognition are not prerequisites.
+Only the latest eligible search and current question may be sent for rewriting.
 
 `AccountedFollowUpRewriter.propose` checks the serialized input limit before reserving
 2,000 input and 512 output tokens at the supplied Luna rates. A stable correlation ID
@@ -54,12 +71,11 @@ The [ledger](../operations/README.md) settles reported usage before validation, 
 declined proposals. Missing usage consumes the reservation. Duplicate attempts, budget
 denials and provider failures return no proposal.
 
-`validate_rewrite` checks the candidate against the latest input and the supplied local
-resolution. It keeps the original decision on failure. Accepted wording must stand alone,
-preserve the named issuers in order, and keep the requested single period or inherit the
-previous one. The check compares ordered topic terms and question words after limited
-English reference substitutions. It may decline valid paraphrases. It does not prove
-semantic equivalence or factual accuracy.
+`validate_rewrite` checks the fresh candidate, length, safety and non-empty changed
+output. Luna decides how to phrase the search or whether to request clarification.
+There is no semantic comparison of companies, periods, quantities, terms or question
+types. Period extraction only supplies metadata. A structurally valid but incorrect
+interpretation can reach retrieval. Users can inspect and edit the stored search question.
 
 The returned resolution keeps the original question and the server's filters. The resolver
 rechecks workspace access, turn identity, scope and active sources before admission.
@@ -393,8 +409,8 @@ Subsequent source-unit preparation, support evaluation, and final evidence reche
 `AnswerResearchRequestService` is the route-facing application use case. It passes the committed
 retrieval result to the selected `GenerateValidatedAnswerService` and returns only the validated
 terminal result. In the provider-backed runtime, answer-generation and statement-support models
-are selected independently from the allowlist before retrieval starts. Both default to GPT-6.2
-Sol. The API also advertises GPT-5.6 Terra and GPT-6 Luna, and accepts GPT-5.6 Luna for legacy
+are selected independently from the allowlist before retrieval starts. Omitted API selections default to GPT-6.2
+Sol. The web client explicitly selects GPT-6 Luna when available. The API also advertises GPT-5.6 Terra and GPT-6 Luna, and accepts GPT-5.6 Luna for legacy
 requests. The credential-free runtime accepts the default Sol/Sol IDs and the legacy Terra/Terra
 pair but uses the same deterministic service for both. Progress, context, and local rejection
 diagnostics are exposed through callbacks; HTTP code delegates retrieval and generation to the

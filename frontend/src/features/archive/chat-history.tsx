@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 type Chat = { id: string; title: string; group: string };
+import { IncognitoButton } from "./incognito-button";
 import { RowMenu } from "./row-menu";
 
 export function ChatHistory({
@@ -7,6 +8,8 @@ export function ChatHistory({
   active,
   open,
   create,
+  incognito,
+  toggleIncognito,
   rename,
   remove,
 }: {
@@ -14,6 +17,8 @@ export function ChatHistory({
   active: string;
   open: (id: string) => void;
   create: () => void;
+  incognito: boolean;
+  toggleIncognito: () => void;
   rename: (id: string, title: string) => void;
   remove: (id: string) => void;
 }) {
@@ -27,23 +32,26 @@ export function ChatHistory({
   }, [edit]);
   return (
     <>
-      <button
-        className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent-solid py-2.5 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover"
-        onClick={create}
-      >
-        <svg
-          aria-hidden="true"
-          width="17"
-          height="17"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2"
+      <div className="flex items-center gap-2">
+        <button
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-accent-solid py-2.5 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover"
+          onClick={create}
         >
-          <path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M10 14l1-4 8-8 3 3-8 8z" />
-        </svg>
-        New chat
-      </button>
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path d="M12 5H6a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-6M10 14l1-4 8-8 3 3-8 8z" />
+          </svg>
+          New chat
+        </button>
+        <IncognitoButton active={incognito} onClick={toggleIncognito} />
+      </div>
       {Array.from(new Set(chats.map((c) => c.group))).map((group) => (
         <section className="mt-6" key={group}>
           <h2 className="mb-1.5 px-2 text-xs font-medium text-subtle">

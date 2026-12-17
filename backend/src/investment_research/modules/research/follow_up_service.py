@@ -3,6 +3,7 @@
 import hashlib
 import json
 from dataclasses import asdict, dataclass, field, replace
+from enum import StrEnum
 from uuid import UUID
 
 from investment_research.modules.identity.application import IdentityContextProvider
@@ -45,12 +46,21 @@ from investment_research.modules.research.follow_up_rewriting import (
 from investment_research.modules.research.ports import ConversationUnitOfWork
 
 
+class RewriteFailure(StrEnum):
+    UNAVAILABLE = "unavailable"
+    NO_PROPOSAL = "no_proposal"
+    REJECTED = "rejected"
+
+
 class ClarificationRequiredError(ConversationError):
     """The client must clarify the question or explicitly change its scope."""
 
-    def __init__(self, reason: ClarificationReason) -> None:
+    def __init__(
+        self, reason: ClarificationReason, rewrite_failure: RewriteFailure | None = None
+    ) -> None:
         super().__init__(reason.value)
         self.reason = reason
+        self.rewrite_failure = rewrite_failure
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,6 +140,43 @@ class ResolveConversationService:
         if prior is not None:
             texts.extend(text for text in (prior.search_question, prior.question) if text)
         return self.companies.mentioned_companies(context, tuple(dict.fromkeys(texts)))
+
+    def resolve_incognito(
+        self,
+        context: WorkspaceContext,
+        question: str,
+        previous_search: str,
+        scope: ResearchScope,
+        submission_key: UUID,
+        ai_assisted: bool,
+    ) -> FollowUpResolution:
+        """Use browser-provided text as a hint only. Never read or inherit a saved turn."""
+        prior = PriorTurn(
+            submission_key,
+            0,
+            ConversationTurnOutcome.OUTPUT_NOT_RETAINED,
+            previous_search,
+            previous_search,
+            ResearchScope(),
+        )
+        request = _input(
+            question,
+            scope,
+            tuple(asdict(scope)),
+            False,
+            prior,
+            self._mentioned(context, question, prior),
+        )
+        result = resolve_follow_up(request)
+        if ai_assisted and self.rewriter is not None and self.identity is not None:
+            candidate = rewrite_candidate(request, result)
+            if candidate is not None:
+                proposal = self.rewriter.propose(context, submission_key, candidate)
+                if self.identity.resolve() != context:
+                    raise ConversationNotFoundError("workspace changed")
+                if proposal is not None:
+                    result = validate_rewrite(request, result, candidate, proposal)
+        return replace(result, scope_origins=dict(result.scope_origins))
 
     def preview(
         self,
@@ -218,10 +265,15 @@ class ResolveConversationService:
         if preview_token is not None and preview_token != preview.token:
             raise ConversationStaleHistoryError("follow-up preview changed")
         result = preview.resolution
+        failure = None
         if submission.ai_assisted and preview.candidate is not None:
             assert self.rewriter is not None and self.identity is not None
             proposal = self.rewriter.propose(context, submission.submission_key, preview.candidate)
-            if proposal is not None and proposal.proposed_question:
+            if proposal is None:
+                failure = RewriteFailure.UNAVAILABLE
+            elif not proposal.proposed_question:
+                failure = RewriteFailure.NO_PROPOSAL
+            else:
                 if self.identity.resolve() != context:
                     raise ConversationNotFoundError("conversation not found")
                 fresh = read_current()
@@ -233,8 +285,10 @@ class ResolveConversationService:
                 result = validate_rewrite(
                     fresh.request, fresh.resolution, preview.candidate, proposal
                 )
+                if result.clarification is not None:
+                    failure = RewriteFailure.REJECTED
         if result.clarification is not None:
-            raise ClarificationRequiredError(result.clarification)
+            raise ClarificationRequiredError(result.clarification, failure)
         assert result.scope is not None and result.search_question is not None
         admission = admission.model_copy(
             update={

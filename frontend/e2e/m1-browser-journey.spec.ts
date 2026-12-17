@@ -3,6 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test, type Page } from "@playwright/test";
+import { startIncognito } from "./incognito";
 
 import type { DocumentAccepted } from "../src/lib/api/client";
 
@@ -46,7 +47,12 @@ async function waitUntilSearchable(page: Page) {
 async function askQuestion(page: Page, question: string, statement: string) {
   await page.getByLabel("Research question").fill(question);
   await page.getByRole("button", { name: "Ask the archive" }).click();
-  await expect(page.getByText(statement, { exact: true })).toBeVisible({
+  await expect(
+    page
+      .getByRole("article")
+      .filter({ hasText: "Evidence coverage:" })
+      .getByText(statement, { exact: true }),
+  ).toBeVisible({
     timeout: 30_000,
   });
   await expect(page.getByText("Evidence coverage: COMPLETE")).toBeVisible();
@@ -82,6 +88,9 @@ async function verifySavedChat(page: Page) {
   expect(href).toMatch(/^\/sources\//);
 
   // The fixture only supports the original question, never the projected year.
+  await button("Follow-ups").click();
+  await page.getByRole("radio", { name: "Standard" }).check();
+  await page.keyboard.press("Escape");
   await field.fill("And in 2027?");
   await button("Ask the archive").click();
   const interpretation = (year: number) =>
@@ -109,9 +118,21 @@ async function verifySavedChat(page: Page) {
   await expect(stored.first().getByRole("link")).toHaveAttribute("href", href!);
   await expect(stored.last()).toContainText("And in 2027?");
   await expect(stored.last().getByRole("link")).toHaveCount(0);
-  await stored.last().getByText("Search interpretation").click();
-  await expect(stored.last()).toContainText(interpretation(2027));
+  const info = stored
+    .last()
+    .getByRole("button", { name: "Search interpretation" });
+  const interpreted = stored
+    .last()
+    .getByText(interpretation(2027), { exact: true });
+  await expect(interpreted).toBeHidden();
+  await info.hover();
+  await expect(interpreted).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(interpreted).toBeHidden();
 
+  await button("Follow-ups").click();
+  await page.getByRole("radio", { name: "Standard" }).check();
+  await page.keyboard.press("Escape");
   await field.fill("And in 2028?");
   await button("Ask the archive").click();
   await expect(
@@ -558,6 +579,7 @@ test.describe("M1 visible browser journey", () => {
       }),
     );
     await page.goto("/");
+    await startIncognito(page);
     await expect(
       page.getByRole("checkbox", {
         name: "Select document: Catalog source 1",

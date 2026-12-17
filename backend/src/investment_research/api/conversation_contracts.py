@@ -41,6 +41,14 @@ from investment_research.modules.research.domain import AnswerState, ResearchOut
 from investment_research.modules.research.follow_up import FollowUpResolution
 
 
+class ResolveIncognitoInput(StrictContract):
+    question: Question
+    previous_search: Question
+    context: ResearchRequestContext = Field(default_factory=ResearchRequestContext)
+    submission_key: UUID
+    ai_assisted: bool = Field(default=False, strict=True)
+
+
 class ResolveConversationInput(StrictContract):
     question: Question
     expected_ordinal: int = Field(ge=0, le=CONVERSATION_TURN_LIMIT)

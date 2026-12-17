@@ -1033,3 +1033,42 @@ def test_luna_reranking_requires_runtime_support_and_is_forwarded(
     assert service.calls == [
         (make_context(), ResearchRetrievalInput(question=QUESTION, rerank_with_luna=True))
     ]
+
+
+def test_incognito_cannot_admit_saved_turns(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+) -> None:
+    client, service = research_client
+    payload = {"question": QUESTION, "incognito": True}
+    response = client.post(
+        "/api/v1/research-requests",
+        json={
+            **payload,
+            "conversation": {"submission_key": str(REQUEST_ID), "expected_ordinal": 0},
+        },
+    )
+    assert response.status_code == 422
+    assert not service.calls
+    response = client.post("/api/v1/research-requests", json=payload)
+    assert response.status_code == 200
+    assert service.calls[0][1].incognito
+    assert service.calls[0][1].conversation_turn is None
+
+
+def test_incognito_blocks_raw_diagnostics_before_research(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client, service = research_client
+    monkeypatch.setattr(
+        ApiSettings, "local_model_failure_output", property(lambda _: True), raising=False
+    )
+    for mode in ("answer", "prompt_export", "sources_only"):
+        response = client.post(
+            "/api/v1/research-requests",
+            json={"question": QUESTION, "incognito": True, "mode": mode},
+        )
+        assert response.status_code == 422
+        assert "diagnostics" in response.text
+        assert QUESTION not in response.text
+    assert not service.calls

@@ -186,11 +186,22 @@ function preview(value: unknown): value is Preview {
     !isNonNegativeInteger(value.expected_ordinal) ||
     !isNonEmptyString(value.preview_token) ||
     !/^[a-f0-9]{64}$/.test(value.preview_token) ||
+    (value.rewrite_eligible !== undefined &&
+      typeof value.rewrite_eligible !== "boolean") ||
     !isRecord(value.resolution)
   )
     return false;
   const r = value.resolution;
   return (
+    resolution(r) &&
+    (value.rewrite_eligible !== true ||
+      (r.decision === "CLARIFICATION_REQUIRED" &&
+        r.clarification === "AMBIGUOUS_REFERENCE"))
+  );
+}
+function resolution(r: unknown): r is Preview["resolution"] {
+  return (
+    isRecord(r) &&
     isNonEmptyString(r.original_question) &&
     (r.decision === "CLARIFICATION_REQUIRED"
       ? isNonEmptyString(r.clarification) && r.search_question === null
@@ -250,6 +261,20 @@ export function conversationApi(fetcher: typeof fetch) {
         if (!response.ok) throw await requestError(response);
         if (response.status !== 204) throw new ApiProtocolError();
       });
+    },
+    async resolveIncognito(
+      input: Schema["ResolveIncognitoInput"],
+      signal?: AbortSignal,
+    ) {
+      const result = await requestJson(
+        fetcher,
+        base + "/incognito/resolve",
+        resolution,
+        json("POST", input, signal),
+      );
+      if (result.original_question !== input.question.trim())
+        throw new ApiProtocolError();
+      return result;
     },
     async resolve(
       id: string,
