@@ -3,6 +3,7 @@
 import { type ReactNode, useId, useRef } from "react";
 
 export type FollowUpMode = "off" | "standard" | "ai";
+export const DEFAULT_FOLLOW_UP_MODE: FollowUpMode = "ai";
 const choices = [
   ["off", "Off", "Treat each question independently."],
   [
@@ -113,7 +114,7 @@ export function ComposerTools({
       <Tool
         name="Follow-ups"
         description={choices.find(([value]) => mode === value)?.[1]}
-        highlight={mode === "ai"}
+        highlight={mode !== DEFAULT_FOLLOW_UP_MODE}
         icon={<path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 6 6v3" />}
       >
         {choices.map(([value, label, hint]) => (

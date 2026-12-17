@@ -654,6 +654,14 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
   await expect(
     page.getByLabel("Evidence-check model", { exact: true }),
   ).toHaveValue("gpt-6-luna");
+  for (const name of ["Search settings", "Follow-ups"]) {
+    await expect(button(name)).toHaveClass(/\btext-muted\b/);
+    await expect(button(name)).not.toHaveClass(/\bbg-accent-tint\b/);
+  }
+  await expect(button("Search settings")).toHaveAttribute(
+    "title",
+    "Search settings · Default",
+  );
   await button("Search settings").click();
   await expect(page.getByLabel("Search mode", { exact: true })).toHaveValue(
     "pointwise",
