@@ -73,6 +73,45 @@ test("incognito rewrites are added to measured answers and retrieval only once",
   assert.equal(total.cost_by_operation_micro_usd.FOLLOW_UP_REWRITE, 4);
 });
 
+test("no recorded provider calls do not make a measured total partial", () => {
+  const none = { status: "NONE_RECORDED", summary: null };
+  const free = { ...saved, research_request_id: "b", usage: none };
+  const sources = {
+    researchRequestId: "b",
+    status: "SOURCES_LISTED",
+    retrievalUsage: none,
+  };
+  for (const total of [
+    chatUsage([saved, free], [], sources),
+    chatUsage([saved, free], [], {}),
+    chatUsage([], [{ session: live }], sources),
+  ]) {
+    assert.equal(total.estimated_cost_micro_usd, 35);
+    assert.equal(total.unknown_usage_attempts, 0);
+  }
+  assert.equal(chatUsage([free], [], sources), undefined);
+  const unavailable = { status: "UNAVAILABLE", summary: null };
+  const partial = chatUsage([saved, { ...free, usage: unavailable }], [], {});
+  assert.equal(partial.estimated_cost_micro_usd, 35);
+  assert.equal(partial.unknown_usage_attempts, 1);
+});
+
+test("a measured rewrite remains complete when retrieval made no provider call", () => {
+  const rewrite = usage("FOLLOW_UP_REWRITE", 2);
+  for (const status of ["NONE_RECORDED", "UNAVAILABLE"]) {
+    const result = withRewriteUsage(
+      { status: "SOURCES_LISTED", retrievalUsage: { status, summary: null } },
+      rewrite,
+    );
+    const summary = result.retrievalUsage.summary;
+    assert.equal(summary.estimated_cost_micro_usd, 2);
+    assert.equal(
+      summary.unknown_usage_attempts,
+      status === "UNAVAILABLE" ? 1 : 0,
+    );
+  }
+});
+
 test("cost breakdowns must match the measured total and known operations", () => {
   const valid = usage("STATEMENT_SUPPORT", 10);
   assert.ok(isResearchUsageSummary(valid));

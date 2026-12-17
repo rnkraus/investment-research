@@ -141,10 +141,15 @@ starts another local draft. The first accepted request creates the saved convers
 Unsent regular drafts survive chat switches in memory until reload. Opening
 history fetches saved turns without submitting research. Only validated statements have
 citation links. Exported prompts and sources-only results are not regenerated on reopen.
+If the connection fails before admission is confirmed, retrying an unchanged follow-up
+in the open chat resends the original payload and submission key. The server checks for
+an existing turn before validating the preview against the current conversation.
 
 The hat-and-glasses button beside **New chat** in the **Chats** sidebar starts a separate
 **Incognito chat**. The center header shows the icon only while incognito is active.
 Click it to leave. Leaving the chat or reloading discards its draft and transcript.
+Changing the search scope keeps the last submitted incognito question visible while
+hiding its result until the original scope is restored.
 Temporary follow-ups can send up to three linked rounds of questions, searches and
 validated statements to the resolver and answer endpoint. Research uses `incognito: true`
 without a conversation ID, including for prompt export and sources only. A failed
@@ -204,7 +209,9 @@ The result shows the generation model, tokens and estimated USD cost when availa
 Hover over or focus a price to inspect the operation breakdown, including any follow-up
 rewrite. Pinecone is excluded. **Chat total** beside the composer adds visible turns once
 per research request ID, including the latest result before the history refresh. Incognito
-totals live only in memory. Missing measurements mark the total as partial. Conservative
+totals live only in memory. Missing measurements mark the total as partial. A report
+with no provider calls recorded contributes nothing and does not mark the total as
+partial. If every report has this status, the chat total is hidden. Conservative
 reservations remain separate from the measured estimate.
 See [usage contracts](../../../../docs/11-m1-contracts.md) for attribution rules.
 
@@ -481,7 +488,10 @@ flowchart LR
 The workspace hides search and research results while deletion is in progress. A definitive
 rejection (404, 409, or 422) preserves the selection, question, and results for their original
 scope. Acceptance, an uncertain outcome, or newly discovered receipts during a retry clear
-the previous results and refresh the catalog once before unlocking the workspace. `202` and successful publication never imply cleanup completion.
+the previous results and refresh the catalog once before unlocking the workspace.
+The new chat starts with an empty **Selected documents** scope. Select documents again
+or explicitly choose **All saved documents** before submitting another question.
+`202` and successful publication never imply cleanup completion.
 After submission, one status-read round runs before releasing the submission lock. Unfinished
 batches then receive background checks with five seconds between rounds for up to five minutes.
 The monotonic tracking budget includes read latency, and its cancellation signal also bounds
