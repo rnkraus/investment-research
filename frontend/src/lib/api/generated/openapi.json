@@ -348,6 +348,15 @@
             ],
             "title": "Company Id"
           },
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
           "lexical_strategy": {
             "anyOf": [
               {
@@ -428,6 +437,26 @@
               }
             ],
             "title": "Source Attribution Kind"
+          },
+          "source_authors": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Source Authors",
+            "type": "array"
+          },
+          "source_handles": {
+            "items": {
+              "pattern": "^@?[A-Za-z0-9_]{1,15}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Source Handles",
+            "type": "array"
           }
         },
         "required": [
@@ -3402,6 +3431,15 @@
             ],
             "title": "Company Id"
           },
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
           "cutoff_at": {
             "anyOf": [
               {
@@ -3492,6 +3530,26 @@
               }
             ],
             "title": "Source Attribution Kind"
+          },
+          "source_authors": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 1,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Source Authors",
+            "type": "array"
+          },
+          "source_handles": {
+            "items": {
+              "pattern": "^@?[A-Za-z0-9_]{1,15}$",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Source Handles",
+            "type": "array"
           },
           "temporal_mode": {
             "$ref": "#/components/schemas/TemporalMode",
@@ -3621,6 +3679,15 @@
             ],
             "title": "Company Id"
           },
+          "company_ids": {
+            "default": [],
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Company Ids",
+            "type": "array"
+          },
           "cutoff_at": {
             "anyOf": [
               {
@@ -3700,6 +3767,22 @@
               }
             ],
             "title": "Source Attribution Kind"
+          },
+          "source_authors": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Authors",
+            "type": "array"
+          },
+          "source_handles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Handles",
+            "type": "array"
           },
           "temporal_mode": {
             "$ref": "#/components/schemas/TemporalMode",
@@ -5334,6 +5417,67 @@
         "parameters": [
           {
             "in": "query",
+            "name": "company_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Company Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "company_ids",
+            "required": false,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Company Ids",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_authors",
+            "required": false,
+            "schema": {
+              "items": {
+                "maxLength": 200,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Source Authors",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_handles",
+            "required": false,
+            "schema": {
+              "items": {
+                "pattern": "^@?[A-Za-z0-9_]{1,15}$",
+                "type": "string"
+              },
+              "maxItems": 20,
+              "title": "Source Handles",
+              "type": "array"
+            }
+          },
+          {
+            "in": "query",
             "name": "source_attribution",
             "required": false,
             "schema": {
@@ -5415,23 +5559,6 @@
               "minimum": 1,
               "title": "Page Size",
               "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "company_id",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Company Id"
             }
           },
           {

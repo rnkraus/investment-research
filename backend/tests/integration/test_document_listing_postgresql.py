@@ -260,7 +260,7 @@ def test_company_and_publication_filters_precede_catalog_pagination(
             created_at=CREATED_AT + timedelta(days=1),
             published_at=CREATED_AT.replace(hour=23, minute=59, second=59, microsecond=999999),
         )
-        add_document(session, owner, published_at=CREATED_AT)
+        by_author = add_document(session, owner, published_at=CREATED_AT, author_name="Sam")
         unknown = add_document(session, owner, created_at=CREATED_AT + timedelta(days=2))
         outside = add_document(
             session,
@@ -268,7 +268,9 @@ def test_company_and_publication_filters_precede_catalog_pagination(
             created_at=CREATED_AT + timedelta(days=3),
             published_at=CREATED_AT.replace(hour=0) + timedelta(days=1),
         )
-        foreign_document = add_document(session, foreign, published_at=CREATED_AT)
+        foreign_document = add_document(
+            session, foreign, published_at=CREATED_AT, author_name="Sam"
+        )
 
     company = add_company(engine, owner)
     partner = add_company(engine, owner, "Synthetic partner")
@@ -297,6 +299,32 @@ def test_company_and_publication_filters_precede_catalog_pagination(
             "published_from": "2026-10-11",
             "published_to": "2026-10-11",
         }
+        multiple = client.get(
+            "/api/v1/documents",
+            params={
+                "company_ids": [str(partner), str(company), str(foreign_company)],
+                "published_from": "2026-10-11",
+                "published_to": "2026-10-11",
+            },
+        )
+        assert multiple.status_code == 200
+        assert [item["document_id"] for item in multiple.json()["items"]] == [
+            str(newer.id),
+            str(older.id),
+        ]
+        either = client.get(
+            "/api/v1/documents",
+            params={
+                "company_ids": [str(partner), str(foreign_company)],
+                "source_authors": ["Sam", "Other"],
+                "published_to": "2026-10-11",
+            },
+        )
+        assert either.status_code == 200
+        assert [item["document_id"] for item in either.json()["items"]] == [
+            str(newer.id),
+            str(by_author.id),
+        ]
         first = client.get("/api/v1/documents", params=params)
         assert first.status_code == 200
         assert [item["document_id"] for item in first.json()["items"]] == [str(newer.id)]

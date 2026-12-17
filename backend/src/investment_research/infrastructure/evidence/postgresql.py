@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from sqlalchemy import and_, cast, or_, select
+from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
@@ -327,6 +327,32 @@ class PostgresCanonicalEvidenceSourceReader:
         company_id = RetrievalRunRow.filter_snapshot["company_id"].as_string()
         attribution = RetrievalRunRow.filter_snapshot["source_attribution"].as_string()
         attribution_kind = RetrievalRunRow.filter_snapshot["source_attribution_kind"].as_string()
+        # Each set is correlated to this run. Missing keys belong to legacy snapshots.
+        snapshot = RetrievalRunRow.filter_snapshot
+        companies = func.jsonb_array_elements_text(snapshot["company_ids"]).table_valued("value")
+        authors = func.jsonb_array_elements_text(snapshot["source_authors"]).table_valued("value")
+        handles = func.jsonb_array_elements_text(snapshot["source_handles"]).table_valued("value")
+        company_match = (
+            select(1)
+            .select_from(companies)
+            .where(document_has_company(cast(companies.c.value, PG_UUID)))
+            .correlate(RetrievalRunRow, DocumentRow)
+            .exists()
+        )
+        author_match = (
+            select(1)
+            .select_from(authors)
+            .where(document_matches_source_attribution(authors.c.value, "author"))
+            .correlate(RetrievalRunRow, DocumentVersionRow, DocumentSourceAttributionRow)
+            .exists()
+        )
+        handle_match = (
+            select(1)
+            .select_from(handles)
+            .where(document_matches_source_attribution(handles.c.value, "handle"))
+            .correlate(RetrievalRunRow, DocumentVersionRow, DocumentSourceAttributionRow)
+            .exists()
+        )
         statement = (
             select(
                 RetrievalCandidateRow,
@@ -396,10 +422,22 @@ class PostgresCanonicalEvidenceSourceReader:
                 RetrievalCandidateRow.workspace_id == context.workspace_id,
                 RetrievalCandidateRow.retrieval_run_id == retrieval_run_id,
                 RetrievalCandidateRow.id == retrieval_candidate_id,
-                or_(company_id.is_(None), document_has_company(cast(company_id, PG_UUID))),
                 or_(
-                    attribution.is_(None),
-                    document_matches_source_attribution(attribution, attribution_kind),
+                    and_(
+                        company_id.is_(None),
+                        attribution.is_(None),
+                        snapshot["company_ids"].is_(None),
+                        snapshot["source_authors"].is_(None),
+                        snapshot["source_handles"].is_(None),
+                    ),
+                    company_match,
+                    author_match,
+                    handle_match,
+                    document_has_company(cast(company_id, PG_UUID)),
+                    and_(
+                        attribution.is_not(None),
+                        document_matches_source_attribution(attribution, attribution_kind),
+                    ),
                 ),
             )
         )

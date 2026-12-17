@@ -212,3 +212,33 @@ def test_document_catalog_empty_page_returns_empty_items(
     assert response.status_code == 200
     assert response.json() == {"items": [], "next_cursor": None}
     documents.list_documents.assert_called_once_with(CONTEXT, DocumentListQuery())
+
+
+def test_multi_select_catalog_keeps_repeated_query_parameters(
+    catalog_client: tuple[TestClient, MagicMock],
+) -> None:
+    client, documents = catalog_client
+    documents.list_documents.return_value = DocumentListPage(items=())
+    a, b = UUID(int=11), UUID(int=12)
+    url = (
+        f"/api/v1/documents?company_ids={a}&company_ids={b}"
+        "&source_authors=Sam&source_handles=@alex&source_handles=@pat"
+    )
+    assert client.get(url).status_code == 200
+    documents.list_documents.assert_called_once_with(
+        CONTEXT,
+        DocumentListQuery(
+            company_ids=(a, b), source_authors=("Sam",), source_handles=("@alex", "@pat")
+        ),
+    )
+    for extra in [
+        f"company_id={a}",
+        f"company_ids={a}",
+        "source_attribution=Pat",
+        "source_handles=Alex",
+        "source_authors=sam",
+        "source_handles=@@",
+        "&".join(f"source_authors=a{i}" for i in range(18)),
+    ]:
+        assert client.get(f"{url}&{extra}").status_code == 422
+    documents.list_documents.assert_called_once()

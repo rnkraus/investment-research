@@ -72,14 +72,18 @@ def test_reader_reloads_complete_canonical_candidate_state(
     assert result.document_attribution_context is None
 
 
+@pytest.mark.parametrize("multiple", [False, True])
 def test_reader_rechecks_current_attribution_before_using_a_candidate(
     integration_database_engine: Engine,
+    multiple: bool,
 ) -> None:
     source = make_research_source(label="Canonical attribution filter")
     source = replace(source, version=source.version.model_copy(update={"username": "@Grid_IR"}))
     retrieval = make_retrieval_result(source)
     filters = retrieval.run.filters.model_copy(
-        update={"source_attribution": "@grid_ir", "source_attribution_kind": "handle"}
+        update={"source_authors": ("Another Author",), "source_handles": ("@other", "@grid_ir")}
+        if multiple
+        else {"source_attribution": "@grid_ir", "source_attribution_kind": "handle"}
     )
     retrieval = replace(retrieval, run=retrieval.run.model_copy(update={"filters": filters}))
     persist_research_source(integration_database_engine, source)

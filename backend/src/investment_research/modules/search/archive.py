@@ -50,7 +50,6 @@ class ArchiveSearchInput(ImmutableSearchContract, PublicationDateBounds, SourceA
             strip_whitespace=True, min_length=1, max_length=300, pattern=r"^[^\x00]+$"
         ),
     ]
-    company_id: UUID | None = None
     mode: Literal["keyword", "semantic", "hybrid"] = "keyword"
     lexical_strategy: LexicalSearchStrategy | None = Field(
         default=None, description="Keyword and hybrid use Weighted OR when omitted."
@@ -205,6 +204,9 @@ class SearchArchiveService:
     def search(self, context: WorkspaceContext, command: ArchiveSearchInput) -> ArchiveSearchResult:
         filters = RetrievalFilters(
             company_id=command.company_id,
+            company_ids=command.company_ids,
+            source_authors=command.source_authors,
+            source_handles=command.source_handles,
             source_attribution=command.source_attribution,
             source_attribution_kind=command.source_attribution_kind,
             published_from=command.published_from,

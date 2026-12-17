@@ -48,23 +48,60 @@ SourceAttributionFilter = SourceAuthorName
 SourceAttributionKind = Literal["author", "handle"]
 
 
-class SourceAttributionScope(BaseModel):
-    """Keep free-text matching compatible and allow exact catalog selections."""
+SourceUsername = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, pattern=r"^@?[A-Za-z0-9_]{1,15}$"),
+]
 
+
+class SourceAttributionScope(BaseModel):
+    """Match any selected company, author or handle, including legacy single values."""
+
+    company_id: UUID | None = None
+    company_ids: tuple[UUID, ...] = Field(
+        default_factory=tuple, max_length=20, exclude_if=lambda v: not v
+    )
+    source_authors: tuple[SourceAuthorName, ...] = Field(
+        default_factory=tuple, max_length=20, exclude_if=lambda v: not v
+    )
+    source_handles: tuple[SourceUsername, ...] = Field(
+        default_factory=tuple, max_length=20, exclude_if=lambda v: not v
+    )
     source_attribution: SourceAttributionFilter | None = None
     source_attribution_kind: SourceAttributionKind | None = None
+
+    @property
+    def selected_companies(self) -> tuple[UUID, ...]:
+        return (self.company_id,) if self.company_id else self.company_ids
+
+    @property
+    def has_attribution(self) -> bool:
+        return bool(self.source_attribution or self.source_authors or self.source_handles)
+
+    @property
+    def has_single_company_scope(self) -> bool:
+        """Only this scope guarantees that every hit belongs to the same company."""
+        return len(self.selected_companies) == 1 and not self.has_attribution
 
     @model_validator(mode="after")
     def require_attribution_for_kind(self) -> Self:
         if self.source_attribution_kind is not None and self.source_attribution is None:
             raise ValueError("source_attribution_kind requires source_attribution")
+        if self.company_id and self.company_ids:
+            raise ValueError("use one company filter representation")
+        if self.source_attribution and (self.source_authors or self.source_handles):
+            raise ValueError("use one attribution filter representation")
+        if len(self.source_authors) + len(self.source_handles) > 20:
+            raise ValueError("select up to 20 authors and handles")
+        if (
+            len(set(self.company_ids)) != len(self.company_ids)
+            or len({v.lower() for v in self.source_authors}) != len(self.source_authors)
+            or len({v.lstrip("@").lower() for v in self.source_handles}) != len(self.source_handles)
+        ):
+            raise ValueError("filter values must be unique")
         return self
 
 
-SourceUsername = Annotated[
-    str,
-    StringConstraints(strip_whitespace=True, pattern=r"^@?[A-Za-z0-9_]{1,15}$"),
-]
 LanguageCode = Annotated[
     str,
     StringConstraints(pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$"),

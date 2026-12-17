@@ -147,7 +147,7 @@ class CitableGenerationInputBuilder:
         """Use the explicit company filter or a uniquely resolved reviewed company."""
 
         documents = frozenset(source.document_id for source in retrieval_result.sources)
-        if issuer is None and retrieval_result.retrieval_run.filters.company_id is not None:
+        if issuer is None and retrieval_result.retrieval_run.filters.has_single_company_scope:
             return documents
         if self.company_reader is None:
             return None

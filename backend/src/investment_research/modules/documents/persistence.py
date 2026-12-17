@@ -41,6 +41,7 @@ from investment_research.modules.documents.domain import (
     DocumentVersion,
     OriginalArtifact,
     OriginalMediaType,
+    SourceAttributionScope,
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -153,7 +154,9 @@ class DocumentCompanyRow(Base):
     reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-def document_has_company(company_id: UUID | ColumnElement[UUID]) -> ColumnElement[bool]:
+def document_has_company(
+    company_id: UUID | ColumnElement[UUID] | tuple[UUID, ...],
+) -> ColumnElement[bool]:
     """Match a canonical reviewed link against the outer document's trusted scope."""
 
     return (
@@ -161,7 +164,9 @@ def document_has_company(company_id: UUID | ColumnElement[UUID]) -> ColumnElemen
         .where(
             DocumentCompanyRow.workspace_id == DocumentRow.workspace_id,
             DocumentCompanyRow.document_id == DocumentRow.id,
-            DocumentCompanyRow.company_id == company_id,
+            DocumentCompanyRow.company_id.in_(company_id)
+            if isinstance(company_id, tuple)
+            else DocumentCompanyRow.company_id == company_id,
         )
         .correlate_except(DocumentCompanyRow)
         .exists()
@@ -408,6 +413,36 @@ def document_matches_source_attribution(
         (kind == "handle", exact_handle),
         else_=partial_match,
     )
+
+
+def matches_attribution_filter(filters: SourceAttributionScope) -> ColumnElement[bool]:
+    """Combine exact selected authors and usernames within a single document."""
+    if filters.source_attribution is not None:
+        return document_matches_source_attribution(
+            filters.source_attribution, filters.source_attribution_kind
+        )
+    return or_(
+        *(
+            document_matches_source_attribution(author, "author")
+            for author in filters.source_authors
+        ),
+        *(
+            document_matches_source_attribution(handle, "handle")
+            for handle in filters.source_handles
+        ),
+    )
+
+
+def document_selection_predicates(
+    filters: SourceAttributionScope,
+) -> tuple[ColumnElement[bool], ...]:
+    """Keep the company/attribution disjunction inside the other eligibility checks."""
+    matches: list[ColumnElement[bool]] = []
+    if filters.selected_companies:
+        matches.append(document_has_company(filters.selected_companies))
+    if filters.has_attribution:
+        matches.append(matches_attribution_filter(filters))
+    return (or_(*matches),) if matches else ()
 
 
 def publication_date_predicates(bounds: PublicationDateBounds) -> tuple[ColumnElement[bool], ...]:

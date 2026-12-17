@@ -221,6 +221,9 @@ def build_effective_retrieval_filters(
     return RetrievalFilters(
         document_ids=retrieval_input.document_ids,
         company_id=retrieval_input.company_id,
+        company_ids=retrieval_input.company_ids,
+        source_authors=retrieval_input.source_authors,
+        source_handles=retrieval_input.source_handles,
         source_attribution=retrieval_input.source_attribution,
         source_attribution_kind=retrieval_input.source_attribution_kind,
         published_from=retrieval_input.published_from,
@@ -370,10 +373,10 @@ class RetrieveResearchService:
             attributes={
                 "research.request.id": str(request.id),
                 "retrieval.filter.document_count": len(filters.document_ids),
-                "retrieval.filter.company": filters.company_id is not None,
+                "retrieval.filter.company": bool(filters.selected_companies),
                 "retrieval.filter.attribution": (
                     (filters.source_attribution_kind or "any")
-                    if filters.source_attribution is not None
+                    if filters.has_attribution
                     else "none"
                 ),
                 "retrieval.filter.published_from": filters.published_from is not None,
@@ -531,7 +534,7 @@ class RetrieveResearchService:
             self._context_selector.expand_page_context
             and isinstance(selection_profile, RrfSelectionProfile)
             and (
-                query.filters.company_id is not None
+                query.filters.has_single_company_scope
                 or self._context_selector.company_priority is not None
             )
             and revenue_forecast_actual_request(question, comparison_quarters(question)) is not None

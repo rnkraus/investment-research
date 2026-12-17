@@ -1251,3 +1251,29 @@ def test_temporary_context_cannot_enter_saved_research(chat: ChatFixture) -> Non
     assert client.post(PATH, json={**payload, "incognito": True}).status_code == 200
     context = service.calls[0][1].chat_context
     assert context is not None and context.history == expected_history(ORIGINAL)
+
+
+def test_multi_filters_survive_saved_chat_and_next_request(chat: ChatFixture) -> None:
+    client, service, uow, _ = chat
+    seed_question(uow)
+    record = next(iter(uow.history.records.values()))
+    assert record.filters
+    companies = (uuid4(), uuid4())
+    fields = {"company_ids": companies, "source_authors": ("Sam",), "source_handles": ("@Pat",)}
+    uow.history.records[record.request.id] = replace(
+        record, filters=record.filters.model_copy(update={"company_id": None, **fields})
+    )
+    history = client.get(f"/api/v1/conversations/{CONVERSATION_ID}").json()
+    filters = history["turns"][0]["context"]["filters"]
+    assert filters["company_ids"] == list(map(str, companies))
+    assert filters["source_authors"] == ["Sam"]
+    assert filters["source_handles"] == ["@Pat"]
+    payload = {
+        **body(uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=1),
+        "question": FOLLOW_UP,
+    }
+    assert client.post(PATH, json=payload).status_code == 200
+    submitted = service.calls[0][1]
+    assert submitted.company_ids == companies
+    assert submitted.source_authors == ("Sam",)
+    assert submitted.source_handles == ("@Pat",)
