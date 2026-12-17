@@ -125,7 +125,9 @@ Permanent deletion controls remain at the top of the sidebar.
 
 **Search scope** comes first in the right sidebar, followed by category, format, company,
 publication date, author, optional focus documents and processing status. **Search settings** beside submit opens the available research
-search modes and keyword strategies. Research opens in a new chat. **Chats → New chat**
+search modes and keyword strategies. **Search settings** and **Follow-ups** appear neutral
+at their defaults. Each button turns green when its settings differ from the defaults.
+Research opens in a new chat. **Chats → New chat**
 starts another local draft. The first accepted request creates the saved conversation.
 Unsent regular drafts survive chat switches in memory until reload. Opening
 history fetches saved turns without submitting research. Only validated statements have

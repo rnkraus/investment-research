@@ -6,7 +6,11 @@ import { ConversationTurns, Interpretation } from "./conversation-turns";
 import { IncognitoButton } from "./incognito-button";
 import { IncognitoTurns, type IncognitoTurn } from "./incognito-turns";
 import { FollowUpPreview } from "./follow-up-preview";
-import { ComposerTools, type FollowUpMode } from "./composer-tools";
+import {
+  ComposerTools,
+  DEFAULT_FOLLOW_UP_MODE,
+  type FollowUpMode,
+} from "./composer-tools";
 import {
   type ReactNode,
   type FormEvent,
@@ -137,7 +141,9 @@ export function ResearchWorkflow({
   const { question, draft: setQuestion, active } = chat;
   const incognito = active.incognito === true;
   const [temporaryTurns, setTemporaryTurns] = useState<IncognitoTurn[]>([]);
-  const [followMode, setFollowMode] = useState<FollowUpMode>("ai");
+  const [followMode, setFollowMode] = useState<FollowUpMode>(
+    DEFAULT_FOLLOW_UP_MODE,
+  );
   const [independent, setIndependent] = useState(false);
   const [seenReset, setSeenReset] = useState(resetVersion);
   const [live, setLive] = useState<{
@@ -202,7 +208,8 @@ export function ResearchWorkflow({
     refresh: refreshModelOptions,
     retry: retryModelOptions,
   } = useResearchModelOptions();
-  const searchMode = selectedSearchMode ?? defaultSearchMode(modelOptions);
+  const defaultMode = defaultSearchMode(modelOptions);
+  const searchMode = selectedSearchMode ?? defaultMode;
 
   const input = buildResearchRequestInput(
     {
@@ -1204,7 +1211,7 @@ export function ResearchWorkflow({
                   : undefined
               }
               custom={
-                searchMode !== "standard" ||
+                searchMode !== defaultMode ||
                 lexicalStrategy !== DEFAULT_KEYWORD_STRATEGY
               }
             >
