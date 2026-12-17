@@ -115,7 +115,13 @@ async function verifySavedChat(page: Page) {
   const stored = thread.getByRole("article");
   await expect(stored).toHaveCount(2);
   await expect(stored.first()).toContainText(TEXT_STATEMENT);
-  await stored.first().getByText("1 citation", { exact: true }).click();
+  await stored
+    .first()
+    .getByRole("button", { name: "Show citation 1", exact: true })
+    .click();
+  await expect(
+    stored.first().getByText(TEXT_EVIDENCE, { exact: true }),
+  ).toBeVisible();
   await expect(stored.first().getByRole("link")).toHaveAttribute("href", href!);
   await expect(stored.last()).toContainText("And in 2027?");
   await expect(stored.last().getByRole("link")).toHaveCount(0);

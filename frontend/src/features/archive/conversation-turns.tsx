@@ -1,8 +1,8 @@
-import { WarningCard, WarningQuote } from "./rejection-diagnostic";
+import { HistoryEvidence } from "./history-evidence";
 import { useId, useRef } from "react";
 import type { Turn } from "@/lib/api/conversations";
 import { ResearchProgress } from "./research-progress";
-import { beginResearchSession } from "./research-session";
+import { beginResearchSession, savedEvidenceSession } from "./research-session";
 import { UsageDetails } from "./usage-details";
 
 const notices: Record<
@@ -156,12 +156,16 @@ export function ConversationTurns({
                   "Usage unavailable"
                 )}
               </p>
-              {turn.outcome === "ANSWERED" &&
-              answer?.validation === "VALIDATED" ? (
-                <SavedStatements answer={answer} />
-              ) : turn.outcome === "REJECTED" &&
-                answer?.support_warnings?.length ? (
-                <SavedStatements answer={answer} />
+              {answer &&
+              ((turn.outcome === "ANSWERED" &&
+                answer.validation === "VALIDATED") ||
+                (turn.outcome === "REJECTED" &&
+                  answer.support_warnings?.length)) ? (
+                <HistoryEvidence
+                  key={answer.statements.map((s) => s.statement_id).join(":")}
+                  initial={savedEvidenceSession(answer)}
+                  warnings={answer.support_warnings}
+                />
               ) : turn.outcome === "RUNNING" ? (
                 <>
                   <ResearchProgress session={beginResearchSession(turn.mode)} />
@@ -189,60 +193,4 @@ export function ConversationTurns({
       })}
     </div>
   );
-}
-
-function SavedStatements({ answer }: { answer: NonNullable<Turn["answer"]> }) {
-  const rows = answer.statements.map((statement) => (
-    <div key={statement.statement_id}>
-      <p className="leading-7">{statement.text}</p>
-      <details
-        className="mt-1 text-xs text-muted"
-        open={statement.citations.some((c) => c.relationship === "CONFLICTS")}
-      >
-        <summary className="w-fit cursor-pointer hover:text-accent">
-          {statement.citations.length === 1
-            ? "1 citation"
-            : statement.citations.length + " citations"}
-        </summary>
-        <div className="mt-2 flex flex-wrap gap-3">
-          {statement.citations.map((c, i) => (
-            <a
-              key={c.evidence_span_id}
-              className={
-                c.relationship === "SUPPORTS" ? "text-accent" : "text-warning"
-              }
-              href={"/sources/" + c.evidence_span_id}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {c.relationship === "SUPPORTS" ? "Source" : "Conflicting source"}{" "}
-              {i + 1} ↗
-            </a>
-          ))}
-        </div>
-      </details>
-    </div>
-  ));
-  for (const warning of answer.support_warnings ?? []) {
-    rows.splice(
-      warning.ordinal,
-      0,
-      <WarningCard
-        key={"warning-" + warning.ordinal}
-        text={warning.text}
-        reason={warning.reason}
-      >
-        {warning.passages.map((passage, index) => (
-          <WarningQuote
-            key={index}
-            index={index}
-            title={passage.title}
-            page={passage.page_number}
-            text={passage.text}
-          />
-        ))}
-      </WarningCard>,
-    );
-  }
-  return rows;
 }

@@ -210,6 +210,10 @@ test("confirm a follow-up and reopen its cited answer without re-running history
   await field.fill(turn.question);
   await button("Ask the archive").click();
   await expect(button("Refresh chat")).toBeEnabled();
+  await expect(
+    page.getByText("Using previous turn", { exact: true }),
+  ).toHaveCount(0);
+  await expect(button("Start fresh")).toHaveCount(0);
   await field.fill("And 2027?");
   await button("Ask the archive").click();
   await expect(button("Use interpretation")).toBeVisible();
@@ -228,7 +232,9 @@ test("confirm a follow-up and reopen its cited answer without re-running history
   await chats.click();
   await button("Corvane").click();
   await expect(page.getByText(turn.question, { exact: true })).toBeVisible();
-  await expect(page.getByText(statement.text, { exact: true })).toBeVisible();
+  await expect(
+    page.locator("p").getByText(statement.text, { exact: true }),
+  ).toBeVisible();
   const info = button("Search interpretation");
   const interpreted = page.getByText(followUp.search_question, { exact: true });
   await expect(interpreted).toBeHidden();
@@ -237,8 +243,20 @@ test("confirm a follow-up and reopen its cited answer without re-running history
   await button("Edit question").click();
   await expect(field).toHaveValue(followUp.search_question);
   await expect(interpreted).toBeHidden();
-  await page.getByText("1 citation", { exact: true }).click();
-  await expect(page.locator(`a[href="/sources/${id(7)}"]`)).toBeVisible();
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await button("Show citation 1").click();
+  await expect(page.locator("blockquote")).toHaveText(statement.text);
+  const original = page.getByRole("link", {
+    name: /Open original source: Corvane/,
+  });
+  await expect(original).toHaveAttribute("href", `/sources/${id(7)}`);
+  await original.click();
+  const preview = page.getByRole("complementary", { name: "Source preview" });
+  await expect(preview).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(preview).toBeHidden();
+  await expect(original).toBeFocused();
+  expect(requests).toEqual([turn.question, followUp.question]);
   await page.getByLabel("Actions for Corvane").click();
   await button("Rename").click();
   await page.getByLabel("Chat title").fill("Revenues");
@@ -312,6 +330,24 @@ test("switch chats without leaking drafts or unavailable evidence", async ({
   page,
 }) => {
   const other = { ...summary, id: id(7), title: "Halden" };
+  let reads = 0;
+  await page.route(`**/api/v1/evidence-spans/${id(5)}`, (route) => {
+    if (++reads === 1) return route.fulfill({ status: 503 });
+    return route.fulfill({
+      json: {
+        evidence_span_id: id(5),
+        document_id: id(6),
+        document_version_id: id(7),
+        document_title: "Corvane report",
+        start_character: 0,
+        end_character: 7,
+        exact_text: "Excerpt",
+        text_sha256: "b".repeat(64),
+        locator: { kind: "PDF_PAGE", page: 1 },
+        viewer_url: `/sources/${id(5)}`,
+      },
+    });
+  });
   await page.route("**/api/v1/conversations**", (route) => {
     const url = route.request().url();
     if (url.endsWith(summary.id))
@@ -365,7 +401,13 @@ test("switch chats without leaking drafts or unavailable evidence", async ({
   const open = async (name: string) =>
     page.getByRole("button", { name, exact: true }).click();
   await open("Corvane");
-  await page.getByText("1 citation", { exact: true }).click();
+  await expect(
+    page.getByText("This source could not be loaded."),
+  ).toBeVisible();
+  await open("Retry missing sources");
+  await open("Show citation 1");
+  await expect(page.locator("blockquote")).toHaveText("Excerpt");
+  expect(reads).toBe(2);
   await expect(page.locator('a[href="/sources/' + id(5) + '"]')).toBeVisible();
   const field = page.getByLabel("Research question");
   await field.fill("Unsent draft");
@@ -722,4 +764,41 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
   await page.reload();
   await expect(field).toHaveValue("");
   await expect(headerIcon).toHaveCount(0);
+});
+
+test("only unavailable saved filters prompt a context reset", async ({
+  page,
+}) => {
+  await page.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(summary.id)
+        ? {
+            ...summary,
+            turns: [
+              {
+                ...turn,
+                context: {
+                  filters,
+                  restorable: false,
+                  gaps: ["DOCUMENTS_UNAVAILABLE"],
+                },
+              },
+            ],
+          }
+        : { items: [summary], next_cursor: null },
+    }),
+  );
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: summary.title, exact: true }).click();
+  const warning = page
+    .getByRole("alert")
+    .filter({ hasText: "Saved filters could not be restored" });
+  await expect(warning).toBeVisible();
+  await warning.getByRole("button", { name: "Reset context" }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(
+    page.getByText("Independent question", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.getByLabel("Research question")).toBeFocused();
 });

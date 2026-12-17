@@ -137,7 +137,7 @@ The hat-and-glasses button beside **New chat** in the **Chats** sidebar starts a
 **Incognito chat**. The center header shows the icon only while incognito is active.
 Click it to leave. Leaving the chat or reloading discards its draft and transcript.
 Temporary follow-ups can send up to three linked rounds of questions, searches and
-validated statements to the resolver and answer endpoint. Start fresh resets this context. Research uses `incognito: true`
+validated statements to the resolver and answer endpoint. Research uses `incognito: true`
 without a conversation ID, including for prompt export and sources only. A failed
 temporary request never retries as a saved turn. See [retention limits](../../../../docs/04-security-and-operations.md#incognito-research).
 
@@ -148,6 +148,9 @@ eligible ambiguous references. Saved chats derive the same bounded context on th
 The draft stays editable if no rewrite is available. The clarification explains whether
 the preview skipped AI, the attempt was unavailable, Luna returned no usable proposal,
 or the output failed safety or format checks.
+
+The composer omits routine follow-up status. If saved filters cannot be restored, a warning
+offers **Reset context** before another question can be sent.
 
 Hover over or focus the information icon after a rephrased question to see the search
 interpretation. **Edit question** copies it to the composer without sending it. The icon
@@ -281,6 +284,11 @@ whose statement has no citation. An answer session rejects `research.prompt_expo
 `research.sources` events; an output session (see [Output modes](#output-modes)) accepts only
 retrieval progress and its own terminal event. Resolving a citation remains a separate authorized API call; only
 then does `attachCitationSource` add the exact source location to the completed UI state.
+
+Saved answers reuse the live citation buttons, grouped quotations and original preview.
+`history-evidence.tsx` resolves missing spans when the answer enters the viewport and
+cancels outstanding reads on unmount. Reopening a chat never submits a research request.
+Only live results retain retrieval ranks and focus labels.
 
 The workflow hides the result, context, and preview while the question, selected document IDs,
 company, publication dates, source attribution, answer model, evidence-check model, search mode,

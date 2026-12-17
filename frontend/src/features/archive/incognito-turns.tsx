@@ -1,4 +1,4 @@
-import { StatementWarning } from "./rejection-diagnostic";
+import { HistoryEvidence } from "./history-evidence";
 import type { DocumentCatalogEntry } from "@/lib/api/client";
 import { sessionUsage } from "./research-cost";
 import { Interpretation } from "./conversation-turns";
@@ -43,49 +43,9 @@ export function IncognitoTurns({
           </>
         )}
       </p>
-      <TemporaryStatements session={session} documents={documents} />
+      {session.status === "COMPLETED" && (
+        <HistoryEvidence initial={session} documents={documents} />
+      )}
     </article>
   ));
-}
-
-function TemporaryStatements({
-  session,
-  documents,
-}: {
-  session: ResearchSession;
-  documents: readonly DocumentCatalogEntry[];
-}) {
-  const rows = session.statements.map((statement) => (
-    <p key={statement.statementId} className="leading-7">
-      {statement.text}
-      {statement.citations.map((c) => (
-        <a
-          key={c.evidenceSpanId}
-          href={"/sources/" + c.evidenceSpanId}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="ml-1 text-xs text-accent"
-        >
-          {c.relationship === "CONFLICTS" ? "Conflicting source" : "Source"}{" "}
-          {c.displayOrder} ↗
-        </a>
-      ))}
-    </p>
-  ));
-  const warning = session.rejectionDiagnostic;
-  if (warning)
-    for (const statement of warning.statements) {
-      rows.splice(
-        statement.ordinal,
-        0,
-        <StatementWarning
-          key={"warning-" + statement.ordinal}
-          statement={statement}
-          diagnostic={warning}
-          documents={documents}
-          sources={session.retrievalContext ?? []}
-        />,
-      );
-    }
-  return rows;
 }
