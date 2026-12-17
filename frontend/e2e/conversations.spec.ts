@@ -51,6 +51,99 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ status: 404 });
   });
 });
+test("the final saved citation fits above the composer in a long desktop chat", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  const turns = Array.from({ length: 24 }, (_, ordinal) => ({
+    ...turn,
+    ordinal,
+    id: id(100 + ordinal),
+    research_request_id: id(200 + ordinal),
+    question: `What was Corvane's revenue in ${2001 + ordinal}?`,
+    outcome: "ANSWERED",
+    answer: {
+      validation: "VALIDATED",
+      coverage: "COMPLETE",
+      statements: [
+        {
+          statement_id: id(300 + ordinal),
+          text: `Corvane reported revenue of $${10 + ordinal} million in ${2001 + ordinal}.`,
+          citations: [
+            { evidence_span_id: id(400 + ordinal), relationship: "SUPPORTS" },
+          ],
+        },
+      ],
+    },
+  }));
+  await page.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(summary.id)
+        ? { ...summary, turns }
+        : { items: [summary], next_cursor: null },
+    }),
+  );
+  await page.route("**/api/v1/evidence-spans/*", (route) => {
+    const span = route.request().url().split("/").at(-1);
+    const statement = turns.find(
+      (item) =>
+        item.answer.statements[0].citations[0].evidence_span_id === span,
+    )?.answer.statements[0];
+    if (!statement) return route.fulfill({ status: 404 });
+    return route.fulfill({
+      json: {
+        evidence_span_id: span,
+        document_id: id(8),
+        document_version_id: id(9),
+        document_title: "Corvane annual report",
+        start_character: 0,
+        end_character: statement.text.length,
+        exact_text: statement.text,
+        text_sha256: "b".repeat(64),
+        locator: { kind: "PDF_PAGE", page: 3 },
+        viewer_url: `/sources/${span}`,
+      },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: summary.title, exact: true }).click();
+  const thread = page.getByTestId("research-scroll");
+  const articles = thread.getByRole("article");
+  await expect(articles).toHaveCount(turns.length);
+  const composer = page.getByLabel("Research question");
+  const views = page.getByRole("group", { name: "Archive workspace" });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(views).toBeInViewport({ ratio: 1 });
+  const initial = [await composer.boundingBox(), await views.boundingBox()];
+  await thread.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  await expect(articles.first()).toBeInViewport();
+  await expect(articles.last()).not.toBeInViewport();
+  await thread.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  await articles
+    .last()
+    .getByRole("button", { name: "Show citation 1" })
+    .click();
+  const quote = articles.last().locator("blockquote");
+  await expect(quote).toHaveText(
+    turns[turns.length - 1].answer.statements[0].text,
+  );
+  await expect(quote).toBeInViewport({ ratio: 1 });
+  const bottom = await quote.evaluate(
+    (el) => el.getBoundingClientRect().bottom,
+  );
+  expect(bottom).toBeLessThanOrEqual(
+    await composer.evaluate((el) => el.getBoundingClientRect().top),
+  );
+  expect([await composer.boundingBox(), await views.boundingBox()]).toEqual(
+    initial,
+  );
+});
+
 test("confirm a follow-up and reopen its cited answer without re-running history", async ({
   page,
 }) => {
@@ -236,7 +329,9 @@ test("confirm a follow-up and reopen its cited answer without re-running history
     page.locator("p").getByText(statement.text, { exact: true }),
   ).toBeVisible();
   const info = button("Search interpretation");
-  const interpreted = page.getByText(followUp.search_question, { exact: true });
+  const interpreted = page
+    .getByTestId("research-scroll")
+    .getByText(followUp.search_question, { exact: true });
   await expect(interpreted).toBeHidden();
   await info.focus();
   await expect(interpreted).toBeVisible();
@@ -312,9 +407,9 @@ test("retry after lost admission restores one turn with the same submission key"
   });
   await field.fill(turn.question);
   await ask.click();
-  await expect(page.getByRole("alert")).toContainText(
-    "before a response arrived",
-  );
+  await expect(
+    page.getByTestId("research-scroll").getByRole("alert"),
+  ).toContainText("before a response arrived");
   await expect(field).toHaveValue(turn.question);
   expect(keys).toHaveLength(1);
   await ask.click();
@@ -324,6 +419,86 @@ test("retry after lost admission restores one turn with the same submission key"
   await expect(field).toHaveValue("");
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0]]);
+});
+
+test("retry restores an admitted follow-up even when a fresh preview would be stale", async ({
+  page,
+}) => {
+  const next = {
+    ...turn,
+    id: id(4),
+    research_request_id: id(5),
+    ordinal: 1,
+    question: "And 2027?",
+    search_question: "Corvane revenue in 2027?",
+  };
+  const submissions: string[] = [];
+  let previews = 0;
+  await page.route("**/api/v1/conversations**", (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/resolve")) {
+      previews++;
+      if (submissions.length) return route.fulfill({ status: 409 });
+      return route.fulfill({
+        json: {
+          expected_ordinal: 1,
+          preview_token: "a".repeat(64),
+          resolution: {
+            decision: "RESOLVED",
+            original_question: next.question,
+            search_question: next.search_question,
+            scope: filters,
+          },
+        },
+      });
+    }
+    return route.fulfill({
+      json: url.endsWith(summary.id)
+        ? { ...summary, turns: submissions.length ? [turn, next] : [turn] }
+        : { items: [summary], next_cursor: null },
+    });
+  });
+  await page.route("**/api/v1/research-requests", (route) => {
+    const request = route.request();
+    expect(request.postDataJSON().conversation.expected_ordinal).toBe(1);
+    submissions.push(request.postData()!);
+    if (submissions.length === 1) return route.abort("connectionreset");
+    const replay = {
+      event: "research.turn",
+      schema_version: "1.0",
+      conversation_id: summary.id,
+      turn_id: next.id,
+      research_request_id: next.research_request_id,
+      state: "COMPLETED",
+      ordinal: next.ordinal,
+      replayed: true,
+    };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: "event: research.turn\ndata: " + JSON.stringify(replay) + "\n\n",
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: summary.title, exact: true }).click();
+  const thread = page.getByTestId("research-scroll");
+  await expect(thread.getByRole("article")).toHaveCount(1);
+  const field = page.getByLabel("Research question");
+  const ask = page.getByRole("button", {
+    name: "Ask the archive",
+    exact: true,
+  });
+  await field.fill(next.question);
+  await ask.click();
+  await expect(thread.getByRole("alert")).toContainText(
+    "before a response arrived",
+  );
+  await ask.click();
+  await expect(thread.getByRole("article")).toHaveCount(2);
+  await expect(thread.getByRole("article").last()).toContainText(next.question);
+  await expect(field).toHaveValue("");
+  expect(previews).toBe(1);
+  expect(submissions).toEqual([submissions[0], submissions[0]]);
 });
 
 test("switch chats without leaking drafts or unavailable evidence", async ({
@@ -490,9 +665,9 @@ test("AI-assisted follow-ups run automatically and preserve the key on retry", a
   await page.keyboard.press("Escape");
   expect(keys).toHaveLength(0);
   await button("Ask the archive").click();
-  await expect(page.getByRole("alert")).toContainText(
-    "before a response arrived",
-  );
+  await expect(
+    page.getByTestId("research-scroll").getByRole("alert"),
+  ).toContainText("before a response arrived");
   await button("Ask the archive").click();
   await expect(page.getByText("Clarification needed")).toBeVisible();
   await expect(
@@ -709,9 +884,11 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
     "Search settings · Default",
   );
   await button("Search settings").click();
-  await expect(page.getByLabel("Search mode", { exact: true })).toHaveValue(
-    "pointwise",
-  );
+  await expect(
+    page
+      .getByRole("group", { name: "Search settings" })
+      .getByLabel("Search mode", { exact: true }),
+  ).toHaveValue("pointwise");
   await page.keyboard.press("Escape");
   await field.fill("Independent draft");
   await page.getByRole("tab", { name: "Chats" }).click();

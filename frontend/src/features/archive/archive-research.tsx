@@ -638,10 +638,10 @@ export function ArchiveResearch({
                 }
                 onBusyChange={setIsDeleting}
                 onArchiveChanged={() => {
+                  // Purging opens a blank chat and reloads the catalog. Never widen
+                  // the deleted selection to an archive-wide search implicitly.
                   chat.purge();
-                  dispatch({ type: "refresh" });
-                  setAnswerResetKey((current) => current + 1);
-                  setRefreshCount((current) => current + 1);
+                  dispatch({ type: "scope", scope: "SELECTED" });
                 }}
               />
             </div>
