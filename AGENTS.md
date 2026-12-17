@@ -43,6 +43,12 @@ Do not promote a future feature into the active milestone without explicit appro
 - Do not create a nested `AGENTS.md` or `AGENTS.override.md` without first explaining why different instructions are necessary and receiving the user's explicit confirmation.
 - Propose nested instructions only for genuinely different subtree commands or rules, and do not repeat root instructions in them.
 
+## Next.js Development
+
+Before changing Next.js-specific functionality, read the relevant guide in
+`frontend/node_modules/next/dist/docs/` for the installed version. Check deprecation
+notices and verify that APIs and conventions from earlier versions still apply.
+
 ## Technical Baseline
 
 Follow `docs/02-system-design.md`. The fixed baseline is:
