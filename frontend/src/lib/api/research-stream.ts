@@ -437,6 +437,9 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
       );
     case "answer.completed":
       return (
+        (value.diagnostic == null ||
+          (value.coverage === "PARTIAL" &&
+            isRejectionDiagnostic(value.diagnostic))) &&
         isOneOf(
           value.coverage,
           new Set(["COMPLETE", "PARTIAL", "INSUFFICIENT", "CONFLICTING"]),

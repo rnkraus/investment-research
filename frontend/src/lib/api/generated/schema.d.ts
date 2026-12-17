@@ -558,6 +558,8 @@ export interface components {
          */
         readonly AnswerCompletedEvent: {
             readonly coverage: components["schemas"]["CoverageStatus"];
+            /** @default null */
+            readonly diagnostic: components["schemas"]["ResearchRejectionDiagnostic"] | null;
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}

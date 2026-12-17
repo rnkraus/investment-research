@@ -399,124 +399,175 @@ test("adjacent citations stay compact and open the correct original on desktop a
   await expect(preview).toBeHidden();
 });
 
-test("evidence rejection diagnostics are visible without expanding research details", async ({
-  page,
-  context,
-}) => {
-  const requestId = "10000000-0000-4000-8000-000000000001";
-  const candidateId = "10000000-0000-4000-8000-000000000003";
-  const evidenceText = "Revenue increased by 22.0%.";
-  await context.route("**/api/v1/conversations**", (route) =>
-    route.fulfill({ status: 503 }),
-  );
-  const events = [
-    {
-      event: "research.turn",
-      schema_version: "1.0",
-      research_request_id: requestId,
-      conversation_id: "10000000-0000-4000-8000-000000000011",
-      turn_id: "10000000-0000-4000-8000-000000000012",
-      ordinal: 0,
-      state: "PENDING",
-      replayed: false,
-    },
-    {
-      event: "research.context",
-      schema_version: "1.0",
-      research_request_id: requestId,
-      sources: [
+for (const mixed of [false, true]) {
+  test(
+    mixed
+      ? "unsupported claim is isolated beside a validated citation"
+      : "unsupported claims show warnings without a global failure",
+    async ({ page, context }) => {
+      const requestId = "10000000-0000-4000-8000-000000000001";
+      const candidateId = "10000000-0000-4000-8000-000000000003";
+      const evidenceText = "Revenue increased by 22.0%.";
+      await context.route("**/api/v1/conversations**", (route) =>
+        route.fulfill({ status: 503 }),
+      );
+      const events: Record<string, unknown>[] = [
         {
-          retrieval_candidate_id: candidateId,
-          chunk_id: "10000000-0000-7000-8000-000000000004",
-          document_id: "10000000-0000-4000-8000-000000000005",
-          document_version_id: "10000000-0000-4000-8000-000000000006",
-          structure_block_id: "10000000-0000-4000-8000-000000000002",
-          source_locator_kind: "TEXT_PASSAGE",
-          page_number: null,
-          text: evidenceText,
+          event: "research.turn",
+          schema_version: "1.0",
+          research_request_id: requestId,
+          conversation_id: "10000000-0000-4000-8000-000000000011",
+          turn_id: "10000000-0000-4000-8000-000000000012",
+          ordinal: 0,
+          state: "PENDING",
+          replayed: false,
         },
-      ],
-    },
-    {
-      event: "research.failed",
-      schema_version: "1.0",
-      research_request_id: requestId,
-      error: {
-        code: "EVIDENCE_VALIDATION_FAILED",
-        message: "Answer failed evidence validation.",
-        request_id: requestId,
-      },
-      retriable: false,
-      diagnostic: {
-        unvalidated: true,
-        answer_model: "gpt-5.6-terra",
-        support_model: "gpt-5.6-luna",
-        statements: [
-          {
-            ordinal: 0,
-            text: "An unvalidated claim.",
-            evidence: [
+        {
+          event: "research.context",
+          schema_version: "1.0",
+          research_request_id: requestId,
+          sources: [
+            {
+              retrieval_candidate_id: candidateId,
+              chunk_id: "10000000-0000-7000-8000-000000000004",
+              document_id: "10000000-0000-4000-8000-000000000005",
+              document_version_id: "10000000-0000-4000-8000-000000000006",
+              structure_block_id: "10000000-0000-4000-8000-000000000002",
+              source_locator_kind: "TEXT_PASSAGE",
+              page_number: null,
+              text: evidenceText,
+            },
+          ],
+        },
+        {
+          event: "research.failed",
+          schema_version: "1.0",
+          research_request_id: requestId,
+          error: {
+            code: "EVIDENCE_VALIDATION_FAILED",
+            message: "Answer failed evidence validation.",
+            request_id: requestId,
+          },
+          retriable: false,
+          diagnostic: {
+            unvalidated: true,
+            answer_model: "gpt-6.1-terra",
+            support_model: "gpt-6-luna",
+            statements: [
               {
-                retrieval_candidate_id: candidateId,
-                start_character: 0,
-                end_character: Array.from(evidenceText).length,
+                ordinal: 0,
+                text: "An unvalidated claim.",
+                evidence: [
+                  {
+                    retrieval_candidate_id: candidateId,
+                    start_character: 0,
+                    end_character: Array.from(evidenceText).length,
+                  },
+                ],
+              },
+            ],
+            findings: [
+              {
+                rule: "STATEMENT_SUPPORT",
+                statement_ordinal: 0,
+                reason:
+                  "Canonical evidence does not support the complete statement.",
               },
             ],
           },
-        ],
-        findings: [
+        },
+      ];
+      if (mixed) {
+        const diagnostic = events.pop()!.diagnostic;
+        const common = {
+          schema_version: "1.0",
+          research_request_id: requestId,
+        };
+        const statement_id = "10000000-0000-4000-8000-000000000022";
+        await context.route("**/api/v1/evidence-spans/*", (route) =>
+          route.fulfill({ status: 404 }),
+        );
+        events.push(
           {
-            rule: "STATEMENT_SUPPORT",
-            statement_ordinal: 0,
-            reason:
-              "Canonical evidence does not support the complete statement.",
+            ...common,
+            event: "answer.statement",
+            statement_id,
+            order: 0,
+            text: "Confirmed claim.",
           },
-        ],
-      },
-    },
-  ];
-  await context.route("**/api/v1/research-requests", (route) =>
-    route.fulfill({
-      contentType: "text/event-stream",
-      body: events
-        .map(
-          (event) =>
-            `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
-        )
-        .join(""),
-    }),
-  );
-  await page.goto("/");
-  await page.getByLabel("Research question").fill("What was the revenue?");
-  const submit = page.getByRole("button", {
-    name: "Ask the archive",
-    exact: true,
-  });
-  await expect(submit).toBeEnabled();
-  await submit.click();
+          {
+            ...common,
+            event: "answer.citation",
+            statement_id,
+            evidence_span_id: "10000000-0000-4000-8000-000000000023",
+            display_order: 0,
+            relationship: "SUPPORTS",
+          },
+          {
+            ...common,
+            event: "answer.completed",
+            coverage: "PARTIAL",
+            diagnostic,
+          },
+        );
+      }
+      await context.route("**/api/v1/research-requests", (route) =>
+        route.fulfill({
+          contentType: "text/event-stream",
+          body: events
+            .map(
+              (event) =>
+                `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
+            )
+            .join(""),
+        }),
+      );
+      await page.goto("/");
+      await page.getByLabel("Research question").fill("What was the revenue?");
+      const submit = page.getByRole("button", {
+        name: "Ask the archive",
+        exact: true,
+      });
+      await expect(submit).toBeEnabled();
+      await submit.click();
 
-  const failure = page.getByRole("article").filter({
-    has: page.getByRole("heading", { name: "Research stopped safely" }),
-  });
-  await expect(
-    failure.getByText("An unvalidated claim.", { exact: true }),
-  ).toBeVisible();
-  await expect(failure.getByText(evidenceText, { exact: true })).toBeVisible();
-  await expect(
-    failure.getByText(
-      "Canonical evidence does not support the complete statement.",
-      { exact: false },
-    ),
-  ).toBeVisible();
-  const details = page.getByTestId("research-details");
-  await expect(details).not.toHaveAttribute("open", "");
-  await expect(
-    details.getByText("An unvalidated claim.", { exact: true }),
-  ).toHaveCount(0);
-  await expect(
-    page.getByRole("heading", { name: "Validated answer", exact: true }),
-  ).toHaveCount(0);
-});
+      await expect(page.getByText("Research stopped safely")).toHaveCount(0);
+      const failure = page.getByRole("complementary", {
+        name: "Unverified statement",
+      });
+      if (mixed) {
+        await expect(page.getByText("Partially verified answer")).toBeVisible();
+        await expect(
+          page.getByText("Confirmed claim.", { exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", { name: "Show citation 1" }),
+        ).toBeVisible();
+        await expect(failure.getByText("Confirmed claim.")).toHaveCount(0);
+      }
+      await expect(
+        failure.getByText("An unvalidated claim.", { exact: true }),
+      ).toBeVisible();
+      await expect(
+        failure.getByText(evidenceText, { exact: true }),
+      ).toBeVisible();
+      await expect(
+        failure.getByText(
+          "Canonical evidence does not support the complete statement.",
+          { exact: false },
+        ),
+      ).toBeVisible();
+      const details = page.getByTestId("research-details");
+      await expect(details).not.toHaveAttribute("open", "");
+      await expect(
+        details.getByText("An unvalidated claim.", { exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page.getByRole("heading", { name: "Validated answer", exact: true }),
+      ).toHaveCount(0);
+    },
+  );
+}
 
 test("the workspace starts with research and preserves import drafts and keyboard focus", async ({
   page,

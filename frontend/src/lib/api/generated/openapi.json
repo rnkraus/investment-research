@@ -73,6 +73,17 @@
           "coverage": {
             "$ref": "#/components/schemas/CoverageStatus"
           },
+          "diagnostic": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchRejectionDiagnostic"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "event": {
             "const": "answer.completed",
             "default": "answer.completed",

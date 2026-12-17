@@ -597,6 +597,9 @@ class GenerateValidatedAnswerService:
                 self._rejection_diagnostic(generated_answer, decision)
             if on_rejection is not None:
                 on_rejection(generated_answer, decision)
+        elif on_rejection is not None and not pre_validation.decision.accepted:
+            # The original proposal is transient. Only the supported subset was committed.
+            on_rejection(generated_answer, pre_validation.decision)
         return result
 
     def _requested_answer(self, context: WorkspaceContext, research_request_id: UUID) -> Answer:
@@ -712,7 +715,18 @@ class GenerateValidatedAnswerService:
                     ),
                 )
             decision = pre_validation.decision
-            if decision.accepted and decision.statements:
+            unsupported = frozenset(
+                f.statement_ordinal
+                for f in decision.findings
+                if not f.passed
+                and f.rule is ValidationRule.STATEMENT_SUPPORT
+                and f.statement_ordinal is not None
+            )
+            mixed = 0 < len(unsupported) < len(generated_answer.statements) and all(
+                f.passed or f.rule in {ValidationRule.STATEMENT_SUPPORT, ValidationRule.COVERAGE}
+                for f in decision.findings
+            )
+            if (decision.accepted and decision.statements) or mixed:
                 # Replay recorded support judgments; canonical sources may not have changed.
                 recorded = pre_validation.support_evaluator
                 decision = self._validate(
@@ -725,7 +739,15 @@ class GenerateValidatedAnswerService:
                         recorded.replay_batch if self._batch_contextual_support else None
                     ),
                     observation_question=pre_validation.observation_question,
+                    expected_unsupported=unsupported,
                 )
+                if (
+                    mixed
+                    and decision.accepted
+                    and len(decision.statements)
+                    != (len(generated_answer.statements) - len(unsupported))
+                ):
+                    decision = pre_validation.decision
             result = self._build_terminal_result(
                 answer=answer,
                 decision=decision,
@@ -780,6 +802,7 @@ class GenerateValidatedAnswerService:
         support_evaluator: StatementSupportEvaluator,
         evaluate_support_batch: EvaluateContextualSupportBatch | None,
         observation_question: str | None,
+        expected_unsupported: frozenset[int] = frozenset(),
     ) -> EvidenceValidationDecision:
         """Run the evidence validator with this service's shared support configuration."""
 
@@ -793,6 +816,7 @@ class GenerateValidatedAnswerService:
             retrieval_run_id,
             generated_answer,
             observation_question=observation_question,
+            expected_unsupported=expected_unsupported,
         )
 
     def _load_source_snapshot(

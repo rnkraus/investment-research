@@ -58,39 +58,11 @@ export function RejectionDiagnostic({
                   </p>
                 </div>
               ))}
-            {statement.evidence.length === 0 ? (
-              <p className="mt-3 text-sm">{copy.missingEvidence}</p>
-            ) : null}
-            {statement.evidence.map((range, index) => {
-              const source = sources.find(
-                (item) =>
-                  item.retrieval_candidate_id === range.retrieval_candidate_id,
-              );
-              if (source === undefined) return null;
-              const title =
-                documents.find(
-                  (item) => item.document_id === source.document_id,
-                )?.title ?? source.document_id;
-              const quote = Array.from(source.text)
-                .slice(range.start_character, range.end_character)
-                .join("");
-              return (
-                <div
-                  key={`${range.retrieval_candidate_id}:${range.start_character}:${range.end_character}`}
-                  className="mt-3"
-                >
-                  <p className="text-xs font-semibold">
-                    {copy.evidence} {index + 1}: {title}
-                    {source.page_number != null
-                      ? ` · ${copy.page} ${source.page_number}`
-                      : ""}
-                  </p>
-                  <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-warning pl-3 text-sm leading-6">
-                    {quote}
-                  </blockquote>
-                </div>
-              );
-            })}
+            <ReviewedPassages
+              statement={statement}
+              sources={sources}
+              documents={documents}
+            />
           </li>
         ))}
       </ol>
@@ -107,5 +79,85 @@ export function RejectionDiagnostic({
         ))}
       </ul>
     </details>
+  );
+}
+
+type Statement = ResearchRejectionDiagnostic["statements"][number];
+
+function ReviewedPassages({
+  statement,
+  sources,
+  documents = [],
+}: Omit<RejectionDiagnosticProps, "diagnostic"> & { statement: Statement }) {
+  const copy = archiveCopy.rejectionDiagnostic;
+  return (
+    <>
+      {statement.evidence.length === 0 ? (
+        <p className="mt-3 text-sm">{copy.missingEvidence}</p>
+      ) : null}
+      {statement.evidence.map((range, index) => {
+        const source = sources.find(
+          (item) =>
+            item.retrieval_candidate_id === range.retrieval_candidate_id,
+        );
+        if (source === undefined) return null;
+        const title =
+          documents.find((item) => item.document_id === source.document_id)
+            ?.title ?? source.document_id;
+        const quote = Array.from(source.text)
+          .slice(range.start_character, range.end_character)
+          .join("");
+        return (
+          <div
+            key={`${range.retrieval_candidate_id}:${range.start_character}:${range.end_character}`}
+            className="mt-3"
+          >
+            <p className="text-xs font-semibold">
+              {copy.evidence} {index + 1}: {title}
+              {source.page_number != null
+                ? ` · ${copy.page} ${source.page_number}`
+                : ""}
+            </p>
+            <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-warning pl-3 text-sm leading-6">
+              {quote}
+            </blockquote>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+export function StatementWarning({
+  statement,
+  diagnostic,
+  sources,
+  documents,
+}: RejectionDiagnosticProps & { statement: Statement }) {
+  const finding = diagnostic.findings.find(
+    (f) =>
+      f.rule === "STATEMENT_SUPPORT" &&
+      f.statement_ordinal === statement.ordinal,
+  );
+  return (
+    <aside
+      className="rounded-xl border border-warning-line bg-warning-tint px-4 py-3 text-ink"
+      aria-label="Unverified statement"
+    >
+      <h4 className="text-sm font-semibold text-warning">
+        Unverified statement
+      </h4>
+      <p className="mt-1 text-sm leading-5 text-warning">
+        {finding?.support_reason ?? finding?.reason}
+      </p>
+      <p className="mt-3 whitespace-pre-wrap break-words leading-7">
+        {statement.text}
+      </p>
+      <ReviewedPassages
+        statement={statement}
+        sources={sources}
+        documents={documents}
+      />
+    </aside>
   );
 }

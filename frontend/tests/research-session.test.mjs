@@ -700,3 +700,50 @@ test("terminal research sessions reject later events", () => {
     ResearchSequenceError,
   );
 });
+
+test("partial support warnings cannot replace or renumber validated citations", () => {
+  const cited = [
+    selectedContextEvent(),
+    statementEvent(),
+    citationEvent(),
+  ].reduce(applyResearchEvent, beginResearchSession());
+  const { diagnostic } = rejectedAnswerEvent();
+  const event = { ...completedEvent(REQUEST_ID, "PARTIAL"), diagnostic };
+  const partial = applyResearchEvent(cited, event);
+  assert.equal(partial.status, "COMPLETED");
+  assert.equal(partial.rejectionDiagnostic.statements[0].ordinal, 0);
+  assert.deepEqual(partial.statements, cited.statements);
+  assert.equal(partial.statements[0].citations[0].evidenceSpanId, SPAN_ID);
+  assert.throws(
+    () => applyResearchEvent(cited, { ...event, coverage: "COMPLETE" }),
+    ResearchSequenceError,
+  );
+  const statement = diagnostic.statements[0];
+  const range = statement.evidence[0];
+  for (const patch of [
+    { findings: [{ ...diagnostic.findings[0], rule: "WORKSPACE_SCOPE" }] },
+    { statements: [{ ...statement, ordinal: 4 }] },
+    {
+      statements: [
+        { ...statement, evidence: [{ ...range, end_character: 500 }] },
+      ],
+    },
+    {
+      statements: [
+        {
+          ...statement,
+          evidence: [{ ...range, retrieval_candidate_id: OTHER_REQUEST_ID }],
+        },
+      ],
+    },
+  ]) {
+    assert.throws(
+      () =>
+        applyResearchEvent(cited, {
+          ...event,
+          diagnostic: { ...diagnostic, ...patch },
+        }),
+      ResearchSequenceError,
+    );
+  }
+});

@@ -830,7 +830,7 @@ answer.completed
 The credential-free lexical path omits `EMBEDDING_QUESTION`. A stream can instead end with one
 terminal `answer.insufficient` or `research.failed`. Ten-second SSE comment heartbeats keep idle
 connections open without claiming progress. Progress is not a percentage or an answer preview;
-statements and citations are emitted only after the complete answer has passed validation. Once
+statements and citations are emitted only after all retained statements pass validation. Once
 streaming begins, failures are reported as a safe terminal event rather than changing the HTTP
 status; `PROVIDER_UNAVAILABLE` and `INTERNAL_ERROR` with the HTTP request ID contain no provider or
 database details. Provider authentication, rate-limit, timeout, refusal, and schema details remain
@@ -889,7 +889,15 @@ research.sources         mode = sources_only
   `research.sources_only`) carry only identifiers, counts, and outcomes, never the question,
   titles, source text, or prompt.
 
-In the local `m1-5-citable-units` profile, a terminal `research.failed` can include an optional
+When only statement support fails for some claims, the server rechecks every original
+source and replays the same judgments without another provider call. If the unsupported
+ordinals match, it streams the validated subset with contiguous ordinals. The terminal
+`answer.completed` carries `PARTIAL` coverage and a separate `diagnostic` for the
+unsupported claims at their original ordinals. If none pass, `research.failed` carries
+the support warnings instead. These request-only warnings also apply in incognito mode.
+They never create answer statements, stored claims or validated citation links.
+
+For other evidence failures in the local `m1-5-citable-units` profile, a terminal `research.failed` can include an optional
 `diagnostic` object on `EVIDENCE_VALIDATION_FAILED` with `retriable=false`. The development
 container's local diagnostics override also enables this payload for the retained M1 profile
 and enables separate raw failure logs. [Local failure diagnosis](./development.md#default-m15-source-id-research)
@@ -900,11 +908,11 @@ server omits unknown candidates and ranges that do not exactly match the propose
 A failed statement-support finding can carry an optional `support_reason` of up to 500
 characters. The batched checker supplies one judgment and reason per submitted statement.
 The payload excludes prompts, raw provider responses, and credentials. The server sends
-diagnostics after the rejected terminal result is committed.
+diagnostics after the final validation transaction completes.
 
-The website displays these claims and selected excerpts in a separately labeled diagnostic
-panel, never as accepted answers or validated citations. It rejects references outside the
-current request's context, escapes all text, and clears the panel for the next question.
+The website displays each unsupported claim and its reviewed passages in a separate
+warning at its original position. Other evidence failures use the failure panel.
+It rejects references outside the current request's context and escapes all text.
 Strict clients must regenerate the additive contract and update their stream allowlist with the API.
 
 The M1.5 source-ID path uses `RESEARCH_CONTEXT_LIMIT` when catalog preparation or its input-metadata
