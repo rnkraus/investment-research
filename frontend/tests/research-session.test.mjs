@@ -52,6 +52,28 @@ test("the result scope tracks question, filters and the set of selected document
   }
 });
 
+for (const mode of ["answer", "prompt_export", "sources_only"]) {
+  test(`${mode} keeps the same scope when chat normalizes an empty focus`, () => {
+    const form = { ...request, mode };
+    const submitted = {
+      ...form,
+      context: { ...form.context, focus_document_ids: [], company_id: null },
+    };
+    const scope = researchScopeKey(form);
+    assert.equal(researchScopeKey(submitted), scope);
+    assert.equal(researchScopeKey({ ...form, question: " Revenue? " }), scope);
+
+    const focused = (ids) =>
+      researchScopeKey({
+        ...submitted,
+        context: { ...submitted.context, focus_document_ids: ids },
+      });
+    assert.notEqual(focused(["a"]), scope);
+    assert.notEqual(focused(["a"]), focused(["b"]));
+    assert.equal(focused(["a", "b"]), focused(["b", "a"]));
+  });
+}
+
 test("each model and search option independently changes the result scope", () => {
   const scope = researchScopeKey(request);
   for (const change of [
