@@ -15,6 +15,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import (
     ExecuteProviderOperationService,
     FinalizeProviderOperationService,
+    FollowUpAlreadyAttemptedError,
     ProviderBudgetExceededError,
     ProviderBudgetPolicy,
     ProviderCostPolicy,
@@ -847,6 +848,13 @@ def test_execute_provider_operation_reserves_calls_and_finalizes_success() -> No
             id="archive-query-embedding",
         ),
         pytest.param(
+            ProviderOperationKind.FOLLOW_UP_REWRITE,
+            None,
+            None,
+            "research.rewrite_follow_up",
+            id="follow-up-rewrite",
+        ),
+        pytest.param(
             ProviderOperationKind.ANSWER_GENERATION,
             REQUEST_ID,
             None,
@@ -1245,3 +1253,22 @@ def test_research_usage_rejects_a_measured_success_without_actual_cost() -> None
     )
     with pytest.raises(RuntimeError, match="succeeded provider operation with usage has no actual"):
         service.summarize(make_context(), REQUEST_ID)
+
+
+@pytest.mark.parametrize("state", list(ProviderOperationState))
+def test_rewrite_claim_is_checked_under_lock_across_months(state: ProviderOperationState) -> None:
+    uow = RecordingUnitOfWork()
+    operation = ProviderOperation.model_validate(
+        make_started_operation().model_dump()
+        | {"operation": ProviderOperationKind.FOLLOW_UP_REWRITE, "research_request_id": None}
+    )
+    prior = operation.model_copy(
+        update={"id": uuid4(), "state": state, "started_at": STARTED_AT - timedelta(days=40)}
+    )
+    uow.repository_mock.list_by_correlation_id.return_value = (prior,)
+    with pytest.raises(FollowUpAlreadyAttemptedError):
+        make_reservation_service(uow).reserve(make_context(), operation)
+    assert uow.repository_mock.method_calls == [
+        call.acquire_budget_lock(make_context()),
+        call.list_by_correlation_id(make_context(), CORRELATION_ID),
+    ]

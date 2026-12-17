@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
 from threading import Barrier, Event
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -21,19 +22,29 @@ from investment_research.infrastructure.database.session import (
 from investment_research.infrastructure.database.unit_of_work import (
     create_provider_operation_unit_of_work_factory,
 )
+from investment_research.infrastructure.operations.noop import NoopOperationTracer
 from investment_research.modules.operations.application import (
+    ExecuteProviderOperationService,
+    FinalizeProviderOperationService,
     ProviderBudgetExceededError,
     ProviderBudgetPolicy,
+    ProviderCostPolicy,
     ReserveProviderOperationService,
 )
 from investment_research.modules.operations.domain import (
     ProviderOperation,
     ProviderOperationKind,
     ProviderOperationState,
+    ProviderUsage,
 )
 from investment_research.modules.operations.persistence import (
     ProviderOperationRow,
     SqlAlchemyProviderOperationRepository,
+)
+from investment_research.modules.research.follow_up_rewriting import (
+    AccountedFollowUpRewriter,
+    RewriteInput,
+    RewriteResult,
 )
 from tests.integration.factories import (
     FIXTURE_TIME,
@@ -367,3 +378,54 @@ def test_budget_locks_do_not_block_a_different_workspace(
             release_first.set()
         first_future.result(timeout=5)
         second_future.result(timeout=5)
+
+
+def test_concurrent_rewrites_dispatch_once_per_workspace(
+    integration_database_engine: Engine,
+) -> None:
+    sessions = create_session_factory(integration_database_engine)
+    factory = create_provider_operation_unit_of_work_factory(sessions)
+    first = make_research_source(label="First Rewrite Workspace")
+    second = make_research_source(label="Second Rewrite Workspace")
+    for source in (first, second):
+        persist_research_source(integration_database_engine, source)
+    provider = Mock()
+    provider.return_value = RewriteResult(ProviderUsage(input_units=400, output_units=60), None)
+    service = AccountedFollowUpRewriter(
+        provider,
+        ExecuteProviderOperationService(
+            ReserveProviderOperationService(
+                factory, ProviderBudgetPolicy(monthly_limit_micro_usd=2000)
+            ),
+            FinalizeProviderOperationService(factory),
+            NoopOperationTracer(),
+            clock=lambda: FIXTURE_TIME,
+        ),
+        ProviderCostPolicy(100_000, 500_000),
+    )
+    key = uuid4()
+    candidate = RewriteInput("What was Corvane's revenue?", "How did it change?")
+    ready = Barrier(2)
+
+    def submit() -> RewriteResult | None:
+        ready.wait(timeout=5)
+        return service.propose(first.context, key, candidate)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(submit) for _ in range(2)]
+        results = [future.result(timeout=10) for future in futures]
+    assert results.count(provider.return_value) == 1
+    assert results.count(None) == 1
+    assert service.propose(first.context, key, candidate) is None
+    provider.assert_called_once_with(candidate)
+    assert service.propose(second.context, key, candidate) == provider.return_value
+    assert provider.call_count == 2
+    with transactional_session(sessions) as session:
+        for source in (first, second):
+            summary = SqlAlchemyProviderOperationRepository(session).summarize_cost(
+                source.context,
+                started_at_from=FIXTURE_TIME,
+                started_at_before=FIXTURE_TIME + timedelta(days=1),
+            )
+            assert summary.actual_cost_micro_usd == 70
+            assert summary.active_reserved_cost_micro_usd == 0

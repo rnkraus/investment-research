@@ -18,6 +18,7 @@ from sqlalchemy import (
     case,
     func,
     select,
+    text,
 )
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
@@ -43,6 +44,13 @@ class ProviderOperationRow(Base):
     __tablename__ = "provider_operations"
     __table_args__ = (
         UniqueConstraint("workspace_id", "id"),
+        Index(
+            "uq_provider_follow_up_submission",
+            "workspace_id",
+            "correlation_id",
+            unique=True,
+            postgresql_where=text("operation = 'FOLLOW_UP_REWRITE'"),
+        ),
         ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="RESTRICT"),
         ForeignKeyConstraint(
             ["workspace_id", "research_request_id"],
@@ -55,21 +63,22 @@ class ProviderOperationRow(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "(owner_deleted IS TRUE AND operation <> 'ARCHIVE_QUERY_EMBEDDING' "
+            "(owner_deleted IS TRUE AND operation NOT IN ('ARCHIVE_QUERY_EMBEDDING', "
+            "'FOLLOW_UP_REWRITE') "
             "AND research_request_id IS NULL AND processing_run_id IS NULL) OR "
             "(owner_deleted IS FALSE AND ((operation = 'DOCUMENT_EMBEDDING' "
             "AND processing_run_id IS NOT NULL AND research_request_id IS NULL) OR "
             "(operation IN ('QUERY_EMBEDDING', 'ANSWER_GENERATION', 'STATEMENT_SUPPORT', "
             "'RERANKING', 'QUERY_PLANNING') "
             "AND research_request_id IS NOT NULL AND processing_run_id IS NULL) OR "
-            "(operation = 'ARCHIVE_QUERY_EMBEDDING' "
+            "(operation IN ('ARCHIVE_QUERY_EMBEDDING', 'FOLLOW_UP_REWRITE') "
             "AND research_request_id IS NULL AND processing_run_id IS NULL)))",
             name="coherent_owner",
         ),
         CheckConstraint(
             "operation IN ('DOCUMENT_EMBEDDING', 'QUERY_EMBEDDING', "
             "'ANSWER_GENERATION', 'STATEMENT_SUPPORT', 'RERANKING', 'ARCHIVE_QUERY_EMBEDDING', "
-            "'QUERY_PLANNING')",
+            "'QUERY_PLANNING', 'FOLLOW_UP_REWRITE')",
             name="operation",
         ),
         CheckConstraint(

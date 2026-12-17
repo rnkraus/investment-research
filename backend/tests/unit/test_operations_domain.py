@@ -85,7 +85,11 @@ def test_started_operation_is_content_free_and_normalizes_safe_values() -> None:
     [
         kind
         for kind in ProviderOperationKind
-        if kind is not ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING
+        if kind
+        not in {
+            ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING,
+            ProviderOperationKind.FOLLOW_UP_REWRITE,
+        }
     ],
 )
 def test_deleted_owner_preserves_accounting_without_source_relationships(
@@ -100,10 +104,13 @@ def test_deleted_owner_preserves_accounting_without_source_relationships(
     assert operation.reserved_cost_micro_usd == 20
 
 
-def test_archive_query_embedding_accepts_workspace_only_ownership() -> None:
+@pytest.mark.parametrize(
+    "kind", [ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING, ProviderOperationKind.FOLLOW_UP_REWRITE]
+)
+def test_workspace_operation_accepts_workspace_only_ownership(kind: ProviderOperationKind) -> None:
     operation = ProviderOperation.model_validate(
         operation_values(
-            operation=ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING,
+            operation=kind,
             research_request_id=None,
         )
     )
@@ -121,9 +128,14 @@ def test_archive_query_embedding_accepts_workspace_only_ownership() -> None:
         {"owner_deleted": True},
     ],
 )
-def test_archive_query_embedding_rejects_other_owners(owner: dict[str, object]) -> None:
+@pytest.mark.parametrize(
+    "kind", [ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING, ProviderOperationKind.FOLLOW_UP_REWRITE]
+)
+def test_workspace_operation_rejects_other_owners(
+    kind: ProviderOperationKind, owner: dict[str, object]
+) -> None:
     values = operation_values(
-        operation=ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING,
+        operation=kind,
         research_request_id=None,
     )
     with pytest.raises(ValidationError, match="must be owned only by its workspace"):

@@ -310,6 +310,11 @@ call. Review the ceiling before changing the provider billing currency, workspac
 deployment scope. Record attributable usage for each AI operation and configure matching
 provider-side spending limits where available. Add hosted alerts before public release.
 
+Optional follow-up rewrites share this budget. A workspace and submission key may claim
+one rewrite, even across month boundaries. The [provider ledger](../backend/src/investment_research/modules/operations/README.md)
+retains the claim without question text. Rejected proposals still consume reported usage.
+The chat API does not dispatch these calls yet.
+
 ## 11. Delivery and change safety
 
 The automated pipeline should progressively add:

@@ -75,6 +75,8 @@ def _provider_operation_span_name(operation: ProviderOperationKind) -> Operation
             return "embedding.document"
         case ProviderOperationKind.QUERY_EMBEDDING | ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING:
             return "embedding.query"
+        case ProviderOperationKind.FOLLOW_UP_REWRITE:
+            return "research.rewrite_follow_up"
         case ProviderOperationKind.QUERY_PLANNING:
             return "research.plan_query"
         case ProviderOperationKind.RERANKING:
@@ -84,6 +86,10 @@ def _provider_operation_span_name(operation: ProviderOperationKind) -> Operation
         case ProviderOperationKind.STATEMENT_SUPPORT:
             return "evidence.evaluate_support"
     assert_never(operation)
+
+
+class FollowUpAlreadyAttemptedError(Exception):
+    """The submission already owns a rewrite reservation, including unfinished attempts."""
 
 
 class ProviderBudgetExceededError(Exception):
@@ -377,6 +383,11 @@ class ReserveProviderOperationService:
         with self.unit_of_work_factory() as unit_of_work:
             repository = unit_of_work.provider_operations
             repository.acquire_budget_lock(context)
+            if operation.operation is ProviderOperationKind.FOLLOW_UP_REWRITE and any(
+                prior.operation is ProviderOperationKind.FOLLOW_UP_REWRITE
+                for prior in repository.list_by_correlation_id(context, operation.correlation_id)
+            ):
+                raise FollowUpAlreadyAttemptedError
             summary = repository.summarize_cost(
                 context,
                 started_at_from=window_start,
