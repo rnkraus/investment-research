@@ -6,6 +6,14 @@ export function sessionUsage(session: ResearchSession) {
   return session.providerUsage ?? session.retrievalUsage?.summary ?? undefined;
 }
 
+// A confirmed absence of calls (null) differs from an unavailable report (undefined).
+function measuredUsage(session: ResearchSession) {
+  return (
+    sessionUsage(session) ??
+    (session.retrievalUsage?.status === "NONE_RECORDED" ? null : undefined)
+  );
+}
+
 function sumKnown(a: number | null, b: number | null) {
   return a === null && b === null ? null : (a ?? 0) + (b ?? 0);
 }
@@ -61,7 +69,8 @@ export function withRewriteUsage(
     ].includes(session.status)
   )
     return session;
-  const summary = combine([sessionUsage(session), rewrite]);
+  const measured = measuredUsage(session);
+  const summary = measured === null ? rewrite : combine([measured, rewrite]);
   return session.retrievalUsage
     ? { ...session, retrievalUsage: { status: "RECORDED", summary } }
     : { ...session, providerUsage: summary };
@@ -72,20 +81,27 @@ export function chatUsage(
   temporary: readonly { session: ResearchSession }[],
   live: ResearchSession,
 ) {
-  const byRequest = new Map<string, Usage | undefined>();
+  const byRequest = new Map<string, Usage | null | undefined>();
   for (const turn of turns) {
     if (
       turn.research_request_id &&
       turn.outcome !== "REMOVED" &&
       turn.outcome !== "RUNNING"
     )
-      byRequest.set(turn.research_request_id, turn.usage?.summary ?? undefined);
+      byRequest.set(
+        turn.research_request_id,
+        turn.usage?.summary ??
+          (turn.usage?.status === "NONE_RECORDED" ? null : undefined),
+      );
   }
   // An admitted request may already be visible in the refreshed conversation.
   for (const { session } of [...temporary, { session: live }]) {
     const id = session.researchRequestId;
-    if (id && session.status !== "RUNNING" && !byRequest.get(id))
-      byRequest.set(id, sessionUsage(session));
+    if (!id || session.status === "RUNNING") continue;
+    const measured = measuredUsage(session);
+    if (!byRequest.has(id) || (!byRequest.get(id) && measured !== undefined))
+      byRequest.set(id, measured);
   }
-  return byRequest.size ? combine([...byRequest.values()]) : undefined;
+  const items = [...byRequest.values()].filter((item) => item !== null);
+  return items.length ? combine(items) : undefined;
 }
