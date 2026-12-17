@@ -3,17 +3,17 @@ import { apiClient, type CompanySummary } from "@/lib/api/client";
 import { ArchiveScopePicker } from "./archive-scope-picker";
 
 export function CompanyFilter({
-  company,
+  companies,
   disabled,
   onChange,
 }: {
-  readonly company: CompanySummary | null;
+  readonly companies: readonly CompanySummary[];
   readonly disabled: boolean;
-  readonly onChange: (company: CompanySummary | null) => void;
+  readonly onChange: (company: readonly CompanySummary[]) => void;
 }) {
   return (
     <ArchiveScopePicker
-      selected={company}
+      selected={companies}
       disabled={disabled}
       onChange={onChange}
       search={apiClient.listCompanies}

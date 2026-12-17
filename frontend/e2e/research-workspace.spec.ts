@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { expect, test } from "@playwright/test";
 import { startIncognito } from "./incognito";
 
@@ -683,10 +684,12 @@ test("document category edits can be found with the list filter", async ({
   const filters = page.getByRole("group", { name: "Document list filters" });
   const filter = filters.getByRole("combobox", { name: "Document category" });
   const source = page.getByRole("listitem").filter({ hasText: title });
+  await expandDocumentGroup(page);
   await expect(source).toBeVisible();
   await filter.selectOption("transcript");
   await expect(source).toHaveCount(0);
   await filter.selectOption("");
+  await expandDocumentGroup(page);
   await source.getByLabel(`Actions for ${title}`).click();
   await source.getByRole("button", { name: "Edit document info" }).click();
   const info = page.getByTestId("document-info");
@@ -696,6 +699,7 @@ test("document category edits can be found with the list filter", async ({
   await info.getByRole("button", { name: "Save category" }).click();
   await expect(info.getByRole("status")).toHaveText("Category saved.");
   await filter.selectOption("transcript");
+  await expandDocumentGroup(page);
   await source.getByLabel(`Actions for ${title}`).click();
   await source.getByRole("button", { name: "Edit document info" }).click();
   await expect(info.getByText(/Transcript · Published/)).toBeVisible();
@@ -769,11 +773,44 @@ test("the document sidebar groups sources and shares selections across company g
   const blueRidge = page.locator("details").filter({
     has: page.locator("summary").getByText("Blue Ridge", { exact: true }),
   });
+  const shared = northstar.getByText("Shared report", { exact: true });
+  const groups = page
+    .getByTestId("documents-scroll")
+    .locator("fieldset details");
+  await expect(groups).toHaveCount(4);
+  await expect(groups.locator(":scope > summary")).toHaveCount(4);
   await expect(
-    northstar.getByText("Shared report", { exact: true }),
+    page.getByTestId("documents-scroll").locator("details[open]"),
+  ).toHaveCount(0);
+  await expect(shared).toBeHidden();
+  const selectNorthstar = page.getByRole("checkbox", {
+    name: "Select group: Northstar (NSTR)",
+  });
+  const selectBlueRidge = page.getByRole("checkbox", {
+    name: "Select group: Blue Ridge",
+  });
+  await selectNorthstar.scrollIntoViewIfNeeded();
+  const box = await selectNorthstar.boundingBox();
+  const summary = await northstar.locator("summary").boundingBox();
+  if (!box || !summary) throw new Error("Group controls are not visible");
+  expect(summary.x).toBeGreaterThan(box.x + box.width);
+  await page.mouse.click(box.x - 2, box.y + box.height / 2);
+  await expect(shared).toBeHidden();
+  await expect(selectNorthstar).not.toBeChecked();
+  await selectNorthstar.check();
+  await expect(shared).toBeHidden();
+  await expect(selectBlueRidge).toBeChecked();
+  await selectBlueRidge.uncheck();
+  await expect(selectNorthstar).not.toBeChecked();
+  await northstar.locator("summary").click();
+  await expect(shared).toBeVisible();
+  await expect(
+    blueRidge.getByText("Shared report", { exact: true }),
   ).toBeHidden();
-  await page.getByText("Northstar (NSTR)", { exact: true }).click();
-  await page.getByText("Blue Ridge", { exact: true }).click();
+  await northstar.locator("summary").click();
+  await expect(shared).toBeHidden();
+  await expandDocumentGroup(page, "Northstar (NSTR)");
+  await expandDocumentGroup(page, "Blue Ridge");
   await northstar
     .getByRole("checkbox", { name: "Select document: Shared report" })
     .check();
@@ -815,10 +852,23 @@ test("the document sidebar groups sources and shares selections across company g
   await page
     .getByRole("button", { name: "Close document", exact: true })
     .click();
+  const selectAuthor = page.getByRole("checkbox", {
+    name: "Select group: Sam Lee (@SamResearch)",
+  });
+  await selectAuthor.check();
+  await expandDocumentGroup(page, "Sam Lee (@SamResearch)");
   await page
-    .locator("summary")
-    .getByText("Sam Lee (@SamResearch)", { exact: true })
-    .click();
+    .getByRole("checkbox", {
+      name: "Select document: Author report",
+      exact: true,
+    })
+    .uncheck();
+  await expect(selectAuthor).toHaveJSProperty("indeterminate", true);
+  await selectAuthor.click();
+  await expect(selectAuthor).toBeChecked();
+  await selectAuthor.uncheck();
+  await expect(selectNorthstar).toBeChecked();
+  await expandDocumentGroup(page);
   await expect(
     page
       .getByTestId("documents-scroll")
@@ -911,17 +961,30 @@ test("mobile drawers preserve the research draft and restore focus", async ({
   expect(main).not.toBeNull();
   expect(main!.x).toBeGreaterThanOrEqual(sidebar!.x + sidebar!.width);
 
-  const formatFilter = await documents
-    .getByLabel("Source format")
+  const filters = page.getByTestId("filters-scroll");
+  await expect(documents.getByLabel("Source format")).toHaveCount(0);
+  await expect(documents.getByLabel("Processing status")).toHaveCount(0);
+  const category = await filters.getByLabel("Document category").boundingBox();
+  const formatFilter = await filters.getByLabel("Source format").boundingBox();
+  const company = await filters
+    .getByLabel("Find a company by name or ticker")
     .boundingBox();
-  const statusFilter = await documents
+  const statusFilter = await filters
     .getByLabel("Processing status")
     .boundingBox();
+  const filterBox = await filters.boundingBox();
+  expect(category).not.toBeNull();
   expect(formatFilter).not.toBeNull();
+  expect(company).not.toBeNull();
   expect(statusFilter).not.toBeNull();
+  expect(filterBox).not.toBeNull();
+  expect(filterBox!.x).toBeGreaterThanOrEqual(main!.x + main!.width);
+  expect(category!.y).toBeLessThan(formatFilter!.y);
+  expect(formatFilter!.y).toBeLessThan(company!.y);
+  expect(statusFilter!.y).toBeGreaterThan(company!.y);
   expect(statusFilter!.width).toBeCloseTo(formatFilter!.width, 0);
   expect(statusFilter!.x + statusFilter!.width).toBeLessThan(
-    sidebar!.x + sidebar!.width,
+    filterBox!.x + filterBox!.width,
   );
 
   const question = page.getByLabel("Research question");

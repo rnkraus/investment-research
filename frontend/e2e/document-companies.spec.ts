@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { expect, test } from "@playwright/test";
 import { startIncognito } from "./incognito";
 
@@ -109,6 +110,7 @@ test("a document can save company selections and recover from a conflicting edit
   });
 
   await page.goto("/");
+  await expandDocumentGroup(page);
   await page.getByLabel("Actions for Synthetic source").click();
   await page
     .getByRole("button", { name: "Edit document info", exact: true })
@@ -150,11 +152,13 @@ test("a document can save company selections and recover from a conflicting edit
   await expect(
     page.getByText("Blue Ridge (BLRG)", { exact: true }),
   ).toBeVisible();
-  await page.getByText("Northstar Energy (NGRID)", { exact: true }).click();
-  await page
-    .getByLabel("Actions for Synthetic source")
-    .filter({ visible: true })
-    .click();
+  const northstar = page.locator("details").filter({
+    has: page
+      .locator("summary")
+      .getByText("Northstar Energy (NGRID)", { exact: true }),
+  });
+  await expandDocumentGroup(page, "Northstar Energy (NGRID)");
+  await northstar.getByLabel("Actions for Synthetic source").click();
   await page
     .getByRole("button", { name: "Edit document info", exact: true })
     .click();
@@ -248,6 +252,7 @@ test("company and publication filters scope the catalog and research even when d
 
   await page.goto("/");
   await startIncognito(page);
+  await expandDocumentGroup(page);
   await expect(
     page
       .getByTestId("documents-scroll")
@@ -263,11 +268,13 @@ test("company and publication filters scope the catalog and research even when d
   await expect(blueRidge).toBeVisible();
   await companyFilter.press("ArrowDown");
   await companyFilter.press("Enter");
+  await expect(companyFilter).toHaveValue("");
   await expect(
     page
       .getByTestId("documents-scroll")
       .getByText(otherSource.title, { exact: true }),
   ).toHaveCount(0);
+  await expandDocumentGroup(page);
   await expect(
     page
       .getByTestId("documents-scroll")
@@ -276,6 +283,20 @@ test("company and publication filters scope the catalog and research even when d
   await page.getByLabel("Published from").fill("2026-12-01");
   await page.getByLabel("Published through").fill("2026-11-30");
   const applyDates = page.getByRole("button", { name: "Apply dates" });
+  await expect(applyDates).toHaveAttribute("title", "Apply dates");
+  await expect(applyDates.locator("svg")).toHaveCount(1);
+  const [authorBox, fromBox, throughBox, applyBox] = await Promise.all([
+    page.getByRole("combobox", { name: "Author or username" }).boundingBox(),
+    page.getByLabel("Published from").boundingBox(),
+    page.getByLabel("Published through").boundingBox(),
+    applyDates.boundingBox(),
+  ]);
+  if (!authorBox || !fromBox || !throughBox || !applyBox)
+    throw new Error("Missing filter controls");
+  expect(fromBox.y).toBeGreaterThan(authorBox.y + authorBox.height);
+  expect(applyBox.x).toBeGreaterThan(
+    Math.max(fromBox.x + fromBox.width, throughBox.x + throughBox.width),
+  );
   await expect(applyDates).toBeDisabled();
   await page.getByLabel("Published from").fill("2026-11-01");
   const filteredPage = page.waitForResponse((response) => {
@@ -303,7 +324,10 @@ test("company and publication filters scope the catalog and research even when d
   await page.getByLabel("Processing status").selectOption("NO_STATUS");
   await listFiltered;
   await page.getByRole("button", { name: "Hide documents" }).click();
-  await expect(companyFilter).toHaveValue("Blue Ridge (BLRG)");
+  await expect(companyFilter).toHaveValue("");
+  await expect(
+    page.getByRole("button", { name: "Clear company filter" }),
+  ).toBeVisible();
   await page
     .getByLabel("Research question")
     .fill("What did Blue Ridge report?");
@@ -320,6 +344,7 @@ test("company and publication filters scope the catalog and research even when d
   });
   await page.getByRole("button", { name: "Clear company filter" }).click();
   await page.getByRole("button", { name: "Show documents" }).click();
+  await expandDocumentGroup(page);
   await expect(
     page
       .getByTestId("documents-scroll")
@@ -333,9 +358,195 @@ test("company and publication filters scope the catalog and research even when d
   await page.getByLabel("Source format").selectOption("");
   await page.getByLabel("Processing status").selectOption("");
   await page.getByRole("button", { name: "Clear dates" }).click();
+  await expandDocumentGroup(page);
   await expect(
     page
       .getByTestId("documents-scroll")
       .getByText(otherSource.title, { exact: true }),
   ).toBeVisible();
+});
+
+test("company and attribution searches reset while selections accumulate", async ({
+  page,
+  context,
+}) => {
+  const source = (id: string, title: string) => ({
+    document_id: id,
+    document_version_id: VERSION,
+    title,
+    language: "en",
+    document_type: "earnings_brief",
+    media_type: "text/plain",
+    byte_size: 42,
+    created_at: CREATED_AT,
+    captured_at: CREATED_AT,
+    processing: null,
+    original_url: `/api/v1/documents/${id}/versions/${VERSION}/original`,
+  });
+  await context.route("**/api/v1/documents?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    const items = [];
+    const allSources = ![
+      "company_id",
+      "company_ids",
+      "source_attribution",
+      "source_handles",
+      "source_authors",
+    ].some((key) => params.has(key));
+    if (
+      allSources ||
+      params.get("company_id") === FIRST ||
+      params.get("company_id") === SECOND ||
+      params.getAll("company_ids").includes(SECOND)
+    )
+      items.push({
+        ...source(DOCUMENT, "Grid report"),
+        companies: [created, initialCompany],
+      });
+    if (
+      allSources ||
+      params.getAll("source_handles").includes("@Pat") ||
+      params.get("source_attribution") === "@Pat"
+    )
+      items.push({ ...source(FIRST, "Author report"), username: "Pat" });
+    return route.fulfill({ json: { items, next_cursor: null } });
+  });
+  await context.route("**/api/v1/companies?*", (route) =>
+    route.fulfill({
+      json: { items: [created, initialCompany], next_cursor: null },
+    }),
+  );
+  await context.route("**/api/v1/documents/source-attributions?*", (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          { kind: "author", value: "Sam" },
+          { kind: "handle", value: "@Pat" },
+        ],
+        next_cursor: null,
+      },
+    }),
+  );
+  await page.goto("/");
+  const company = page.getByLabel("Find a company by name or ticker");
+  const author = page.getByRole("combobox", { name: "Author or username" });
+  async function pick(field: typeof company, query: string, label: string) {
+    await field.fill(query);
+    await page.getByRole("option", { name: label, exact: true }).click();
+    await expect(field).toHaveValue("");
+  }
+  const hide = page.getByRole("checkbox", { name: "Hide unselected" });
+  await expect(hide).not.toBeChecked();
+  await pick(company, "Blue", "Blue Ridge (BLRG)");
+  await expect(hide).toBeChecked();
+  await expect(hide).toBeEnabled();
+  const blue = page.getByRole("checkbox", {
+    name: "Select group: Blue Ridge (BLRG)",
+  });
+  await expect(blue).toBeChecked();
+  const outside = page.getByRole("checkbox", { name: "Select group: @Pat" });
+  await expect(outside).toHaveCount(0);
+  await hide.uncheck();
+  await expect(outside).toBeVisible();
+  await expect(outside).not.toBeChecked();
+  await expect(outside).toBeDisabled();
+  await expect(blue).toBeChecked();
+  await hide.check();
+  await expect(outside).toHaveCount(0);
+  await hide.uncheck();
+  await expect(outside).toBeVisible();
+  await pick(company, "North", "Northstar Grid");
+  await expect(hide).toBeChecked();
+  const north = page.getByRole("checkbox", {
+    name: "Select group: Northstar Grid",
+  });
+  await expect(north).toBeChecked();
+  const narrowed = page.waitForRequest((req) => {
+    const url = new URL(req.url());
+    return (
+      url.pathname === "/api/v1/documents" &&
+      url.searchParams.get("company_id") === SECOND
+    );
+  });
+  await north.click();
+  await narrowed;
+  await expect(blue).toBeChecked();
+  await expect(north).toHaveCount(0);
+  await company.fill("North");
+  const northOption = page.getByRole("option", {
+    name: "Northstar Grid",
+    exact: true,
+  });
+  await expect(northOption).toHaveAttribute("aria-selected", "false");
+  await northOption.click();
+  await expect(north).toBeChecked();
+  await pick(author, "Sam", "Sam");
+  const filtered = page.waitForRequest((req) =>
+    new URL(req.url()).searchParams.has("source_handles"),
+  );
+  await pick(author, "@P", "@Pat");
+  const query = new URL((await filtered).url()).searchParams;
+  for (const name of ["Blue Ridge (BLRG)", "Northstar Grid", "Sam", "@Pat"]) {
+    await expect(
+      page.getByTestId("filters-scroll").getByText(name, { exact: true }),
+    ).toHaveCount(0);
+  }
+  await expect(
+    page.getByRole("group", { name: "Active research filters" }),
+  ).toHaveCount(0);
+  expect(query.getAll("company_ids").sort()).toEqual([FIRST, SECOND].sort());
+  expect(query.getAll("source_authors")).toEqual(["Sam"]);
+  expect(query.getAll("source_handles")).toEqual(["@Pat"]);
+  const pat = outside;
+  await expect(pat).toBeChecked();
+  await expect(blue).toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Delete selected", exact: true }),
+  ).toBeDisabled();
+  await expandDocumentGroup(page, "@Pat");
+  const report = page.getByRole("checkbox", {
+    name: "Select document: Author report",
+  });
+  await expect(report).toBeChecked();
+  await report.uncheck();
+  await expect(blue).toBeChecked();
+  await expect(hide).toBeEnabled();
+  await hide.check();
+  await expect(pat).toHaveCount(0);
+  await expect(blue).toBeChecked();
+  await hide.uncheck();
+  await expect(pat).not.toBeChecked();
+  await author.fill("Sam");
+  const sam = page.getByRole("option", { name: "Sam", exact: true });
+  await expect(sam).toHaveAttribute("aria-selected", "true");
+  const removed = page.waitForRequest(
+    (req) =>
+      new URL(req.url()).searchParams.get("source_attribution") === "@Pat",
+  );
+  await sam.click();
+  const remaining = new URL((await removed).url()).searchParams;
+  expect(remaining.getAll("company_ids").sort()).toEqual(
+    [FIRST, SECOND].sort(),
+  );
+  expect(remaining.has("source_authors")).toBe(false);
+  await expect(author).toHaveValue("");
+  await company.fill("Blue");
+  await expect(
+    page.getByRole("option", { name: "Blue Ridge (BLRG)" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await company.press("Enter");
+  await expect(company).toHaveValue("");
+  await page.getByRole("button", { name: "Clear company filter" }).click();
+  await expect(
+    page.getByRole("button", { name: "Clear company filter" }),
+  ).toHaveCount(0);
+  await expect(hide).toBeChecked();
+  await expect(hide).toBeEnabled();
+  const clearAuthor = page.getByRole("button", {
+    name: "Clear attribution filter",
+  });
+  await expect(clearAuthor).toBeVisible();
+  await clearAuthor.click();
+  await expect(hide).toBeEnabled();
+  await expect(hide).not.toBeChecked();
 });

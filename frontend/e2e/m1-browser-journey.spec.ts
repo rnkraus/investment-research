@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -255,10 +256,7 @@ test.describe("M1 visible browser journey", () => {
     const capture: DocumentAccepted = await (await captured).json();
     await waitUntilSearchable(page);
 
-    await page
-      .locator("summary")
-      .getByText("Northstar Research (@NorthstarIR)", { exact: true })
-      .click();
+    await expandDocumentGroup(page, "Northstar Research (@NorthstarIR)");
     const source = page.getByRole("listitem").filter({
       has: page.getByRole("checkbox", {
         name: `Select document: ${PDF_TITLE}`,
@@ -288,10 +286,10 @@ test.describe("M1 visible browser journey", () => {
     await page
       .getByRole("button", { name: "Close document", exact: true })
       .click();
-    await page
-      .locator("summary")
-      .getByText("Northstar Investor Relations (@NorthstarPR)", { exact: true })
-      .click();
+    await expandDocumentGroup(
+      page,
+      "Northstar Investor Relations (@NorthstarPR)",
+    );
 
     await page
       .getByRole("checkbox", {
@@ -359,10 +357,10 @@ test.describe("M1 visible browser journey", () => {
       page.getByRole("heading", { name: "Ask the archive" }),
     ).toBeVisible();
     await expect(page.getByLabel("All saved documents")).toBeChecked();
-    await page
-      .locator("summary")
-      .getByText("Northstar Investor Relations (@NorthstarPR)", { exact: true })
-      .click();
+    await expandDocumentGroup(
+      page,
+      "Northstar Investor Relations (@NorthstarPR)",
+    );
     await expect(
       page.getByRole("checkbox", {
         name: `Select document: ${PDF_TITLE}`,
@@ -408,7 +406,10 @@ test.describe("M1 visible browser journey", () => {
     await page
       .getByRole("option", { name: "@NorthstarPR", exact: true })
       .click();
-    await expect(filter).toHaveValue("@NorthstarPR");
+    await expect(filter).toHaveValue("");
+    await expect(
+      page.getByRole("button", { name: "Clear attribution filter" }),
+    ).toBeVisible();
     const researchRequest = page.waitForRequest(
       (request) =>
         request.method() === "POST" &&
@@ -447,10 +448,7 @@ test.describe("M1 visible browser journey", () => {
     await page.getByRole("button", { name: "Import document" }).click();
     await waitUntilSearchable(page);
 
-    await page
-      .locator("summary")
-      .getByText("@NorthstarNews", { exact: true })
-      .click();
+    await expandDocumentGroup(page, "@NorthstarNews");
     await page
       .getByRole("checkbox", {
         name: `Select document: ${TEXT_TITLE}`,
@@ -502,7 +500,7 @@ test.describe("M1 visible browser journey", () => {
     await verifySavedChat(page);
   });
 
-  test("saved-source selection survives hiding and pagination and clears safely", async ({
+  test("saved-source selection survives hiding and automatic pagination and clears safely", async ({
     page,
     context,
   }) => {
@@ -517,7 +515,7 @@ test.describe("M1 visible browser journey", () => {
         document_type: "earnings_brief",
         media_type: "text/plain",
         byte_size: 32,
-        created_at: `2026-10-${String(20 - ordinal).padStart(2, "0")}T12:00:00Z`,
+        created_at: `2026-10-${String(25 - ordinal).padStart(2, "0")}T12:00:00Z`,
         captured_at: "2026-10-11T12:00:00Z",
         published_at: null,
         available_at: null,
@@ -533,6 +531,11 @@ test.describe("M1 visible browser journey", () => {
     const first = makeEntry(1, "SEARCHABLE");
     const pending = makeEntry(2, "PARSING");
     const second = makeEntry(3, "SEARCHABLE");
+    const filler = Array.from({ length: 18 }, (_, i) =>
+      makeEntry(i + 4, "SEARCHABLE"),
+    );
+    const last = filler[filler.length - 1]!;
+    let nextPages = 0;
     let submittedIds: readonly string[] | undefined;
     await context.route("**/api/v1/research-requests/models", (route) =>
       route.fulfill({
@@ -547,14 +550,20 @@ test.describe("M1 visible browser journey", () => {
       const nextPage = new URL(route.request().url()).searchParams.has(
         "after_document_id",
       );
+      if (nextPage) {
+        nextPages++;
+        expect(
+          new URL(route.request().url()).searchParams.get("after_document_id"),
+        ).toBe(last.document_id);
+      }
       return route.fulfill({
         json: nextPage
           ? { items: [second], next_cursor: null }
           : {
-              items: [first, pending],
+              items: [first, pending, ...filler],
               next_cursor: {
-                created_at: pending.created_at,
-                document_id: pending.document_id,
+                created_at: last.created_at,
+                document_id: last.document_id,
               },
             },
       });
@@ -580,6 +589,7 @@ test.describe("M1 visible browser journey", () => {
     );
     await page.goto("/");
     await startIncognito(page);
+    await expandDocumentGroup(page);
     await expect(
       page.getByRole("checkbox", {
         name: "Select document: Catalog source 1",
@@ -609,13 +619,20 @@ test.describe("M1 visible browser journey", () => {
         exact: true,
       })
       .check();
-    await page.getByRole("button", { name: "Load more documents" }).click();
+    await expect(
+      page.getByRole("button", { name: "Load more documents" }),
+    ).toHaveCount(0);
+    const list = page.getByTestId("documents-scroll");
+    await list.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
     await page
       .getByRole("checkbox", {
         name: "Select document: Catalog source 3",
         exact: true,
       })
       .check();
+    expect(nextPages).toBe(1);
     await expect(
       page.getByRole("checkbox", {
         name: "Select document: Catalog source 1",
@@ -669,7 +686,7 @@ test.describe("M1 visible browser journey", () => {
       .getByRole("button", { name: "Clear selection", exact: true })
       .click();
     await expect(
-      page.getByRole("radio", { name: "Selected documents", exact: true }),
+      page.getByRole("radio", { name: "All saved documents", exact: true }),
     ).toBeChecked();
     await expect(
       page.getByRole("checkbox", {
@@ -683,10 +700,13 @@ test.describe("M1 visible browser journey", () => {
         exact: true,
       }),
     ).not.toBeChecked();
-    await expect(submit).toBeDisabled();
+    await page
+      .getByLabel("Research question")
+      .fill("What did all sources report?");
+    await expect(submit).toBeEnabled();
     await expect(
       page.getByRole("button", { name: "Clear selection", exact: true }),
-    ).toBeDisabled();
+    ).toHaveCount(0);
     await page
       .getByRole("checkbox", {
         name: "Select document: Catalog source 1",
@@ -699,6 +719,17 @@ test.describe("M1 visible browser journey", () => {
         exact: true,
       }),
     ).toBeChecked();
+
+    const firstCheckbox = page.getByRole("checkbox", {
+      name: "Select document: Catalog source 1",
+      exact: true,
+    });
+    await firstCheckbox.uncheck();
+    await expect(
+      page.getByRole("radio", { name: "All saved documents", exact: true }),
+    ).toBeChecked();
+    await expect(submit).toBeEnabled();
+    await firstCheckbox.check();
 
     const titleButton = page
       .getByTestId("documents-scroll")
@@ -726,6 +757,7 @@ test.describe("M1 visible browser journey", () => {
     await original.close();
 
     await page.getByRole("button", { name: "Refresh documents" }).click();
+    await expandDocumentGroup(page);
     await expect(
       page.getByRole("checkbox", {
         name: "Select document: Catalog source 1",

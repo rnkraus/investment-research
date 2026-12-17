@@ -4,21 +4,26 @@ import { archiveCopy } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
 
 const selectClass =
-  "w-full min-w-0 rounded-lg border border-line-strong bg-surface px-2 py-1.5 font-normal disabled:opacity-50";
+  "w-full min-w-0 rounded-lg border border-line-strong bg-surface px-2 py-1.5 text-sm font-normal tracking-normal text-ink normal-case disabled:opacity-50";
+
+type ListFilterProps = {
+  readonly filters: DocumentListFilters;
+  readonly disabled: boolean;
+  readonly onChange: (filters: DocumentListFilters) => void;
+};
 
 export function DocumentListFilterControls({
   filters,
   disabled,
   onChange,
-}: {
-  readonly filters: DocumentListFilters;
-  readonly disabled: boolean;
-  readonly onChange: (filters: DocumentListFilters) => void;
-}) {
+}: ListFilterProps) {
   return (
-    <fieldset disabled={disabled} className="mt-3 space-y-2 text-xs text-muted">
+    <fieldset
+      disabled={disabled}
+      className="min-w-0 space-y-4 text-xs text-muted"
+    >
       <legend className="sr-only">Document list filters</legend>
-      <label className="grid min-w-0 gap-1 font-semibold">
+      <label className="grid min-w-0 gap-2 font-semibold tracking-wide text-subtle uppercase">
         {archiveCopy.documentCategory.label}
         <select
           className={selectClass}
@@ -35,53 +40,66 @@ export function DocumentListFilterControls({
           <DocumentCategoryOptions />
         </select>
       </label>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="grid min-w-0 gap-1 font-semibold">
-          Source format
-          <select
-            className={selectClass}
-            value={filters.media_type ?? ""}
-            onChange={(event) =>
-              onChange({
-                ...filters,
-                media_type: (event.target.value ||
-                  undefined) as DocumentListFilters["media_type"],
-              })
-            }
-          >
-            <option value="">All formats</option>
-            <option value="application/pdf">PDF</option>
-            <option value="text/plain">Pasted text</option>
-          </select>
-        </label>
-        <label className="grid min-w-0 gap-1 font-semibold">
-          Processing status
-          <select
-            className={selectClass}
-            value={filters.processing_state ?? ""}
-            onChange={(event) =>
-              onChange({
-                ...filters,
-                processing_state: (event.target.value ||
-                  undefined) as DocumentListFilters["processing_state"],
-              })
-            }
-          >
-            <option value="">All statuses</option>
-            {Object.entries(archiveCopy.catalog.statuses).map(
-              ([state, label]) => (
-                <option key={state} value={state}>
-                  {label}
-                </option>
-              ),
-            )}
-            <option value="NO_STATUS">
-              {archiveCopy.catalog.notProcessed}
-            </option>
-          </select>
-        </label>
-      </div>
-      <p>Filters this list. Select specific documents to narrow a question.</p>
+
+      <label className="grid min-w-0 gap-2 font-semibold tracking-wide text-subtle uppercase">
+        Source format
+        <select
+          className={selectClass}
+          value={filters.media_type ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...filters,
+              media_type: (event.target.value ||
+                undefined) as DocumentListFilters["media_type"],
+            })
+          }
+        >
+          <option value="">All formats</option>
+          <option value="application/pdf">PDF</option>
+          <option value="text/plain">Pasted text</option>
+        </select>
+      </label>
+      <p className="text-xs leading-5 text-subtle">
+        These filters apply to the document list only.
+      </p>
+    </fieldset>
+  );
+}
+
+export function ProcessingStatusFilter({
+  filters,
+  disabled,
+  onChange,
+}: ListFilterProps) {
+  return (
+    <fieldset
+      disabled={disabled}
+      className="min-w-0 border-t border-line py-5 text-xs text-muted"
+    >
+      <label className="grid min-w-0 gap-2 font-semibold tracking-wide text-subtle uppercase">
+        Processing status
+        <select
+          className={selectClass}
+          value={filters.processing_state ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...filters,
+              processing_state: (event.target.value ||
+                undefined) as DocumentListFilters["processing_state"],
+            })
+          }
+        >
+          <option value="">All statuses</option>
+          {Object.entries(archiveCopy.catalog.statuses).map(
+            ([state, label]) => (
+              <option key={state} value={state}>
+                {label}
+              </option>
+            ),
+          )}
+          <option value="NO_STATUS">{archiveCopy.catalog.notProcessed}</option>
+        </select>
+      </label>
     </fieldset>
   );
 }

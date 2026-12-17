@@ -142,67 +142,65 @@ export function DocumentDeletionPanel({
     batch?.receipts.filter((item) => item.state === "COMPLETED").length ?? 0;
   const complete = batch !== null && isDeletionComplete(batch);
 
+  const unavailable =
+    disabled ||
+    documents.length === 0 ||
+    confirmation !== null ||
+    batch !== null ||
+    busy;
+
   return (
-    <div className="mt-3">
-      <div className="relative flex items-center gap-2">
+    <>
+      <div
+        className="group/deletion-hint"
+        onPointerEnter={() => setHintDismissed(false)}
+      >
         <button
           type="button"
-          disabled={
-            disabled ||
-            documents.length === 0 ||
-            confirmation !== null ||
-            batch !== null ||
-            busy
-          }
+          aria-label={archiveCopy.catalog.deleteSelected}
+          aria-disabled={unavailable}
           aria-describedby={hintId}
+          onFocus={() => setHintDismissed(false)}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") setHintDismissed(true);
+          }}
           onClick={() => {
+            if (unavailable) return;
+            setHintDismissed(true);
             setConfirmation([...documents]);
             setRejected(false);
             onBusyChange(true);
           }}
-          className={`${buttonClass} border-danger-line text-danger`}
+          className="grid size-8 place-items-center rounded-lg text-muted hover:bg-danger-tint hover:text-danger focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:text-subtle aria-disabled:hover:bg-transparent"
         >
-          {archiveCopy.catalog.deleteSelected}
+          <svg
+            aria-hidden="true"
+            width="17"
+            height="17"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          >
+            <path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7" />
+          </svg>
         </button>
         <div
-          className="group/deletion-hint flex items-center self-stretch"
-          onPointerEnter={() => setHintDismissed(false)}
+          id={hintId}
+          role="tooltip"
+          className={`absolute inset-x-0 top-8 z-10 hidden pt-1 ${hintDismissed || confirmation ? "" : "group-hover/deletion-hint:block group-focus-within/deletion-hint:block"}`}
         >
-          <button
-            type="button"
-            aria-label={archiveCopy.catalog.deletionHelp}
-            aria-describedby={hintId}
-            onFocus={() => setHintDismissed(false)}
-            onClick={(event) => {
-              event.currentTarget.focus();
-              setHintDismissed(false);
-            }}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setHintDismissed(true);
-            }}
-            className="grid size-7 place-items-center rounded-full border border-line-strong text-xs font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            <span aria-hidden="true">i</span>
-          </button>
-          <div
-            id={hintId}
-            role="tooltip"
-            className={`absolute inset-x-0 top-full z-10 hidden pt-1 ${hintDismissed ? "" : "group-hover/deletion-hint:block group-focus-within/deletion-hint:block"}`}
-          >
-            <p className="rounded-lg border border-line-strong bg-surface-raised p-3 text-xs leading-5 text-ink shadow-lg">
-              {archiveCopy.catalog.deletionHint}
-            </p>
-          </div>
+          <p className="rounded-lg border border-line-strong bg-surface-raised p-3 text-xs leading-5 text-ink shadow-lg">
+            {archiveCopy.catalog.deletionHint}
+          </p>
         </div>
       </div>
-      <p className="mt-2 text-xs leading-5 text-muted">
-        {archiveCopy.catalog.description}
-      </p>
-
       {confirmation !== null ? (
         <section
           aria-labelledby={headingId}
-          className="mt-3 rounded-xl border border-danger-line bg-danger-tint p-4"
+          className="col-span-full min-w-0 mt-3 rounded-xl border border-danger-line bg-danger-tint p-4"
         >
           <h3 id={headingId} className="font-semibold text-danger">
             {archiveCopy.deletion.heading}
@@ -257,7 +255,11 @@ export function DocumentDeletionPanel({
         </section>
       ) : null}
 
-      <div aria-live="polite" aria-atomic="true">
+      <div
+        className="col-span-full min-w-0"
+        aria-live="polite"
+        aria-atomic="true"
+      >
         {rejected ? (
           <p role="alert" className="mt-3 text-sm text-danger">
             {archiveCopy.deletion.rejected}
@@ -340,6 +342,6 @@ export function DocumentDeletionPanel({
           </section>
         ) : null}
       </div>
-    </div>
+    </>
   );
 }

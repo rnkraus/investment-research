@@ -17,6 +17,8 @@ import {
 import { KeywordStrategySelect } from "./keyword-strategy-select";
 import { formatPublicationDate } from "./publication-date";
 
+import { FILTER_LIMIT } from "./archive-filters";
+
 type SearchState =
   | { readonly status: "LOADING" }
   | { readonly status: "ERROR"; readonly message: string }
@@ -58,6 +60,9 @@ export function ArchivePassageSearch({
   readonly disabled: boolean;
   readonly onSelectCompany: (company: CompanySummary) => void;
 }) {
+  const selectedIds = filters.company_id
+    ? [filters.company_id]
+    : (filters.company_ids ?? []);
   const queryId = useId();
   const modeId = useId();
   const request = useRef<AbortController | null>(null);
@@ -202,17 +207,19 @@ export function ArchivePassageSearch({
                     <button
                       type="button"
                       disabled={
-                        disabled || filters.company_id === company.company_id
+                        disabled ||
+                        selectedIds.length >= FILTER_LIMIT ||
+                        selectedIds.includes(company.company_id)
                       }
                       onClick={() => onSelectCompany(company)}
                       aria-label={
-                        filters.company_id === company.company_id
+                        selectedIds.includes(company.company_id)
                           ? undefined
                           : `Use as company filter for ${company.name}`
                       }
                       className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
                     >
-                      {filters.company_id === company.company_id
+                      {selectedIds.includes(company.company_id)
                         ? "Company selected"
                         : "Use as company filter"}
                     </button>

@@ -3,8 +3,10 @@
 import {
   type ReactNode,
   useEffect,
+  useEffectEvent,
   useId,
   useMemo,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -22,10 +24,16 @@ import {
 
 import { useConversations } from "./use-conversations";
 import { ConversationList } from "./conversation-list";
-import type { Scope } from "@/lib/api/conversations";
+import {
+  acceptsRestoredDocument,
+  archiveScopeReducer,
+  archiveScopeView,
+  initialArchiveScope,
+} from "./archive-scope";
 import { ArchivePassageSearch } from "./archive-passage-search";
 
 import { archiveCopy } from "./copy";
+import { selectionFilters } from "./archive-filters";
 import { CompanyFilter } from "./company-filter";
 import { OriginalViewer } from "./original-viewer";
 import { DocumentInfo } from "./document-info";
@@ -33,25 +41,20 @@ import { ScopeDocuments } from "./scope-documents";
 import { ContextChips, type ContextChip } from "./context-chips";
 import { DocumentCatalogRow } from "./document-catalog-row";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
-import { DocumentListFilterControls } from "./document-list-filters";
-import { groupCatalogDocuments, OTHER_DOCUMENT_GROUP } from "./document-groups";
+import {
+  DocumentListFilterControls,
+  ProcessingStatusFilter,
+} from "./document-list-filters";
+import { groupCatalogDocuments } from "./document-groups";
 import { DEFAULT_KEYWORD_STRATEGY } from "./keyword-strategy-select";
 import {
   DOCUMENT_SELECTION_LIMIT,
-  EMPTY_DOCUMENT_SELECTION,
-  getResearchDocumentIds,
-  getDeletionDocumentIds,
   isDocumentSelectable,
-  resetDocumentSelection,
-  toggleDocumentSelection,
-  type DocumentSelection,
+  documentGroupState,
 } from "./document-selection";
 import { ResearchWorkflow } from "./research-workflow";
 import { SourceAttributionFilter } from "./source-attribution-filter";
-import {
-  PublicationDateFilter,
-  type PublicationDates,
-} from "./publication-date-filter";
+import { PublicationDateFilter } from "./publication-date-filter";
 
 import { ArchiveSidebarTabs } from "./archive-sidebar-tabs";
 import { WorkspaceSidebar } from "./workspace-sidebar";
@@ -79,33 +82,45 @@ export function ArchiveResearch({
   const [workspaceView, setWorkspaceView] = useState<"research" | "search">(
     "research",
   );
-  const [company, setCompany] = useState<CompanySummary | null>(null);
+  const [scopeState, dispatch] = useReducer(
+    archiveScopeReducer,
+    initialArchiveScope,
+  );
+  const {
+    companies,
+    attributions,
+    publicationDates,
+    listFilters,
+    selection,
+    focus,
+    scopeWarning,
+    notice,
+  } = scopeState;
   const [archiveSearchMode, setArchiveSearchMode] =
     useState<ArchiveSearchMode>("keyword");
   const [archiveKeywordStrategy, setArchiveKeywordStrategy] =
     useState<LexicalSearchStrategy>(DEFAULT_KEYWORD_STRATEGY);
-  const companyId = company?.company_id;
-  const [publicationDates, setPublicationDates] = useState<PublicationDates>(
-    {},
-  );
-  const [sourceAttribution, setSourceAttribution] =
-    useState<SourceAttributionChoice | null>(null);
+  // Renaming a company must not reset a restored document selection.
+  const companyKey = companies.map((item) => item.company_id).join(",");
   const filters = useMemo(
     () => ({
       ...publicationDates,
-      company_id: companyId,
-      source_attribution: sourceAttribution?.value,
-      source_attribution_kind: sourceAttribution?.kind,
+      ...selectionFilters(
+        companyKey ? companyKey.split(",") : [],
+        attributions,
+      ),
     }),
-    [publicationDates, companyId, sourceAttribution],
+    [publicationDates, companyKey, attributions],
   );
   const hasPublicationFilter =
     filters.published_from != null || filters.published_to != null;
-  const [listFilters, setListFilters] = useState<DocumentListFilters>({});
   const catalogFilters = useMemo(
     () => ({ ...filters, ...listFilters }),
     [filters, listFilters],
   );
+  function changeListFilters(nextFilters: DocumentListFilters) {
+    dispatch({ type: "list", filters: nextFilters });
+  }
   const hasListFilter =
     listFilters.document_type != null ||
     listFilters.media_type != null ||
@@ -115,14 +130,53 @@ export function ArchiveResearch({
     version: string;
     action: "edit" | "original";
   } | null>(null);
-  const [documents, setDocuments] = useState<readonly DocumentCatalogEntry[]>(
-    [],
-  );
-  const [cursor, setCursor] = useState<DocumentListCursor | null>();
-  const [selection, setSelection] = useState<DocumentSelection>(
-    EMPTY_DOCUMENT_SELECTION,
-  );
-  const [focus, setFocus] = useState<readonly DocumentCatalogEntry[]>([]);
+  const [pageData, setPageData] = useState<{
+    filters: typeof catalogFilters;
+    documents: readonly DocumentCatalogEntry[];
+    cursor?: DocumentListCursor | null;
+    others?: readonly DocumentCatalogEntry[];
+    otherCursor?: DocumentListCursor | null;
+    otherFailed?: boolean;
+  }>();
+  // Never apply a new filter's checkmarks to the previous request's rows.
+  const currentPage =
+    pageData?.filters === catalogFilters ? pageData : undefined;
+  const documents = currentPage?.documents ?? [];
+  const cursor = currentPage?.cursor;
+  function updateRows(
+    transform: (
+      rows: readonly DocumentCatalogEntry[],
+    ) => readonly DocumentCatalogEntry[],
+  ) {
+    setPageData(
+      (current) =>
+        current && {
+          ...current,
+          documents: transform(current.documents),
+          others: current.others && transform(current.others),
+        },
+    );
+  }
+  const {
+    filterSelection,
+    displayedSelection,
+    selectedIds,
+    hideUnselected,
+    includeOthers,
+    inScopeIds,
+    visibleDocuments,
+    canPaginate,
+    documentIds,
+    focusConflict,
+    canAddFocus,
+    focusIds,
+    deletionDocuments,
+  } = archiveScopeView(scopeState, documents, currentPage?.others);
+  // Finish the filtered result first so membership always comes from the API.
+  const loadingOthers = !!currentPage && !cursor && includeOthers;
+  const moreOthers = loadingOthers && currentPage.otherCursor !== null;
+  const groups = groupCatalogDocuments(visibleDocuments, companies);
+  const showNextPage = (cursor && canPaginate) || moreOthers;
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isResearching, setIsResearching] = useState(false);
@@ -130,12 +184,17 @@ export function ArchiveResearch({
   const [answerResetKey, setAnswerResetKey] = useState(0);
   const [updatedTitle, setUpdatedTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
-  const [selectionWasReset, setSelectionWasReset] = useState(false);
+  const listFailed = failed || (loadingOthers && currentPage.otherFailed);
+  const catalog = useRef<HTMLElement>(null);
+  const endOfList = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
+  const visitedPages = useRef(new Set<string>());
+  const [selectingGroup, setSelectingGroup] = useState(false);
+  const controlsLocked = isResearching || isDeleting || selectingGroup;
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const restore = useRef<Scope | null>(null);
+  const pendingRestore = useEffectEvent(() => scopeState.pending);
   const [resetVersion, bumpReset] = useState(0);
-  const [scopeWarning, setScopeWarning] = useState(false);
   const [canLeaveStream, setCanLeaveStream] = useState(false);
   const chat = useConversations((detail) => {
     if (isImportOpen) closeImport();
@@ -144,36 +203,18 @@ export function ArchiveResearch({
     setIsResearching(false);
     setCanLeaveStream(false);
     setAnswerResetKey((n) => n + 1);
-    setListFilters({});
-    resetContext();
     const last = detail?.turns.at(-1);
     const context = last?.context;
-    if (context?.restorable && context.filters.temporal_mode === "CURRENT") {
-      const f = context.filters;
-      restore.current = f;
-      const companyId = f.company_id;
-      if (companyId)
-        setCompany(
-          documents
-            .flatMap((doc) => doc.companies ?? [])
-            .find((item) => item.company_id === companyId) ?? {
-            company_id: companyId,
-            created_at: detail!.created_at,
-            name: "Company " + companyId.slice(0, 8),
-          },
-        );
-      setPublicationDates({
-        published_from: f.published_from,
-        published_to: f.published_to,
-      });
-      if (f.source_attribution && f.source_attribution_kind)
-        setSourceAttribution({
-          kind: f.source_attribution_kind,
-          value: f.source_attribution,
-        });
-    } else if (last) {
-      setScopeWarning(true);
-    }
+    const saved =
+      context?.restorable && context.filters.temporal_mode === "CURRENT"
+        ? context.filters
+        : undefined;
+    dispatch({
+      type: "chat",
+      saved,
+      createdAt: detail?.created_at ?? "",
+      unavailable: !!last && !saved,
+    });
     setIsLoading(true);
     setRefreshCount((n) => n + 1);
     window.document
@@ -192,7 +233,7 @@ export function ArchiveResearch({
       >
     >,
   ) {
-    setDocuments((current) =>
+    updateRows((current) =>
       current.map((entry) =>
         entry.document_id === document.document_id &&
         entry.document_version_id === document.document_version_id
@@ -203,10 +244,8 @@ export function ArchiveResearch({
   }
 
   function updateCompanyMetadata(updated: CompanySummary) {
-    setCompany((current) =>
-      current?.company_id === updated.company_id ? updated : current,
-    );
-    setDocuments((current) =>
+    dispatch({ type: "rename", company: updated });
+    updateRows((current) =>
       current.map((entry) =>
         entry.companies?.some(
           (assigned) => assigned.company_id === updated.company_id,
@@ -222,31 +261,35 @@ export function ArchiveResearch({
     );
   }
 
-  function selectCompany(nextCompany: CompanySummary | null) {
-    setSelection(EMPTY_DOCUMENT_SELECTION);
-    setCompany(nextCompany);
+  function selectCompanies(next: readonly CompanySummary[]) {
+    dispatch({ type: "companies", companies: next });
+  }
+
+  function selectAttributions(next: readonly SourceAttributionChoice[]) {
+    dispatch({ type: "attributions", attributions: next });
   }
 
   useEffect(() => {
     const controller = new AbortController();
-    request.current?.abort();
+    const saved = pendingRestore();
     request.current = controller;
+    const visited = new Set<string>();
+    visitedPages.current = visited;
 
     async function loadFirstPage() {
+      setLoadingMore(false);
+      setSelectingGroup(false);
       setIsLoading(true);
       setFailed(false);
-      setDocuments([]);
+      setPageData(undefined);
       setPanel(null);
-      setCursor(undefined);
-      setSelectionWasReset(true);
-      setSelection(resetDocumentSelection);
+      dispatch({ type: "refresh" });
       try {
         let page = await apiClient.listDocuments(
           undefined,
           controller.signal,
           catalogFilters,
         );
-        const saved = restore.current;
         const loaded = [...page.items];
         if (saved) {
           const required = new Set([
@@ -255,11 +298,10 @@ export function ArchiveResearch({
           ]);
           const collect = () => {
             for (const doc of page.items)
-              if (doc.processing?.state === "SEARCHABLE")
+              if (acceptsRestoredDocument(saved, doc))
                 required.delete(doc.document_id);
           };
           collect();
-          const visited = new Set<string>();
           while (
             required.size &&
             page.next_cursor &&
@@ -277,28 +319,20 @@ export function ArchiveResearch({
             collect();
           }
           if (controller.signal.aborted) return;
-          restore.current = null;
-          const owner = loaded
-            .flatMap((doc) => doc.companies ?? [])
-            .find((c) => c.company_id === saved.company_id);
-          if (owner) setCompany(owner);
-          if (required.size) setScopeWarning(true);
-          else {
-            const byId = new Map(loaded.map((doc) => [doc.document_id, doc]));
-            setFocus(
-              (saved.focus_document_ids ?? []).map((id) => byId.get(id)!),
-            );
-            if (saved.document_ids.length)
-              setSelection({
-                scope: "SELECTED",
-                documents: saved.document_ids.map((id) => byId.get(id)!),
-              });
-            setSelectionWasReset(false);
-          }
         }
         if (!controller.signal.aborted) {
-          setDocuments(loaded);
-          setCursor(page.next_cursor);
+          if (
+            page.next_cursor &&
+            visited.has(JSON.stringify(page.next_cursor))
+          ) {
+            throw new Error("Repeated archive page");
+          }
+          if (saved) dispatch({ type: "loaded", saved, catalog: loaded });
+          setPageData({
+            filters: catalogFilters,
+            documents: loaded,
+            cursor: page.next_cursor,
+          });
         }
       } catch {
         if (!controller.signal.aborted) {
@@ -314,63 +348,170 @@ export function ArchiveResearch({
     void loadFirstPage();
     return () => {
       controller.abort();
-      request.current?.abort();
     };
   }, [refreshKey, refreshCount, catalogFilters]);
 
-  async function loadMore() {
-    if (cursor == null || isLoading) {
-      return;
+  function changeCatalogSelection(
+    target: { groupKey: string } | { document: DocumentCatalogEntry },
+    checked: boolean,
+  ) {
+    if (!checked && "groupKey" in target) {
+      const company = companies.find(
+        (item) => target.groupKey === `company:${item.company_id}`,
+      );
+      if (company) {
+        dispatch({ type: "remove-company", companyId: company.company_id });
+        return;
+      }
     }
-    const controller = new AbortController();
-    request.current?.abort();
-    request.current = controller;
-    setIsLoading(true);
+    function apply(all: readonly DocumentCatalogEntry[]) {
+      const items =
+        "document" in target
+          ? [target.document]
+          : groupCatalogDocuments(all, companies).find(
+              (group) => group.key === target.groupKey,
+            )?.documents;
+      if (items) dispatch({ type: "check", items, checked, catalog: all });
+    }
+    if (cursor && (filterSelection || (checked && "groupKey" in target))) {
+      void loadMore(apply);
+    } else {
+      apply(documents);
+    }
+  }
+
+  async function loadMore(
+    onComplete?: (all: readonly DocumentCatalogEntry[]) => void,
+  ) {
+    const controller = request.current;
+    if (
+      !controller ||
+      controller.signal.aborted ||
+      (!cursor && !moreOthers) ||
+      isLoading ||
+      loadingMore
+    )
+      return;
+    const start = loadingOthers ? currentPage.otherCursor : cursor;
+    const cursorKey = (value: DocumentListCursor | null | undefined) =>
+      (loadingOthers ? "others:" : "") + JSON.stringify(value);
+    const key = cursorKey(start);
+    const visited = visitedPages.current;
+    if (visited.has(key)) return;
+    const pending = new Set<string>();
+    const additions = new Map<string, DocumentCatalogEntry>();
+    setLoadingMore(true);
+    setSelectingGroup(onComplete !== undefined);
     setFailed(false);
     try {
-      const page = await apiClient.listDocuments(
-        cursor,
-        controller.signal,
-        catalogFilters,
-      );
-      if (!controller.signal.aborted) {
-        setDocuments((current) => {
-          const merged = new Map(
-            current.map((item) => [item.document_id, item]),
-          );
-          for (const item of page.items) {
-            merged.set(item.document_id, item);
-          }
-          return [...merged.values()];
-        });
-        setCursor(page.next_cursor);
+      let next = start;
+      do {
+        const pageKey = cursorKey(next);
+        pending.add(pageKey);
+        visited.add(pageKey);
+        const page = await apiClient.listDocuments(
+          next ?? undefined,
+          controller.signal,
+          loadingOthers
+            ? { ...publicationDates, ...listFilters }
+            : catalogFilters,
+        );
+        if (controller.signal.aborted) return;
+        next = page.next_cursor ?? null;
+        if (next && visited.has(cursorKey(next))) {
+          throw new Error("Repeated archive page");
+        }
+        for (const item of page.items) additions.set(item.document_id, item);
+      } while (onComplete !== undefined && next);
+
+      function merge(current: readonly DocumentCatalogEntry[]) {
+        const merged = new Map(current.map((item) => [item.document_id, item]));
+        for (const item of additions.values())
+          merged.set(item.document_id, item);
+        return [...merged.values()];
       }
+      setPageData((current) => {
+        if (!current || current.filters !== catalogFilters) return current;
+        if (loadingOthers) {
+          return {
+            ...current,
+            others: merge(current.others ?? []),
+            otherCursor: next,
+            otherFailed: false,
+          };
+        }
+        return {
+          ...current,
+          documents: merge(current.documents),
+          cursor: next,
+        };
+      });
+      onComplete?.(merge(documents));
     } catch {
       if (!controller.signal.aborted) {
-        setFailed(true);
+        for (const pageKey of pending) visited.delete(pageKey);
+        if (loadingOthers) {
+          setPageData(
+            (current) => current && { ...current, otherFailed: true },
+          );
+        } else setFailed(true);
       }
     } finally {
       if (!controller.signal.aborted) {
-        setIsLoading(false);
+        setLoadingMore(false);
+        setSelectingGroup(false);
       }
     }
   }
 
-  const documentIds = getResearchDocumentIds(selection);
-  const deletionDocumentIds = getDeletionDocumentIds(selection);
-  const focusIds = focus.map((item) => item.document_id);
-  const focusConflict = focus.some(
-    (item) =>
-      !documents.some(
-        (doc) =>
-          doc.document_id === item.document_id &&
-          doc.document_version_id === item.document_version_id &&
-          doc.processing?.state === "SEARCHABLE",
-      ) ||
-      (selection.scope === "SELECTED" &&
-        !documentIds?.includes(item.document_id)),
-  );
+  const fetchNextPage = useEffectEvent(() => {
+    if (!listFailed) void loadMore();
+  });
+
+  useEffect(() => {
+    const root = catalog.current;
+    const end = endOfList.current;
+    if (
+      !root ||
+      !end ||
+      !showNextPage ||
+      isLoading ||
+      loadingMore ||
+      listFailed
+    )
+      return;
+    if (moreOthers && currentPage?.otherCursor === undefined) {
+      fetchNextPage();
+      return;
+    }
+    let active = true;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (active && entries.some((entry) => entry.isIntersecting)) {
+          active = false;
+          observer.disconnect();
+          fetchNextPage();
+        }
+      },
+      { root, rootMargin: "0px 0px 180px 0px" },
+    );
+    observer.observe(end);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [
+    currentPage?.otherCursor,
+    moreOthers,
+    isLoading,
+    loadingMore,
+    listFailed,
+    showNextPage,
+  ]);
+
   const researchDocumentIds =
+    selectingGroup ||
+    scopeState.pending ||
     scopeWarning ||
     chat.loading ||
     chat.writing ||
@@ -382,46 +523,32 @@ export function ArchiveResearch({
         ? undefined
         : documentIds;
 
-  const currentDoc = documents.find(
+  const currentDoc = (
+    currentPage?.others ? [...documents, ...currentPage.others] : documents
+  ).find(
     (doc) =>
       doc.document_id === panel?.id &&
       doc.document_version_id === panel.version,
   );
   const isSelected = (doc: DocumentCatalogEntry) =>
-    selection.documents.some((item) => item.document_id === doc.document_id);
+    selectedIds.has(doc.document_id);
   const isFocused = (doc: DocumentCatalogEntry) =>
     focusIds.includes(doc.document_id);
   const selectionDisabled = (doc: DocumentCatalogEntry) =>
     isLoading ||
+    !inScopeIds.has(doc.document_id) ||
+    (filterSelection && (loadingMore || failed)) ||
     !isDocumentSelectable(doc) ||
     (!isSelected(doc) &&
       selection.documents.length >= DOCUMENT_SELECTION_LIMIT);
   const focusDisabled = (doc: DocumentCatalogEntry) =>
     isLoading ||
-    doc.processing?.state !== "SEARCHABLE" ||
     (!isFocused(doc) &&
-      (focus.length >= 3 ||
-        (selection.scope === "SELECTED" && !isSelected(doc))));
-  function toggleSelection(doc: DocumentCatalogEntry) {
-    setSelection((current) => toggleDocumentSelection(current, doc));
-    setSelectionWasReset(false);
-  }
-  function toggleFocus(doc: DocumentCatalogEntry) {
-    setFocus((prev) =>
-      prev.some((item) => item.document_id === doc.document_id)
-        ? prev.filter((item) => item.document_id !== doc.document_id)
-        : prev.length < 3
-          ? [...prev, doc]
-          : prev,
-    );
+      (!inScopeIds.has(doc.document_id) || !canAddFocus(doc)));
+  function toggleFocus(document: DocumentCatalogEntry) {
+    dispatch({ type: "focus", document });
   }
   const chips: ContextChip[] = [];
-  if (company)
-    chips.push({
-      key: "company",
-      label: company.name,
-      remove: () => selectCompany(null),
-    });
   if (hasPublicationFilter)
     chips.push({
       key: "date",
@@ -429,19 +556,13 @@ export function ArchiveResearch({
         (publicationDates.published_from ?? "Any start") +
         " – " +
         (publicationDates.published_to ?? "any end"),
-      remove: () => setPublicationDates({}),
-    });
-  if (sourceAttribution)
-    chips.push({
-      key: "author",
-      label: sourceAttribution.value,
-      remove: () => setSourceAttribution(null),
+      remove: () => dispatch({ type: "dates", dates: {} }),
     });
   if (selection.scope === "SELECTED")
     chips.push({
       key: "selection",
       label: selection.documents.length + " selected",
-      remove: () => setSelection(EMPTY_DOCUMENT_SELECTION),
+      remove: () => dispatch({ type: "clear-selection" }),
     });
   for (const doc of focus)
     chips.push({
@@ -450,14 +571,7 @@ export function ArchiveResearch({
       remove: () => toggleFocus(doc),
     });
   function resetContext() {
-    restore.current = null;
-    setScopeWarning(false);
-    setSelection(EMPTY_DOCUMENT_SELECTION);
-    setFocus([]);
-    setCompany(null);
-    setPublicationDates({});
-    setSourceAttribution(null);
-    setSelectionWasReset(false);
+    dispatch({ type: "reset" });
   }
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
@@ -473,17 +587,22 @@ export function ArchiveResearch({
           chats={
             <ConversationList
               chat={chat}
-              locked={isDeleting || (isResearching && !canLeaveStream)}
+              locked={
+                selectingGroup ||
+                isDeleting ||
+                (isResearching && !canLeaveStream)
+              }
             />
           }
         >
           {newDocument}
           <section
             aria-labelledby="catalog-heading"
+            ref={catalog}
             data-testid="documents-scroll"
             className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 flex-1"
           >
-            <div className="flex items-start justify-between gap-3">
+            <div className="relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1">
               <h2
                 id="catalog-heading"
                 className="text-base font-semibold tracking-tight text-ink"
@@ -492,114 +611,180 @@ export function ArchiveResearch({
               </h2>
               <button
                 type="button"
-                disabled={isLoading || isResearching || isDeleting}
+                disabled={isLoading || controlsLocked}
                 onClick={() => setRefreshCount((current) => current + 1)}
-                className="shrink-0 rounded-lg border border-line-strong px-2 py-1.5 text-xs font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+                aria-label={archiveCopy.catalog.refresh}
+                title={archiveCopy.catalog.refresh}
+                className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
               >
-                {archiveCopy.catalog.refresh}
+                <svg
+                  aria-hidden="true"
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
+                </svg>
               </button>
+              <DocumentDeletionPanel
+                documents={deletionDocuments}
+                disabled={
+                  isLoading || failed || isResearching || selectingGroup
+                }
+                onBusyChange={setIsDeleting}
+                onArchiveChanged={() => {
+                  chat.purge();
+                  dispatch({ type: "refresh" });
+                  setAnswerResetKey((current) => current + 1);
+                  setRefreshCount((current) => current + 1);
+                }}
+              />
             </div>
-
-            <DocumentListFilterControls
-              filters={listFilters}
-              disabled={isResearching || isDeleting}
-              onChange={(nextFilters) => {
-                setSelection(resetDocumentSelection);
-                setListFilters(nextFilters);
-              }}
-            />
-            <DocumentDeletionPanel
-              documents={
-                deletionDocumentIds === undefined ? [] : selection.documents
-              }
-              disabled={isLoading || failed || isResearching}
-              onBusyChange={setIsDeleting}
-              onArchiveChanged={() => {
-                chat.purge();
-                setSelection(resetDocumentSelection);
-                setAnswerResetKey((current) => current + 1);
-                setRefreshCount((current) => current + 1);
-              }}
-            />
-
-            <fieldset
-              className="min-w-0 w-full"
-              disabled={isResearching || isDeleting}
-            >
+            <div className="mt-2 flex items-center gap-2 whitespace-nowrap text-xs leading-5">
+              {(selection.scope === "SELECTED" || filterSelection) && (
+                <button
+                  type="button"
+                  disabled={
+                    controlsLocked || displayedSelection.documents.length === 0
+                  }
+                  onClick={() => dispatch({ type: "clear-selection" })}
+                  className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle"
+                >
+                  {archiveCopy.catalog.clearSelection}
+                </button>
+              )}
+              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-accent"
+                  checked={hideUnselected}
+                  onChange={(event) =>
+                    dispatch({
+                      type: "visibility",
+                      hide: event.currentTarget.checked,
+                    })
+                  }
+                />
+                {archiveCopy.catalog.hideUnselected}
+              </label>
+            </div>
+            <fieldset className="min-w-0 w-full" disabled={controlsLocked}>
               <legend className="sr-only">{archiveCopy.catalog.heading}</legend>
 
+              {notice === "limit" &&
+                selection.documents.length < DOCUMENT_SELECTION_LIMIT && (
+                  <p role="alert" className="mt-2 text-sm text-muted">
+                    {archiveCopy.catalog.selectionLimit}
+                  </p>
+                )}
               <div className="mt-4">
                 <div className="space-y-2">
-                  {groupCatalogDocuments(documents).map((group) => (
-                    <details
-                      className="group/documents"
-                      key={group.key}
-                      open={group.key === OTHER_DOCUMENT_GROUP}
-                    >
-                      <summary className="flex cursor-pointer list-none items-start gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold text-subtle hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
-                        <span
-                          aria-hidden="true"
-                          className="shrink-0 text-accent transition-transform group-open/documents:rotate-90"
-                        >
-                          ›
-                        </span>
-                        <span className="min-w-0 truncate" title={group.label}>
-                          {group.label}
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="ml-auto tabular-nums"
-                        >
-                          {group.documents.length}
-                        </span>
-                      </summary>
-                      <ul className="mt-1">
-                        {group.documents.map((document) => {
-                          return (
-                            <DocumentCatalogRow
-                              key={document.document_id}
-                              document={document}
-                              active={currentDoc === document}
-                              selected={isSelected(document)}
-                              selectionDisabled={selectionDisabled(document)}
-                              focused={isFocused(document)}
-                              focusDisabled={focusDisabled(document)}
-                              onSelect={() => toggleSelection(document)}
-                              onFocusToggle={
-                                workspaceView === "research"
-                                  ? () => toggleFocus(document)
-                                  : undefined
-                              }
-                              onOpen={(action) => {
-                                if (isImportOpen) closeImport();
-                                setPanel({
-                                  id: document.document_id,
-                                  version: document.document_version_id,
-                                  action,
-                                });
-                                window.document
-                                  .querySelector<HTMLDialogElement>(
-                                    'dialog[aria-label="Documents and chats"]:modal',
-                                  )
-                                  ?.close();
-                              }}
-                            />
-                          );
-                        })}
-                      </ul>
-                    </details>
-                  ))}
+                  {groups.map((group) => {
+                    const state = documentGroupState(
+                      selectedIds,
+                      group.documents.filter((doc) =>
+                        inScopeIds.has(doc.document_id),
+                      ),
+                    );
+                    return (
+                      <div className="relative" key={group.key}>
+                        <input
+                          type="checkbox"
+                          className="absolute left-2 top-1.5 z-10 size-4 cursor-pointer accent-accent disabled:cursor-not-allowed"
+                          aria-label={`Select group: ${group.label}`}
+                          checked={state.checked}
+                          ref={(node) => {
+                            if (node) node.indeterminate = state.partial;
+                          }}
+                          disabled={
+                            isLoading ||
+                            loadingMore ||
+                            failed ||
+                            (state.disabled && !cursor)
+                          }
+                          onChange={(event) => {
+                            const checked = event.currentTarget.checked;
+                            changeCatalogSelection(
+                              { groupKey: group.key },
+                              checked,
+                            );
+                          }}
+                        />
+                        <details className="group/documents">
+                          <summary className="ml-7 flex cursor-pointer list-none items-start gap-2 rounded-lg pl-1 pr-2 py-1.5 text-xs font-semibold text-subtle hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+                            <span
+                              aria-hidden="true"
+                              className="shrink-0 text-accent transition-transform group-open/documents:rotate-90"
+                            >
+                              ›
+                            </span>
+                            <span
+                              className="min-w-0 truncate"
+                              title={group.label}
+                            >
+                              {group.label}
+                            </span>
+                            <span
+                              aria-hidden="true"
+                              className="ml-auto tabular-nums"
+                            >
+                              {group.documents.length}
+                            </span>
+                          </summary>
+                          <ul className="mt-1">
+                            {group.documents.map((document) => {
+                              return (
+                                <DocumentCatalogRow
+                                  key={document.document_id}
+                                  document={document}
+                                  active={currentDoc === document}
+                                  selected={isSelected(document)}
+                                  selectionDisabled={selectionDisabled(
+                                    document,
+                                  )}
+                                  focused={isFocused(document)}
+                                  focusDisabled={focusDisabled(document)}
+                                  onSelect={() =>
+                                    changeCatalogSelection(
+                                      { document },
+                                      !isSelected(document),
+                                    )
+                                  }
+                                  onFocusToggle={
+                                    workspaceView === "research"
+                                      ? () => toggleFocus(document)
+                                      : undefined
+                                  }
+                                  onOpen={(action) => {
+                                    if (isImportOpen) closeImport();
+                                    setPanel({
+                                      id: document.document_id,
+                                      version: document.document_version_id,
+                                      action,
+                                    });
+                                    window.document
+                                      .querySelector<HTMLDialogElement>(
+                                        'dialog[aria-label="Documents and chats"]:modal',
+                                      )
+                                      ?.close();
+                                  }}
+                                />
+                              );
+                            })}
+                          </ul>
+                        </details>
+                      </div>
+                    );
+                  })}
                 </div>
-                {cursor != null ? (
-                  <button
-                    type="button"
-                    disabled={isLoading}
-                    onClick={() => void loadMore()}
-                    className="mt-4 rounded-xl border border-line-strong px-4 py-2 text-sm font-semibold text-muted focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                  >
-                    {archiveCopy.catalog.loadMore}
-                  </button>
-                ) : null}
+                {showNextPage && (
+                  <div ref={endOfList} aria-hidden="true" className="h-px" />
+                )}
               </div>
             </fieldset>
 
@@ -609,22 +794,37 @@ export function ArchiveResearch({
                   {archiveCopy.catalog.documentUpdated} {updatedTitle}
                 </p>
               )}
-              {isLoading ? (
+              {isLoading || loadingMore ? (
                 <p role="status">{archiveCopy.catalog.loading}</p>
               ) : null}
-              {failed ? (
+              {listFailed ? (
                 <p role="alert" className="text-danger">
                   {archiveCopy.catalog.unavailable}
                 </p>
               ) : null}
-              {!isLoading && !failed && documents.length === 0 ? (
+              {listFailed && showNextPage && (
+                <button
+                  type="button"
+                  className="mt-2 text-sm font-semibold text-accent underline"
+                  onClick={() => void loadMore()}
+                >
+                  {archiveCopy.catalog.retryPage}
+                </button>
+              )}
+              {!isLoading &&
+              !loadingMore &&
+              !listFailed &&
+              !showNextPage &&
+              visibleDocuments.length === 0 ? (
                 <p>
-                  {companyId !== undefined ||
-                  hasPublicationFilter ||
-                  sourceAttribution !== null ||
-                  hasListFilter
-                    ? "No saved documents match the current filters."
-                    : archiveCopy.catalog.empty}
+                  {hideUnselected && documents.length > 0
+                    ? archiveCopy.catalog.noSelection
+                    : companies.length > 0 ||
+                        hasPublicationFilter ||
+                        attributions.length > 0 ||
+                        hasListFilter
+                      ? "No saved documents match the current filters."
+                      : archiveCopy.catalog.empty}
                 </p>
               ) : null}
               {selection.documents.length >= DOCUMENT_SELECTION_LIMIT ? (
@@ -731,7 +931,7 @@ export function ArchiveResearch({
                       }
                     }}
                     onAttributionSaved={({ author_name, username }) => {
-                      if (sourceAttribution !== null) {
+                      if (attributions.length > 0) {
                         setRefreshCount((current) => current + 1);
                       } else {
                         updateDocument(currentDoc, {
@@ -741,16 +941,18 @@ export function ArchiveResearch({
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}
-                    onAssignmentsSaved={(companies) => {
+                    onAssignmentsSaved={(assignments) => {
                       if (
-                        companyId !== undefined &&
-                        !companies.some(
-                          (assigned) => assigned.company_id === companyId,
+                        companies.length > 0 &&
+                        !assignments.some((assigned) =>
+                          companies.some(
+                            (item) => item.company_id === assigned.company_id,
+                          ),
                         )
                       ) {
                         setRefreshCount((current) => current + 1);
                       } else {
-                        updateDocument(currentDoc, { companies });
+                        updateDocument(currentDoc, { companies: assignments });
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}
@@ -778,8 +980,8 @@ export function ArchiveResearch({
               onModeChange={setArchiveSearchMode}
               lexicalStrategy={archiveKeywordStrategy}
               onLexicalStrategyChange={setArchiveKeywordStrategy}
-              disabled={isResearching || isDeleting}
-              onSelectCompany={selectCompany}
+              disabled={controlsLocked}
+              onSelectCompany={(item) => selectCompanies([...companies, item])}
             />
           </section>
           <div
@@ -790,7 +992,7 @@ export function ArchiveResearch({
               contextChips={
                 <ContextChips
                   chips={chips}
-                  disabled={isResearching || isDeleting}
+                  disabled={controlsLocked}
                   reset={() => {
                     resetContext();
                     bumpReset((v) => v + 1);
@@ -825,7 +1027,7 @@ export function ArchiveResearch({
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-6"
         >
           <fieldset
-            disabled={isResearching || isDeleting}
+            disabled={controlsLocked}
             className="min-w-0 border-b border-line pb-5"
             hidden={workspaceView !== "research"}
           >
@@ -842,150 +1044,87 @@ export function ArchiveResearch({
                     type="radio"
                     name={scopeName}
                     checked={selection.scope === scope}
-                    onChange={() => {
-                      setSelection((current) => ({
-                        scope,
-                        documents: scope === "ALL" ? [] : current.documents,
-                      }));
-                      setSelectionWasReset(false);
-                    }}
+                    onChange={() => dispatch({ type: "scope", scope })}
                     className="accent-accent"
                   />
                   {scope === "ALL"
-                    ? hasPublicationFilter
+                    ? hasPublicationFilter || attributions.length > 0
                       ? "All documents matching the filters"
-                      : companyId === undefined
+                      : companies.length === 0
                         ? archiveCopy.research.archiveScope
-                        : "All documents for this company"
+                        : companies.length === 1
+                          ? "All documents for this company"
+                          : "All documents for these companies"
                     : archiveCopy.research.documentScope}
                 </label>
               ))}
-              <button
-                type="button"
-                disabled={selection.documents.length === 0}
-                onClick={() => {
-                  setSelection(resetDocumentSelection);
-                  setSelectionWasReset(false);
-                }}
-                className="text-xs font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle"
-              >
-                {archiveCopy.catalog.clearSelection}
-              </button>
-            </div>
-            <div
-              aria-live="polite"
-              className="mt-2 text-xs leading-5 text-muted"
-            >
-              {selection.scope === "SELECTED" ? (
-                <p>
-                  {archiveCopy.catalog.selected}: {selection.documents.length}.{" "}
-                  {documentIds === undefined
-                    ? archiveCopy.catalog.selectionRequired
-                    : ""}
-                </p>
-              ) : null}
-              {selectionWasReset && selection.scope === "SELECTED" ? (
-                <p>{archiveCopy.catalog.selectionReset}</p>
-              ) : null}
             </div>
             {selection.scope === "SELECTED" && (
-              <ScopeDocuments
-                label="Include in search"
-                documents={documents.filter(
-                  (doc) => doc.processing?.state === "SEARCHABLE",
+              <div
+                aria-live="polite"
+                className="mt-2 text-xs leading-5 text-muted"
+              >
+                {selection.documents.length > 0 && (
+                  <details>
+                    <summary className="cursor-pointer rounded font-medium text-accent focus-visible:outline-2 focus-visible:outline-accent">
+                      {archiveCopy.catalog.selected}:{" "}
+                      {selection.documents.length}.
+                    </summary>
+                    <ScopeDocuments documents={selection.documents} />
+                  </details>
                 )}
-                checked={isSelected}
-                disabled={selectionDisabled}
-                toggle={toggleSelection}
-              />
+                {notice === "reset" ? (
+                  <p>{archiveCopy.catalog.selectionReset}</p>
+                ) : documentIds === undefined ? (
+                  <p>{archiveCopy.catalog.selectionRequired}</p>
+                ) : null}
+              </div>
             )}
-          </fieldset>{" "}
+          </fieldset>
           <div className="grid grid-cols-1 gap-4 py-5">
+            <DocumentListFilterControls
+              filters={listFilters}
+              disabled={controlsLocked}
+              onChange={changeListFilters}
+            />
             <CompanyFilter
-              company={company}
-              disabled={isResearching || isDeleting}
-              onChange={selectCompany}
+              companies={companies}
+              disabled={controlsLocked}
+              onChange={selectCompanies}
+            />
+            <SourceAttributionFilter
+              selected={attributions}
+              disabled={controlsLocked}
+              onChange={selectAttributions}
             />
             <PublicationDateFilter
               key={JSON.stringify(publicationDates)}
               applied={publicationDates}
-              disabled={isResearching || isDeleting}
-              onApply={(dates) => {
-                setSelection(EMPTY_DOCUMENT_SELECTION);
-                setPublicationDates(dates);
-              }}
-            />
-            <SourceAttributionFilter
-              selected={sourceAttribution}
-              disabled={isResearching || isDeleting}
-              onChange={(attribution) => {
-                setSelection(EMPTY_DOCUMENT_SELECTION);
-                setSourceAttribution(attribution);
-              }}
+              disabled={controlsLocked}
+              onApply={(dates) => dispatch({ type: "dates", dates })}
             />
           </div>
-          <fieldset
-            disabled={isResearching || isDeleting}
-            hidden={workspaceView !== "research"}
-            className="min-w-0 border-t border-line pt-5 pb-3"
-          >
-            <legend className="sr-only">Focus documents</legend>
-            <div className="text-xs text-muted">
-              <h3 className="mb-2 flex justify-between font-semibold tracking-wide text-subtle uppercase">
-                Focus documents <span>{focus.length} / 3</span>
+          {workspaceView === "research" && focus.length > 0 && (
+            <section
+              aria-label="Focus documents"
+              className="min-w-0 border-t border-line pt-5 pb-3"
+            >
+              <h3 className="text-xs font-semibold tracking-wide text-subtle uppercase">
+                Focus documents
               </h3>
-              {archiveCopy.focus.hint}
-              <ScopeDocuments
-                label="Prioritize"
-                documents={documents.filter(
-                  (doc) =>
-                    doc.processing?.state === "SEARCHABLE" &&
-                    (selection.scope === "ALL" || isSelected(doc)),
-                )}
-                checked={isFocused}
-                disabled={focusDisabled}
-                toggle={toggleFocus}
-              />
-              {cursor && (
-                <p className="mt-2 text-subtle">
-                  Load more documents in the Documents tab.
-                </p>
-              )}
-              {focus.length > 0 && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  {focus.map((item) => (
-                    <button
-                      type="button"
-                      className="max-w-full truncate rounded-lg border border-line px-2 py-1 text-ink"
-                      key={item.document_id}
-                      aria-label={archiveCopy.focus.remove + ": " + item.title}
-                      onClick={() =>
-                        setFocus((prev) =>
-                          prev.filter(
-                            (doc) => doc.document_id !== item.document_id,
-                          ),
-                        )
-                      }
-                    >
-                      {item.title} ×
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="text-accent underline"
-                    onClick={() => setFocus([])}
-                  >
-                    {archiveCopy.focus.clear}
-                  </button>
-                </div>
-              )}
+              <ScopeDocuments documents={focus} />
               {focusConflict && !isLoading && (
-                <p role="alert" className="mt-2 text-warning">
+                <p role="alert" className="mt-2 text-xs text-warning">
                   {archiveCopy.focus.conflict}
                 </p>
               )}
-            </div>
-          </fieldset>
+            </section>
+          )}
+          <ProcessingStatusFilter
+            filters={listFilters}
+            disabled={controlsLocked}
+            onChange={changeListFilters}
+          />
           {footer}
         </div>
       </WorkspaceSidebar>

@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { readFile } from "node:fs/promises";
 
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
@@ -306,29 +307,38 @@ test("focus selection stays separate from exclusive search and survives a result
   );
   await page.goto("/");
   await startIncognito(page);
+  await expandDocumentGroup(page);
   const focus = (i: number) =>
     page.getByRole("button", { name: "Focus: Example " + i, exact: true });
+  const filters = page.getByTestId("filters-scroll");
+  const focused = filters.getByRole("region", { name: "Focus documents" });
+  await expect(focused).toHaveCount(0);
   await focus(0).click();
-  const priority = (i: number) =>
-    page.getByRole("checkbox", {
-      name: "Prioritize: Example " + i,
-      exact: true,
-    });
-  await expect(priority(0)).toBeChecked();
-  await priority(1).check();
+  await expect(focused.getByRole("listitem")).toHaveText(["Example 0"]);
+  await expect(focused.getByRole("checkbox")).toHaveCount(0);
+  await focus(1).click();
   await expect(focus(1)).toHaveAttribute("aria-pressed", "true");
   await focus(2).click();
-  await expect(priority(3)).toBeDisabled();
+  await expect(focused.getByRole("listitem")).toHaveText([
+    "Example 0",
+    "Example 1",
+    "Example 2",
+  ]);
+  await expect(focus(3)).toBeDisabled();
   await page
     .getByRole("button", {
       name: "Remove filter: Focus · Example 2",
       exact: true,
     })
     .click();
-  await expect(priority(2)).not.toBeChecked();
+  await expect(focused.getByRole("listitem")).toHaveText([
+    "Example 0",
+    "Example 1",
+  ]);
+  await expect(focus(2)).toHaveAttribute("aria-pressed", "false");
   await focus(2).click();
   await expect(focus(3)).toBeDisabled();
-  await page.getByRole("button", { name: "Remove focus: Example 2" }).click();
+  await focus(2).click();
   await expect(focus(3)).toBeEnabled();
   await page.getByLabel("Result", { exact: true }).selectOption("sources_only");
   await page.getByLabel("Research question").fill(QUESTION);
@@ -351,20 +361,27 @@ test("focus selection stays separate from exclusive search and survives a result
   await page.getByRole("radio", { name: "Selected documents" }).check();
   await expect(submitButton).toBeDisabled();
   await expect(page.getByTestId("sources-only")).toHaveCount(0);
-  await page.getByRole("button", { name: "Clear focus" }).click();
+  await focus(0).click();
+  await focus(1).click();
+  await expect(focused).toHaveCount(0);
   await expect(focus(0)).toHaveAttribute("aria-pressed", "false");
-  await page
-    .getByRole("checkbox", {
-      name: "Include in search: Example 1",
-      exact: true,
-    })
-    .check();
-  await expect(
-    page.getByRole("checkbox", {
-      name: "Select document: Example 1",
-      exact: true,
-    }),
-  ).toBeChecked();
+  const select = page.getByRole("checkbox", {
+    name: "Select document: Example 1",
+    exact: true,
+  });
+  await select.check();
+  const summary = filters.getByText("Selected documents: 1.", { exact: true });
+  const title = filters.getByText("Example 1", { exact: true });
+  await expect(title).toBeHidden();
+  await summary.click();
+  await expect(title).toBeVisible();
+  await expect(filters.getByText("Example 0", { exact: true })).toHaveCount(0);
+  await expect(filters.getByRole("checkbox", { name: /Example/ })).toHaveCount(
+    0,
+  );
+  await summary.click();
+  await expect(title).toBeHidden();
+  await expect(select).toBeChecked();
   await page
     .getByRole("button", { name: "Reset context", exact: true })
     .click();

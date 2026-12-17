@@ -2,15 +2,17 @@
 
 import { useEffect, useId, useState } from "react";
 
+import { FILTER_LIMIT } from "./archive-filters";
+
 interface ScopePage<Item> {
   readonly items: readonly Item[];
   readonly next_cursor?: string | null;
 }
 
 interface ArchiveScopePickerProps<Item> {
-  readonly selected: Item | null;
+  readonly selected: readonly Item[];
   readonly disabled: boolean;
-  readonly onChange: (item: Item | null) => void;
+  readonly onChange: (items: readonly Item[]) => void;
   readonly search: (query: string, cursor?: string) => Promise<ScopePage<Item>>;
   readonly itemKey: (item: Item) => string;
   readonly itemLabel: (item: Item) => string;
@@ -39,13 +41,15 @@ export function ArchiveScopePicker<Item>({
   clearLabel,
 }: ArchiveScopePickerProps<Item>) {
   const searchId = useId();
-  const [draft, setDraft] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [cursor, setCursor] = useState<string>();
   const [result, setResult] = useState<ScopePage<Item> | "error" | null>(null);
-  const query = draft?.trim() ?? "";
+  const query = draft.trim();
+  const atLimit = selected.length >= FILTER_LIMIT;
   const visible = open && !disabled;
+  const selectedKeys = new Set(selected.map(itemKey));
 
   useEffect(() => {
     if (!visible) return;
@@ -81,15 +85,22 @@ export function ArchiveScopePicker<Item>({
 
   function close() {
     setOpen(false);
-    setDraft(null);
+    setDraft("");
     setResult(null);
     setCursor(undefined);
     setActive(-1);
   }
 
   function choose(index: number) {
-    if (items[index]) {
-      onChange(items[index]);
+    const item = items[index];
+    if (item) {
+      const key = itemKey(item);
+      if (selectedKeys.has(key)) {
+        onChange(selected.filter((choice) => itemKey(choice) !== key));
+      } else {
+        if (atLimit) return;
+        onChange([...selected, item]);
+      }
       close();
     } else if (next && index === items.length) {
       setCursor(next);
@@ -128,12 +139,13 @@ export function ArchiveScopePicker<Item>({
           disabled={disabled}
           className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 pr-8 text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
           maxLength={maxLength}
-          placeholder={placeholder}
-          value={draft ?? (selected ? itemLabel(selected) : "")}
-          onFocus={(e) => {
-            e.currentTarget.select();
-            setOpen(true);
-          }}
+          placeholder={
+            atLimit
+              ? `${FILTER_LIMIT} selected · remove one to add more`
+              : placeholder
+          }
+          value={draft}
+          onFocus={() => setOpen(true)}
           onClick={() => setOpen(true)}
           onBlur={close}
           onChange={(e) => {
@@ -143,7 +155,6 @@ export function ArchiveScopePicker<Item>({
             setActive(-1);
             setCursor(undefined);
             setOpen(true);
-            if (!value && selected) onChange(null);
           }}
           onKeyDown={(e) => {
             if (e.nativeEvent.isComposing) return;
@@ -169,15 +180,16 @@ export function ArchiveScopePicker<Item>({
             }
           }}
         />
-        {selected && (
+        {selected.length > 0 && (
           <button
             type="button"
             disabled={disabled}
             aria-label={clearLabel}
-            className="absolute inset-y-0 right-0 w-8 text-lg text-subtle hover:text-ink"
+            title={clearLabel}
+            className="absolute inset-y-0 right-0 w-8 rounded-lg text-lg text-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
             onClick={() => {
               close();
-              onChange(null);
+              onChange([]);
             }}
           >
             ×
@@ -189,22 +201,30 @@ export function ArchiveScopePicker<Item>({
           <ul
             id={searchId + "-list"}
             role="listbox"
+            aria-multiselectable="true"
             aria-label={title}
             className="max-h-52 overflow-y-auto overscroll-contain"
           >
             {Array.from({ length: count }, (_, index) => {
               const item = items[index];
+              const checked = !!item && selectedKeys.has(itemKey(item));
               return (
                 <li
                   key={item ? itemKey(item) : "next-page"}
                   id={searchId + "-" + index}
                   role="option"
-                  aria-selected={active === index}
-                  className={`cursor-pointer rounded-lg px-3 py-2 wrap-anywhere hover:bg-surface-raised ${active === index ? "bg-surface-raised text-ink" : ""}`}
+                  aria-selected={checked}
+                  aria-disabled={!!item && atLimit && !checked}
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 wrap-anywhere aria-disabled:cursor-not-allowed aria-disabled:opacity-50 hover:bg-surface-raised ${active === index ? "bg-surface-raised text-ink" : ""}`}
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => choose(index)}
                 >
                   {item ? itemLabel(item) : "Next " + resultsName}
+                  {checked && (
+                    <span aria-hidden="true" className="shrink-0 text-accent">
+                      ✓
+                    </span>
+                  )}
                 </li>
               );
             })}
