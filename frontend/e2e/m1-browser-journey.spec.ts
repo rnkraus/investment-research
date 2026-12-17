@@ -211,6 +211,7 @@ async function verifyArchiveDiscovery(page: Page, capture: DocumentAccepted) {
 
   const original = `/documents/${capture.document_id}/versions/${capture.document_version_id}`;
   await find(PDF_TITLE);
+  await results.getByRole("button", { name: /^Documents/ }).click();
   await expect(results.getByRole("link", { name: PDF_TITLE })).toHaveAttribute(
     "href",
     original,
@@ -222,7 +223,9 @@ async function verifyArchiveDiscovery(page: Page, capture: DocumentAccepted) {
   await find('"FY2025 revenue"');
   const evidencePassage = results
     .getByRole("listitem")
-    .filter({ hasText: PDF_EVIDENCE });
+    .filter({ hasText: /\bPage 2 · Published/ });
+  await evidencePassage.getByRole("button", { name: "Show more" }).click();
+  await expect(evidencePassage).toContainText(PDF_EVIDENCE);
   const passageLink = evidencePassage.getByRole("link", { name: PDF_TITLE });
   await expect(passageLink).toHaveAttribute("href", original + "?page=2");
   await passageLink.click();
@@ -487,7 +490,11 @@ test.describe("M1 visible browser journey", () => {
       source.getByText("@NorthstarNews", { exact: true }),
     ).toHaveCount(0);
 
+    // Only the two-turn journey below should create a saved chat with this title.
+    await startIncognito(page);
+    const citationResponse = page.waitForResponse("**/api/v1/evidence-spans/*");
     await askQuestion(page, TEXT_QUESTION, TEXT_STATEMENT);
+    expect((await citationResponse).status()).toBe(200);
     await page
       .getByRole("button", { name: "Show citation 1", exact: true })
       .click();
@@ -558,8 +565,11 @@ test.describe("M1 visible browser journey", () => {
       const nextPage = new URL(route.request().url()).searchParams.has(
         "after_document_id",
       );
+      // Entering incognito reloads the catalog. Check the cursor once per load.
+      if (!nextPage) nextPages = 0;
       if (nextPage) {
         nextPages++;
+        expect(nextPages).toBe(1);
         expect(
           new URL(route.request().url()).searchParams.get("after_document_id"),
         ).toBe(last.document_id);
@@ -749,7 +759,9 @@ test.describe("M1 visible browser journey", () => {
     await page
       .getByRole("button", { name: "Close document", exact: true })
       .click();
-    await page.getByLabel("Actions for Catalog source 1").click();
+    await page
+      .getByLabel("Actions for Catalog source 1", { exact: true })
+      .click();
     const popupPromise = page.waitForEvent("popup");
     await page
       .getByRole("link", {
@@ -764,14 +776,20 @@ test.describe("M1 visible browser journey", () => {
     await expect(original.locator("mark")).toHaveCount(0);
     await original.close();
 
-    await page.getByRole("button", { name: "Refresh documents" }).click();
-    await expandDocumentGroup(page);
+    const refresh = page.getByRole("button", { name: "Refresh documents" });
+    await expect(firstCheckbox).toBeChecked();
+    await refresh.click();
+    // Wait for this refresh to reset the selection before opening the new group.
     await expect(
-      page.getByRole("checkbox", {
-        name: "Select document: Catalog source 1",
+      page.getByRole("button", {
+        name: "Remove filter: 0 selected",
         exact: true,
       }),
-    ).not.toBeChecked();
+    ).toBeVisible();
+    await expect(refresh).toBeEnabled();
+    await expandDocumentGroup(page);
+    await expect(firstCheckbox).toBeVisible();
+    await expect(firstCheckbox).not.toBeChecked();
     await expect(
       page.getByRole("radio", { name: "Selected documents", exact: true }),
     ).toBeChecked();
