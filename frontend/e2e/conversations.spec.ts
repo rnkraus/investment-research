@@ -197,7 +197,11 @@ test("confirm a follow-up and reopen its cited answer without re-running history
     page.getByRole("button", { name, exact: true });
   const field = page.getByLabel("Research question");
   await page.goto("/");
+  await expect(page.getByText("Selection help", { exact: true })).toHaveCount(
+    0,
+  );
   await chats.click();
+  await expect(button("Refresh list")).toHaveCount(0);
   await button("New chat").click();
   await button("Follow-ups").click();
   await expect(page.getByRole("radio", { name: "AI-assisted" })).toBeChecked();

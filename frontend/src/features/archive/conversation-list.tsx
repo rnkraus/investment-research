@@ -48,11 +48,6 @@ export function ConversationList({
             Older chats
           </button>
         )}
-        <div className="mt-5 flex flex-wrap gap-3 border-t border-line pt-4 text-xs text-muted">
-          <button type="button" onClick={() => void chat.refresh()}>
-            Refresh list
-          </button>
-        </div>
       </fieldset>
       {chat.loading && (
         <p role="status" className="py-2 text-sm text-muted">
@@ -61,7 +56,7 @@ export function ConversationList({
       )}
       {chat.listError && (
         <p role="alert" className="py-2 text-sm text-warning">
-          Could not load chats. Refresh the list to retry.
+          Could not load chats. Select Chats again to retry.
         </p>
       )}
       {chat.error && (
