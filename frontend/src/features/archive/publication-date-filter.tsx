@@ -20,11 +20,12 @@ export function PublicationDateFilter({
 }) {
   const fromId = useId();
   const toId = useId();
-  const [from, setFrom] = useState("");
-  const [to, setTo] = useState("");
+  const [from, setFrom] = useState(applied.published_from ?? "");
+  const [to, setTo] = useState(applied.published_to ?? "");
   const reversed = from !== "" && to !== "" && from > to;
   const active = applied.published_from != null || applied.published_to != null;
-  const inputClass = "rounded-lg border border-line-strong px-2 py-1.5";
+  const inputClass =
+    "w-full min-w-0 rounded-lg border border-line-strong bg-surface px-1.5 py-2 text-xs text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint";
   const buttonClass =
     "rounded-lg border border-line-strong px-2.5 py-1.5 text-xs font-semibold hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
@@ -40,12 +41,15 @@ export function PublicationDateFilter({
         }
       }}
     >
-      <fieldset disabled={disabled} className="space-y-2 text-sm text-muted">
+      <fieldset
+        disabled={disabled}
+        className="min-w-0 space-y-2 text-sm text-muted"
+      >
         <legend className="text-xs font-semibold tracking-wide text-subtle uppercase">
           Publication date
         </legend>
-        <div className="flex flex-wrap items-end gap-2">
-          <label htmlFor={fromId} className="grid gap-1">
+        <div className="grid grid-cols-2 gap-2">
+          <label htmlFor={fromId} className="grid min-w-0 gap-1 text-xs">
             Published from
             <input
               id={fromId}
@@ -57,7 +61,7 @@ export function PublicationDateFilter({
               className={inputClass}
             />
           </label>
-          <label htmlFor={toId} className="grid gap-1">
+          <label htmlFor={toId} className="grid min-w-0 gap-1 text-xs">
             Published through
             <input
               id={toId}
@@ -69,6 +73,8 @@ export function PublicationDateFilter({
               className={inputClass}
             />
           </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
           <button type="submit" disabled={reversed} className={buttonClass}>
             Apply dates
           </button>
@@ -92,7 +98,7 @@ export function PublicationDateFilter({
         <p aria-live="polite" className="text-xs text-muted">
           {active
             ? `Applied: ${applied.published_from ?? "Any start"} through ${applied.published_to ?? "any end"} (UTC, inclusive).`
-            : "Applies to the document list and new questions."}
+            : null}
         </p>
       </fieldset>
     </form>

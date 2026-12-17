@@ -19,10 +19,8 @@ export function SourceAttributionFilter({
       search={apiClient.findSourceAttributions}
       itemKey={(item) => `${item.kind}:${item.value}`}
       itemLabel={(item) => item.value}
-      selectionLabel={(item) =>
-        item.kind === "handle" ? "Username" : "Author"
-      }
-      title="Source attribution filter"
+      terms={(item) => [item.value]}
+      title="Author / Username"
       inputLabel="Author or username"
       placeholder="Name or @username"
       maxLength={200}

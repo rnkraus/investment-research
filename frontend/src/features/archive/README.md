@@ -43,11 +43,17 @@ returns focus to the trigger. The panel stays mounted while hidden: import draft
 active requests, and processing polls are preserved. The stable workspace callback refreshes the
 catalog after capture and observed processing-state transitions.
 
-On desktop, a collapsible document sidebar sits beside the question and answer area. On narrow
-screens, the areas stack and the document toggle remains available. Hiding documents expands the
-research area without remounting research, losing selection, or fetching another catalog page.
-On narrow screens, hiding the list scrolls to the question area.
-Search scope and the selected count stay above the question even when documents are hidden.
+Desktop uses independent, collapsible document and filter sidebars. On narrow screens
+the same controls open in drawers. The question and current result remain mounted while
+viewing a document. The document title opens its saved version in the center. The three-dot
+menu also offers a separate tab and a central editor for category, attribution and companies.
+
+The right sidebar lists loaded searchable documents for explicit selection and focus.
+The checkbox and star on the left use the same state. At most three focus documents
+can be prioritized within the search scope. Conflicting selections block submission.
+Chips above the question remove individual filters. **Reset context** clears the company,
+dates, author, explicit selection and focus while retaining the draft and model settings.
+Company and author suggestions match prefixes of names, tickers or handles.
 The **Company filter** searches companies by name or ticker. A selected company scopes catalog
 pages and new research requests to its assigned documents. Explicit document selections further
 narrow the company scope. Changing the company clears the document selection.
@@ -75,17 +81,30 @@ unavailability and budget exhaustion leave keyword search available.
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
 available. A document with several company assignments appears under each company and shares one
 selection. Unassigned documents are grouped by username or author name, with an **Other sources**
-group for documents without attribution. A three-dot disclosure beside each title contains its
-processing status, original link, document details, and the attribution and company editors.
+group for documents without attribution. Counts reflect the loaded catalog pages.
 Permanent deletion controls remain at the top of the sidebar.
 
-Search mode and keyword strategy share a row above the question when space allows.
-The independent answer and evidence-check model choices are visible below the question, beside
-**Ask the archive** on wider layouts. **Search mode** starts at **Standard** and can
-offer **Automatic**, query decomposition, or Luna reranking when the API advertises them.
-Automatic lets the backend decide whether to add targeted searches. Progress, validated
-results, and safe failures remain in the main area. Validated citations display the source
-title and locator with an expandable exact quotation. On wide screens a citation opens
+**Search scope** comes first in the right sidebar, followed by company, publication date,
+author and focus documents. **Search settings** beside submit opens the available research
+search modes and keyword strategies. **Chats → New chat** starts a local draft. The first accepted request creates the
+saved conversation. Unsent drafts survive chat switches in memory until reload. Opening
+history fetches saved turns without submitting research. Only validated statements have
+citation links. Exported prompts and sources-only results are not regenerated on reopen.
+
+**Follow-ups** defaults to Standard in saved chats. The server previews the interpretation
+before research. Confirm or edit a resolved question, or clarify an ambiguous one. Off
+requests an independent question. AI-assisted resolution remains unavailable in production. The **Result** selector beside submit shows both model controls
+for validated answers, only the answer model for prompt export, and neither for sources only.
+**Search mode** starts at **Standard** and can offer **Automatic**, query decomposition,
+or Luna reranking when the API advertises them.
+Automatic lets the backend decide whether to add targeted searches.
+
+Starter questions fill the draft without submitting a request. Progress, validated
+results, and safe failures remain in the main area. Numbered buttons after a statement
+expand the corresponding quotation in a shared list below the answer. The list counts
+passage groups, including distinct citations to the same document. Conflicting or
+unavailable evidence opens the list automatically. Citations display the source title
+and locator with an expandable exact quotation. On wide screens a citation opens
 the verified original beside the answer, with a link to its full view. For PDFs, the preview
 opens at the cited page and the quotation stays with the answer. On narrow screens the citation
 opens the full view directly. Both views use the same PDF page and text-anchor checks.
@@ -95,9 +114,16 @@ failure card and labels them as unvalidated. The collapsed **Research details** 
 the result shows the retrieved context.
 
 **Ask the archive** checks the question for reviewed spelling errors before starting research.
-When a suggestion exists, changed words are highlighted under the question field. **Accept
-correction** or **Use original** starts one research request. Editing the input clears the
-suggestion. A missing, invalid, or timed-out preview allows the original question to proceed.
+**Did you mean?** highlights changed words above the composer while the original question
+stays in the input. **Accept correction** or **Use original** continues with the selected
+wording, including follow-up review when needed. Editing the question clears the suggestion.
+**Dismiss spelling suggestion** returns focus to the input without submitting the question.
+A missing, invalid, or timed-out preview allows the original question to proceed.
+
+Answer, prompt export, and sources only use the same comparison to decide whether the
+current result still matches the form. It ignores surrounding question whitespace and
+treats omitted and empty focus lists as equivalent. Changing the focus set invalidates
+the current result. Chat requests still send an explicit empty list to clear prior focus.
 
 When a terminal event includes provider usage, a compact line above the result shows the recorded
 generation model, tokens, and estimated USD cost when available. It labels incomplete and

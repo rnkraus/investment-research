@@ -4,8 +4,12 @@ const tabs = ["Documents", "Chats"] as const;
 
 export function ArchiveSidebarTabs({
   children,
+  chats,
+  onChats,
 }: {
+  readonly onChats?: () => void;
   readonly children: ReactNode;
+  readonly chats?: ReactNode;
 }) {
   const id = useId();
   const [active, setActive] = useState<(typeof tabs)[number]>("Documents");
@@ -25,7 +29,10 @@ export function ArchiveSidebarTabs({
             aria-controls={`${id}-${tab}-panel`}
             aria-selected={active === tab}
             tabIndex={active === tab ? 0 : -1}
-            onClick={() => setActive(tab)}
+            onClick={() => {
+              setActive(tab);
+              if (tab === "Chats") onChats?.();
+            }}
             onKeyDown={(event) => {
               const next =
                 event.key === "Home"
@@ -40,6 +47,7 @@ export function ArchiveSidebarTabs({
               if (!next) return;
               event.preventDefault();
               setActive(next);
+              if (next === "Chats") onChats?.();
               document.getElementById(`${id}-${next}`)?.focus();
             }}
             className="rounded-lg py-2 text-sm font-medium text-subtle hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-selected:bg-surface-raised aria-selected:text-accent"
@@ -65,9 +73,11 @@ export function ArchiveSidebarTabs({
         tabIndex={0}
         className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 lg:flex-1"
       >
-        <p className="py-6 text-center text-sm text-subtle">
-          No saved chats yet.
-        </p>
+        {chats ?? (
+          <p className="py-6 text-center text-sm text-subtle">
+            No saved chats yet.
+          </p>
+        )}
       </div>
     </>
   );

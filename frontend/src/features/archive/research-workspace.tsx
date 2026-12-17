@@ -40,6 +40,7 @@ export function ResearchWorkspace() {
         {archiveCopy.workspace.skipToResearch}
       </a>
       <ArchiveResearch
+        closeImport={closeImport}
         isImportOpen={isImportOpen}
         importPanel={
           <div

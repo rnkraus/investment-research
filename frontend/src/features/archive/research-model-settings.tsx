@@ -54,6 +54,7 @@ function ModelSelect({
 }
 
 interface ResearchModelSettingsProps {
+  readonly showSupport?: boolean;
   readonly disabled: boolean;
   readonly generationModels: readonly ResearchModel[];
   readonly supportModels: readonly ResearchModel[];
@@ -64,6 +65,7 @@ interface ResearchModelSettingsProps {
 }
 
 export function ResearchModelSettings({
+  showSupport = true,
   disabled,
   generationModels,
   supportModels,
@@ -74,7 +76,11 @@ export function ResearchModelSettings({
 }: ResearchModelSettingsProps) {
   return (
     <fieldset
-      className="grid min-w-0 grow basis-64 max-w-sm grid-cols-2 gap-3"
+      className={
+        showSupport
+          ? "grid min-w-0 grow basis-64 max-w-sm grid-cols-2 gap-3"
+          : "min-w-0 basis-36"
+      }
       disabled={disabled}
     >
       <legend className="sr-only">
@@ -87,13 +93,15 @@ export function ResearchModelSettings({
         onChange={onGenerationModelChange}
         value={generationModel}
       />
-      <ModelSelect
-        hint={archiveCopy.research.supportModelHint}
-        label={archiveCopy.research.supportModelLabel}
-        models={supportModels}
-        onChange={onSupportModelChange}
-        value={supportModel}
-      />
+      {showSupport && (
+        <ModelSelect
+          hint={archiveCopy.research.supportModelHint}
+          label={archiveCopy.research.supportModelLabel}
+          models={supportModels}
+          onChange={onSupportModelChange}
+          value={supportModel}
+        />
+      )}
     </fieldset>
   );
 }

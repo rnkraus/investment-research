@@ -1,190 +1,165 @@
-"use client";
-
-import { useId } from "react";
-
-import type {
-  CompanySummary,
-  DocumentCatalogEntry,
-  DocumentCategory,
-  DocumentSourceAttribution,
-} from "@/lib/api/client";
-
+import { useId, useRef, useState } from "react";
+import type { DocumentCatalogEntry } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
-import { DocumentCategoryEditor } from "./document-category";
-import { DocumentCompanyEditor } from "./document-company-editor";
-import { DocumentSourceAttributionEditor } from "./document-source-attribution-editor";
-import { formatSourceAttribution } from "./source-attribution";
-
-interface DocumentCatalogRowProps {
-  readonly document: DocumentCatalogEntry;
-  readonly selected: boolean;
-  readonly selectionDisabled: boolean;
-  readonly editingCompanies: boolean;
-  readonly focused?: boolean;
-  readonly onFocusToggle?: () => void;
-  readonly focusDisabled?: boolean;
-  readonly onSelect: () => void;
-  readonly onToggleCompanies: () => void;
-  readonly onCategorySaved: (category: DocumentCategory) => void;
-  readonly onAttributionSaved: (attribution: DocumentSourceAttribution) => void;
-  readonly onAssignmentsSaved: (companies: readonly CompanySummary[]) => void;
-  readonly onCompanyUpdated: (company: CompanySummary) => void;
-}
-
-function displayDate(value: string | null | undefined): string {
-  return value == null
-    ? archiveCopy.catalog.unknownDate
-    : new Date(value).toISOString().slice(0, 10);
-}
 
 export function DocumentCatalogRow({
   document,
   selected,
   selectionDisabled,
-  editingCompanies,
   onSelect,
   focused,
-  onFocusToggle,
   focusDisabled,
-  onToggleCompanies,
-  onCategorySaved,
-  onAttributionSaved,
-  onAssignmentsSaved,
-  onCompanyUpdated,
-}: DocumentCatalogRowProps) {
-  const checkboxId = useId();
-  const companyPanelId = useId();
+  onFocusToggle,
+  onOpen,
+  active,
+}: {
+  document: DocumentCatalogEntry;
+  selected: boolean;
+  selectionDisabled: boolean;
+  onSelect: () => void;
+  focused: boolean;
+  focusDisabled: boolean;
+  onFocusToggle?: () => void;
+  onOpen: (action: "edit" | "original") => void;
+  active: boolean;
+}) {
   const copy = archiveCopy.catalog;
-  const categoryLabels = archiveCopy.documentCategory.labels;
-  const categoryLabel = Object.hasOwn(categoryLabels, document.document_type)
-    ? categoryLabels[document.document_type as DocumentCategory]
-    : document.document_type;
-  const attribution = formatSourceAttribution(document);
-  const processing = document.processing;
-
+  const actionsId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [placement, setPlacement] = useState<"above" | "below" | null>(null);
+  const expanded = placement !== null;
+  const actionClass =
+    "block w-full rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-surface-raised hover:text-ink";
   return (
-    <li className="relative min-w-0 py-2">
-      <div className="flex items-start gap-2 pr-9">
-        <input
-          aria-label={`${copy.selectDocument}: ${document.title}`}
-          checked={selected}
-          className="mt-1 size-4 shrink-0 accent-accent"
-          disabled={selectionDisabled}
-          id={checkboxId}
-          onChange={onSelect}
-          type="checkbox"
-        />
-        <label
-          className="min-w-0 text-sm leading-6 font-medium wrap-anywhere text-ink"
-          htmlFor={checkboxId}
-        >
-          {document.title}
-        </label>
-      </div>
+    <li className="group relative my-0.5 flex min-w-0 items-center gap-1 rounded-lg pl-2 hover:bg-surface-raised has-[[aria-expanded=true]]:bg-surface-raised">
+      <input
+        aria-label={copy.selectDocument + ": " + document.title}
+        type="checkbox"
+        className="size-3.5 shrink-0 accent-accent"
+        checked={selected}
+        disabled={selectionDisabled}
+        onChange={onSelect}
+      />
+      <button
+        type="button"
+        className="min-w-0 flex-1 truncate px-1.5 py-2 text-left text-sm text-muted hover:text-ink aria-current:text-accent"
+        aria-current={active ? "page" : undefined}
+        title={document.title}
+        onClick={() => onOpen("original")}
+      >
+        {document.title}
+      </button>
       {onFocusToggle && (
         <button
           type="button"
-          aria-pressed={focused}
           aria-label={archiveCopy.focus.focus + ": " + document.title}
+          title={archiveCopy.focus.focus}
+          aria-pressed={focused}
           disabled={focusDisabled}
           onClick={onFocusToggle}
-          className="ml-6 rounded-lg border border-line px-2 py-1 text-xs font-medium text-muted aria-pressed:bg-accent aria-pressed:text-white disabled:opacity-40"
+          className="grid size-6 shrink-0 place-items-center rounded text-subtle hover:text-accent aria-pressed:bg-accent-tint aria-pressed:text-accent disabled:opacity-40"
         >
-          {focused ? "✓ " : ""}
-          {archiveCopy.focus.focus}
+          <svg
+            width="15"
+            height="15"
+            viewBox="0 0 24 24"
+            fill={focused ? "currentColor" : "none"}
+            stroke="currentColor"
+            strokeWidth="1.7"
+            aria-hidden="true"
+          >
+            <path d="M12 3 14.8 9l6.6.8-4.9 4.6 1.3 6.6L12 17.6 6.2 21l1.3-6.6-4.9-4.6 6.6-.8Z" />
+          </svg>
         </button>
       )}
-      <details className="group/actions">
-        <summary
-          aria-label={`${copy.documentActions} ${document.title}`}
-          className="absolute top-1 right-0 grid size-8 cursor-pointer list-none place-items-center rounded-lg border border-transparent text-lg leading-none text-muted hover:border-line-strong hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent group-open/actions:bg-surface-raised [&::-webkit-details-marker]:hidden"
-        >
-          <span aria-hidden="true">⋯</span>
-        </summary>
-        <div className="mt-2 space-y-3 rounded-xl border border-line bg-surface-raised p-3 text-xs">
-          <p
-            className={
-              processing?.state === "SEARCHABLE"
-                ? "font-semibold text-success"
-                : "font-semibold text-muted"
+      <div
+        className="relative mr-1 shrink-0"
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget)) setPlacement(null);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape" && expanded) {
+            e.preventDefault();
+            setPlacement(null);
+            trigger.current?.focus();
+          }
+        }}
+      >
+        <button
+          type="button"
+          ref={trigger}
+          aria-label={copy.documentActions + " " + document.title}
+          aria-expanded={expanded}
+          aria-controls={actionsId}
+          title="Document actions"
+          className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent aria-expanded:bg-accent-tint aria-expanded:text-accent"
+          onClick={(e) => {
+            if (expanded) {
+              setPlacement(null);
+              return;
             }
+            const button = e.currentTarget;
+            button.focus({ preventScroll: true });
+            const bounds = button.closest("section")?.getBoundingClientRect();
+            const rect = button.getBoundingClientRect();
+            setPlacement(
+              bounds &&
+                bounds.bottom - rect.bottom < 165 &&
+                rect.top - bounds.top > 165
+                ? "above"
+                : "below",
+            );
+          }}
+        >
+          <svg
+            width="20"
+            height="20"
+            viewBox="0 0 20 20"
+            fill="currentColor"
+            aria-hidden="true"
           >
-            {processing === null
-              ? copy.notProcessed
-              : copy.statuses[processing.state]}
+            <circle cx="4" cy="10" r="1.7" />
+            <circle cx="10" cy="10" r="1.7" />
+            <circle cx="16" cy="10" r="1.7" />
+          </svg>
+        </button>
+        <div
+          id={actionsId}
+          hidden={!expanded}
+          className={`absolute right-0 z-20 w-48 rounded-xl border border-line-strong bg-surface p-1 shadow-xl ${placement === "above" ? "bottom-full mb-1" : "top-full mt-1"}`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => setPlacement(null)}
+        >
+          <p className="px-3 py-1 text-xs text-subtle">
+            {document.processing
+              ? copy.statuses[document.processing.state]
+              : copy.notProcessed}
           </p>
-          {processing?.state === "FAILED" && processing.error_summary && (
-            <p className="wrap-anywhere text-danger">
-              {processing.error_summary}
-            </p>
-          )}
-          <a
-            aria-label={`${copy.openOriginal}: ${document.title}`}
-            className="inline-block font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-            href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
-            rel="noopener noreferrer"
-            target="_blank"
+          <button
+            className={actionClass}
+            type="button"
+            onClick={() => onOpen("original")}
           >
             {copy.openOriginal}
-          </a>
-          <details className="text-muted">
-            <summary className="cursor-pointer font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent">
-              {copy.metadataDetails}
-            </summary>
-            {attribution && <p className="mt-2 wrap-anywhere">{attribution}</p>}
-            <p className="mt-2">
-              {categoryLabel} · {copy.published}:{" "}
-              {displayDate(document.published_at)}
-            </p>
-            <p className="mt-2">
-              {document.media_type === "application/pdf" ? "PDF" : "Text"} ·{" "}
-              {document.language} · {document.byte_size.toLocaleString("en-US")}{" "}
-              bytes
-            </p>
-            <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-              {(
-                [
-                  [copy.captured, document.captured_at],
-                  [copy.available, document.available_at],
-                ] as const
-              ).map(([name, value]) => (
-                <div key={name} className="flex gap-1">
-                  <dt>{name}:</dt>
-                  <dd>{displayDate(value)}</dd>
-                </div>
-              ))}
-            </dl>
-            <DocumentCategoryEditor
-              document={document}
-              onSaved={({ document_type }) => onCategorySaved(document_type)}
-            />
-          </details>
-          <DocumentSourceAttributionEditor
-            document={document}
-            key={document.document_version_id}
-            onSaved={onAttributionSaved}
-          />
-          <button
-            aria-controls={editingCompanies ? companyPanelId : undefined}
-            aria-expanded={editingCompanies}
-            aria-label={`${editingCompanies ? "Close" : "Edit"} companies for ${document.title}`}
-            className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-            onClick={onToggleCompanies}
-            type="button"
-          >
-            {editingCompanies ? "Close companies" : "Edit companies"}
           </button>
-          {editingCompanies && (
-            <DocumentCompanyEditor
-              documentId={document.document_id}
-              documentTitle={document.title}
-              onAssignmentsSaved={onAssignmentsSaved}
-              onCompanyUpdated={onCompanyUpdated}
-              panelId={companyPanelId}
-            />
-          )}
+          <button
+            className={actionClass}
+            type="button"
+            onClick={() => onOpen("edit")}
+          >
+            Edit document info
+          </button>
+          <a
+            className={actionClass}
+            aria-label={copy.openOriginal + ": " + document.title}
+            href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Open in new tab ↗
+          </a>
         </div>
-      </details>
+      </div>
     </li>
   );
 }
