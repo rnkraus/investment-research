@@ -187,11 +187,6 @@ export const archiveCopy = {
   },
   research: {
     heading: "Ask the archive",
-    starters: [
-      "What does management expect for demand next year?",
-      "Which constraints could slow capacity expansion?",
-      "How has the outlook changed since the previous quarter?",
-    ],
     description:
       "Ask across your saved sources. Every accepted statement links back to verified evidence.",
     scopeLegend: "Search scope",

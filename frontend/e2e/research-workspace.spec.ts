@@ -173,10 +173,10 @@ test("Automatic search and the keyword strategy are independent request choices"
   const research = page.getByRole("region", { name: "Ask the archive" });
   const settings = research.getByRole("button", { name: "Search settings" });
   const followUps = research.getByRole("button", { name: "Follow-ups" });
-  const starter = "What does management expect for demand next year?";
-  await research.getByRole("button", { name: starter }).click();
-  await expect(research.getByLabel("Research question")).toHaveValue(starter);
-  await expect(research.getByLabel("Research question")).toBeFocused();
+  await expect(research.getByLabel("Research question")).toHaveValue("");
+  await expect(
+    research.getByTestId("research-scroll").getByRole("button"),
+  ).toHaveCount(0);
   expect(submissions).toBe(0);
   await followUps.click();
   await expect(
