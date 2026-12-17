@@ -242,7 +242,6 @@ export const archiveCopy = {
     submitIdle: "Ask the archive",
     submitBusy: "Researching…",
     progressHeading: "Research progress",
-    starting: "Starting research…",
     progress: {
       PREPARING_QUESTION: "Preparing the question for search…",
       FINDING_PASSAGES: "Finding relevant passages…",
