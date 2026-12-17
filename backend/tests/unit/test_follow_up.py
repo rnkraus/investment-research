@@ -1380,6 +1380,38 @@ def test_amount_calculation_uses_last_search_issuer_without_changing_filters(gap
     assert resolve(question).decision is FollowUpDecision.STANDALONE
 
 
+@pytest.mark.parametrize(
+    "question",
+    ["Compare both companies.", "Compare both.", "Compare both firms on revenue and margins."],
+)
+def test_unnamed_pair_needs_context_without_guessing_the_companies(question: str) -> None:
+    prior = turn("And Nebius?", search_question="What was Nebius's revenue in Q2 2026?")
+    result = resolve(question, prior)
+    assert result.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+    assert result.search_question is None
+    assert resolve(question).clarification is ClarificationReason.NO_REFERENT
+    assert (
+        resolve(question, prior, reset_context=True).clarification
+        is ClarificationReason.NO_REFERENT
+    )
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Compare both IREN and Nebius.",
+        "Compare both companies IREN and Nebius.",
+        "Compare both revenue and net income for Microsoft.",
+        "Who is the CEO of Microsoft?",
+    ],
+)
+def test_explicit_comparisons_and_new_subjects_do_not_inherit_words(question: str) -> None:
+    result = resolve(question, turn("How much ARR does IREN have in 2026 Q2?"))
+    assert result.decision is FollowUpDecision.STANDALONE
+    assert result.search_question == question
+    assert result.referent_turn_id is None
+
+
 def test_amount_reference_never_overrides_an_explicit_company_or_chooses_between_two() -> None:
     companies = (HALDEN, CORVANE)
     previous = turn("What was Halden's revenue?")
