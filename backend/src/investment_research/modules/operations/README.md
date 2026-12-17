@@ -47,14 +47,19 @@ flowchart LR
     FAILURE --> BUDGET
 ```
 
-Most operations belong to exactly one research request or processing run. An
-`ARCHIVE_QUERY_EMBEDDING` operation belongs directly to its workspace and has no request or run
-foreign key. It uses the same combined monthly budget and carries only a correlation identifier
+Most operations belong to exactly one research request or processing run. Both
+`ARCHIVE_QUERY_EMBEDDING` and `FOLLOW_UP_REWRITE` belong directly to the workspace without a
+request or run foreign key. Each uses the same combined monthly budget and carries only a correlation identifier
 and content-free accounting metadata. The repository requires a
 `WorkspaceContext`, and PostgreSQL composite foreign keys reject cross-workspace relationships even if
 application code is wrong. Repositories participate in the caller's transaction and never commit
 independently. A workspace-scoped PostgreSQL transaction lock makes the combined monthly check and
 reservation safe under concurrency without blocking unrelated workspaces.
+
+Migration `0029_follow_up_rewrite` adds a partial unique index on workspace and correlation
+for rewrites. The reservation service checks all months under the workspace budget lock.
+A committed attempt blocks further dispatch even after failure or interrupted settlement.
+Downgrading requires a ledger without rewrite rows.
 
 Permanent document deletion detaches affected operation owners using `owner_deleted = true` and
 null request/run foreign keys. The content-free ledger remains in monthly budget and quota totals.

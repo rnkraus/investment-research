@@ -55,6 +55,7 @@ class ProviderOperationKind(StrEnum):
     DOCUMENT_EMBEDDING = "DOCUMENT_EMBEDDING"
     QUERY_EMBEDDING = "QUERY_EMBEDDING"
     ARCHIVE_QUERY_EMBEDDING = "ARCHIVE_QUERY_EMBEDDING"
+    FOLLOW_UP_REWRITE = "FOLLOW_UP_REWRITE"
     QUERY_PLANNING = "QUERY_PLANNING"
     RERANKING = "RERANKING"
     ANSWER_GENERATION = "ANSWER_GENERATION"
@@ -211,9 +212,12 @@ class ProviderOperation(BaseModel):
 
         has_research_request = self.research_request_id is not None
         has_processing_run = self.processing_run_id is not None
-        if self.operation is ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING:
+        if self.operation in {
+            ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING,
+            ProviderOperationKind.FOLLOW_UP_REWRITE,
+        }:
             if self.owner_deleted or has_research_request or has_processing_run:
-                raise ValueError("archive query embedding must be owned only by its workspace")
+                raise ValueError(f"{self.operation.value} must be owned only by its workspace")
         elif self.owner_deleted:
             if has_research_request or has_processing_run:
                 raise ValueError("deleted operation owner must not retain source relationships")

@@ -1557,7 +1557,7 @@ export interface components {
          * @description External provider operations attributable to a workspace.
          * @enum {string}
          */
-        readonly ProviderOperationKind: "DOCUMENT_EMBEDDING" | "QUERY_EMBEDDING" | "ARCHIVE_QUERY_EMBEDDING" | "QUERY_PLANNING" | "RERANKING" | "ANSWER_GENERATION" | "STATEMENT_SUPPORT";
+        readonly ProviderOperationKind: "DOCUMENT_EMBEDDING" | "QUERY_EMBEDDING" | "ARCHIVE_QUERY_EMBEDDING" | "FOLLOW_UP_REWRITE" | "QUERY_PLANNING" | "RERANKING" | "ANSWER_GENERATION" | "STATEMENT_SUPPORT";
         /**
          * QueryDecompositionMode
          * @description Control when retrieval asks the query planner for lexical refinements.
