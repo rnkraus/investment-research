@@ -16,9 +16,11 @@ export function OriginalViewer({
   documentId,
   documentVersionId,
   page,
+  embedded = false,
 }: {
   readonly documentId: string;
   readonly documentVersionId: string;
+  readonly embedded?: boolean;
   readonly page?: number;
 }) {
   const [state, setState] = useState<OriginalViewerState>({
@@ -66,25 +68,32 @@ export function OriginalViewer({
     };
   }, [documentId, documentVersionId, page]);
 
+  const Container = embedded ? "div" : "main";
   return (
-    <main className="min-h-screen px-5 py-6 sm:px-8 lg:px-12">
+    <Container
+      className={
+        embedded ? undefined : "min-h-screen px-5 py-6 sm:px-8 lg:px-12"
+      }
+    >
       <div className="mx-auto max-w-6xl">
-        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
-          <div>
-            <p className="text-xs font-bold tracking-[0.2em] text-accent uppercase">
-              {archiveCopy.catalog.originalEyebrow}
-            </p>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
-              {archiveCopy.catalog.originalHeading}
-            </h1>
-          </div>
-          <Link
-            href="/"
-            className="text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-          >
-            {archiveCopy.source.backToArchive}
-          </Link>
-        </header>
+        {!embedded && (
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
+            <div>
+              <p className="text-xs font-bold tracking-[0.2em] text-accent uppercase">
+                {archiveCopy.catalog.originalEyebrow}
+              </p>
+              <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink">
+                {archiveCopy.catalog.originalHeading}
+              </h1>
+            </div>
+            <Link
+              href="/"
+              className="text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
+            >
+              {archiveCopy.source.backToArchive}
+            </Link>
+          </header>
+        )}
         <p className="mt-5 text-sm text-muted">
           {archiveCopy.catalog.originalNotice}
         </p>
@@ -132,6 +141,6 @@ export function OriginalViewer({
           ) : null}
         </section>
       </div>
-    </main>
+    </Container>
   );
 }

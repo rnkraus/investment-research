@@ -1,6 +1,12 @@
 "use client";
 
+import type { Admission, Preview } from "@/lib/api/conversations";
+import type { Conversations } from "./use-conversations";
+import { ConversationTurns, Interpretation } from "./conversation-turns";
+import { FollowUpPreview } from "./follow-up-preview";
+import { ComposerTools, type FollowUpMode } from "./composer-tools";
 import {
+  type ReactNode,
   type FormEvent,
   type MouseEvent,
   useEffect,
@@ -24,7 +30,7 @@ import {
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
-import { groupAdjacentCitations } from "./citation-groups";
+import { ResearchEvidence } from "./research-evidence";
 import { CitationPreview } from "./citation-preview";
 import { archiveCopy } from "./copy";
 import {
@@ -33,7 +39,7 @@ import {
 } from "./keyword-strategy-select";
 import { RetrievalContext } from "./retrieval-context";
 import { RejectionDiagnostic } from "./rejection-diagnostic";
-import { ResearchCitationItem } from "./research-citation";
+
 import { ResearchModelSettings } from "./research-model-settings";
 import { PromptExportPanel, SourcesOnlyPanel } from "./research-output-panel";
 import { ResearchProgress } from "./research-progress";
@@ -59,6 +65,12 @@ import {
 import { useResearchModelOptions } from "./use-research-model-options";
 
 interface ResearchWorkflowProps {
+  readonly chat: Conversations;
+  readonly onAdmission: (ready: boolean) => void;
+  readonly resetVersion: number;
+  readonly resetFilters: () => void;
+  readonly scopeWarning: boolean;
+  readonly contextChips: ReactNode;
   readonly documents?: readonly DocumentCatalogEntry[];
   readonly focusDocumentIds?: readonly string[];
   readonly documentIds: readonly string[] | undefined;
@@ -95,6 +107,12 @@ function ResearchUsageLine({
 }
 
 export function ResearchWorkflow({
+  chat,
+  onAdmission,
+  resetVersion,
+  resetFilters,
+  scopeWarning,
+  contextChips,
   documents = [],
   focusDocumentIds = [],
   documentIds,
@@ -111,7 +129,48 @@ export function ResearchWorkflow({
   const previewTrigger = useRef<HTMLAnchorElement>(null);
   const acceptSpellingButton = useRef<HTMLButtonElement>(null);
   const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
-  const [question, setQuestion] = useState<string>("");
+  const { question, draft: setQuestion, active } = chat;
+  const [followMode, setFollowMode] = useState<FollowUpMode>("standard");
+  const [independent, setIndependent] = useState(false);
+  const [seenReset, setSeenReset] = useState(resetVersion);
+  const [live, setLive] = useState<{
+    question: string;
+    interpretation?: string;
+  }>();
+  const [pending, setPending] = useState<{
+    key: string;
+    input: ResearchRequestInput;
+    preview: Preview;
+  }>();
+  const retry = useRef<{ key: string; submission: string } | null>(null);
+  const reset =
+    followMode === "off" || independent || resetVersion !== seenReset;
+  const previous = active?.turns.at(-1);
+  const blocked =
+    !!active &&
+    (scopeWarning ||
+      active.waiting ||
+      previous?.outcome === "RUNNING" ||
+      chat.loading ||
+      chat.writing);
+  function editQuestion(text: string) {
+    if (isBusy) return;
+    setSpellingEdits(undefined);
+    setPending(undefined);
+    setQuestion(text);
+    document.getElementById(questionInputId)?.focus();
+  }
+  function clearContext() {
+    resetFilters();
+    setIndependent(true);
+    setPending(undefined);
+    document.getElementById(questionInputId)?.focus();
+  }
+
+  useEffect(() => {
+    const node = thread.current;
+    if (node) node.scrollTop = node.scrollHeight;
+  }, []);
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
   const [searchMode, setSearchMode] = useState<SearchMode>("standard");
@@ -151,7 +210,19 @@ export function ResearchWorkflow({
     },
     modelOptions,
   );
-  const scope = input && researchScopeKey(input);
+  const intentKey = input && researchScopeKey(input);
+  const shownPreview =
+    pending &&
+    pending.key === intentKey &&
+    pending.input.conversation?.reset_context === reset &&
+    !isBusy
+      ? pending
+      : undefined;
+  const scope =
+    input &&
+    researchScopeKey(
+      active && live ? { ...input, question: live.question } : input,
+    );
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
   const finalHits =
@@ -219,6 +290,7 @@ export function ResearchWorkflow({
   }, []);
 
   function startRequest() {
+    onAdmission(false);
     requestController.current?.abort();
     const controller = new AbortController();
     requestController.current = controller;
@@ -232,6 +304,7 @@ export function ResearchWorkflow({
     requestController.current = null;
     setIsBusy(false);
     onBusyChange(false);
+    onAdmission(false);
   }
 
   async function loadSources(completed: ResearchSession, signal: AbortSignal) {
@@ -262,11 +335,106 @@ export function ResearchWorkflow({
     }
   }
 
+  async function prepare(
+    researchInput: ResearchRequestInput,
+    controller: AbortController,
+  ) {
+    setErrorMessage(undefined);
+    setPending(undefined);
+    if (!active) return runResearch(researchInput, controller);
+    const raw = researchInput.context!;
+    // An empty filter in the UI is an explicit clear, not a request to silently inherit it.
+    const context = {
+      ...raw,
+      focus_document_ids: raw.focus_document_ids ?? [],
+      company_id: raw.company_id ?? null,
+      source_attribution: raw.source_attribution ?? null,
+      source_attribution_kind: raw.source_attribution_kind ?? null,
+      published_from: raw.published_from ?? null,
+      published_to: raw.published_to ?? null,
+    };
+    const expected_ordinal = active.turns.length;
+    const key = JSON.stringify([
+      active.id,
+      expected_ordinal,
+      reset,
+      researchScopeKey(researchInput),
+    ]);
+    const submission =
+      retry.current?.key === key
+        ? retry.current.submission
+        : crypto.randomUUID();
+    const conversation = {
+      submission_key: submission,
+      expected_ordinal,
+      conversation_id: active.id,
+      reset_context: reset,
+    };
+    let prepared = {
+      ...researchInput,
+      question: researchInput.question.trim(),
+      context,
+      conversation,
+    };
+    if (active.id) {
+      try {
+        const preview = await apiClient.conversations.resolve(
+          active.id,
+          {
+            question: prepared.question,
+            context,
+            expected_ordinal,
+            reset_context: reset,
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        const checked = {
+          ...prepared,
+          conversation: {
+            ...conversation,
+            preview_token: preview.preview_token,
+          },
+        };
+        if (preview.resolution.decision !== "STANDALONE") {
+          setPending({
+            key: researchScopeKey(researchInput),
+            input: checked,
+            preview,
+          });
+          retry.current = { key, submission };
+          finishRequest(controller);
+          return;
+        }
+        prepared = checked;
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setErrorMessage(safeErrorMessage(error));
+        finishRequest(controller);
+        return;
+      }
+    }
+    retry.current = { key, submission };
+    await runResearch(prepared, controller);
+  }
+
   async function runResearch(
     researchInput: ResearchRequestInput,
     controller: AbortController,
   ) {
-    if (thread.current) thread.current.scrollTop = 0;
+    let admission: Admission | undefined;
+    if (active) {
+      setLive({
+        question: researchInput.question,
+        interpretation:
+          shownPreview?.preview.resolution.search_question ?? undefined,
+      });
+      setPending(undefined);
+      requestAnimationFrame(() => {
+        if (thread.current)
+          thread.current.scrollTop = thread.current.scrollHeight;
+      });
+    } else if (thread.current) thread.current.scrollTop = 0;
     setSubmittedScope(researchScopeKey(researchInput));
     let currentSession = beginResearchSession(researchInput.mode);
     setSession(currentSession);
@@ -277,12 +445,27 @@ export function ResearchWorkflow({
       for await (const researchEvent of apiClient.streamResearch(
         researchInput,
         controller.signal,
+        (event) => {
+          if (controller.signal.aborted) return;
+          admission = event;
+          chat.admitted(event);
+          retry.current = null;
+          onAdmission(true);
+          setIndependent(false);
+          setSeenReset(resetVersion);
+        },
       )) {
         if (controller.signal.aborted) return;
         currentSession = applyResearchEvent(currentSession, researchEvent);
         setSession(currentSession);
       }
 
+      if (admission?.replayed) {
+        setLive(undefined);
+        setSubmittedScope(undefined);
+        setSession(EMPTY_RESEARCH_SESSION);
+        return;
+      }
       if (currentSession.status === "RUNNING") {
         throw new ResearchSequenceError();
       }
@@ -301,6 +484,8 @@ export function ResearchWorkflow({
         setErrorMessage(safeErrorMessage(error));
       }
     } finally {
+      if (admission && !controller.signal.aborted)
+        await chat.sync(admission, controller.signal);
       finishRequest(controller);
       if (researchInput.rerank_with_luna && !controller.signal.aborted) {
         refreshModelOptions();
@@ -311,12 +496,19 @@ export function ResearchWorkflow({
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (
+      blocked ||
+      (active && !question.trim()) ||
       !input ||
       !modelSelectionReady ||
       requestController.current ||
       spellingEdits
     )
       return;
+    if (shownPreview) {
+      if (shownPreview.preview.resolution.decision === "RESOLVED")
+        await runResearch(shownPreview.input, startRequest());
+      return;
+    }
     const controller = startRequest();
     const suggestion = await apiClient
       .suggestQuestionSpelling(input.question, controller.signal)
@@ -327,11 +519,13 @@ export function ResearchWorkflow({
       finishRequest(controller);
       return;
     }
-    await runResearch(input, controller);
+    await prepare(input, controller);
   }
 
   function chooseSpelling(accept: boolean) {
     if (
+      blocked ||
+      (active && !question.trim()) ||
       !input ||
       !modelSelectionReady ||
       requestController.current ||
@@ -341,7 +535,7 @@ export function ResearchWorkflow({
     const chosen = accept ? acceptedSpelling(spellingPreview) : input.question;
     setSpellingEdits(undefined);
     setQuestion(chosen);
-    void runResearch({ ...input, question: chosen }, startRequest());
+    void prepare({ ...input, question: chosen }, startRequest());
   }
 
   const missingSources =
@@ -364,6 +558,30 @@ export function ResearchWorkflow({
       aria-labelledby="research-heading"
       className="flex h-full min-h-0 flex-col px-4 pb-4"
     >
+      {active && (
+        <header className="mx-auto mb-2 flex w-full max-w-[50rem] items-center gap-3 text-xs text-subtle">
+          <strong className="min-w-0 flex-1 truncate text-sm text-muted">
+            {active.title}
+          </strong>
+          {active.id && (
+            <button
+              type="button"
+              disabled={isBusy || chat.loading || chat.writing}
+              onClick={() => void chat.open(active.id!)}
+            >
+              Refresh chat
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={isBusy || chat.loading || chat.writing}
+            onClick={chat.create}
+            className="text-accent"
+          >
+            Start new chat
+          </button>
+        </header>
+      )}
       <div
         ref={thread}
         data-testid="research-scroll"
@@ -372,42 +590,95 @@ export function ResearchWorkflow({
         <div className="mx-auto flex min-h-full max-w-[50rem] flex-col py-6 wrap-anywhere">
           <div
             className={
-              submittedScope === undefined && !errorMessage
+              !previous && submittedScope === undefined && !errorMessage
                 ? "my-auto text-center"
                 : "sr-only"
             }
           >
-            <svg
-              className="mx-auto mb-4 text-accent"
-              width="40"
-              height="40"
-              viewBox="0 0 40 40"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            >
-              <path d="M4 13 20 5l16 8-16 8z" fill="var(--color-accent-tint)" />
-              <path d="m4 20 16 8 16-8M4 27l16 8 16-8" />
-            </svg>
             <h2
-              className="text-2xl font-semibold tracking-tight"
               id="research-heading"
               tabIndex={-1}
+              className="text-2xl font-semibold tracking-tight"
             >
               {archiveCopy.research.heading}
             </h2>
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-subtle">
               {archiveCopy.research.description}
             </p>
+            {!active &&
+              submittedScope === undefined &&
+              !errorMessage &&
+              !question && (
+                <button
+                  type="button"
+                  className="mt-3 text-sm text-accent"
+                  onClick={chat.create}
+                >
+                  Start a saved chat
+                </button>
+              )}
+            {!previous &&
+              !question.trim() &&
+              submittedScope === undefined &&
+              !errorMessage && (
+                <div className="mx-auto mt-6 grid max-w-lg gap-2">
+                  {archiveCopy.research.starters.map((prompt) => (
+                    <button
+                      type="button"
+                      key={prompt}
+                      disabled={isBusy}
+                      className="group flex items-center justify-between gap-4 rounded-xl border border-line px-4 py-3 text-left text-sm text-muted transition-colors hover:border-accent-deep hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+                      onClick={() => {
+                        setSpellingEdits(undefined);
+                        setQuestion(prompt);
+                        document.getElementById(questionInputId)?.focus();
+                      }}
+                    >
+                      {prompt}
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 16 16"
+                        className="shrink-0 text-subtle group-hover:text-accent"
+                        aria-hidden="true"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      >
+                        <path d="M4 12 12 4M4 4h8v8" />
+                      </svg>
+                    </button>
+                  ))}
+                </div>
+              )}
           </div>
+          {active && (
+            <ConversationTurns
+              edit={editQuestion}
+              turns={active.turns.filter(
+                (t) =>
+                  !session.researchRequestId ||
+                  t.research_request_id !== session.researchRequestId,
+              )}
+            />
+          )}
           {submittedScope !== undefined && !scopeChanged && (
-            <p className="ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-surface-raised px-4 py-3 text-sm leading-6">
-              {question}
+            <p className="mt-6 ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-raised px-4 py-3 text-base leading-6 text-ink">
+              {live?.question ?? question}
             </p>
           )}
+          {!scopeChanged && live?.interpretation && (
+            <Interpretation text={live.interpretation} edit={editQuestion} />
+          )}
           <div aria-live="polite" className="mt-7">
+            {session.progressStages.includes("LUNA_FALLBACK") ? (
+              <p role="status" className="mt-2 text-xs">
+                Luna reranking was unavailable. This search used standard
+                passage selection.
+              </p>
+            ) : null}
             {missingFocus.map((item) => (
               <p key={item.document_id} className="mb-2 text-sm text-muted">
                 {archiveCopy.focus.missing}: {item.title}
@@ -422,7 +693,7 @@ export function ResearchWorkflow({
                 {archiveCopy.research.scopeChanged}
               </p>
             ) : null}
-            {!scopeChanged && errorMessage !== undefined ? (
+            {(active || !scopeChanged) && errorMessage !== undefined ? (
               <p
                 className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
                 role="alert"
@@ -489,18 +760,34 @@ export function ResearchWorkflow({
                 }
               >
                 <article className="min-w-0">
-                  {session.providerUsage !== undefined && (
-                    <ResearchUsageLine usage={session.providerUsage} />
-                  )}
-                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line pb-4">
-                    <h3 className="text-lg font-semibold text-ink">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-subtle">
+                    <h3 className="inline-flex items-center gap-1 font-medium text-accent">
+                      <svg
+                        aria-hidden="true"
+                        width="14"
+                        height="14"
+                        viewBox="0 0 16 16"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                      >
+                        <circle cx="8" cy="8" r="6.5" />
+                        <path d="m5 8 2 2 4-4" />
+                      </svg>
                       {archiveCopy.research.resultLabel}
                     </h3>
                     <span
-                      className={`rounded-full px-3 py-1 text-xs font-bold ${session.coverage === "PARTIAL" ? "bg-warning-tint text-warning" : "bg-success-tint text-success"}`}
+                      className={
+                        session.coverage === "PARTIAL"
+                          ? "font-semibold text-warning"
+                          : "text-muted"
+                      }
                     >
                       {archiveCopy.research.coverageLabel}: {session.coverage}
                     </span>
+                    {session.providerUsage !== undefined && (
+                      <span>{formatResearchUsage(session.providerUsage)}</span>
+                    )}
                   </div>
                   {missingSources && (
                     <button
@@ -516,35 +803,12 @@ export function ResearchWorkflow({
                       {archiveCopy.research.partialCoverageNote}
                     </p>
                   ) : null}
-                  <ol className="mt-5 space-y-6">
-                    {session.statements.map((statement) => (
-                      <li key={statement.statementId}>
-                        <p className="text-base leading-7 text-ink">
-                          {statement.text}
-                        </p>
-                        <ol className="mt-3 space-y-3">
-                          {groupAdjacentCitations(statement.citations).map(
-                            (group) => (
-                              <ResearchCitationItem
-                                group={group}
-                                scope={
-                                  group.first.retrievalRank
-                                    ? session.retrievalContext?.[
-                                        group.first.retrievalRank - 1
-                                      ]?.scope
-                                    : undefined
-                                }
-                                isBusy={isBusy}
-                                key={group.first.evidenceSpanId}
-                                onOpen={openCitation}
-                                statementId={statement.statementId}
-                              />
-                            ),
-                          )}
-                        </ol>
-                      </li>
-                    ))}
-                  </ol>
+                  <ResearchEvidence
+                    key={session.researchRequestId}
+                    session={session}
+                    isBusy={isBusy}
+                    onOpen={openCitation}
+                  />
                 </article>
                 {previewSource && (
                   <CitationPreview
@@ -573,196 +837,67 @@ export function ResearchWorkflow({
           ) : null}
         </div>
       </div>{" "}
-      <form
-        className="mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-lg focus-within:border-accent-deep"
-        onSubmit={handleSubmit}
-      >
-        {isLoadingModelOptions ? (
-          <p className="mt-5 text-sm text-muted" role="status">
-            {archiveCopy.research.modelOptionsLoading}
-          </p>
-        ) : null}
-        {modelOptionsFailed ? (
-          <div className="mt-5 rounded-xl border border-warning-line bg-warning-tint p-4 text-sm text-warning">
-            <p role="alert">{archiveCopy.research.modelOptionsUnavailable}</p>
-            <button
-              className="mt-2 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-              onClick={retryModelOptions}
-              type="button"
-            >
-              {archiveCopy.research.retryModelOptions}
-            </button>
-          </div>
-        ) : null}
-        {modelOptions?.provider_enabled === false ? (
-          <p className="mt-5 text-sm text-muted">
-            {archiveCopy.research.deterministicMode}
-          </p>
-        ) : null}
-        <details className="mb-2 text-xs text-muted">
-          <summary className="w-fit cursor-pointer py-1 font-semibold hover:text-accent">
-            {archiveCopy.researchOutput.modes[outputMode]} · Search settings
-          </summary>
-          <div className="py-3">
-            {" "}
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-              {modelOptions && searchModeAvailable ? (
-                <div className="flex max-w-full items-center gap-2">
-                  <label
-                    className="shrink-0 text-sm font-semibold text-muted"
-                    htmlFor={searchModeId}
-                  >
-                    {archiveCopy.research.searchModeLabel}
-                  </label>
-                  <select
-                    aria-describedby={
-                      searchMode !== "standard"
-                        ? `${searchModeId}-hint`
-                        : undefined
-                    }
-                    className="min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
-                    disabled={isBusy}
-                    id={searchModeId}
-                    onChange={(event) => {
-                      const mode = event.target.value;
-                      if (isSearchMode(mode)) {
-                        setSearchMode(mode);
-                      }
-                    }}
-                    value={searchMode}
-                  >
-                    <option value="standard">
-                      {archiveCopy.research.standardSearch}
-                    </option>
-                    {modelOptions.automatic_query_decomposition_enabled ? (
-                      <option value="automatic">
-                        {archiveCopy.research.automaticSearch}
-                      </option>
-                    ) : null}
-                    {modelOptions.query_decomposition_enabled ? (
-                      <option value="decomposition">
-                        {archiveCopy.research.decomposedSearch}
-                      </option>
-                    ) : null}
-                    {modelOptions.luna_reranking_enabled ? (
-                      <>
-                        <option value="luna">
-                          {archiveCopy.research.lunaRerankedSearch}
-                        </option>
-                        <option value="pointwise">
-                          {archiveCopy.research.pointwiseSearch}
-                        </option>
-                      </>
-                    ) : null}
-                  </select>
-                </div>
-              ) : null}
-              {modelOptions?.provider_enabled ? (
-                <KeywordStrategySelect
-                  value={lexicalStrategy}
-                  onChange={setLexicalStrategy}
-                  disabled={isBusy}
-                />
-              ) : null}
-            </div>
-            {isLunaSearchMode(searchMode) &&
-            modelOptions?.luna_monthly_used != null &&
-            modelOptions.luna_monthly_limit != null ? (
-              <p className="mt-2 text-xs text-muted">
-                Luna calls this month (UTC) · {modelOptions.luna_monthly_used}{" "}
-                of {modelOptions.luna_monthly_limit} used ·{" "}
-                {Math.max(
-                  0,
-                  modelOptions.luna_monthly_limit -
-                    modelOptions.luna_monthly_used,
-                )}{" "}
-                remaining
-                {modelOptions.luna_monthly_used >=
-                modelOptions.luna_monthly_limit
-                  ? " · Monthly limit reached. New searches will use standard selection."
-                  : null}
-              </p>
-            ) : null}
-            {session.progressStages.includes("LUNA_FALLBACK") ? (
-              <p role="status" className="mt-2 text-xs">
-                Luna reranking was unavailable. This search used standard
-                passage selection.
-              </p>
-            ) : null}
-            {searchModeAvailable && searchMode !== "standard" ? (
-              <p
-                className="mt-2 text-xs text-muted"
-                id={`${searchModeId}-hint`}
+      <div className="mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain">
+        {active && previous && (
+          <div className="mb-2 flex items-center gap-3 text-xs text-muted">
+            {scopeWarning
+              ? "Saved filters cannot be restored. Reset context before sending."
+              : active.waiting && !isBusy
+                ? "Refresh this chat to check the last request."
+                : reset
+                  ? "Independent question"
+                  : "Using previous turn"}
+            {!isBusy && (scopeWarning || !reset) && (
+              <button
+                type="button"
+                className="text-accent"
+                onClick={clearContext}
               >
-                {searchMode === "pointwise"
-                  ? archiveCopy.research.pointwiseHint
-                  : searchMode === "luna"
-                    ? archiveCopy.research.lunaRerankedSearchHint
-                    : searchMode === "automatic"
-                      ? archiveCopy.research.automaticSearchHint
-                      : archiveCopy.research.decomposedSearchHint}
-              </p>
-            ) : null}
-            <fieldset
-              className="mt-5"
-              aria-describedby={`${outputModeId}-hint`}
-            >
-              <legend className="text-sm font-semibold text-muted">
-                {archiveCopy.researchOutput.modeLegend}
-              </legend>
-              <div className="mt-2 flex flex-wrap gap-x-5 gap-y-2">
-                {OUTPUT_MODES.map((mode) => (
-                  <label
-                    className="inline-flex items-center gap-2 text-sm text-ink"
-                    key={mode}
-                  >
-                    <input
-                      checked={outputMode === mode}
-                      disabled={isBusy}
-                      name={outputModeId}
-                      onChange={() => setOutputMode(mode)}
-                      type="radio"
-                      value={mode}
-                    />
-                    {archiveCopy.researchOutput.modes[mode]}
-                  </label>
-                ))}
-              </div>
-              <p
-                className="mt-2 text-xs text-muted"
-                id={`${outputModeId}-hint`}
-              >
-                {archiveCopy.researchOutput.modeHints[outputMode]}
-              </p>
-            </fieldset>
+                Start fresh
+              </button>
+            )}
           </div>
-        </details>{" "}
-        <label className="sr-only" htmlFor={questionInputId}>
-          {archiveCopy.research.questionLabel}
-        </label>
-        <textarea
-          rows={1}
-          className="block min-h-7 max-h-[18dvh] w-full resize-none bg-transparent text-base leading-6 text-ink outline-none placeholder:text-subtle [field-sizing:content]"
-          disabled={isBusy}
-          id={questionInputId}
-          maxLength={2_000}
-          onChange={(event) => {
-            setSpellingEdits(undefined);
-            setQuestion(event.target.value);
-          }}
-          placeholder={archiveCopy.research.questionPlaceholder}
-          required
-          value={question}
-        />
+        )}
+        {chat.error && (
+          <p role="alert" className="mb-2 text-sm text-warning">
+            {chat.error}
+          </p>
+        )}
+        {shownPreview && (
+          <FollowUpPreview
+            resolution={shownPreview.preview.resolution}
+            reset={clearContext}
+            edit={() =>
+              editQuestion(
+                shownPreview.preview.resolution.search_question ?? question,
+              )
+            }
+            confirm={() => {
+              if (!blocked && !requestController.current)
+                void runResearch(shownPreview.input, startRequest());
+            }}
+          />
+        )}
+        {contextChips}
         {spellingPreview && (
           <aside
             aria-labelledby={spellingHeadingId}
-            className="mt-3 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink"
+            className="mb-2 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-ink"
           >
-            <h3 id={spellingHeadingId} className="font-semibold">
-              {archiveCopy.research.spellingHeading}
-            </h3>
-            <p className="mt-2 whitespace-pre-wrap">
+            <div className="flex items-center justify-between gap-2">
+              <h3 id={spellingHeadingId} className="font-semibold">
+                {archiveCopy.research.spellingHeading}
+              </h3>
+              <button
+                aria-label={archiveCopy.research.dismissSpelling}
+                className="grid size-7 place-items-center rounded-lg text-lg text-muted hover:bg-surface-raised hover:text-ink"
+                onClick={() => editQuestion(question)}
+                type="button"
+              >
+                ×
+              </button>
+            </div>
+            <p className="mt-1 max-h-[16dvh] overflow-y-auto overscroll-contain wrap-anywhere whitespace-pre-wrap text-muted">
               {spellingPreview.map(({ start, text, changed }) =>
                 changed ? (
                   <mark
@@ -795,36 +930,253 @@ export function ResearchWorkflow({
             </div>
           </aside>
         )}
-        <div className="mt-2 flex flex-wrap items-end gap-3 border-t border-line pt-2">
-          {modelOptions?.provider_enabled ? (
-            <ResearchModelSettings
-              disabled={isBusy}
-              generationModel={generationModel}
-              generationModels={modelOptions.generation_models}
-              onGenerationModelChange={setGenerationModel}
-              onSupportModelChange={setSupportModel}
-              supportModel={supportModel}
-              supportModels={modelOptions.support_models}
-            />
+        <form
+          className="rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-lg focus-within:border-accent-deep"
+          onSubmit={handleSubmit}
+        >
+          {isLoadingModelOptions ? (
+            <p className="mt-5 text-sm text-muted" role="status">
+              {archiveCopy.research.modelOptionsLoading}
+            </p>
           ) : null}
-          <button
-            className="ml-auto inline-flex items-center justify-center rounded-xl bg-accent-solid px-4 py-2.5 text-xs font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
-            disabled={
-              isBusy ||
-              !modelSelectionReady ||
-              documentIds === undefined ||
-              spellingPreview !== undefined
-            }
-            type="submit"
-          >
-            {isBusy
-              ? archiveCopy.research.submitBusy
-              : outputMode === "answer"
-                ? archiveCopy.research.submitIdle
-                : archiveCopy.researchOutput.submit[outputMode]}
-          </button>
-        </div>
-      </form>
+          {modelOptionsFailed ? (
+            <div className="mt-5 rounded-xl border border-warning-line bg-warning-tint p-4 text-sm text-warning">
+              <p role="alert">{archiveCopy.research.modelOptionsUnavailable}</p>
+              <button
+                className="mt-2 font-semibold underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                onClick={retryModelOptions}
+                type="button"
+              >
+                {archiveCopy.research.retryModelOptions}
+              </button>
+            </div>
+          ) : null}
+          {modelOptions?.provider_enabled === false ? (
+            <p className="mt-5 text-sm text-muted">
+              {archiveCopy.research.deterministicMode}
+            </p>
+          ) : null}
+          <label className="sr-only" htmlFor={questionInputId}>
+            {archiveCopy.research.questionLabel}
+          </label>
+          <textarea
+            rows={1}
+            className="block min-h-7 max-h-[18dvh] w-full resize-none bg-transparent text-base leading-6 text-ink outline-none placeholder:text-subtle [field-sizing:content]"
+            disabled={isBusy}
+            id={questionInputId}
+            maxLength={2_000}
+            onChange={(event) => {
+              setSpellingEdits(undefined);
+              setPending(undefined);
+              setQuestion(event.target.value);
+            }}
+            placeholder={archiveCopy.research.questionPlaceholder}
+            required
+            value={question}
+          />
+          <div className="@container mt-2 flex flex-wrap items-end gap-2 border-t border-line pt-2">
+            {modelOptions?.provider_enabled && outputMode !== "sources_only" ? (
+              <ResearchModelSettings
+                showSupport={outputMode === "answer"}
+                disabled={isBusy}
+                generationModel={generationModel}
+                generationModels={modelOptions.generation_models}
+                onGenerationModelChange={setGenerationModel}
+                onSupportModelChange={setSupportModel}
+                supportModel={supportModel}
+                supportModels={modelOptions.support_models}
+              />
+            ) : null}
+            <div className="min-w-0 basis-36">
+              <label
+                htmlFor={outputModeId}
+                className="block text-xs font-semibold text-muted"
+              >
+                {archiveCopy.researchOutput.modeLegend}
+              </label>
+              <p className="sr-only" id={outputModeId + "-hint"}>
+                {archiveCopy.researchOutput.modeHints[outputMode]}
+              </p>
+              <select
+                id={outputModeId}
+                disabled={isBusy}
+                value={outputMode}
+                aria-describedby={outputModeId + "-hint"}
+                title={archiveCopy.researchOutput.modeHints[outputMode]}
+                className="mt-1 block w-full rounded-lg border border-line-strong bg-surface px-2 py-2 text-xs focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+                onChange={(event) => {
+                  const selected = OUTPUT_MODES.find(
+                    (mode) => mode === event.target.value,
+                  );
+                  if (selected) setOutputMode(selected);
+                }}
+              >
+                {OUTPUT_MODES.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {archiveCopy.researchOutput.modes[mode]}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <ComposerTools
+              mode={active ? followMode : "off"}
+              onModeChange={
+                active && !isBusy
+                  ? (mode) => {
+                      setFollowMode(mode);
+                      setIndependent(false);
+                      setSeenReset(resetVersion);
+                      setPending(undefined);
+                    }
+                  : undefined
+              }
+              custom={
+                searchMode !== "standard" ||
+                lexicalStrategy !== DEFAULT_KEYWORD_STRATEGY
+              }
+            >
+              {searchModeAvailable || modelOptions?.provider_enabled ? (
+                <div className="text-xs text-muted">
+                  <div className="grid gap-3 [&>div]:grid [&>div]:gap-1.5 [&_select]:w-full [&_select]:min-w-0 [&_label]:text-xs">
+                    {modelOptions && searchModeAvailable ? (
+                      <div className="flex max-w-full items-center gap-2">
+                        <label
+                          className="shrink-0 text-sm font-semibold text-muted"
+                          htmlFor={searchModeId}
+                        >
+                          {archiveCopy.research.searchModeLabel}
+                        </label>
+                        <select
+                          aria-describedby={
+                            searchMode !== "standard"
+                              ? `${searchModeId}-hint`
+                              : undefined
+                          }
+                          className="min-w-0 rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+                          disabled={isBusy}
+                          id={searchModeId}
+                          onChange={(event) => {
+                            const mode = event.target.value;
+                            if (isSearchMode(mode)) {
+                              setSearchMode(mode);
+                            }
+                          }}
+                          value={searchMode}
+                        >
+                          <option value="standard">
+                            {archiveCopy.research.standardSearch}
+                          </option>
+                          {modelOptions.automatic_query_decomposition_enabled ? (
+                            <option value="automatic">
+                              {archiveCopy.research.automaticSearch}
+                            </option>
+                          ) : null}
+                          {modelOptions.query_decomposition_enabled ? (
+                            <option value="decomposition">
+                              {archiveCopy.research.decomposedSearch}
+                            </option>
+                          ) : null}
+                          {modelOptions.luna_reranking_enabled ? (
+                            <>
+                              <option value="luna">
+                                {archiveCopy.research.lunaRerankedSearch}
+                              </option>
+                              <option value="pointwise">
+                                {archiveCopy.research.pointwiseSearch}
+                              </option>
+                            </>
+                          ) : null}
+                        </select>
+                      </div>
+                    ) : null}
+                    {modelOptions?.provider_enabled ? (
+                      <KeywordStrategySelect
+                        value={lexicalStrategy}
+                        onChange={setLexicalStrategy}
+                        disabled={isBusy}
+                      />
+                    ) : null}
+                  </div>
+                  {isLunaSearchMode(searchMode) &&
+                  modelOptions?.luna_monthly_used != null &&
+                  modelOptions.luna_monthly_limit != null ? (
+                    <p className="mt-2 text-xs text-muted">
+                      Luna calls this month (UTC) ·{" "}
+                      {modelOptions.luna_monthly_used} of{" "}
+                      {modelOptions.luna_monthly_limit} used ·{" "}
+                      {Math.max(
+                        0,
+                        modelOptions.luna_monthly_limit -
+                          modelOptions.luna_monthly_used,
+                      )}{" "}
+                      remaining
+                      {modelOptions.luna_monthly_used >=
+                      modelOptions.luna_monthly_limit
+                        ? " · Monthly limit reached. New searches will use standard selection."
+                        : null}
+                    </p>
+                  ) : null}
+                  {searchModeAvailable && searchMode !== "standard" ? (
+                    <p
+                      className="mt-2 text-xs text-muted"
+                      id={`${searchModeId}-hint`}
+                    >
+                      {searchMode === "pointwise"
+                        ? archiveCopy.research.pointwiseHint
+                        : searchMode === "luna"
+                          ? archiveCopy.research.lunaRerankedSearchHint
+                          : searchMode === "automatic"
+                            ? archiveCopy.research.automaticSearchHint
+                            : archiveCopy.research.decomposedSearchHint}
+                    </p>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-sm text-muted">
+                  {isLoadingModelOptions
+                    ? archiveCopy.research.modelOptionsLoading
+                    : "No additional search options are available for this configuration."}
+                </p>
+              )}
+            </ComposerTools>
+            <button
+              className="ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-xl bg-accent-solid text-xs font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:bg-disabled"
+              disabled={
+                isBusy ||
+                blocked ||
+                (!!active && !question.trim()) ||
+                shownPreview?.preview.resolution.decision ===
+                  "CLARIFICATION_REQUIRED" ||
+                !modelSelectionReady ||
+                documentIds === undefined ||
+                spellingPreview !== undefined
+              }
+              type="submit"
+            >
+              <span className="sr-only">
+                {isBusy
+                  ? archiveCopy.research.submitBusy
+                  : outputMode === "answer"
+                    ? archiveCopy.research.submitIdle
+                    : archiveCopy.researchOutput.submit[outputMode]}
+              </span>
+              <svg
+                aria-hidden="true"
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              >
+                <path d="M12 20V4m-7 7 7-7 7 7" />
+              </svg>
+            </button>
+          </div>
+        </form>
+      </div>
     </section>
   );
 }

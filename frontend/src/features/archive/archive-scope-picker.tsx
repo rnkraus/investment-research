@@ -1,9 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
-
-const buttonClass =
-  "rounded-lg border border-line-strong px-2.5 py-1.5 text-xs font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
+import { useEffect, useId, useState } from "react";
 
 interface ScopePage<Item> {
   readonly items: readonly Item[];
@@ -17,7 +14,7 @@ interface ArchiveScopePickerProps<Item> {
   readonly search: (query: string, cursor?: string) => Promise<ScopePage<Item>>;
   readonly itemKey: (item: Item) => string;
   readonly itemLabel: (item: Item) => string;
-  readonly selectionLabel: (item: Item) => string;
+  readonly terms: (item: Item) => readonly string[];
   readonly title: string;
   readonly inputLabel: string;
   readonly placeholder: string;
@@ -33,7 +30,7 @@ export function ArchiveScopePicker<Item>({
   search,
   itemKey,
   itemLabel,
-  selectionLabel,
+  terms,
   title,
   inputLabel,
   placeholder,
@@ -42,117 +39,187 @@ export function ArchiveScopePicker<Item>({
   clearLabel,
 }: ArchiveScopePickerProps<Item>) {
   const searchId = useId();
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<{
-    query: string;
-    page: ScopePage<Item>;
-  } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [draft, setDraft] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [cursor, setCursor] = useState<string>();
+  const [result, setResult] = useState<ScopePage<Item> | "error" | null>(null);
+  const query = draft?.trim() ?? "";
+  const visible = open && !disabled;
 
-  async function load(term: string, cursor?: string) {
-    setLoading(true);
-    setFailed(false);
-    if (cursor === undefined) setResults(null);
-    try {
-      setResults({ query: term, page: await search(term, cursor) });
-    } catch {
-      setFailed(true);
-    } finally {
-      setLoading(false);
+  useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    const timer = setTimeout(
+      async () => {
+        try {
+          const page = await search(query, cursor);
+          if (!cancelled) setResult(page);
+        } catch {
+          if (!cancelled) setResult("error");
+        }
+      },
+      query && !cursor ? 180 : 0,
+    );
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [visible, query, cursor, search]);
+
+  // Both catalog endpoints also return substring hits. Only suggest prefixes.
+  const prefix = query.replace(/^@/, "").toLowerCase();
+  const page = result === "error" ? null : result;
+  const items =
+    page?.items.filter((item) =>
+      terms(item).some((term) =>
+        term.replace(/^@/, "").toLowerCase().startsWith(prefix),
+      ),
+    ) ?? [];
+  const next = page?.next_cursor;
+  const count = items.length + (next ? 1 : 0);
+
+  function close() {
+    setOpen(false);
+    setDraft(null);
+    setResult(null);
+    setCursor(undefined);
+    setActive(-1);
+  }
+
+  function choose(index: number) {
+    if (items[index]) {
+      onChange(items[index]);
+      close();
+    } else if (next && index === items.length) {
+      setCursor(next);
+      setResult(null);
+      setActive(-1);
     }
   }
 
-  const nextCursor = results?.page.next_cursor;
+  function highlight(index: number) {
+    setActive(index);
+    document
+      .getElementById(searchId + "-" + index)
+      ?.scrollIntoView({ block: "nearest" });
+  }
 
   return (
-    <fieldset disabled={disabled} className="space-y-2 text-sm text-muted">
-      <legend className="text-xs font-semibold tracking-wide text-subtle uppercase">
+    <div className="relative min-w-0 text-sm text-muted">
+      <label
+        htmlFor={searchId}
+        className="mb-2 block text-xs font-semibold tracking-wide text-subtle uppercase"
+      >
         {title}
-      </legend>
-      {selected !== null ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <p>
-            {selectionLabel(selected)}: <strong>{itemLabel(selected)}</strong>
-          </p>
+      </label>
+      <div className="relative">
+        <input
+          id={searchId}
+          role="combobox"
+          aria-label={inputLabel}
+          aria-expanded={visible}
+          aria-controls={visible ? searchId + "-list" : undefined}
+          aria-autocomplete="list"
+          aria-activedescendant={
+            visible && active >= 0 ? searchId + "-" + active : undefined
+          }
+          autoComplete="off"
+          disabled={disabled}
+          className="w-full rounded-lg border border-line-strong bg-surface px-3 py-2 pr-8 text-ink focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+          maxLength={maxLength}
+          placeholder={placeholder}
+          value={draft ?? (selected ? itemLabel(selected) : "")}
+          onFocus={(e) => {
+            e.currentTarget.select();
+            setOpen(true);
+          }}
+          onClick={() => setOpen(true)}
+          onBlur={close}
+          onChange={(e) => {
+            const value = e.target.value;
+            if (value.trim() !== query || cursor) setResult(null);
+            setDraft(value);
+            setActive(-1);
+            setCursor(undefined);
+            setOpen(true);
+            if (!value && selected) onChange(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape" && visible) {
+              e.preventDefault();
+              close();
+            }
+            if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setOpen(true);
+              if (count)
+                highlight(
+                  e.key === "ArrowDown"
+                    ? (active + 1) % count
+                    : active <= 0
+                      ? count - 1
+                      : active - 1,
+                );
+            }
+            if (e.key === "Enter" && visible && count) {
+              e.preventDefault();
+              choose(Math.max(active, 0));
+            }
+          }}
+        />
+        {selected && (
           <button
             type="button"
-            className={buttonClass}
-            onClick={() => onChange(null)}
-          >
-            {clearLabel}
-          </button>
-        </div>
-      ) : (
-        <>
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!loading) void load(query.trim());
+            disabled={disabled}
+            aria-label={clearLabel}
+            className="absolute inset-y-0 right-0 w-8 text-lg text-subtle hover:text-ink"
+            onClick={() => {
+              close();
+              onChange(null);
             }}
           >
-            <label htmlFor={searchId} className="sr-only">
-              {inputLabel}
-            </label>
-            <input
-              id={searchId}
-              className="min-w-0 rounded-lg border border-line-strong px-2.5 py-1.5 text-sm"
-              type="search"
-              maxLength={maxLength}
-              placeholder={placeholder}
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-            />
-            <button type="submit" className={buttonClass} disabled={loading}>
-              Find {resultsName}
-            </button>
-          </form>
-          {loading && <p role="status">Finding {resultsName}…</p>}
-          {failed && (
-            <p role="alert">Filter options could not be loaded. Try again.</p>
-          )}
-          {results && (
-            <>
-              {results.page.items.length === 0 ? (
-                <p>No matching {resultsName}.</p>
-              ) : (
-                <ul className="flex flex-wrap gap-2">
-                  {results.page.items.map((item) => (
-                    <li key={itemKey(item)}>
-                      <button
-                        type="button"
-                        className={buttonClass}
-                        disabled={loading}
-                        onClick={() => {
-                          setQuery("");
-                          setResults(null);
-                          onChange(item);
-                        }}
-                      >
-                        {itemLabel(item)}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {nextCursor && (
-                <button
-                  type="button"
-                  className={buttonClass}
-                  disabled={loading}
-                  onClick={() => void load(results.query, nextCursor)}
+            ×
+          </button>
+        )}
+      </div>
+      {visible && (
+        <div className="absolute inset-x-0 z-20 mt-1 rounded-xl border border-line-strong bg-surface p-1 shadow-xl">
+          <ul
+            id={searchId + "-list"}
+            role="listbox"
+            aria-label={title}
+            className="max-h-52 overflow-y-auto overscroll-contain"
+          >
+            {Array.from({ length: count }, (_, index) => {
+              const item = items[index];
+              return (
+                <li
+                  key={item ? itemKey(item) : "next-page"}
+                  id={searchId + "-" + index}
+                  role="option"
+                  aria-selected={active === index}
+                  className={`cursor-pointer rounded-lg px-3 py-2 wrap-anywhere hover:bg-surface-raised ${active === index ? "bg-surface-raised text-ink" : ""}`}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => choose(index)}
                 >
-                  Next {resultsName}
-                </button>
-              )}
-            </>
+                  {item ? itemLabel(item) : "Next " + resultsName}
+                </li>
+              );
+            })}
+          </ul>
+          {!count && (
+            <p role="status" className="px-3 py-2 text-xs">
+              {result === "error"
+                ? "Filter options could not be loaded. Try again."
+                : !page
+                  ? "Loading…"
+                  : `No matching ${resultsName}.`}
+            </p>
           )}
-        </>
+        </div>
       )}
-      <p className="text-xs text-muted">
-        Applies to the document list, archive searches, and new questions.
-      </p>
-    </fieldset>
+    </div>
   );
 }

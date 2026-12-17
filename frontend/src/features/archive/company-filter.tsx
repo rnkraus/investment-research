@@ -21,8 +21,8 @@ export function CompanyFilter({
       itemLabel={(item) =>
         item.ticker ? `${item.name} (${item.ticker})` : item.name
       }
-      selectionLabel={() => "Company"}
-      title="Company filter"
+      terms={(item) => [item.name, item.ticker ?? ""]}
+      title="Company"
       inputLabel="Find a company by name or ticker"
       placeholder="Company name or ticker"
       resultsName="companies"
