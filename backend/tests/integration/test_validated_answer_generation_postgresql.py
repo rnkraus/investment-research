@@ -70,6 +70,7 @@ from investment_research.modules.research.ports import (
     AnswerValidationUnitOfWork,
     AnswerValidationUnitOfWorkFactory,
 )
+from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from investment_research.settings import ApiSettings
 from tests.integration.factories import (
     FIXTURE_TIME,
@@ -224,7 +225,9 @@ def prepare_source(engine: Engine, *, label: str) -> tuple[ResearchSource, Resea
     return source, make_application_result(source, retrieval)
 
 
+@pytest.mark.parametrize("incognito", [False, True])
 def test_container_wires_the_manifest_answer_path(
+    incognito: bool,
     integration_database_engine: Engine,
     integration_api_settings: ApiSettings,
 ) -> None:
@@ -244,6 +247,7 @@ def test_container_wires_the_manifest_answer_path(
             source.context,
             ResearchRetrievalInput(
                 question=M0_0_FIXTURE_ANSWER_CASE.question,
+                incognito=incognito,
                 document_ids=(source.document.id,),
             ),
         )
@@ -256,6 +260,24 @@ def test_container_wires_the_manifest_answer_path(
     assert result.evidence_spans[0].page_number == 2
     assert result.evidence_spans[0].exact_text == M0_0_FIXTURE_ANSWER_CASE.evidence_text
     assert M0_0_INSUFFICIENT_MESSAGE not in result.answer.rendered_text
+    if incognito:
+        assert count_answer_records(integration_database_engine, source.context.workspace_id) == (
+            0,
+            0,
+            1,
+            0,
+            0,
+        )
+        with create_session_factory(integration_database_engine)() as session:
+            request = SqlAlchemyResearchRepository(session).get_request_by_id(
+                source.context, result.answer.research_request_id
+            )
+            assert result.answer.retrieval_run_id is not None
+            run = SqlAlchemyRetrievalRepository(session).get_run_by_id(
+                source.context, result.answer.retrieval_run_id
+            )
+            assert request is not None and run is not None
+            assert request.question == run.query_text == run.normalized_query == "[incognito]"
 
 
 def test_validated_answer_round_trips_as_one_complete_aggregate(

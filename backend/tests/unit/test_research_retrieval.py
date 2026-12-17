@@ -333,3 +333,16 @@ def test_retrieve_rejects_a_naive_clock_before_opening_a_transaction() -> None:
         )
 
     assert unit_of_work.enter_count == 0
+
+
+def test_incognito_redacts_both_writes_but_preserves_the_live_query() -> None:
+    uow = RecordingUnitOfWork()
+    question = "What was private revenue?"
+    result = make_service(uow).retrieve(
+        make_context(), ResearchRetrievalInput(question=question, incognito=True)
+    )
+    assert result.request.search_question == result.retrieval_run.query_text == question
+    stored = uow.research_mock.add_request.call_args.args[1]
+    run = uow.retrieval_mock.add_result.call_args.args[1]
+    assert stored.question == run.query_text == run.normalized_query == "[incognito]"
+    assert stored.resolved_question is None

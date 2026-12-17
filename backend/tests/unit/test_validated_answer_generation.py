@@ -1161,3 +1161,20 @@ def test_result_contract_rejects_a_cross_workspace_aggregate_record() -> None:
                 "evidence_spans": (foreign_span,),
             }
         )
+
+
+def test_incognito_validates_and_streams_without_writing_answers() -> None:
+    uow = RecordingAnswerValidationUnitOfWork()
+    service, _ = make_service(uow, make_answer_proposal())
+    retrieval = make_retrieval_result()
+    request = retrieval.request.model_copy(update={"incognito": True})
+    result = service.generate(make_context(), retrieval.model_copy(update={"request": request}))
+    assert result.answer.state is AnswerState.STREAMED
+    assert result.answer.rendered_text == STATEMENT
+    assert result.validations and all(check.passed for check in result.validations)
+    assert result.evidence_spans[0].exact_text == EVIDENCE_TEXT
+    uow.research_mock.add_answer.assert_not_called()
+    uow.research_mock.update_answer.assert_not_called()
+    uow.research_mock.add_statements.assert_not_called()
+    uow.evidence_mock.add_statement_evidence.assert_not_called()
+    uow.evidence_mock.add_answer_validations.assert_not_called()

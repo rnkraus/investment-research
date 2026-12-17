@@ -125,6 +125,7 @@ class ResearchRequest(ImmutableResearchModel):
     id: UUID
     workspace_id: UUID
     question: QuestionText
+    incognito: bool = False
     # The retrieval run owns the durable query text. The request keeps the original wording.
     resolved_question: QuestionText | None = None
 
@@ -132,6 +133,12 @@ class ResearchRequest(ImmutableResearchModel):
     temporal_mode: TemporalMode
     cutoff_at: AwareDatetime | None = None
     created_at: AwareDatetime
+
+    def for_storage(self) -> Self:
+        """Keep only the accounting anchor and scope for a temporary request."""
+        if not self.incognito:
+            return self
+        return self.model_copy(update={"question": "[incognito]", "resolved_question": None})
 
     @property
     def search_question(self) -> str:

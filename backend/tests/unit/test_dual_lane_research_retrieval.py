@@ -2152,3 +2152,22 @@ def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranke
     assert uow.lexical_search_mock.search.call_args.args[1].normalized_query == effective.lower()
     reranker.rerank.assert_called_once()
     assert reranker.rerank.call_args.args[0].normalized_query == effective.lower()
+
+
+def test_incognito_dual_lane_redacts_before_and_after_provider_calls() -> None:
+    embedding, dense = make_provider_mocks()
+    dense.retrieve.side_effect = None
+    dense.retrieve.return_value = ()
+    uow = RecordingUnitOfWork()
+    service = make_service(
+        uow,
+        embedding_provider=cast(EmbeddingProvider, embedding),
+        dense_retriever=cast(DenseRetriever, dense),
+    )
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="Private dividend?", incognito=True)
+    )
+    assert result.request.question == "Private dividend?"
+    stored = uow.research_mock.add_request.call_args.args[1]
+    run = uow.retrieval_mock.add_result.call_args.args[1]
+    assert stored.question == run.query_text == run.normalized_query == "[incognito]"
