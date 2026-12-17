@@ -494,6 +494,15 @@ test("progress tracks only stages received in increasing order", () => {
   );
 });
 
+test("a new answer shows all four pending steps before the first event", () => {
+  assert.deepEqual(getResearchDisplaySteps(beginResearchSession()), [
+    { stage: "PREPARING_QUESTION", status: "PENDING" },
+    { stage: "FINDING_PASSAGES", status: "PENDING" },
+    { stage: "DRAFTING_ANSWER", status: "PENDING" },
+    { stage: "CHECKING_EVIDENCE", status: "PENDING" },
+  ]);
+});
+
 test("six backend stages become four stable display steps", () => {
   let session = beginResearchSession();
   const stages = [

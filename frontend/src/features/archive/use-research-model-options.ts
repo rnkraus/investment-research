@@ -8,17 +8,17 @@ import {
   type ResearchModelOptions,
 } from "@/lib/api/client";
 
-import { availableModel, DEFAULT_RESEARCH_MODEL } from "./research-request";
+import { availableModel } from "./research-request";
+
+const INITIAL_MODEL: ResearchModel = "gpt-6-luna";
 
 /** Load server model options and keep both model choices inside the offered set. */
 export function useResearchModelOptions() {
   const [modelOptions, setModelOptions] = useState<ResearchModelOptions>();
-  const [generationModel, setGenerationModel] = useState<ResearchModel>(
-    DEFAULT_RESEARCH_MODEL,
-  );
-  const [supportModel, setSupportModel] = useState<ResearchModel>(
-    DEFAULT_RESEARCH_MODEL,
-  );
+  const [generationModel, setGenerationModel] =
+    useState<ResearchModel>(INITIAL_MODEL);
+  const [supportModel, setSupportModel] =
+    useState<ResearchModel>(INITIAL_MODEL);
   const [isLoading, setIsLoading] = useState(true);
   const [failed, setFailed] = useState(false);
   const [requestId, setRequestId] = useState(0);

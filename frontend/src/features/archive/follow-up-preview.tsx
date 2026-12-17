@@ -19,11 +19,13 @@ const reasons: Record<
 };
 export function FollowUpPreview({
   resolution,
+  clarificationMessage,
   confirm,
   edit,
   reset,
 }: {
   resolution: Preview["resolution"];
+  clarificationMessage?: string;
   confirm: () => void;
   edit: () => void;
   reset: () => void;
@@ -39,7 +41,9 @@ export function FollowUpPreview({
       </h3>
       <p className="mt-1 wrap-anywhere text-muted">
         {reason
-          ? (reasons[reason] ?? "Please clarify your question.")
+          ? (clarificationMessage ??
+            reasons[reason] ??
+            "Please clarify your question.")
           : resolution.search_question}
       </p>
       <div className="mt-2 flex gap-4 text-xs font-medium">
