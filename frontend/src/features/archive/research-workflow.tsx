@@ -1,5 +1,7 @@
 "use client";
 
+import { ChatCost, UsageDetails } from "./usage-details";
+import { chatUsage, withRewriteUsage } from "./research-cost";
 import type { Admission, Preview } from "@/lib/api/conversations";
 import type { Conversations } from "./use-conversations";
 import { ConversationTurns, Interpretation } from "./conversation-turns";
@@ -53,7 +55,6 @@ import {
   acceptedSpelling,
   buildResearchRequestInput,
   defaultSearchMode,
-  formatResearchUsage,
   incognitoHistory,
   isLunaSearchMode,
   isModelSelectionReady,
@@ -111,7 +112,9 @@ function ResearchUsageLine({
   usage: NonNullable<ResearchSession["providerUsage"]>;
 }) {
   return (
-    <p className="mb-2 text-xs text-muted">{formatResearchUsage(usage)}</p>
+    <p className="mb-2 text-xs text-muted">
+      <UsageDetails usage={usage} />
+    </p>
   );
 }
 
@@ -262,6 +265,7 @@ export function ResearchWorkflow({
   const hasPrevious = !!previous || !!temporary;
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
+  const totalUsage = chatUsage(active.turns, temporaryTurns, storedSession);
   const finalHits =
     session.sourceHits?.sources ??
     session.promptExport?.context.sources ??
@@ -425,7 +429,12 @@ export function ResearchWorkflow({
           finishRequest(controller);
           return;
         }
-        return runResearch(researchInput, controller, { resolution });
+        return runResearch(
+          researchInput,
+          controller,
+          { resolution },
+          resolution.rewrite_usage,
+        );
       } catch (error) {
         if (!controller.signal.aborted)
           setErrorMessage(safeErrorMessage(error));
@@ -533,6 +542,7 @@ export function ResearchWorkflow({
     researchInput: ResearchRequestInput,
     controller: AbortController,
     preview = shownPreview?.preview,
+    rewriteUsage?: ResearchSession["providerUsage"] | null,
   ) {
     let admission: Admission | undefined;
     if (
@@ -592,7 +602,10 @@ export function ResearchWorkflow({
         },
       )) {
         if (controller.signal.aborted) return;
-        currentSession = applyResearchEvent(currentSession, researchEvent);
+        currentSession = withRewriteUsage(
+          applyResearchEvent(currentSession, researchEvent),
+          rewriteUsage,
+        );
         setSession(currentSession);
       }
 
@@ -719,7 +732,7 @@ export function ResearchWorkflow({
   return (
     <section
       aria-labelledby="research-heading"
-      className="flex h-full min-h-0 flex-col px-4 pb-4"
+      className="@container relative flex h-full min-h-0 flex-col px-4 pb-4"
     >
       <header className="mx-auto mb-2 flex w-full max-w-[50rem] items-center gap-3 text-xs text-subtle">
         <strong className="min-w-0 flex-1 truncate text-sm text-muted">
@@ -811,7 +824,11 @@ export function ResearchWorkflow({
               )}
           </div>
           {incognito ? (
-            <IncognitoTurns turns={temporaryTurns} edit={editQuestion} />
+            <IncognitoTurns
+              documents={documents}
+              turns={temporaryTurns}
+              edit={editQuestion}
+            />
           ) : (
             <ConversationTurns
               edit={editQuestion}
@@ -961,7 +978,9 @@ export function ResearchWorkflow({
                       {archiveCopy.research.coverageLabel}: {session.coverage}
                     </span>
                     {session.providerUsage !== undefined && (
-                      <span>{formatResearchUsage(session.providerUsage)}</span>
+                      <span>
+                        <UsageDetails usage={session.providerUsage} />
+                      </span>
                     )}
                   </div>
                   {missingSources && (
@@ -1014,7 +1033,9 @@ export function ResearchWorkflow({
           ) : null}
         </div>
       </div>{" "}
-      <div className="mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain">
+      <div
+        className={`mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain ${totalUsage ? "@min-[44rem]:mr-[max(8rem,calc(50%_-_25rem))] @min-[44rem]:w-[calc(100%_-_8rem)]" : ""}`}
+      >
         {hasPrevious && (
           <div className="mb-2 flex items-center gap-3 text-xs text-muted">
             {scopeWarning
@@ -1357,6 +1378,7 @@ export function ResearchWorkflow({
           </div>
         </form>
       </div>
+      <ChatCost usage={totalUsage} />
     </section>
   );
 }

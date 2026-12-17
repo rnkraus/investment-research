@@ -1,5 +1,6 @@
 "use client";
 
+import { UsageDetails } from "./usage-details";
 import { useState } from "react";
 
 import type {
@@ -38,7 +39,13 @@ function OutputSummary({
     <div className="text-xs leading-5 text-muted">
       <p>
         {copy.sourceCount(context.sources.length)} ·{" "}
-        {formatRetrievalUsage(usage)}
+        {usage.summary ? (
+          <>
+            {copy.usage.recordedPrefix} · <UsageDetails usage={usage.summary} />
+          </>
+        ) : (
+          formatRetrievalUsage(usage)
+        )}
       </p>
       <p>{copy.skippedSteps}</p>
       {gaps.length > 0 ? (

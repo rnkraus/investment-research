@@ -171,8 +171,9 @@ opens at the cited page and the quotation stays with the answer. On narrow scree
 opens the full view directly. Both views use the same PDF page and text-anchor checks.
 An **Unverified statement** warning appears above each unsupported claim and its reviewed
 excerpts in the original order. Only confirmed statements receive numbered citations.
-Mixed results show **Partially verified answer**. Reopening a saved chat shows the validated
-subset with partial coverage. The temporary warnings are excluded from stored history.
+Mixed results show **Partially verified answer**. Reopening a saved chat restores the
+warnings in proposal order when the original passages are still available and unchanged.
+Warnings never enter follow-up context. Incognito keeps them only for the open chat.
 Other evidence failures retain the failure card. **Research details** shows retrieved context.
 
 **Ask the archive** checks the question for reviewed spelling errors before starting research.
@@ -187,9 +188,13 @@ current result still matches the form. It ignores surrounding question whitespac
 treats omitted and empty focus lists as equivalent. Changing the focus set invalidates
 the current result. Chat requests still send an explicit empty list to clear prior focus.
 
-When a terminal event includes provider usage, a compact line above the result shows the recorded
-generation model, tokens, and estimated USD cost when available. It labels incomplete and
-conservatively accounted usage. The line follows the same request and scope as the answer.
+The result shows the generation model, tokens and estimated USD cost when available.
+Hover over or focus a price to inspect the operation breakdown, including any follow-up
+rewrite. Pinecone is excluded. **Chat total** beside the composer adds visible turns once
+per research request ID, including the latest result before the history refresh. Incognito
+totals live only in memory. Missing measurements mark the total as partial. Conservative
+reservations remain separate from the measured estimate.
+See [usage contracts](../../../../docs/11-m1-contracts.md) for attribution rules.
 
 ```mermaid
 flowchart TD

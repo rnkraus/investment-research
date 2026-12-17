@@ -75,6 +75,45 @@ function scope(value: unknown): value is Scope {
     isNonEmptyString(value.temporal_mode)
   );
 }
+function validWarnings(answer: Record<string, unknown>, outcome: unknown) {
+  const warnings = answer.support_warnings;
+  if (warnings === undefined) return true;
+  if (
+    !Array.isArray(warnings) ||
+    !Array.isArray(answer.statements) ||
+    !(
+      outcome === "REJECTED" ||
+      (outcome === "ANSWERED" && answer.coverage === "PARTIAL")
+    )
+  )
+    return false;
+  const count = warnings.length + answer.statements.length;
+  let previous = -1;
+  for (const warning of warnings) {
+    if (
+      !isRecord(warning) ||
+      !isNonNegativeInteger(warning.ordinal) ||
+      warning.ordinal <= previous ||
+      warning.ordinal >= count ||
+      !isNonEmptyString(warning.text) ||
+      !isNonEmptyString(warning.reason) ||
+      !Array.isArray(warning.passages) ||
+      !warning.passages.length ||
+      !warning.passages.every(
+        (p: unknown) =>
+          isRecord(p) &&
+          isNonEmptyString(p.title) &&
+          isNonEmptyString(p.text) &&
+          (p.page_number === null ||
+            (isNonNegativeInteger(p.page_number) && p.page_number > 0)),
+      )
+    )
+      return false;
+    previous = warning.ordinal;
+  }
+  return true;
+}
+
 function turn(value: unknown, index: number): value is Turn {
   if (
     !isRecord(value) ||
@@ -125,6 +164,7 @@ function turn(value: unknown, index: number): value is Turn {
   )
     return false;
   const a = value.answer;
+  if (isRecord(a) && !validWarnings(a, value.outcome)) return false;
   if (value.outcome === "ANSWERED") {
     return (
       value.state === "COMPLETED" &&
@@ -223,6 +263,17 @@ function resolution(r: unknown): r is Preview["resolution"] {
         scope(r.scope))
   );
 }
+function incognitoResolution(
+  value: unknown,
+): value is Schema["IncognitoResolution"] {
+  return (
+    resolution(value) &&
+    (!("rewrite_usage" in value) ||
+      value.rewrite_usage == null ||
+      isResearchUsageSummary(value.rewrite_usage))
+  );
+}
+
 function path(id: string) {
   if (!isUuid(id)) throw new ApiProtocolError();
   return base + "/" + id;
@@ -282,7 +333,7 @@ export function conversationApi(fetcher: typeof fetch) {
       const result = await requestJson(
         fetcher,
         base + "/incognito/resolve",
-        resolution,
+        incognitoResolution,
         json("POST", input, signal),
       );
       if (result.original_question !== input.question.trim())

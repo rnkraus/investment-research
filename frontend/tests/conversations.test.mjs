@@ -206,3 +206,45 @@ test("incognito follow-ups never target saved history and reject mixed-up replie
     ApiProtocolError,
   );
 });
+
+test("review-only warnings keep their positions and never stand in for validated citations", () => {
+  const warning = {
+    ordinal: 0,
+    text: "Unverified",
+    reason: "Not supported",
+    passages: [{ title: "Report", page_number: 3, text: "Original text" }],
+  };
+  const partial = {
+    ...answer,
+    coverage: "PARTIAL",
+    support_warnings: [warning],
+  };
+  assert.ok(valid({ ...turn, answer: partial }));
+  assert.ok(
+    valid({
+      ...turn,
+      outcome: "REJECTED",
+      answer: {
+        ...partial,
+        coverage: null,
+        validation: "REJECTED",
+        statements: [],
+      },
+    }),
+  );
+  assert.equal(
+    valid({ ...turn, answer: { ...partial, statements: [] } }),
+    false,
+  );
+  for (const warnings of [
+    [warning, warning],
+    [{ ...warning, ordinal: 2 }],
+    [{ ...warning, passages: [] }],
+    [{ ...warning, reason: null }],
+  ]) {
+    assert.equal(
+      valid({ ...turn, answer: { ...partial, support_warnings: warnings } }),
+      false,
+    );
+  }
+});
