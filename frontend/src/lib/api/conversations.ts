@@ -40,6 +40,16 @@ function page(value: unknown): value is Schema["ConversationPage"] {
     (value.next_cursor == null || isNonEmptyString(value.next_cursor))
   );
 }
+function validSelection(values: unknown, valid: (value: unknown) => boolean) {
+  return (
+    values === undefined ||
+    (Array.isArray(values) &&
+      values.length <= 20 &&
+      values.every(valid) &&
+      new Set(values).size === values.length)
+  );
+}
+
 function scope(value: unknown): value is Scope {
   return (
     isRecord(value) &&
@@ -50,6 +60,9 @@ function scope(value: unknown): value is Scope {
         value.focus_document_ids.length <= 3 &&
         value.focus_document_ids.every(isUuid))) &&
     (value.company_id == null || isUuid(value.company_id)) &&
+    validSelection(value.company_ids, isUuid) &&
+    validSelection(value.source_authors, isNonEmptyString) &&
+    validSelection(value.source_handles, isNonEmptyString) &&
     [
       value.published_from,
       value.published_to,

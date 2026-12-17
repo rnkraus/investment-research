@@ -47,6 +47,13 @@ test("the result scope tracks question, filters and the set of selected document
   ]) {
     assert.notEqual(scope, withContext(filters));
   }
+  for (const key of ["company_ids", "source_authors", "source_handles"]) {
+    assert.notEqual(scope, withContext({ [key]: ["x", "y"] }));
+    assert.equal(
+      withContext({ [key]: ["x", "y"] }),
+      withContext({ [key]: ["y", "x"] }),
+    );
+  }
   for (const selection of [undefined, [], ["a"]]) {
     assert.notEqual(scope, withContext({ document_ids: selection }));
   }

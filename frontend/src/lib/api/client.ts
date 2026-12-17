@@ -421,6 +421,13 @@ export function createApiClient(
         const value = filters[key];
         if (value != null) query.set(key, value);
       }
+      for (const key of [
+        "company_ids",
+        "source_authors",
+        "source_handles",
+      ] as const) {
+        for (const value of filters[key] ?? []) query.append(key, value);
+      }
       if (after !== undefined) {
         query.set("after_created_at", after.created_at);
         query.set("after_document_id", after.document_id);

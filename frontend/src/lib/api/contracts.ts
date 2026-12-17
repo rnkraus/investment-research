@@ -54,6 +54,9 @@ export type ResearchRequestInput =
 export type ArchiveFilters = Pick<
   NonNullable<ResearchRequestInput["context"]>,
   | "company_id"
+  | "company_ids"
+  | "source_authors"
+  | "source_handles"
   | "published_from"
   | "published_to"
   | "source_attribution"
