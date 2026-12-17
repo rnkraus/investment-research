@@ -56,6 +56,7 @@ class ConversationSubmission:
     # Distinguish an explicit clear from an omitted filter even when both parse to defaults.
     context_fields: tuple[str, ...] = ()
     reset_context: bool = False
+    ai_assisted: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,6 +98,8 @@ def submission_fingerprint(
             payload["explicit_defaults"] = sorted(defaults)
     if submission.reset_context:
         payload["reset_context"] = True
+    if submission.ai_assisted:
+        payload["ai_assisted"] = True
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode()).hexdigest()
 

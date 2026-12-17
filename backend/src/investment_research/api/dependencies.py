@@ -214,12 +214,15 @@ def get_company_mention_reader(container: ContainerDependency) -> CompanyMention
 
 
 def get_resolve_conversation_service(
+    container: ContainerDependency,
     conversations: Annotated[ManageConversationsService, Depends(get_manage_conversations_service)],
     companies: Annotated[CompanyMentionReader, Depends(get_company_mention_reader)],
 ) -> ResolveConversationService:
-    """Return the provider-free follow-up preview and admission use cases."""
+    """Keep preview local and allow accounted rewriting on explicit submission."""
 
-    return ResolveConversationService(conversations, companies)
+    return ResolveConversationService(
+        conversations, companies, container.follow_up_rewriter, container.identity_context_provider
+    )
 
 
 ResolveConversationServiceDependency = Annotated[

@@ -313,7 +313,11 @@ provider-side spending limits where available. Add hosted alerts before public r
 Optional follow-up rewrites share this budget. A workspace and submission key may claim
 one rewrite, even across month boundaries. The [provider ledger](../backend/src/investment_research/modules/operations/README.md)
 retains the claim without question text. Rejected proposals still consume reported usage.
-The chat API does not dispatch these calls yet.
+Only an explicit `conversation.ai_assisted: true` on a new chat submission permits dispatch.
+Preview and history remain provider-free. The [resolver](../backend/src/investment_research/modules/research/README.md#follow-up-rewrite-validation)
+rechecks identity and conversation state before using a proposal. Only the current question
+and the preceding eligible search question may enter the rewrite payload as user data.
+The same restrictions on sending sensitive data to providers apply to both questions.
 
 ## 11. Delivery and change safety
 

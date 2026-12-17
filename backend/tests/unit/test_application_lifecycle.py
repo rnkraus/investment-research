@@ -1485,6 +1485,9 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         assert service._query_planner is not None and service._query_planner.executor is executor
         reranker = service._luna_reranker
         assert reranker is not None and reranker.executor is executor
+        assert container.follow_up_rewriter is not None
+        assert container.follow_up_rewriter.executor is executor
+        assert container.follow_up_rewriter.cost_policy == reranker.cost_policy
         assert reranker.model == ResearchModel.LUNA_6
         assert reranker.cost_policy.input_micro_usd_per_million_units == 100_000
         assert reranker.cost_policy.output_micro_usd_per_million_units == 500_000

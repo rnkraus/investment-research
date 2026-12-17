@@ -672,6 +672,7 @@ def answer_research_request(
             expected_ordinal=request.conversation.expected_ordinal,
             context_fields=tuple(sorted(request.context.model_fields_set)),
             reset_context=request.conversation.reset_context,
+            ai_assisted=request.conversation.ai_assisted,
         )
         try:
             prepared = resolver.prepare(

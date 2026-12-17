@@ -33,7 +33,15 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 
 ## Follow-up rewrite validation
 
-The chat API does not dispatch rewrites yet. `rewrite_candidate` requires a local ambiguous
+The conversation preview is provider-free. It returns `rewrite_eligible` when the configured
+resolver has a candidate. This is not a budget guarantee. On submission to
+`POST /api/v1/research-requests`, only `conversation.ai_assisted: true` permits a rewrite.
+Omitting the flag preserves the standard rules and existing retry fingerprints. Reuse the
+same submission key and mode for a retry. The server checks replay, position and any
+preview token before dispatch. A validated proposal proceeds directly to research.
+Unavailable or rejected proposals leave the clarification in place and create no turn.
+
+`rewrite_candidate` requires a local ambiguous
 reference, a restorable prior scope and a registered issuer in the preceding search.
 A plural reference may also point to an explicit “Compare A and B on …” request when
 no company filter is pinned. The validator uses workspace company mentions, never a
@@ -53,8 +61,8 @@ previous one. The check compares ordered topic terms and question words after li
 English reference substitutions. It may decline valid paraphrases. It does not prove
 semantic equivalence or factual accuracy.
 
-The returned resolution keeps the original question and the server's filters. The caller
-must recheck workspace access, turn identity, scope and active sources before admission.
+The returned resolution keeps the original question and the server's filters. The resolver
+rechecks workspace access, turn identity, scope and active sources before admission.
 Only newly retrieved, validated evidence can support an answer.
 
 ## Ownership and traceability
