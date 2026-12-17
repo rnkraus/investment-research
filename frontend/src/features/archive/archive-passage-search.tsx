@@ -1,6 +1,8 @@
 "use client";
 
-import Link from "next/link";
+import { archiveCopy } from "./copy";
+import { ArchiveMatches } from "./archive-matches";
+import { ComposerTool, SearchSettingsTool } from "./composer-tools";
 import { useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -10,14 +12,15 @@ import {
   type ArchiveFilters,
   type ArchiveSearchMode,
   type ArchiveSearchResult,
+  type DocumentCatalogEntry,
   type CompanySummary,
   type LexicalSearchStrategy,
 } from "@/lib/api/client";
 
-import { KeywordStrategySelect } from "./keyword-strategy-select";
-import { formatPublicationDate } from "./publication-date";
-
-import { FILTER_LIMIT } from "./archive-filters";
+import {
+  DEFAULT_KEYWORD_STRATEGY,
+  KeywordStrategySelect,
+} from "./keyword-strategy-select";
 
 type SearchState =
   | { readonly status: "LOADING" }
@@ -43,15 +46,8 @@ function searchErrorMessage(error: unknown, mode: ArchiveSearchMode): string {
   return "Archive search failed. Try again.";
 }
 
-export function ArchivePassageSearch({
-  filters,
-  mode,
-  onModeChange,
-  lexicalStrategy,
-  onLexicalStrategyChange,
-  disabled,
-  onSelectCompany,
-}: {
+interface SearchProps {
+  readonly documents: readonly DocumentCatalogEntry[];
   readonly filters: ArchiveFilters;
   readonly mode: ArchiveSearchMode;
   readonly onModeChange: (mode: ArchiveSearchMode) => void;
@@ -59,18 +55,39 @@ export function ArchivePassageSearch({
   readonly onLexicalStrategyChange: (strategy: LexicalSearchStrategy) => void;
   readonly disabled: boolean;
   readonly onSelectCompany: (company: CompanySummary) => void;
-}) {
-  const selectedIds = filters.company_id
-    ? [filters.company_id]
-    : (filters.company_ids ?? []);
-  const queryId = useId();
-  const modeId = useId();
-  const request = useRef<AbortController | null>(null);
+}
+
+// Changing filters invalidates pending requests and results but keeps the typed query.
+export function ArchivePassageSearch(props: SearchProps) {
   const [query, setQuery] = useState("");
+  return (
+    <SearchPanel
+      key={JSON.stringify(props.filters)}
+      {...props}
+      query={query}
+      setQuery={setQuery}
+    />
+  );
+}
+
+function SearchPanel({
+  documents,
+  filters,
+  mode,
+  onModeChange,
+  lexicalStrategy,
+  onLexicalStrategyChange,
+  disabled,
+  onSelectCompany,
+  query,
+  setQuery,
+}: SearchProps & { query: string; setQuery: (value: string) => void }) {
+  const queryId = useId();
+  const budgetId = useId();
+  const request = useRef<AbortController | null>(null);
   const [state, setState] = useState<SearchState>();
   const loading = state?.status === "LOADING";
   const paidSearch = mode !== "keyword";
-  const result = state?.status === "RESULTS" ? state.result : undefined;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -100,213 +117,209 @@ export function ArchivePassageSearch({
   }
 
   return (
-    <div className="mt-3 space-y-3">
-      <form
-        className="space-y-3"
-        onSubmit={(event) => {
-          event.preventDefault();
-          void search();
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={modeId} className="text-sm font-semibold text-muted">
-            Search mode
-          </label>
-          <select
-            id={modeId}
-            value={mode}
-            disabled={disabled || loading}
-            onChange={(event) => {
-              onModeChange(
-                event.target.value === "semantic" ||
-                  event.target.value === "hybrid"
-                  ? event.target.value
-                  : "keyword",
-              );
-              setState(undefined);
-            }}
-            className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm"
-          >
-            <option value="keyword">Keyword</option>
-            <option value="semantic">Semantic</option>
-            <option value="hybrid">Hybrid</option>
-          </select>
-        </div>
-        {mode !== "semantic" && (
-          <KeywordStrategySelect
-            value={lexicalStrategy}
-            onChange={(strategy) => {
-              onLexicalStrategyChange(strategy);
-              setState(undefined);
-            }}
-            disabled={disabled || loading}
-          />
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-[50rem] flex-col">
+      <div className={state ? "shrink-0 pt-2 pb-4" : "my-auto py-5"}>
+        <h2
+          id="search-heading"
+          className={
+            state
+              ? "sr-only"
+              : "text-center text-2xl font-semibold tracking-tight text-ink"
+          }
+        >
+          {archiveCopy.workspace.views.search}
+        </h2>
+        {!state && (
+          <p className="mt-2 mb-7 text-center text-sm leading-6 text-subtle">
+            Find companies, documents and passages.
+          </p>
         )}
-        <p className="text-sm text-muted">
-          {mode === "hybrid"
-            ? "Combine keyword and semantic matches in one ranked list. Submitting sends the query to the configured embedding provider and uses the workspace budget."
-            : paidSearch
-              ? "Describe the passage you want to find. Submitting sends the query to the configured embedding provider and uses the workspace budget."
-              : "Search by ticker, document title, or keywords. Use quotation marks to find a phrase in the text."}{" "}
-          The selected company and publication dates narrow the matches.
-        </p>
-        <label htmlFor={queryId} className="text-sm font-semibold text-muted">
-          {paidSearch ? "Describe the passage" : "Ticker, title, or keywords"}
-        </label>
-        <div className="mt-1 flex flex-wrap gap-2">
-          <input
-            id={queryId}
-            type="search"
-            value={query}
-            maxLength={300}
-            disabled={disabled}
-            onChange={(event) => setQuery(event.target.value)}
-            className="min-w-40 flex-1 rounded-lg border border-line-strong px-3 py-2 text-sm"
-          />
-          <button
-            type="submit"
-            disabled={disabled || loading || !query.trim()}
-            className="rounded-lg border border-line-strong px-3 py-2 text-sm font-semibold text-accent hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-          >
-            Find matches
-          </button>
-        </div>
-      </form>
+        <form
+          className="@container rounded-2xl border border-line-strong bg-surface px-4 py-3 shadow-lg focus-within:border-accent-deep"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void search();
+          }}
+        >
+          <div className="flex items-center gap-3">
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              aria-hidden="true"
+              className="shrink-0 text-subtle"
+            >
+              <circle cx="10.5" cy="10.5" r="7" />
+              <path d="m16 16 5 5" />
+            </svg>
+            <label htmlFor={queryId} className="sr-only">
+              {paidSearch
+                ? "Describe the passage"
+                : "Ticker, title, or keywords"}
+            </label>
+            <input
+              id={queryId}
+              type="search"
+              autoComplete="off"
+              maxLength={300}
+              value={query}
+              disabled={disabled}
+              placeholder={
+                mode === "keyword"
+                  ? "Search by ticker, title, or keywords…"
+                  : mode === "hybrid"
+                    ? "Search by keywords and meaning…"
+                    : "Describe the passage you want to find…"
+              }
+              aria-describedby={paidSearch ? budgetId : undefined}
+              onChange={(event) => setQuery(event.target.value)}
+              className="min-h-8 min-w-0 flex-1 bg-transparent text-base text-ink outline-none placeholder:text-subtle"
+            />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-line pt-2">
+            <div className="relative">
+              <select
+                aria-label="Search mode"
+                value={mode}
+                disabled={disabled || loading}
+                onChange={(event) => {
+                  const next = event.target.value;
+                  onModeChange(
+                    next === "semantic" || next === "hybrid" ? next : "keyword",
+                  );
+                  setState(undefined);
+                }}
+                className="h-9 cursor-pointer appearance-none rounded-lg bg-surface-raised pr-8 pl-3 text-xs font-medium text-ink hover:text-accent focus-visible:outline-2 focus-visible:outline-accent"
+              >
+                <option value="keyword">Keyword</option>
+                <option value="semantic">Semantic</option>
+                <option value="hybrid">Hybrid</option>
+              </select>
+              <svg
+                className="pointer-events-none absolute top-3 right-2.5 text-muted"
+                width="12"
+                height="12"
+                viewBox="0 0 12 12"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                aria-hidden="true"
+              >
+                <path d="m2 4 4 4 4-4" />
+              </svg>
+            </div>
+            {mode !== "semantic" && (
+              <SearchSettingsTool
+                custom={lexicalStrategy !== DEFAULT_KEYWORD_STRATEGY}
+              >
+                <KeywordStrategySelect
+                  value={lexicalStrategy}
+                  disabled={disabled || loading}
+                  onChange={(strategy) => {
+                    onLexicalStrategyChange(strategy);
+                    setState(undefined);
+                  }}
+                />
+              </SearchSettingsTool>
+            )}
+            <ComposerTool
+              iconOnly
+              name="About archive search"
+              highlight={false}
+              icon={
+                <>
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 11v5m0-9v.5" />
+                </>
+              }
+            >
+              <dl className="space-y-3 text-xs leading-5 text-muted">
+                <div>
+                  <dt className="font-semibold text-ink">Keyword</dt>
+                  <dd>
+                    Find tickers, titles and words. Use quotes for an exact
+                    phrase.
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-ink">Semantic</dt>
+                  <dd>Find passages with a similar meaning.</dd>
+                </div>
+                <div>
+                  <dt className="font-semibold text-ink">Hybrid</dt>
+                  <dd>
+                    Combine keyword and semantic matches in one ranked list.
+                  </dd>
+                </div>
+              </dl>
+            </ComposerTool>
+            <button
+              type="submit"
+              disabled={disabled || loading || !query.trim()}
+              aria-label="Find matches"
+              title="Find matches"
+              className="ml-auto inline-flex size-9 shrink-0 items-center justify-center rounded-full bg-accent-solid text-on-accent transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-disabled"
+            >
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {loading ? (
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    strokeDasharray="38 19"
+                    className="origin-center motion-safe:animate-spin"
+                  />
+                ) : (
+                  <path d="M4 12h16m-7-7 7 7-7 7" />
+                )}
+              </svg>
+            </button>
+          </div>
+        </form>
+        {paidSearch && (
+          <p id={budgetId} className="mt-2 px-2 text-xs leading-5 text-muted">
+            Searching sends your query to the embedding provider and uses the
+            workspace budget.
+          </p>
+        )}
+      </div>
       {loading && (
-        <p role="status" className="text-sm">
+        <p role="status" className="py-4 text-center text-sm text-muted">
           Searching the archive…
         </p>
       )}
       {state?.status === "ERROR" && (
-        <p role="alert" className="text-sm text-danger">
+        <p
+          role="alert"
+          className="rounded-xl border border-danger-line bg-danger-tint p-4 text-sm text-danger"
+        >
           {state.message}
         </p>
       )}
-      {state?.status === "RESULTS" && result && (
-        <section aria-label="Archive search results" className="space-y-3">
-          <p role="status" className="text-sm text-muted">
-            {result.companies.length ||
-            result.documents.length ||
-            result.items.length
-              ? `Matches for “${state.query}”.`
-              : `No matches for “${state.query}”.`}
-          </p>
-          {result.companies.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-ink">Companies</h3>
-              <ul className="space-y-2">
-                {result.companies.map((company) => (
-                  <li
-                    key={company.company_id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line p-3 text-sm"
-                  >
-                    <span>
-                      {company.name}
-                      {company.ticker ? ` (${company.ticker})` : ""}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={
-                        disabled ||
-                        selectedIds.length >= FILTER_LIMIT ||
-                        selectedIds.includes(company.company_id)
-                      }
-                      onClick={() => onSelectCompany(company)}
-                      aria-label={
-                        selectedIds.includes(company.company_id)
-                          ? undefined
-                          : `Use as company filter for ${company.name}`
-                      }
-                      className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-                    >
-                      {selectedIds.includes(company.company_id)
-                        ? "Company selected"
-                        : "Use as company filter"}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-          {result.documents.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-ink">Documents</h3>
-              <ul className="space-y-2">
-                {result.documents.map((document) => {
-                  const date = formatPublicationDate(document.published_at);
-                  return (
-                    <li
-                      key={document.document_id}
-                      className="rounded-xl border border-line p-3"
-                    >
-                      <Link
-                        href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
-                        className="text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-                      >
-                        {document.title}
-                      </Link>
-                      {date && (
-                        <p className="mt-1 text-xs text-muted">
-                          Published {date}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          )}
-          {result.items.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-semibold text-ink">
-                {mode === "hybrid"
-                  ? "Hybrid passages"
-                  : paidSearch
-                    ? "Semantic passages"
-                    : "Text passages"}
-              </h3>
-              {result.has_more && (
-                <p className="text-xs text-muted">
-                  Refine the search to narrow the passage matches.
-                </p>
-              )}
-              <ol className="space-y-3">
-                {result.items.map((hit) => {
-                  const original = `/documents/${hit.document_id}/versions/${hit.document_version_id}`;
-                  const page = hit.page_number;
-                  const location =
-                    page === null ? "Pasted text" : `Page ${page}`;
-                  const date = formatPublicationDate(hit.published_at);
-                  return (
-                    <li
-                      key={hit.chunk_id}
-                      className="rounded-xl border border-line p-3"
-                    >
-                      <h4 className="text-sm font-semibold text-ink">
-                        {hit.title}
-                      </h4>
-                      <p className="mt-1 text-xs text-muted">
-                        {location}
-                        {date ? ` · Published ${date}` : ""}
-                      </p>
-                      <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                        {hit.passage}
-                      </p>
-                      <Link
-                        href={
-                          page === null ? original : `${original}?page=${page}`
-                        }
-                        className="mt-2 inline-block text-sm font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-                      >
-                        Open original
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ol>
-            </div>
-          )}
-        </section>
+      {state?.status === "RESULTS" && (
+        <ArchiveMatches
+          result={state.result}
+          query={state.query}
+          mode={mode}
+          documents={documents}
+          filters={filters}
+          disabled={disabled}
+          onSelectCompany={onSelectCompany}
+        />
       )}
     </div>
   );
