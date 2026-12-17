@@ -290,6 +290,36 @@ function addCitation(
   return { ...session, researchRequestId, statements };
 }
 
+export function isSupportWarning(
+  diagnostic: ResearchRejectionDiagnostic,
+  acceptedCount: number,
+) {
+  const { statements, findings } = diagnostic;
+  const total = acceptedCount + statements.length;
+  const ordinals = new Set(statements.map((s) => s.ordinal));
+  return (
+    statements.length > 0 &&
+    total <= 8 &&
+    ordinals.size === statements.length &&
+    statements.every(
+      (s) =>
+        s.ordinal >= 0 &&
+        s.ordinal < total &&
+        findings.some(
+          (f) =>
+            f.rule === "STATEMENT_SUPPORT" && f.statement_ordinal === s.ordinal,
+        ),
+    ) &&
+    findings.every(
+      (f) =>
+        (f.rule === "COVERAGE" && f.statement_ordinal === null) ||
+        (f.rule === "STATEMENT_SUPPORT" &&
+          f.statement_ordinal !== null &&
+          ordinals.has(f.statement_ordinal)),
+    )
+  );
+}
+
 export function applyResearchEvent(
   session: ResearchSession,
   event: ResearchStreamEvent,
@@ -300,6 +330,35 @@ export function applyResearchEvent(
     return applyOutputEvent(session, event, researchRequestId);
   }
 
+  if (
+    (event.event === "answer.completed" || event.event === "research.failed") &&
+    event.diagnostic != null
+  ) {
+    if (
+      (event.event === "research.failed" &&
+        event.error.code !== "EVIDENCE_VALIDATION_FAILED") ||
+      session.retrievalContext === undefined ||
+      (event.event === "answer.completed" &&
+        (event.coverage !== "PARTIAL" ||
+          !isSupportWarning(event.diagnostic, session.statements.length))) ||
+      event.diagnostic.statements.some((statement) =>
+        statement.evidence.some((range) => {
+          const source = session.retrievalContext?.find(
+            (item) =>
+              item.retrieval_candidate_id === range.retrieval_candidate_id,
+          );
+          return (
+            source === undefined ||
+            range.start_character < 0 ||
+            range.end_character <= range.start_character ||
+            range.end_character > Array.from(source.text).length
+          );
+        }),
+      )
+    ) {
+      throw new ResearchSequenceError();
+    }
+  }
   switch (event.event) {
     case "research.context":
       if (
@@ -355,6 +414,7 @@ export function applyResearchEvent(
         researchRequestId,
         stage: undefined,
         coverage: event.coverage,
+        rejectionDiagnostic: event.diagnostic ?? undefined,
         providerUsage: event.provider_usage ?? undefined,
       };
     case "answer.insufficient":
@@ -376,28 +436,6 @@ export function applyResearchEvent(
     case "research.failed":
       if (session.statements.length > 0) {
         throw new ResearchSequenceError();
-      }
-      if (event.diagnostic != null) {
-        if (
-          event.error.code !== "EVIDENCE_VALIDATION_FAILED" ||
-          session.retrievalContext === undefined ||
-          event.diagnostic.statements.some((statement) =>
-            statement.evidence.some((range) => {
-              const source = session.retrievalContext?.find(
-                (item) =>
-                  item.retrieval_candidate_id === range.retrieval_candidate_id,
-              );
-              return (
-                source === undefined ||
-                range.start_character < 0 ||
-                range.end_character <= range.start_character ||
-                range.end_character > Array.from(source.text).length
-              );
-            }),
-          )
-        ) {
-          throw new ResearchSequenceError();
-        }
       }
       return {
         ...session,

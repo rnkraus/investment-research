@@ -1,3 +1,5 @@
+import type { DocumentCatalogEntry } from "@/lib/api/client";
+import { StatementWarning } from "./rejection-diagnostic";
 import { useRef, type ComponentProps } from "react";
 import { groupAdjacentCitations } from "./citation-groups";
 import { ResearchCitationItem } from "./research-citation";
@@ -6,10 +8,12 @@ import type { ResearchSession } from "./research-session";
 /** Keep grouped quotes and inline numbers in the same statement order. */
 export function ResearchEvidence({
   session,
+  documents,
   isBusy,
   onOpen,
 }: {
   session: ResearchSession;
+  documents: readonly DocumentCatalogEntry[];
   isBusy: boolean;
   onOpen: ComponentProps<typeof ResearchCitationItem>["onOpen"];
 }) {
@@ -39,31 +43,62 @@ export function ResearchEvidence({
     target.scrollIntoView({ block: "nearest" });
   }
 
+  type Diagnostic = NonNullable<ResearchSession["rejectionDiagnostic"]>;
+  type Row =
+    | (typeof statements)[number]
+    | { warning: Diagnostic; rejected: Diagnostic["statements"][number] };
+  const rows: Row[] = [...statements];
+  const warning = session.rejectionDiagnostic;
+  if (warning) {
+    // Restore proposal order without assigning a citation number to an unverified claim.
+    for (const statement of [...warning.statements].sort(
+      (a, b) => a.ordinal - b.ordinal,
+    )) {
+      rows.splice(statement.ordinal, 0, { warning, rejected: statement });
+    }
+  }
+
   return (
     <>
       <ol className="mt-3 space-y-3">
-        {statements.map(({ statement, groups, first }) => (
-          <li key={statement.statementId}>
-            <p className="text-base leading-7 text-ink">
-              <span>{statement.text}</span>
-              {groups.map(({ first: citation }, index) => (
-                <button
-                  type="button"
-                  disabled={!citation.source}
-                  key={citation.evidenceSpanId}
-                  title={citation.source?.document_title}
-                  aria-label={"Show citation " + (first + index)}
-                  onClick={() =>
-                    showQuote(statement.statementId, citation.evidenceSpanId)
-                  }
-                  className={`ml-1 inline-flex min-w-5 justify-center rounded-full px-1 align-super text-[11px] leading-5 hover:underline disabled:opacity-50 ${citation.relationship === "SUPPORTS" ? "bg-accent-tint text-accent" : "bg-warning-tint text-warning"}`}
-                >
-                  {first + index}
-                </button>
-              ))}
-            </p>
-          </li>
-        ))}
+        {rows.map((row) => {
+          if ("rejected" in row) {
+            const { warning, rejected: statement } = row;
+            return (
+              <li key={"warning-" + statement.ordinal}>
+                <StatementWarning
+                  statement={statement}
+                  diagnostic={warning}
+                  documents={documents}
+                  sources={session.retrievalContext ?? []}
+                />
+              </li>
+            );
+          }
+          const { statement, groups, first } = row;
+          return (
+            <li key={statement.statementId}>
+              <p className="text-base leading-7 text-ink">
+                <span>{statement.text}</span>
+                {groups.map(({ first: citation }, index) => (
+                  <button
+                    type="button"
+                    disabled={!citation.source}
+                    key={citation.evidenceSpanId}
+                    title={citation.source?.document_title}
+                    aria-label={"Show citation " + (first + index)}
+                    onClick={() =>
+                      showQuote(statement.statementId, citation.evidenceSpanId)
+                    }
+                    className={`ml-1 inline-flex min-w-5 justify-center rounded-full px-1 align-super text-[11px] leading-5 hover:underline disabled:opacity-50 ${citation.relationship === "SUPPORTS" ? "bg-accent-tint text-accent" : "bg-warning-tint text-warning"}`}
+                  >
+                    {first + index}
+                  </button>
+                ))}
+              </p>
+            </li>
+          );
+        })}
       </ol>
       {count > 0 && (
         <details

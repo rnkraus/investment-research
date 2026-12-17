@@ -164,7 +164,10 @@ Evidence exposes contracts that Research may call; Evidence never imports Resear
 
 Step 7 now reloads the complete candidate source through a workspace-scoped port and applies
 workspace, retrieval-candidate, active-version, temporal, exact-span, statement-support, and coverage
-rules. A rejected decision contains no coverage or statements. The Research application maps an
+rules. A rejected decision contains no coverage or statements. During the final replay,
+a mixed support result can produce a separate PARTIAL decision if the failed statement
+ordinals match the snapshot and every other source check passes. The retained statements
+and their findings are renumbered together before persistence. The Research application maps an
 accepted decision to canonical statements, exact spans, supporting relationships, and immutable
 validation records in one unit of work. Insufficient and rejected outcomes persist their terminal
 answer and validation findings without creating usable statements or citations.

@@ -172,6 +172,7 @@ class ValidateGeneratedAnswerService:
         generated_answer: UnvalidatedGeneratedAnswer,
         *,
         observation_question: str | None = None,
+        expected_unsupported: frozenset[int] = frozenset(),
     ) -> EvidenceValidationDecision:
         """Return only content that survives every server-side evidence rule."""
 
@@ -285,6 +286,36 @@ class ValidateGeneratedAnswerService:
                         evidence=statement_input.references,
                     )
                 )
+
+        # Only the canonical replay can retain a subset. Every original source must
+        # still qualify and every recorded judgment must match its original ordinal.
+        unsupported = frozenset(
+            ordinal for ordinal, judgment in judgments.items() if not judgment.decision.supported
+        )
+        if (
+            expected_unsupported
+            and unsupported == expected_unsupported
+            and validated_statements
+            and len(validated_statements) + len(unsupported) == len(prepared)
+            and all(f.passed or f.rule is ValidationRule.STATEMENT_SUPPORT for f in findings)
+        ):
+            positions = {item.ordinal: index for index, item in enumerate(validated_statements)}
+            return EvidenceValidationDecision(
+                accepted=True,
+                coverage_status=CoverageStatus.PARTIAL,
+                statements=tuple(
+                    item.model_copy(update={"ordinal": positions[item.ordinal]})
+                    for item in validated_statements
+                ),
+                findings=(
+                    *(
+                        f.model_copy(update={"statement_ordinal": positions[f.statement_ordinal]})
+                        for f in findings
+                        if f.statement_ordinal is not None and f.statement_ordinal in positions
+                    ),
+                    ValidationFinding(rule=ValidationRule.COVERAGE, passed=True),
+                ),
+            )
 
         all_statements_valid = len(validated_statements) == len(generated_answer.statements)
         findings.append(

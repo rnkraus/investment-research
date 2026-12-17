@@ -867,10 +867,12 @@ def test_source_becoming_inactive_during_support_check_rejects_answer() -> None:
     "observation_question", [None, "What operating ARR was reported for November 6, 2026?"]
 )
 @pytest.mark.parametrize(
-    ("document_context", "batch_contextual_support"), [(False, False), (True, False), (True, True)]
+    ("document_context", "batch_contextual_support", "reject_first"),
+    [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
 )
 def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
     changed_source: bool,
+    reject_first: bool,
     document_context: bool,
     batch_contextual_support: bool,
     observation_question: str | None,
@@ -931,7 +933,9 @@ def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
             return StatementSupportBatchResult(
                 judgments={
                     ordinal: StatementSupportJudgment(
-                        decision=StatementSupportDecision(supported=True)
+                        decision=StatementSupportDecision(
+                            supported=not (reject_first and ordinal == 0)
+                        )
                     )
                     for ordinal in requests
                 },
@@ -988,7 +992,17 @@ def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
                 "request": retrieval.request.model_copy(update={"question": observation_question})
             }
         )
-    result = service.generate(make_context(), retrieval)
+    warnings: list[EvidenceValidationDecision] = []
+    result = service.generate(
+        make_context(), retrieval, on_rejection=lambda _, d: warnings.append(d)
+    )
+    if reject_first and not changed_source:
+        assert result.answer.coverage_status is CoverageStatus.PARTIAL
+        assert result.answer.rendered_text == "A second statement with the same source."
+        assert [s.ordinal for s in result.statements] == [0]
+        assert result.statement_evidence[0].answer_statement_id == result.statements[0].id
+        assert all(v.passed for v in result.validations)
+        assert [f.statement_ordinal for f in warnings[0].findings if not f.passed] == [0, None]
     assert len(inputs) == (2 if batch_contextual_support else 1)
     assert all(
         request.observation_question == (observation_question if batch_contextual_support else None)
@@ -1178,3 +1192,16 @@ def test_incognito_validates_and_streams_without_writing_answers() -> None:
     uow.research_mock.add_statements.assert_not_called()
     uow.evidence_mock.add_statement_evidence.assert_not_called()
     uow.evidence_mock.add_answer_validations.assert_not_called()
+
+
+def test_partial_support_cannot_override_invalid_span() -> None:
+    uow = RecordingAnswerValidationUnitOfWork()
+    proposal = make_answer_proposal()
+    invalid = make_answer_proposal(exact_text="not in the source").statements[0]
+    service, _ = make_service(
+        uow, proposal.model_copy(update={"statements": (*proposal.statements, invalid)})
+    )
+    result = service.generate(make_context(), make_retrieval_result())
+    assert result.answer.state is AnswerState.REJECTED
+    assert not result.statements
+    uow.research_mock.add_statements.assert_not_called()

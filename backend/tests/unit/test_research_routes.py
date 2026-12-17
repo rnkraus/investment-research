@@ -408,13 +408,22 @@ def test_research_route_exposes_selected_context_separately_from_answer(
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-@pytest.mark.parametrize("rejected", [False, True])
+@pytest.mark.parametrize(("rejected", "partial"), [(False, False), (True, False), (False, True)])
 def test_rejection_details_are_visible_for_rejected_source_id_answers(
     enabled: bool,
     rejected: bool,
+    partial: bool,
 ) -> None:
     service = FakeAnswerResearchRequestService()
     service.result = make_result(state=AnswerState.REJECTED if rejected else AnswerState.STREAMED)
+    if partial:
+        service.result = service.result.model_copy(
+            update={
+                "answer": service.result.answer.model_copy(
+                    update={"coverage_status": CoverageStatus.PARTIAL}
+                )
+            }
+        )
     source = AnswerGenerationSource(
         retrieval_candidate_id=RUN_ID,
         chunk_id=BLOCK_ID,
@@ -428,13 +437,14 @@ def test_rejection_details_are_visible_for_rejected_source_id_answers(
     service.selected_context = AnswerGenerationInput(
         research_request_id=REQUEST_ID, question=QUESTION, sources=(source,)
     )
+    rejected_text = "An unsupported statement." if partial else STATEMENT
     service.rejection = (
         UnvalidatedGeneratedAnswer(
             coverage_status=CoverageStatus.COMPLETE,
             rendered_text=STATEMENT,
             statements=(
                 UnvalidatedGeneratedStatement(
-                    text=STATEMENT,
+                    text=rejected_text,
                     evidence=(
                         UnvalidatedEvidenceReference(
                             retrieval_candidate_id=RUN_ID,
@@ -477,16 +487,24 @@ def test_rejection_details_are_visible_for_rejected_source_id_answers(
 
     events = parse_server_sent_events(asyncio.run(collect()))
     terminal = events[-1]["payload"]
-    if enabled and rejected:
+    if partial:
+        assert events[-1]["event_name"] == "answer.completed"
+        assert terminal["coverage"] == "PARTIAL"
+        assert [e["payload"]["text"] for e in events if e["event_name"] == "answer.statement"] == [
+            STATEMENT
+        ]
+        assert sum(e["event_name"] == "answer.citation" for e in events) == 1
+    if enabled and (rejected or partial):
         assert terminal["diagnostic"]["unvalidated"] is True
         assert terminal["diagnostic"]["findings"][0]["support_reason"] == (
             "The passage omits the claimed quantity."
         )
-        assert terminal["diagnostic"]["statements"][0]["text"] == STATEMENT
+        assert terminal["diagnostic"]["statements"][0]["text"] == rejected_text
         assert terminal["diagnostic"]["statements"][0]["evidence"][0]["end_character"] == len(
             EVIDENCE_TEXT
         )
-        assert not any(event["event_name"] == "answer.statement" for event in events)
+        if rejected:
+            assert not any(event["event_name"] == "answer.statement" for event in events)
     else:
         assert "diagnostic" not in terminal
 

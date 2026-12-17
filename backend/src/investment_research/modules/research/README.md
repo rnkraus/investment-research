@@ -564,7 +564,8 @@ flowchart LR
     UOW --> VALIDATION[Recheck current canonical evidence]
     VALIDATION -->|accepted answer| STREAMED[STREAMED plus statements and evidence]
     VALIDATION -->|insufficient archive| INSUFFICIENT[INSUFFICIENT without statements]
-    VALIDATION -->|failed rule| REJECTED[REJECTED without generated content]
+    VALIDATION -->|mixed support with eligible sources| STREAMED
+    VALIDATION -->|ineligible source or no supported claims| REJECTED[REJECTED without generated content]
     STREAMED --> PG[(One PostgreSQL transaction)]
     INSUFFICIENT --> PG
     REJECTED --> PG
@@ -591,7 +592,9 @@ reads the proposed canonical sources in a short transaction and evaluates statem
 that transaction closes. Its final answer transaction reloads eligible sources and rechecks the
 same evidence rules before saving the answer. Previously recorded support decisions are reused
 only for the same statement and exact evidence text; sources that became ineligible before the
-final recheck cannot become published citations. Visible streamed text is rebuilt from accepted
+final recheck cannot become published citations. If only some support judgments fail and the
+canonical replay agrees, the validated subset receives PARTIAL coverage. The request callback
+reports the original failed judgments separately for transient warnings. Visible streamed text is rebuilt from accepted
 statements rather than copied
 from the generator's untrusted `rendered_text`. Insufficient output uses an application-owned
 message, and rejected output retains safe rule findings but no generated content.

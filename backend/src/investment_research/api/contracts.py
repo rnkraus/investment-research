@@ -500,16 +500,6 @@ class CoverageStatus(StrEnum):
     CONFLICTING = "CONFLICTING"
 
 
-class AnswerCompletedEvent(StreamEventBase):
-    """Terminal event for a validated answer."""
-
-    event: Literal["answer.completed"] = "answer.completed"
-    coverage: CoverageStatus
-    provider_usage: ResearchUsageSummary | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
-
-
 class AnswerInsufficientEvent(StreamEventBase):
     """Terminal event when eligible archive evidence is insufficient."""
 
@@ -560,6 +550,32 @@ class ResearchRejectionDiagnostic(StrictContract):
     support_model: ResearchModel
     statements: tuple[RejectedStatementDiagnostic, ...] = Field(max_length=8)
     findings: tuple[RejectedFindingDiagnostic, ...] = Field(min_length=1, max_length=64)
+
+
+class AnswerCompletedEvent(StreamEventBase):
+    """Terminal event for a validated answer."""
+
+    event: Literal["answer.completed"] = "answer.completed"
+    coverage: CoverageStatus
+    provider_usage: ResearchUsageSummary | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    diagnostic: ResearchRejectionDiagnostic | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @model_validator(mode="after")
+    def require_partial_warnings(self) -> Self:
+        if self.diagnostic is not None and (
+            self.coverage is not CoverageStatus.PARTIAL
+            or not self.diagnostic.statements
+            or any(
+                f.rule not in {ValidationRule.STATEMENT_SUPPORT, ValidationRule.COVERAGE}
+                for f in self.diagnostic.findings
+            )
+        ):
+            raise ValueError("only partial answers may include unsupported claims")
+        return self
 
 
 class ResearchTurnEvent(StrictContract):

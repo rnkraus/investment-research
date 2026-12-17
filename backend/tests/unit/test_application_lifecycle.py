@@ -661,9 +661,9 @@ def test_build_api_container_wires_m1_query_resources(
                 == support_config_version(support_model)
             )
             assert service._validation_profile.validation_config_version == (
-                "m1-evidence-validation-v1"
+                "m1-evidence-validation-v2"
                 if support_model is ResearchModel.TERRA
-                else f"m1-evidence-validation-v1-{support_model.name.lower()}-support"
+                else f"m1-evidence-validation-v2-{support_model.name.lower()}-support"
             )
             assert service._generation_accounting is not None
             assert service._generation_accounting.model == answer_model
@@ -781,7 +781,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert service._batch_contextual_support
             assert service._generation_profile == citable_answer_profile(answer_model)
             assert service._validation_profile.validation_config_version == (
-                f"m1-5-document-attribution-batch-validation-v10-{support_model.value}"
+                f"m1-5-document-attribution-batch-validation-v11-{support_model.value}"
             )
             assert (
                 service._answer_generator

@@ -61,6 +61,7 @@ import {
   researchScopeKey,
   resolveMissingCitations,
   beginResearchSession,
+  isSupportWarning,
   EMPTY_RESEARCH_SESSION,
   ResearchSequenceError,
   type ResearchSession,
@@ -849,7 +850,18 @@ export function ResearchWorkflow({
               </article>
             ) : null}
 
-            {session.status === "FAILED" ? (
+            {session.status === "FAILED" &&
+            session.rejectionDiagnostic &&
+            isSupportWarning(session.rejectionDiagnostic, 0) ? (
+              <article>
+                <ResearchEvidence
+                  session={session}
+                  documents={documents}
+                  isBusy={isBusy}
+                  onOpen={openCitation}
+                />
+              </article>
+            ) : session.status === "FAILED" ? (
               <article className="rounded-2xl border border-danger-line bg-danger-tint p-5 text-danger">
                 <h3 className="font-semibold">
                   {archiveCopy.research.failedLabel}
@@ -897,19 +909,25 @@ export function ResearchWorkflow({
                 <article className="min-w-0">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums text-subtle">
                     <h3 className="inline-flex items-center gap-1 font-medium text-accent">
-                      <svg
-                        aria-hidden="true"
-                        width="14"
-                        height="14"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                      >
-                        <circle cx="8" cy="8" r="6.5" />
-                        <path d="m5 8 2 2 4-4" />
-                      </svg>
-                      {archiveCopy.research.resultLabel}
+                      {session.rejectionDiagnostic ? (
+                        "Partially verified answer"
+                      ) : (
+                        <>
+                          <svg
+                            aria-hidden="true"
+                            width="14"
+                            height="14"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                          >
+                            <circle cx="8" cy="8" r="6.5" />
+                            <path d="m5 8 2 2 4-4" />
+                          </svg>
+                          {archiveCopy.research.resultLabel}
+                        </>
+                      )}
                     </h3>
                     <span
                       className={
@@ -933,12 +951,14 @@ export function ResearchWorkflow({
                       {archiveCopy.citation.retryMissing}
                     </button>
                   )}
-                  {session.coverage === "PARTIAL" ? (
+                  {session.coverage === "PARTIAL" &&
+                  !session.rejectionDiagnostic ? (
                     <p className="mt-4 rounded-2xl border border-warning-line bg-warning-tint px-4 py-3 text-sm text-warning">
                       {archiveCopy.research.partialCoverageNote}
                     </p>
                   ) : null}
                   <ResearchEvidence
+                    documents={documents}
                     key={session.researchRequestId}
                     session={session}
                     isBusy={isBusy}

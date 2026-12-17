@@ -129,10 +129,11 @@ and locator with an expandable exact quotation. On wide screens a citation opens
 the verified original beside the answer, with a link to its full view. For PDFs, the preview
 opens at the cited page and the quotation stays with the answer. On narrow screens the citation
 opens the full view directly. Both views use the same PDF page and text-anchor checks.
-The local M1.5 profile shows available
-rejection details expanded in the
-failure card and labels them as unvalidated. The collapsed **Research details** section below
-the result shows the retrieved context.
+An **Unverified statement** warning appears above each unsupported claim and its reviewed
+excerpts in the original order. Only confirmed statements receive numbered citations.
+Mixed results show **Partially verified answer**. Reopening a saved chat shows the validated
+subset with partial coverage. The temporary warnings are excluded from stored history.
+Other evidence failures retain the failure card. **Research details** shows retrieved context.
 
 **Ask the archive** checks the question for reviewed spelling errors before starting research.
 **Did you mean?** highlights changed words above the composer while the original question

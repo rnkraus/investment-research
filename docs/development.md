@@ -196,13 +196,13 @@ it in the `x-request-id` response header and safe JSON error envelope. Request b
 raw unmatched paths, headers, credentials, exception messages, and traceback text are excluded from
 these application events.
 
-The research failure card shows the failed checks and any identified rejected claims alongside
-excerpts from the current request's selected context. In the local provider-backed source-ID
-profile, a single support call returns a judgment and short explanation for each checked claim.
-The website shows it as an unvalidated explanation next to the rejected claim. Rejected claims
-and model explanations are transient and are excluded from stored answers, findings, and default
-logs. The panel resets on the next question. Provider and schema failures before evidence
-validation use the ordinary failure card.
+A failed statement-support check shows an **Unverified statement** warning above the
+affected claim and its reviewed passages. The local source-ID profile uses one batched
+support call. The other claims keep their validated citations when the canonical recheck
+confirms the same result. Only the supported subset is saved with partial coverage.
+Warnings and explanations are transient and excluded from stored answers and default logs.
+If no claim passes, the UI shows only warnings and the stored outcome remains rejected.
+Source eligibility, provider and schema failures still use the failure card.
 
 For explicitly approved public or synthetic documents, the separate local override enables raw
 provider output in logs. To watch the terminal logs:

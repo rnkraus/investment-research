@@ -60,6 +60,7 @@ from investment_research.api.research_diagnostics import (
 from investment_research.api.routes.conversations import conversation_api_error, require_incognito
 from investment_research.infrastructure.logging import current_request_id
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
+from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import ReadResearchUsageService
 from investment_research.modules.operations.domain import ResearchUsageSummary
@@ -221,6 +222,7 @@ def build_research_stream_events(
         AnswerCompletedEvent(
             research_request_id=request_id,
             coverage=ApiCoverageStatus(result.answer.coverage_status.value),
+            diagnostic=diagnostic if result.answer.coverage_status.value == "PARTIAL" else None,
             provider_usage=provider_usage,
         )
     )
@@ -449,6 +451,7 @@ async def stream_research_events(
     http_request_id: UUID | None,
     *,
     rejection_details_enabled: bool = False,
+    support_warnings_enabled: bool = False,
     usage_service: ReadResearchUsageService | None = None,
     turn: _ConversationTurnRun | None = None,
 ) -> AsyncGenerator[bytes]:
@@ -486,6 +489,12 @@ async def stream_research_events(
         decision: EvidenceValidationDecision,
     ) -> None:
         nonlocal rejection_diagnostic
+        if not rejection_details_enabled and any(
+            not f.passed
+            and f.rule not in {ValidationRule.STATEMENT_SUPPORT, ValidationRule.COVERAGE}
+            for f in decision.findings
+        ):
+            return
         rejection_diagnostic = build_rejection_diagnostic(
             proposal,
             decision,
@@ -501,7 +510,9 @@ async def stream_research_events(
             turn,
             progress=channel.progress,
             on_context=publish_context,
-            on_rejection=capture_rejection if rejection_details_enabled else None,
+            on_rejection=capture_rejection
+            if rejection_details_enabled or support_warnings_enabled
+            else None,
         )
         if isinstance(result, ConversationTurn):
             return (_replayed_turn_event(result),)
@@ -706,6 +717,7 @@ def answer_research_request(
             context,
             retrieval_input,
             current_request_id(),
+            support_warnings_enabled=True,
             rejection_details_enabled=not request.incognito
             and (
                 container.settings.research_profile == "m1-5-citable-units"
