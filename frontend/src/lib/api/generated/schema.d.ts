@@ -757,6 +757,13 @@ export interface components {
             /** Username */
             readonly username?: string | null;
         };
+        /** ChatContext */
+        readonly ChatContext: {
+            /** History */
+            readonly history: readonly components["schemas"]["HistoryTurn"][];
+            /** Original Question */
+            readonly original_question: string;
+        };
         /**
          * ClarificationReason
          * @description Why the resolver refuses to guess.
@@ -1519,6 +1526,22 @@ export interface components {
             /** Version */
             readonly version: string;
         };
+        /** HistoryStatement */
+        readonly HistoryStatement: {
+            /** References */
+            readonly references: readonly string[];
+            /** Text */
+            readonly text: string;
+        };
+        /** HistoryTurn */
+        readonly HistoryTurn: {
+            /** Question */
+            readonly question: string;
+            /** Search Question */
+            readonly search_question: string;
+            /** Statements */
+            readonly statements: readonly components["schemas"]["HistoryStatement"][];
+        };
         readonly JsonValue: unknown;
         /** @enum {string} */
         readonly LexicalSearchStrategy: "websearch" | "plain_or" | "weighted_or";
@@ -2027,6 +2050,7 @@ export interface components {
              * @default false
              */
             readonly incognito: boolean;
+            readonly incognito_context?: components["schemas"]["ChatContext"] | null;
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             /** Luna Strategy */
             readonly luna_strategy?: ("listwise" | "pointwise") | null;
@@ -2244,6 +2268,11 @@ export interface components {
              */
             readonly ai_assisted: boolean;
             readonly context?: components["schemas"]["ResearchRequestContext"];
+            /**
+             * History
+             * @default []
+             */
+            readonly history: readonly components["schemas"]["HistoryTurn"][];
             /** Previous Search */
             readonly previous_search: string;
             /** Question */

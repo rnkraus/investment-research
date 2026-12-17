@@ -560,6 +560,32 @@
         "title": "Body_capture_document_api_v1_documents_post",
         "type": "object"
       },
+      "ChatContext": {
+        "additionalProperties": false,
+        "properties": {
+          "history": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryTurn"
+            },
+            "maxItems": 3,
+            "minItems": 1,
+            "title": "History",
+            "type": "array"
+          },
+          "original_question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Original Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "original_question",
+          "history"
+        ],
+        "title": "ChatContext",
+        "type": "object"
+      },
       "ClarificationReason": {
         "description": "Why the resolver refuses to guess.",
         "enum": [
@@ -2318,6 +2344,66 @@
         "title": "HealthResponse",
         "type": "object"
       },
+      "HistoryStatement": {
+        "additionalProperties": false,
+        "properties": {
+          "references": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 10,
+            "minItems": 1,
+            "title": "References",
+            "type": "array"
+          },
+          "text": {
+            "maxLength": 600,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "references"
+        ],
+        "title": "HistoryStatement",
+        "type": "object"
+      },
+      "HistoryTurn": {
+        "additionalProperties": false,
+        "properties": {
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          },
+          "search_question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Search Question",
+            "type": "string"
+          },
+          "statements": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryStatement"
+            },
+            "maxItems": 6,
+            "minItems": 1,
+            "title": "Statements",
+            "type": "array"
+          }
+        },
+        "required": [
+          "question",
+          "search_question",
+          "statements"
+        ],
+        "title": "HistoryTurn",
+        "type": "object"
+      },
       "JsonValue": {},
       "LexicalSearchStrategy": {
         "enum": [
@@ -3448,6 +3534,16 @@
             "title": "Incognito",
             "type": "boolean"
           },
+          "incognito_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "lexical_strategy": {
             "anyOf": [
               {
@@ -4015,6 +4111,15 @@
           },
           "context": {
             "$ref": "#/components/schemas/ResearchRequestContext"
+          },
+          "history": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HistoryTurn"
+            },
+            "maxItems": 3,
+            "title": "History",
+            "type": "array"
           },
           "previous_search": {
             "maxLength": 2000,

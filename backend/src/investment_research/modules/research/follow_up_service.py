@@ -8,6 +8,12 @@ from uuid import UUID
 
 from investment_research.modules.identity.application import IdentityContextProvider
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.chat_context import (
+    ChatContext,
+    History,
+    HistoryStatement,
+    HistoryTurn,
+)
 from investment_research.modules.research.company_priority import CompanyMentionReader
 from investment_research.modules.research.contracts import ResearchRetrievalInput
 from investment_research.modules.research.conversation_history import (
@@ -25,6 +31,7 @@ from investment_research.modules.research.conversations import (
     ConversationStaleHistoryError,
     ConversationTurn,
 )
+from investment_research.modules.research.domain import ResearchOutputMode
 from investment_research.modules.research.follow_up import (
     SCOPE_FIELD_ATTRIBUTES,
     ClarificationReason,
@@ -70,19 +77,67 @@ class Preview:
     previous_request_id: UUID | None
     request: FollowUpInput = field(repr=False)
     candidate: RewriteInput | None = field(repr=False)
+    history: History = field(default=(), repr=False)
 
 
 def _prior(
     uow: ConversationUnitOfWork, context: WorkspaceContext, latest: ConversationTurn
-) -> PriorTurn:
+) -> tuple[PriorTurn, History]:
     request_id = latest.research_request_id
     if request_id is None:
-        return PriorTurn(latest.id, latest.ordinal, ConversationTurnOutcome.REMOVED, None)
-    records = uow.history.read_turns(context, (request_id,))
+        return PriorTurn(latest.id, latest.ordinal, ConversationTurnOutcome.REMOVED, None), ()
+    chain = [latest]
+    if latest.inherits_question:
+        turns = uow.conversations.list_turns(context, latest.conversation_id)
+        for turn in reversed(turns):
+            if turn.ordinal >= latest.ordinal:
+                continue
+            if (
+                not chain[-1].inherits_question
+                or turn.ordinal != chain[-1].ordinal - 1
+                or turn.workspace_id != context.workspace_id
+                or turn.conversation_id != latest.conversation_id
+                or turn.research_request_id is None
+            ):
+                break
+            chain.append(turn)
+            if len(chain) == 3:
+                break
+    records = uow.history.read_turns(
+        context, tuple(t.research_request_id for t in chain if t.research_request_id is not None)
+    )
     record = records.get(request_id)
     if record is None:
         raise ConversationStaleHistoryError("the preceding request is unavailable")
-    active = uow.history.active_document_ids(context, referenced_document_ids(record))
+    active = uow.history.active_document_ids(
+        context, {doc for r in records.values() for doc in referenced_document_ids(r)}
+    )
+    history: list[HistoryTurn] = []
+    for turn in chain:
+        if turn.research_request_id not in records:
+            break
+        item = ReadConversationHistoryService.turn_view(turn, records, active, None)
+        if (
+            item.outcome is not ConversationTurnOutcome.ANSWERED
+            or not item.question
+            or not item.answer
+            or not item.context
+            or item.context.gaps
+        ):
+            break
+        history.append(
+            HistoryTurn(
+                question=item.question,
+                search_question=item.search_question or item.question,
+                statements=tuple(
+                    HistoryStatement(
+                        text=s.text[:600],
+                        references=tuple(c.evidence_span_id for c in s.citations[:10]),
+                    )
+                    for s in item.answer.statements[:6]
+                ),
+            )
+        )
     view = ReadConversationHistoryService.turn_view(latest, records, active, None)
     return PriorTurn(
         latest.id,
@@ -91,7 +146,7 @@ def _prior(
         view.question,
         view.search_question,
         None if view.context is None else ResearchScope.from_restored(view.context),
-    )
+    ), tuple(reversed(history))
 
 
 def _input(
@@ -149,6 +204,7 @@ class ResolveConversationService:
         scope: ResearchScope,
         submission_key: UUID,
         ai_assisted: bool,
+        history: History = (),
     ) -> FollowUpResolution:
         """Use browser-provided text as a hint only. Never read or inherit a saved turn."""
         prior = PriorTurn(
@@ -169,7 +225,7 @@ class ResolveConversationService:
         )
         result = resolve_follow_up(request)
         if ai_assisted and self.rewriter is not None and self.identity is not None:
-            candidate = rewrite_candidate(request, result)
+            candidate = rewrite_candidate(request, result, history)
             if candidate is not None:
                 proposal = self.rewriter.propose(context, submission_key, candidate)
                 if self.identity.resolve() != context:
@@ -188,7 +244,8 @@ class ResolveConversationService:
         fields: tuple[str, ...],
         reset: bool,
     ) -> Preview:
-        """Read only the latest turn. The digest is a precondition, never authorization."""
+        """Read linked turns. The digest is a precondition, never authorization."""
+        history: History = ()
         prior = None
         previous_id = None
         with self.conversations.unit_of_work_factory() as uow:
@@ -197,7 +254,7 @@ class ResolveConversationService:
                     uow, context, conversation_id, expected_ordinal
                 )
                 if latest is not None and not reset:
-                    prior = _prior(uow, context, latest)
+                    prior, history = _prior(uow, context, latest)
                     previous_id = latest.research_request_id
         # A separate short read: names are hints, and the preview token binds what they yield.
         companies = self._mentioned(context, question, prior)
@@ -228,14 +285,15 @@ class ResolveConversationService:
             reset,
             previous_id,
             asdict(resolution),
+            [item.model_dump(mode="json") for item in history],
         ]
         token = hashlib.sha256(
             json.dumps(payload, sort_keys=True, default=str).encode()
         ).hexdigest()
         candidate = None
         if self.rewriter is not None and self.identity is not None:
-            candidate = rewrite_candidate(request, resolution)
-        return Preview(resolution, token, previous_id, request, candidate)
+            candidate = rewrite_candidate(request, resolution, history)
+        return Preview(resolution, token, previous_id, request, candidate, history)
 
     def prepare(
         self,
@@ -303,5 +361,12 @@ class ResolveConversationService:
                 **original.model_dump(),
                 **asdict(result.scope),
                 "conversation_turn": admission,
+                "chat_context": ChatContext(
+                    original_question=original.question, history=preview.history
+                )
+                if preview.history
+                and result.decision is FollowUpDecision.RESOLVED
+                and submission.mode is ResearchOutputMode.ANSWER
+                else None,
             }
         )

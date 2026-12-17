@@ -421,3 +421,26 @@ def test_rewrite_can_move_qualifiers_without_losing_the_topic() -> None:
     proposal = "What were Corvane's Europe sales in 2026?"
     result = validate_rewrite(request, base, candidate, RewriteResult(USAGE, proposal))
     assert result.search_question == proposal
+
+
+def test_calculation_reference_uses_answer_as_a_hint_only() -> None:
+    from investment_research.infrastructure.generation.openai_follow_up import _payload
+    from investment_research.modules.research.chat_context import HistoryStatement, HistoryTurn
+
+    request = replace(REQUEST, question="How is that calculated?")
+    ref = uuid4()
+    history = (
+        HistoryTurn(
+            question="And in 2026?",
+            search_question=CANDIDATE.previous_search,
+            statements=(HistoryStatement(text="Target of $3.4 billion.", references=(ref,)),),
+        ),
+    )
+    candidate = rewrite_candidate(request, resolve_follow_up(request), history)
+    assert candidate is not None
+    data = json.loads(_payload(candidate))
+    assert data["question"] == request.question
+    assert data["history"][0]["statements"][0]["text"] == "Target of $3.4 billion."
+    assert str(ref) not in _payload(candidate)
+    assert candidate.input_limit() > CANDIDATE.input_limit()
+    assert OpenAIFollowUpRewriter(Mock()).fits_budget(candidate)

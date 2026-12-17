@@ -31,6 +31,7 @@ from investment_research.main import create_app
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.research.application import AnswerResearchRequestService
+from investment_research.modules.research.chat_context import History, HistoryStatement, HistoryTurn
 from investment_research.modules.research.company_priority import company_lookup_terms
 from investment_research.modules.research.contracts import (
     AnswerGenerationInput,
@@ -59,6 +60,7 @@ from tests.research_fakes import NOW, WORKSPACE_ID
 from tests.research_fakes import QUESTION as STORED_QUESTION
 from tests.unit.test_conversation_history import (
     COMPANY_ID,
+    SPAN_ID,
     FakeUsage,
     HistoryUnitOfWork,
     make_history_service,
@@ -732,6 +734,13 @@ def test_resolve_and_submit_once_in_every_mode(chat: ChatFixture, mode: str) -> 
     assert parse_server_sent_events(result.text)[0]["event_name"] == "research.turn"
     submitted = service.calls[0][1] if mode == "answer" else service.output_service.calls[0][2]
     assert submitted.question == FOLLOW_UP
+    assert "chat_context" not in submitted.model_dump()
+    if mode == "answer":
+        assert submitted.chat_context is not None
+        assert submitted.chat_context.history == expected_history(ORIGINAL)
+        assert submitted.chat_context.original_question == FOLLOW_UP
+    else:
+        assert submitted.chat_context is None
     assert submitted.conversation_turn is not None
     assert submitted.conversation_turn.resolved_question == EFFECTIVE
     assert submitted.focus_document_ids
@@ -917,6 +926,16 @@ def test_company_switch_requires_released_filters_and_submits_the_effective_ques
     assert submitted.company_id is None and not submitted.document_ids
 
 
+def expected_history(question: str, search: str | None = None) -> History:
+    return (
+        HistoryTurn(
+            question=question,
+            search_question=search or question,
+            statements=(HistoryStatement(text="Synthetic statement.", references=(SPAN_ID,)),),
+        ),
+    )
+
+
 AI_PRIOR = "What was Vertiv's revenue in 2026?"
 AI_QUESTION = "How did it change in 2027?"
 AI_PROPOSAL = "How did Vertiv's revenue change in 2027?"
@@ -976,7 +995,7 @@ def test_ai_submission_only_after_local_preview_and_replay_checks(
     assert submit().status_code == 409
     assert len(service.calls) == 1
     rewrite.propose.assert_called_once_with(
-        make_context(), key, RewriteInput(AI_PRIOR, AI_QUESTION)
+        make_context(), key, RewriteInput(AI_PRIOR, AI_QUESTION, expected_history(AI_PRIOR))
     )
 
 
@@ -1071,7 +1090,9 @@ def test_unregistered_metric_switch_from_web_preview_to_search(
     )
     response = client.post(PATH, json={**request, "context": CLEARED, "question": question})
     assert response.status_code == 200
-    rewrite.propose.assert_called_once_with(make_context(), key, RewriteInput(previous, question))
+    rewrite.propose.assert_called_once_with(
+        make_context(), key, RewriteInput(previous, question, expected_history(previous))
+    )
     submitted = service.calls[0][1]
     assert submitted.question == question
     assert submitted.conversation_turn is not None
@@ -1126,7 +1147,9 @@ def test_amount_follow_up_after_metric_switch_uses_saved_search(
         )
     else:
         rewrite.propose.assert_called_once_with(
-            make_context(), key, RewriteInput(previous, question)
+            make_context(),
+            key,
+            RewriteInput(previous, question, expected_history("What about revenue?", previous)),
         )
         assert submitted.conversation_turn.resolved_question == proposed
 
@@ -1175,3 +1198,56 @@ def test_incognito_diagnostics_block_rewrite(
     assert response.status_code == 422
     assert "diagnostics" in response.text
     rewrite.propose.assert_not_called()
+
+
+@pytest.mark.parametrize(("boundary", "start"), [(0, 1), (2, 2), (3, 3)])
+def test_linked_context_stops_at_fresh_turn_and_three_rounds(
+    chat: ChatFixture, boundary: int, start: int
+) -> None:
+    client, service, uow, _ = chat
+    turns = []
+    for index in range(4):
+        request_id = uuid4()
+        turns.append(
+            make_turn(index, research_request_id=request_id, submission_key=uuid4()).model_copy(
+                update={"inherits_question": index > boundary}
+            )
+        )
+        record = make_record()
+        uow.history.records[request_id] = replace(
+            record,
+            request=record.request.model_copy(
+                update={
+                    "id": request_id,
+                    "question": f"Turn {index}",
+                    "resolved_question": ORIGINAL,
+                }
+            ),
+        )
+    with_existing_chat(uow, *turns)
+    result = client.post(
+        PATH,
+        json={
+            **body(uuid4(), conversation_id=str(CONVERSATION_ID), expected_ordinal=4),
+            "question": FOLLOW_UP,
+        },
+    )
+    assert result.status_code == 200
+    context = service.calls[0][1].chat_context
+    assert context is not None
+    assert [turn.question for turn in context.history] == [f"Turn {i}" for i in range(start, 4)]
+    assert all(turn.search_question == ORIGINAL for turn in context.history)
+
+
+def test_temporary_context_cannot_enter_saved_research(chat: ChatFixture) -> None:
+    client, service, _, _ = chat
+    history = [item.model_dump(mode="json") for item in expected_history(ORIGINAL)]
+    payload = {
+        "question": EFFECTIVE,
+        "incognito_context": {"original_question": FOLLOW_UP, "history": history},
+    }
+    assert client.post(PATH, json=payload).status_code == 422
+    assert not service.calls
+    assert client.post(PATH, json={**payload, "incognito": True}).status_code == 200
+    context = service.calls[0][1].chat_context
+    assert context is not None and context.history == expected_history(ORIGINAL)

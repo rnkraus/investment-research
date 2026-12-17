@@ -196,6 +196,7 @@ class ConversationTurnRow(Base):
 
     def to_domain(self) -> ConversationTurn:
         return ConversationTurn(
+            inherits_question=self.inherits_question,
             id=self.id,
             workspace_id=self.workspace_id,
             conversation_id=self.conversation_id,

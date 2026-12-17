@@ -660,6 +660,7 @@ def answer_research_request(
     retrieval_input = ResearchRetrievalInput(
         question=request.question,
         incognito=request.incognito,
+        chat_context=request.incognito_context,
         document_ids=request.context.document_ids,
         focus_document_ids=request.context.focus_document_ids or (),
         company_id=request.context.company_id,

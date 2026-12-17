@@ -570,6 +570,10 @@ class GenerateValidatedAnswerService:
 
         request_id = retrieval_result.request.id
         answer = self._requested_answer(context, request_id)
+        if generation_input.chat_context:
+            answer = answer.model_copy(
+                update={"prompt_version": answer.prompt_version + "-chat-v1"}
+            )
         if on_context is not None:
             # Selected context is source content, not a validated answer or a provider receipt.
             on_context(generation_input)
@@ -881,6 +885,11 @@ class GenerateValidatedAnswerService:
         maximum_input_units = (
             accounting.input_overhead_units
             + len(generation_input.question.encode("utf-8"))
+            + (
+                384 + generation_input.chat_context.input_units()
+                if generation_input.chat_context
+                else 0
+            )
             + sum(len(source.text.encode("utf-8")) for source in generation_input.sources)
         )
         result = executor.execute(

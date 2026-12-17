@@ -955,6 +955,11 @@ Retries of recorded submissions replay before resolution. History exposes the or
 `question` and optional `search_question`. Search, reranking, generation and prompt export use
 the same effective question. Prior answers never serve as evidence.
 
+Saved follow-ups derive [bounded history](03-domain-model.md) on the server. Temporary
+resolution accepts a `history` array. Only incognito answer requests may submit
+`incognito_context` containing `original_question` and that array alongside the resolved
+`question`. Prompt exports and sources-only requests exclude this context.
+
 Admission runs before the stream starts and returns ordinary error responses: `404 NOT_FOUND`
 for an unknown or foreign chat, `409 CONVERSATION_STALE` when the history changed,
 `409 CONVERSATION_BUSY` while a turn is running, `409 SUBMISSION_KEY_REUSED` for a known key with

@@ -94,7 +94,11 @@ class BuildResearchContextService:
         prepared = generation_service.prepare_traced_generation_input(context, retrieval_result)
         return ResearchContext(
             retrieval_result=retrieval_result,
-            generation_input=prepared.generation_input,
+            generation_input=prepared.generation_input.model_copy(
+                update={"chat_context": retrieval_input.chat_context}
+            )
+            if retrieval_input.chat_context
+            else prepared.generation_input,
             trimmed_source_count=prepared.trimmed_source_count,
             fallback_reasons=_fallback_reasons(retrieval_input, retrieval_result, prepared),
         )

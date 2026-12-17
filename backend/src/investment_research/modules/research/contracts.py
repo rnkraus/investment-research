@@ -27,6 +27,7 @@ from investment_research.modules.evidence.domain import (
     StatementEvidence,
 )
 from investment_research.modules.operations.domain import ProviderUsage
+from investment_research.modules.research.chat_context import ChatContext
 from investment_research.modules.research.conversations import ConversationTurnAdmission
 from investment_research.modules.research.domain import (
     Answer,
@@ -141,6 +142,7 @@ class ResearchRetrievalInput(
     """One bounded question and explicit archive context submitted for retrieval."""
 
     question: QueryText
+    chat_context: ChatContext | None = Field(default=None, exclude=True, repr=False)
     document_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
     focus_document_ids: tuple[UUID, ...] = Field(default=(), max_length=3)
     company_id: UUID | None = None
@@ -332,6 +334,7 @@ class AnswerGenerationInput(ImmutableResearchContract):
 
     research_request_id: UUID
     question: QuestionText
+    chat_context: ChatContext | None = Field(default=None, exclude=True, repr=False)
     sources: tuple[AnswerGenerationSource, ...] = Field(max_length=MAX_CONTEXT_CHUNKS)
 
     @field_validator("question")

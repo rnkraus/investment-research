@@ -198,8 +198,9 @@ Later LangGraph workflows require separate approval criteria, tool allowlists, s
 The browser keeps the temporary transcript and draft in memory. The API rejects
 `incognito: true` together with a saved conversation or local raw model diagnostics.
 All output modes use the same [redaction boundary](03-domain-model.md). Follow-up resolution
-may receive the preceding search text and current question in a POST body. It does not write
-history. Temporary responses use private, no-store caching. Avoid logging request bodies,
+and answer generation may receive up to three previous questions, searches and validated
+answer excerpts with span references in POST bodies. The API treats these as untrusted hints,
+replaces span IDs with local aliases for providers and does not persist this context. Temporary responses use private, no-store caching. Avoid logging request bodies,
 SQL parameters or model payloads in proxies, drivers and monitoring tools.
 
 This is a content retention control for the application. Scope filters, retrieval metadata,

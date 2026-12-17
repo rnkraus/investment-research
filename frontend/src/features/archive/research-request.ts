@@ -10,6 +10,39 @@ import type {
 import { archiveCopy } from "./copy.ts";
 import type { ResearchCitation, ResearchSession } from "./research-session.ts";
 
+type TemporaryTurn = {
+  question: string;
+  interpretation?: string;
+  session: ResearchSession;
+};
+
+export function incognitoHistory(turns: readonly TemporaryTurn[]) {
+  const history: NonNullable<
+    ResearchRequestInput["incognito_context"]
+  >["history"][number][] = [];
+  for (const turn of turns.slice(-3).reverse()) {
+    if (turn.session.status !== "COMPLETED") break;
+    const statements = turn.session.statements.slice(0, 6);
+    if (
+      !statements.length ||
+      statements.some(
+        (s) => !s.citations.some((c) => c.relationship === "SUPPORTS"),
+      )
+    )
+      break;
+    history.unshift({
+      question: turn.question,
+      search_question: turn.interpretation ?? turn.question,
+      statements: statements.map((s) => ({
+        text: Array.from(s.text).slice(0, 600).join(""),
+        references: s.citations.slice(0, 10).map((c) => c.evidenceSpanId),
+      })),
+    });
+    if (!turn.interpretation) break;
+  }
+  return history;
+}
+
 export const DEFAULT_RESEARCH_MODEL: ResearchModel = "gpt-6.2-sol";
 
 const MODEL_LABELS: Record<ResearchModel, string> = {

@@ -156,8 +156,8 @@ request and retrieval run contain the live query. Only copies with `[incognito]`
 question, query and normalized query columns reach persistence. No conversation, turn, answer,
 statement, statement relationship or validation report is written. Canonical source spans,
 filters, candidate IDs, scores, timing and accounting records remain workspace-scoped.
-These runs cannot be replayed from stored data. The previous search supplied by the browser
-is an untrusted hint for resolving the next question and grants no access to stored turns.
+These runs cannot be replayed from stored data. The browser supplies temporary history as untrusted
+context. This grants no access to stored turns.
 See [privacy limits](04-security-and-operations.md#7-secrets-privacy-logs-and-audit).
 
 A turn references an immutable request instead of copying its question, prompt, or output; the
@@ -198,6 +198,13 @@ named in text never set publication bounds or the cutoff. Omitted filters inheri
 referent turn, supplied and cleared filters win, and an explicit reset inherits nothing. A company
 filter change drops inherited focus, rejects an inherited document selection instead of widening
 it, and never reuses earlier wording, so a follow-up that needs it asks for clarification instead.
+
+The optional rewriter and the answer model can receive up to three consecutive answered
+turns in chronological order. Each includes the original and effective question and up to
+six validated statements of 600 characters each, with up to ten local reference aliases per
+statement. Saved history stops at an independent question, a missing turn, unavailable
+evidence or incomplete scope. A reset sends no history. Only current retrieved passages can
+support claims. The answer model sees both the new wording and the effective search question.
 
 A chat request stores the original wording. Its first retrieval run records the effective query
 for the next turn, including after reload. A resolved turn sets `inherits_question` to mark a
