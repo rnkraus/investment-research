@@ -27,8 +27,7 @@ from investment_research.modules.documents.persistence import (
     DocumentSourceAttributionRow,
     DocumentVersionRow,
     OriginalArtifactRow,
-    document_has_company,
-    document_matches_source_attribution,
+    document_selection_predicates,
     document_source_attribution_columns,
     publication_date_predicates,
 )
@@ -107,12 +106,11 @@ class PostgresDocumentCatalogReader:
                 OriginalArtifactRow.workspace_id == context.workspace_id,
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
                 *publication_date_predicates(query),
+                *document_selection_predicates(query),
             )
             .order_by(DocumentRow.created_at.desc(), DocumentRow.id.desc())
             .limit(query.page_size + 1)
         )
-        if query.company_id is not None:
-            statement = statement.where(document_has_company(query.company_id))
         if query.document_type is not None:
             statement = statement.where(DocumentRow.document_type == query.document_type)
         if query.media_type is not None:
@@ -121,10 +119,6 @@ class PostgresDocumentCatalogReader:
             statement = statement.where(latest.c.id.is_(None))
         elif query.processing_state is not None:
             statement = statement.where(latest.c.state == query.processing_state)
-        if (attribution := query.source_attribution) is not None:
-            statement = statement.where(
-                document_matches_source_attribution(attribution, query.source_attribution_kind)
-            )
         if query.after is not None:
             statement = statement.where(
                 or_(

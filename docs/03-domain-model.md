@@ -117,6 +117,12 @@ and company summaries. `PUT` replaces the set using `expected_document_version_i
 `expected_revision`, and `company_ids`. An empty list clears the set. A stale edit returns `409`.
 An unavailable document or company returns `404` without revealing workspace membership.
 
+A document matches the company and attribution selection when it has any selected company,
+author or handle. With no selections, this filter imposes no restriction. Date bounds,
+workspace eligibility and explicit document restrictions still apply. Exact attribution matching uses the
+current effective metadata and distinguishes authors from handles. The retrieval snapshot
+retains these filters for follow-ups and evidence checks.
+
 ### 3.4 Processing and retrieval content
 
 | Entity | Meaning | Important properties |

@@ -235,7 +235,7 @@ class ResearchContextSelector:
         """Resolve question-named company documents and record only safe priority counts."""
 
         preferred_documents: frozenset[UUID] = frozenset()
-        if query.filters.company_id is not None:
+        if query.filters.has_single_company_scope:
             priority_reason = "explicit_company_filter"
         elif self.company_priority is None or selector_version != PAGE_SELECTOR_VERSION:
             priority_reason = "priority_unavailable"
@@ -403,7 +403,7 @@ class ResearchContextSelector:
             return selected
         documents = (
             {hit.document_id for hit in lexical_hits}
-            if query.filters.company_id is not None
+            if query.filters.has_single_company_scope
             else preferred_documents
         )
         if not documents:
@@ -438,7 +438,7 @@ class ResearchContextSelector:
     ) -> tuple[SelectedRetrievalCandidate, ...]:
         if (
             self.company_priority is None
-            or query.filters.company_id is not None
+            or query.filters.has_single_company_scope
             or profile.context_chunk_limit < 2
             or not (request := published_release_comparison(question))
         ):
@@ -490,7 +490,7 @@ class ResearchContextSelector:
             return selected
         documents = (
             {hit.document_id for hit in hits}
-            if query.filters.company_id is not None
+            if query.filters.has_single_company_scope
             else preferred_documents
         )
         if not documents and self.company_priority is not None:
@@ -534,7 +534,7 @@ class ResearchContextSelector:
         selected: tuple[SelectedRetrievalCandidate, ...],
     ) -> tuple[SelectedRetrievalCandidate, ...] | None:
         if (
-            query.filters.company_id is not None
+            query.filters.has_single_company_scope
             or self.company_priority is None
             or profile.context_chunk_limit < 2
             or not (requests := company_metric_comparison(question))
@@ -589,7 +589,7 @@ class ResearchContextSelector:
             quarters = (single_quarter.quarter,)
         source_request = requested_report_source(question)
         if (not quarters and source_request is None) or (
-            query.filters.company_id is None and self.company_priority is None
+            not query.filters.has_single_company_scope and self.company_priority is None
         ):
             return selected
         titles = {
@@ -597,7 +597,7 @@ class ResearchContextSelector:
             for doc, report in reader.quarter_reports(context, query, index).items()
         }
         allowed: Set[UUID]
-        if query.filters.company_id is None and self.company_priority is not None:
+        if not query.filters.has_single_company_scope and self.company_priority is not None:
             company_question = _COMPANY_POSSESSIVE.sub("", question)
             match = self.company_priority.resolve(context, company_question, titles.keys())
             if (

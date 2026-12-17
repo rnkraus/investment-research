@@ -145,7 +145,6 @@ class ResearchRetrievalInput(
     chat_context: ChatContext | None = Field(default=None, exclude=True, repr=False)
     document_ids: tuple[UUID, ...] = Field(default=(), max_length=100)
     focus_document_ids: tuple[UUID, ...] = Field(default=(), max_length=3)
-    company_id: UUID | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: AwareDatetime | None = None
     generation_model: ResearchModel = DEFAULT_RESEARCH_MODEL

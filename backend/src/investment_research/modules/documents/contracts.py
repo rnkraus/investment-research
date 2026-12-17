@@ -123,7 +123,6 @@ class DocumentListQuery(ImmutableContract, PublicationDateBounds, SourceAttribut
 
     page_size: int = Field(default=20, ge=1, le=100, strict=True)
     after: DocumentListCursor | None = None
-    company_id: UUID | None = None
     document_type: DocumentCategory | None = None
     media_type: OriginalMediaType | None = None
     processing_state: CatalogProcessingState | None = None

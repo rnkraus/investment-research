@@ -623,6 +623,26 @@ def test_archive_filters_scope_retrieval_and_respect_explicit_documents(
                     "source_attribution": "northstar",
                     "source_attribution_kind": "author",
                 },
+                "answer.completed",
+            ),
+            (
+                {"company_id": str(other_company), "source_handles": ["@other", "@NorthstarIR"]},
+                "answer.completed",
+            ),
+            (
+                {
+                    "company_id": str(other_company),
+                    "source_attribution": "northstar",
+                    "source_attribution_kind": "author",
+                },
+                "answer.insufficient",
+            ),
+            (
+                {
+                    "company_id": str(other_company),
+                    "source_handles": ["@NorthstarIR"],
+                    "published_to": "2026-10-10",
+                },
                 "answer.insufficient",
             ),
             (

@@ -40,8 +40,8 @@ from investment_research.modules.documents.persistence import (
     DocumentSourceAttributionRow,
     DocumentVersionRow,
     OriginalArtifactRow,
-    document_has_company,
-    document_matches_source_attribution,
+    document_selection_predicates,
+    matches_attribution_filter,
     publication_date_predicates,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -340,16 +340,9 @@ class PostgresLexicalSearch:
 
         if query.filters.document_ids:
             statement = statement.where(DocumentRow.id.in_(query.filters.document_ids))
-        if query.filters.company_id is not None:
-            statement = statement.where(document_has_company(query.filters.company_id))
-        if (attribution := query.filters.source_attribution) is not None:
-            statement = statement.outerjoin_from(
-                DocumentVersionRow, DocumentSourceAttributionRow
-            ).where(
-                document_matches_source_attribution(
-                    attribution, query.filters.source_attribution_kind
-                )
-            )
+        if query.filters.has_attribution:
+            statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
+        statement = statement.where(*document_selection_predicates(query.filters))
         if query.filters.available_at_cutoff is not None:
             statement = statement.where(
                 DocumentVersionRow.available_at.is_not(None),
@@ -830,9 +823,10 @@ class PostgresArchiveSearchReader:
             .order_by(CompanyRow.normalized_name, CompanyRow.id)
             .limit(ARCHIVE_SEARCH_LIMIT)
         )
-        if filters.company_id is not None:
-            statement = statement.where(CompanyRow.id == filters.company_id)
-        if (attribution := filters.source_attribution) is not None:
+        if filters.has_attribution:
+            match = matches_attribution_filter(filters)
+            if filters.selected_companies:
+                match = or_(CompanyRow.id.in_(filters.selected_companies), match)
             matching_document = (
                 select(DocumentRow.id)
                 .select_from(DocumentCompanyRow)
@@ -855,14 +849,14 @@ class PostgresArchiveSearchReader:
                     DocumentCompanyRow.workspace_id == CompanyRow.workspace_id,
                     DocumentCompanyRow.company_id == CompanyRow.id,
                     DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
-                    document_matches_source_attribution(
-                        attribution, filters.source_attribution_kind
-                    ),
+                    match,
                     *publication_date_predicates(filters),
                 )
                 .exists()
             )
             statement = statement.where(matching_document)
+        elif filters.selected_companies:
+            statement = statement.where(CompanyRow.id.in_(filters.selected_companies))
         return tuple(
             CompanySummary.from_company(row.to_domain()) for row in session.scalars(statement)
         )
@@ -909,14 +903,9 @@ class PostgresArchiveSearchReader:
             )
             .limit(ARCHIVE_SEARCH_LIMIT)
         )
-        if filters.company_id is not None:
-            statement = statement.where(document_has_company(filters.company_id))
-        if (attribution := filters.source_attribution) is not None:
-            statement = statement.outerjoin_from(
-                DocumentVersionRow, DocumentSourceAttributionRow
-            ).where(
-                document_matches_source_attribution(attribution, filters.source_attribution_kind)
-            )
+        if filters.has_attribution:
+            statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
+        statement = statement.where(*document_selection_predicates(filters))
         return tuple(
             ArchiveDocumentHit.model_validate(row) for row in session.execute(statement).mappings()
         )
@@ -1077,16 +1066,9 @@ class PostgresDenseCandidateQualifier:
 
         if request.filters.document_ids:
             statement = statement.where(DocumentRow.id.in_(request.filters.document_ids))
-        if request.filters.company_id is not None:
-            statement = statement.where(document_has_company(request.filters.company_id))
-        if (attribution := request.filters.source_attribution) is not None:
-            statement = statement.outerjoin_from(
-                DocumentVersionRow, DocumentSourceAttributionRow
-            ).where(
-                document_matches_source_attribution(
-                    attribution, request.filters.source_attribution_kind
-                )
-            )
+        if request.filters.has_attribution:
+            statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
+        statement = statement.where(*document_selection_predicates(request.filters))
         if request.filters.available_at_cutoff is not None:
             statement = statement.where(
                 DocumentVersionRow.available_at.is_not(None),

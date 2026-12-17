@@ -265,6 +265,28 @@ def test_archive_search_finds_exact_tickers_and_literal_current_titles(
             "company_id": company_id,
             "source_attribution": "@grid_ir",
         }
+        multi = {
+            "query": title_query["query"],
+            "company_ids": [str(uuid4()), company_id],
+            "source_authors": ["Other author"],
+            "source_handles": ["@other", "@GRID_IR"],
+        }
+        assert [
+            hit["document_id"] for hit in client.post(route, json=multi).json()["documents"]
+        ] == [str(source.document.id)]
+        for one_miss in (
+            {"company_ids": [str(uuid4()), str(uuid4())]},
+            {"source_handles": ["@other", "@grid"]},
+        ):
+            assert (
+                client.post(route, json={**multi, **one_miss}).json()["documents"]
+                == client.post(route, json=multi).json()["documents"]
+            )
+            assert client.post(route, json={**multi, **one_miss, "query": "ngrid"}).json()[
+                "companies"
+            ] == [created.json()]
+        neither = {**multi, "company_ids": [str(uuid4())], "source_handles": ["@other"]}
+        assert client.post(route, json=neither).json()["documents"] == []
         title_result = client.post(route, json=title_query)
         assert title_result.status_code == 200
         assert title_result.json()["items"] == []
@@ -272,10 +294,14 @@ def test_archive_search_finds_exact_tickers_and_literal_current_titles(
             (str(source.document.id), title)
         ]
         assert client.post(route, json={"query": "100_"}).json()["documents"] == []
+        for single_miss in ({"company_id": str(uuid4())}, {"source_attribution": "@missing"}):
+            assert (
+                client.post(route, json={**title_query, **single_miss}).json()["documents"]
+                == title_result.json()["documents"]
+            )
         for extra in (
-            {"company_id": str(uuid4())},
+            {"company_id": str(uuid4()), "source_attribution": "@missing"},
             {"published_from": (FIXTURE_TIME.date() + timedelta(days=1)).isoformat()},
-            {"source_attribution": "@missing"},
         ):
             assert client.post(route, json={**title_query, **extra}).json()["documents"] == []
 

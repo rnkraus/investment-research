@@ -156,7 +156,6 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
     """Public pagination parameters; workspace scope is never client supplied."""
 
     page_size: int = Field(default=20, ge=1, le=100)
-    company_id: UUID | None = None
     document_type: DocumentCategory | None = None
     media_type: OriginalMediaType | None = None
     processing_state: CatalogProcessingState | None = None
@@ -252,7 +251,6 @@ class ResearchRequestContext(StrictContract, PublicationDateBounds, SourceAttrib
             raise ValueError("invalid focus selection")
         return self
 
-    company_id: UUID | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: AwareDatetime | None = None
 

@@ -86,6 +86,9 @@ class RestoredResearchContext:
     temporal_mode: TemporalMode
     cutoff_at: datetime | None
     gaps: tuple[RestoredContextGap, ...]
+    company_ids: tuple[UUID, ...] = ()
+    source_authors: tuple[str, ...] = ()
+    source_handles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -317,6 +320,9 @@ def _restored_context(
         document_ids=document_ids,
         focus_document_ids=focus_ids,
         company_id=None if filters is None else filters.company_id,
+        company_ids=() if filters is None else filters.company_ids,
+        source_authors=() if filters is None else filters.source_authors,
+        source_handles=() if filters is None else filters.source_handles,
         source_attribution=None if filters is None else filters.source_attribution,
         source_attribution_kind=None if filters is None else filters.source_attribution_kind,
         published_from=None if filters is None else filters.published_from,

@@ -1388,3 +1388,17 @@ def test_amount_reference_never_overrides_an_explicit_company_or_chooses_between
     pair = turn("Compare Halden and Corvane Systems on revenue.")
     ambiguous = resolve("How was the $42 million calculated?", pair, companies=companies)
     assert ambiguous.clarification is ClarificationReason.AMBIGUOUS_REFERENCE
+
+
+def test_multiple_filter_groups_inherit_and_clear_together() -> None:
+    scope = ResearchScope(
+        company_ids=(COMPANY_A, COMPANY_B), source_authors=("Sam",), source_handles=("@Pat",)
+    )
+    previous = turn(UNNAMED_2026, scope=scope)
+    assert resolve("And in 2027?", previous).scope == scope
+    cleared = resolve(
+        "And in 2027?",
+        previous,
+        cleared=frozenset({ScopeField.COMPANY, ScopeField.SOURCE_ATTRIBUTION}),
+    )
+    assert cleared.scope == ResearchScope()

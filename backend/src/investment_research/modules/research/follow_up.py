@@ -110,6 +110,13 @@ class ResearchScope:
     published_to: date | None = None
     temporal_mode: TemporalMode = TemporalMode.CURRENT
     cutoff_at: datetime | None = None
+    company_ids: tuple[UUID, ...] = ()
+    source_authors: tuple[str, ...] = ()
+    source_handles: tuple[str, ...] = ()
+
+    @property
+    def selected_companies(self) -> frozenset[UUID]:
+        return frozenset((self.company_id,) if self.company_id else self.company_ids)
 
     def __post_init__(self) -> None:
         if len(set(self.document_ids)) != len(self.document_ids):
@@ -140,6 +147,9 @@ class ResearchScope:
             document_ids=context.document_ids,
             focus_document_ids=context.focus_document_ids,
             company_id=context.company_id,
+            company_ids=context.company_ids,
+            source_authors=context.source_authors,
+            source_handles=context.source_handles,
             source_attribution=context.source_attribution,
             source_attribution_kind=context.source_attribution_kind,
             published_from=context.published_from,
@@ -153,8 +163,13 @@ SCOPE_FIELD_ATTRIBUTES: Mapping[ScopeField, tuple[str, ...]] = MappingProxyType(
     {
         ScopeField.DOCUMENTS: ("document_ids",),
         ScopeField.FOCUS: ("focus_document_ids",),
-        ScopeField.COMPANY: ("company_id",),
-        ScopeField.SOURCE_ATTRIBUTION: ("source_attribution", "source_attribution_kind"),
+        ScopeField.COMPANY: ("company_id", "company_ids"),
+        ScopeField.SOURCE_ATTRIBUTION: (
+            "source_attribution",
+            "source_attribution_kind",
+            "source_authors",
+            "source_handles",
+        ),
         ScopeField.PUBLICATION: ("published_from", "published_to"),
         ScopeField.TEMPORAL: ("temporal_mode", "cutoff_at"),
     }
@@ -800,10 +815,10 @@ def _company_switch(
     words = tuple(token.word for token in follow_up.tokens if not token.in_mention)
     if not _starts_with_continuation(words) or not set(words) <= _SWITCH_WORDS:
         return None
-    if scope.company_id or scope.document_ids or scope.focus_document_ids:
+    if scope.company_id or scope.company_ids or scope.document_ids or scope.focus_document_ids:
         # Pinned sources or a company filter belong to the previous company.
         return None
-    if scope.source_attribution is not None:
+    if scope.source_attribution is not None or scope.source_authors or scope.source_handles:
         return None
     (new,), (old,) = follow_up.mentions, referent.mentions
     if new.company.company_id == old.company.company_id or referent.shape is not _Shape.STANDALONE:
@@ -977,8 +992,11 @@ def _resolve_scope(request: FollowUpInput, referent: PriorTurn | None) -> _Scope
     company_changed = (
         inherit_from is not None
         and origins[ScopeField.COMPANY] is FieldOrigin.EXPLICIT
-        and values["company_id"] is not None
-        and values["company_id"] != (inherited_scope.company_id if inherited_scope else None)
+        and bool(request.scope.selected_companies)
+        and (
+            inherited_scope is None
+            or request.scope.selected_companies != inherited_scope.selected_companies
+        )
     )
     if company_changed and origins[ScopeField.DOCUMENTS] is FieldOrigin.INHERITED:
         # An inherited exclusive selection belongs to the previous company; dropping it widens.
@@ -1046,7 +1064,7 @@ def _amount_follow_up(
     if len(prior.mentions) != 1 or prior.ambiguous_mention or current.ambiguous_mention:
         return None
     issuer = prior.mentions[0]
-    if scope.company_id not in (None, issuer.company.company_id):
+    if scope.selected_companies and issuer.company.company_id not in scope.selected_companies:
         return None
     name = prior.text[issuer.start : issuer.end]
     question = re.sub(r"\b(the|this|that)(?=[$€£¥])", r"\1 ", current.text, flags=re.I)

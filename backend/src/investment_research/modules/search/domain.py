@@ -80,7 +80,6 @@ class RetrievalFilters(ImmutableSearchModel, PublicationDateBounds, SourceAttrib
     focus_versions: tuple[FocusVersion, ...] = Field(
         default=(), max_length=3, exclude_if=lambda pins: not pins
     )
-    company_id: UUID | None = None
     available_at_cutoff: AwareDatetime | None = None
     captured_at_cutoff: AwareDatetime | None = None
 

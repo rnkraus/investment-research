@@ -695,3 +695,15 @@ def test_retrieval_tables_enforce_workspace_relationships() -> None:
     }
     assert ("retrieval_runs.workspace_id", "retrieval_runs.id") in candidate_targets
     assert ("chunks.workspace_id", "chunks.id") in candidate_targets
+
+
+def test_author_alternatives_do_not_imply_a_single_company() -> None:
+    company = UUID(int=1)
+    assert RetrievalFilters(company_id=company).has_single_company_scope
+    assert not RetrievalFilters(
+        company_id=company, source_attribution="@Pat"
+    ).has_single_company_scope
+    assert not RetrievalFilters(
+        company_id=company, source_authors=("Sam",)
+    ).has_single_company_scope
+    assert not RetrievalFilters(company_ids=(company, UUID(int=2))).has_single_company_scope

@@ -699,6 +699,8 @@ export interface components {
         readonly ArchiveSearchInput: {
             /** Company Id */
             readonly company_id?: string | null;
+            /** Company Ids */
+            readonly company_ids?: readonly string[];
             /** @description Keyword and hybrid use Weighted OR when omitted. */
             readonly lexical_strategy?: components["schemas"]["LexicalSearchStrategy"] | null;
             /**
@@ -717,6 +719,10 @@ export interface components {
             readonly source_attribution?: string | null;
             /** Source Attribution Kind */
             readonly source_attribution_kind?: ("author" | "handle") | null;
+            /** Source Authors */
+            readonly source_authors?: readonly string[];
+            /** Source Handles */
+            readonly source_handles?: readonly string[];
         };
         /**
          * ArchiveSearchResult
@@ -2009,6 +2015,8 @@ export interface components {
         readonly ResearchRequestContext: {
             /** Company Id */
             readonly company_id?: string | null;
+            /** Company Ids */
+            readonly company_ids?: readonly string[];
             /** Cutoff At */
             readonly cutoff_at?: string | null;
             /**
@@ -2026,6 +2034,10 @@ export interface components {
             readonly source_attribution?: string | null;
             /** Source Attribution Kind */
             readonly source_attribution_kind?: ("author" | "handle") | null;
+            /** Source Authors */
+            readonly source_authors?: readonly string[];
+            /** Source Handles */
+            readonly source_handles?: readonly string[];
             /** @default CURRENT */
             readonly temporal_mode: components["schemas"]["TemporalMode"];
         };
@@ -2077,6 +2089,11 @@ export interface components {
         readonly ResearchScope: {
             /** Company Id */
             readonly company_id?: string | null;
+            /**
+             * Company Ids
+             * @default []
+             */
+            readonly company_ids: readonly string[];
             /** Cutoff At */
             readonly cutoff_at?: string | null;
             /**
@@ -2097,6 +2114,16 @@ export interface components {
             readonly source_attribution?: string | null;
             /** Source Attribution Kind */
             readonly source_attribution_kind?: ("author" | "handle") | null;
+            /**
+             * Source Authors
+             * @default []
+             */
+            readonly source_authors: readonly string[];
+            /**
+             * Source Handles
+             * @default []
+             */
+            readonly source_handles: readonly string[];
             /** @default CURRENT */
             readonly temporal_mode: components["schemas"]["TemporalMode"];
         };
@@ -3034,12 +3061,15 @@ export interface operations {
     readonly list_documents_api_v1_documents_get: {
         readonly parameters: {
             readonly query?: {
+                readonly company_id?: string | null;
+                readonly company_ids?: readonly string[];
+                readonly source_authors?: readonly string[];
+                readonly source_handles?: readonly string[];
                 readonly source_attribution?: string | null;
                 readonly source_attribution_kind?: ("author" | "handle") | null;
                 readonly published_from?: string | null;
                 readonly published_to?: string | null;
                 readonly page_size?: number;
-                readonly company_id?: string | null;
                 readonly document_type?: components["schemas"]["DocumentCategory"] | null;
                 readonly media_type?: components["schemas"]["OriginalMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
