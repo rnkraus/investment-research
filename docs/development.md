@@ -486,6 +486,13 @@ credential-free deterministic provider implementations and incurs no OpenAI or P
 scans application logs for protected values and removes its containers, networks, volumes, and
 uniquely tagged acceptance image after success or failure.
 
+The pasted-text browser journey also starts a saved chat against the isolated API. It checks
+the original citation, confirms a year-specific follow-up without supporting evidence, reopens
+both turns, and resets the next interpretation without submitting it. The fixture has no
+answer for the projected year. A separate routed test in `conversations.spec.ts` covers a
+supported follow-up with a new citation. It also exercises lost admission and replay with
+the same submission key, plus draft and source isolation when switching chats.
+
 The M1 verifier runs every Playwright spec in `frontend/e2e/`. Specs that answer API calls with
 synthetic routed responses, such as `research-output-modes.spec.ts` for prompt export and
 sources-only, can also run against a local web server alone. Start `pnpm dev` in `frontend/`, then

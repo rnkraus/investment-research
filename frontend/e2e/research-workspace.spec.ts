@@ -19,9 +19,10 @@ for (const choice of [
   "Accept correction",
   "Use original",
   "Edit question",
+  "Dismiss spelling suggestion",
   "Unavailable",
 ] as const) {
-  test(`spelling preview sends one research request: ${choice}`, async ({
+  test(`spelling preview above the composer: ${choice}`, async ({
     page,
     context,
   }) => {
@@ -65,17 +66,38 @@ for (const choice of [
       exact: true,
     });
     const preview = page.getByRole("complementary", { name: "Did you mean?" });
+    if (choice === "Dismiss spelling suggestion") {
+      await context.route("**/api/v1/conversations**", (route) =>
+        route.fulfill({ json: { items: [], next_cursor: null } }),
+      );
+      await page.getByRole("tab", { name: "Chats" }).click();
+      await page.getByRole("button", { name: "New chat", exact: true }).click();
+    }
     await question.fill(original);
+    await expect(ask).toBeEnabled();
+    const initialY = (await question.boundingBox())!.y;
     await ask.click();
 
     if (choice !== "Unavailable") {
       await expect(preview.locator("mark")).toHaveText("customers");
+      await expect(preview).toBeInViewport({ ratio: 1 });
+      await expect(question).toHaveValue(original);
+      const box = (await preview.boundingBox())!;
       const questionBox = (await question.boundingBox())!;
-      expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(
-        questionBox.y + questionBox.height,
-      );
+      expect(box.y + box.height).toBeLessThanOrEqual(questionBox.y);
+      expect(questionBox.y).toBeCloseTo(initialY, 0);
       expect(submitted).toEqual([]);
       await expect(ask).toBeDisabled();
+      if (choice === "Dismiss spelling suggestion") {
+        await preview.getByRole("button", { name: choice }).click();
+        await expect(preview).toHaveCount(0);
+        await expect(question).toBeFocused();
+        await expect(question).toHaveValue(original);
+        await expect(ask).toBeEnabled();
+        expect(checked).toEqual([original]);
+        expect(submitted).toEqual([]);
+        return;
+      }
       if (choice === "Edit question") {
         await question.fill(corrected);
         await expect(preview).toHaveCount(0);
@@ -142,11 +164,26 @@ test("Automatic search and the keyword strategy are independent request choices"
 
   await page.goto("/");
   const research = page.getByRole("region", { name: "Ask the archive" });
-  await research.getByText(/· Search settings/).click();
-  const mode = research.getByLabel("Search mode", { exact: true });
+  const settings = research.getByRole("button", { name: "Search settings" });
+  const followUps = research.getByRole("button", { name: "Follow-ups" });
+  const starter = "What does management expect for demand next year?";
+  await research.getByRole("button", { name: starter }).click();
+  await expect(research.getByLabel("Research question")).toHaveValue(starter);
+  await expect(research.getByLabel("Research question")).toBeFocused();
+  expect(submissions).toBe(0);
+  await followUps.click();
+  await expect(
+    research.getByRole("radio", { name: "Off", exact: true }),
+  ).toBeChecked();
+  await expect(
+    research.getByRole("radio", { name: "AI-assisted" }),
+  ).toBeDisabled();
+  await settings.click();
+  const filters = research.getByRole("group", { name: "Search settings" });
+  const mode = filters.getByLabel("Search mode", { exact: true });
   await expect(mode).toHaveValue("standard");
   await mode.selectOption({ label: "Automatic" });
-  const strategy = research.getByLabel("Keyword strategy", { exact: true });
+  const strategy = filters.getByLabel("Keyword strategy", { exact: true });
   await expect(strategy).toHaveValue("weighted_or");
   await expect(strategy.getByRole("option", { name: "Websearch" })).toHaveCount(
     1,
@@ -154,24 +191,14 @@ test("Automatic search and the keyword strategy are independent request choices"
   await strategy.selectOption({ label: "Simple OR" });
   const question = "What was revenue, and why did it grow?";
   const questionField = research.getByLabel("Research question");
-  const questionBox = (await questionField.boundingBox())!;
-  const searchRow = await Promise.all([
-    research.getByText("Search mode", { exact: true }).boundingBox(),
-    mode.boundingBox(),
-    research.getByText("Keyword strategy", { exact: true }).boundingBox(),
-    strategy.boundingBox(),
-  ]);
-  for (const [index, box] of searchRow.entries()) {
-    expect(box!.y + box!.height).toBeLessThanOrEqual(questionBox.y);
-    expect(box!.y + box!.height / 2).toBeCloseTo(
-      searchRow[0]!.y + searchRow[0]!.height / 2,
-      0,
-    );
-    if (index > 0) {
-      const previous = searchRow[index - 1]!;
-      expect(box!.x).toBeGreaterThanOrEqual(previous.x + previous.width);
-    }
-  }
+  const modeBox = (await mode.boundingBox())!;
+  const strategyBox = (await strategy.boundingBox())!;
+  expect(strategyBox.y).toBeGreaterThanOrEqual(modeBox.y + modeBox.height);
+  await settings.click();
+  await expect(mode).toBeHidden();
+  await settings.click();
+  await expect(mode).toHaveValue("automatic");
+  await settings.click();
   await questionField.fill(question);
   const request = page.waitForRequest(
     (request) =>
@@ -197,11 +224,14 @@ test("Automatic search and the keyword strategy are independent request choices"
     [page.getByLabel("Answer model", { exact: true }), "gpt-6.1-terra"],
     [page.getByLabel("Evidence-check model", { exact: true }), "gpt-6.1-terra"],
   ] as const) {
+    if (control === mode) await settings.click();
+
     const original = await control.inputValue();
     await control.selectOption(alternate);
     await expect(result).toHaveCount(0);
     await expect(usage).toHaveCount(0);
     await control.selectOption(original);
+    if (control === strategy) await settings.click();
     await expect(result).toBeVisible();
     await expect(usage).toBeVisible();
   }
@@ -299,6 +329,10 @@ test("adjacent citations stay compact and open the correct original on desktop a
   await page
     .getByRole("button", { name: "Ask the archive", exact: true })
     .click();
+  const answerSources = page.getByTestId("answer-sources");
+  await expect(answerSources).toBeVisible();
+  await expect(answerSources).not.toHaveAttribute("open", "");
+  await answerSources.locator(":scope > summary").click();
   const citation = page.getByRole("link", {
     name: "Open original source: Quarterly release · Page 2",
   });
@@ -583,16 +617,17 @@ test("document category edits can be found with the list filter", async ({
   await expect(source).toHaveCount(0);
   await filter.selectOption("");
   await source.getByLabel(`Actions for ${title}`).click();
-  await source.getByText("Document details", { exact: true }).click();
-  await source
+  await source.getByRole("button", { name: "Edit document info" }).click();
+  const info = page.getByTestId("document-info");
+  await info
     .getByRole("combobox", { name: "Document category" })
     .selectOption("transcript");
-  await source.getByRole("button", { name: "Save category" }).click();
-  await expect(source.getByRole("status")).toHaveText("Category saved.");
+  await info.getByRole("button", { name: "Save category" }).click();
+  await expect(info.getByRole("status")).toHaveText("Category saved.");
   await filter.selectOption("transcript");
   await source.getByLabel(`Actions for ${title}`).click();
-  await source.getByText("Document details", { exact: true }).click();
-  await expect(source.getByText(/Transcript · Published/)).toBeVisible();
+  await source.getByRole("button", { name: "Edit document info" }).click();
+  await expect(info.getByText(/Transcript · Published/)).toBeVisible();
 });
 
 test("the document sidebar groups sources and shares selections across company groups", async ({
@@ -680,30 +715,53 @@ test("the document sidebar groups sources and shares selections across company g
   await expect(
     northstar.getByRole("link", { name: "Open original: Shared report" }),
   ).toBeHidden();
-  await northstar.getByLabel("Actions for Shared report").click();
+  const actions = northstar.getByRole("button", {
+    name: "Actions for Shared report",
+  });
+  await expect(actions).toBeInViewport({ ratio: 1 });
+  await actions.click();
+  await expect(actions).toHaveAttribute("aria-expanded", "true");
+  await actions.press("Escape");
+  await expect(actions).toHaveAttribute("aria-expanded", "false");
+  await actions.click();
   await expect(
     northstar.getByText("Searchable", { exact: true }),
   ).toBeVisible();
   await expect(
     northstar.getByRole("link", { name: "Open original: Shared report" }),
   ).toBeVisible();
+  await northstar.getByRole("button", { name: "Edit document info" }).click();
+  const info = page.getByTestId("document-info");
   await expect(
-    northstar.getByText("Document details", { exact: true }),
+    info.getByText("Document details", { exact: true }),
   ).toBeVisible();
   await expect(
-    northstar.getByText("Edit source attribution", { exact: true }),
+    info.getByText("Edit source attribution", { exact: true }),
   ).toBeVisible();
   await expect(
-    northstar.getByRole("button", { name: "Edit companies for Shared report" }),
+    info.getByRole("button", { name: "Edit companies for Shared report" }),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Close document", exact: true })
+    .click();
   await page
     .locator("summary")
     .getByText("Sam Lee (@SamResearch)", { exact: true })
     .click();
-  await expect(page.getByText("Author report", { exact: true })).toBeVisible();
-  await expect(page.getByText("Another report", { exact: true })).toBeVisible();
   await expect(
-    page.getByText("Unassigned report", { exact: true }),
+    page
+      .getByTestId("documents-scroll")
+      .getByText("Author report", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("documents-scroll")
+      .getByText("Another report", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByTestId("documents-scroll")
+      .getByText("Unassigned report", { exact: true }),
   ).toBeVisible();
 });
 
