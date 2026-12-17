@@ -151,6 +151,15 @@ the M0 lease does not prematurely create stage records.
 
 Conversation context may populate explicit filters for a new request. It never becomes evidence by itself.
 
+**Incognito research** is the exception to durable question and answer history. The in-memory
+request and retrieval run contain the live query. Only copies with `[incognito]` in the
+question, query and normalized query columns reach persistence. No conversation, turn, answer,
+statement, statement relationship or validation report is written. Canonical source spans,
+filters, candidate IDs, scores, timing and accounting records remain workspace-scoped.
+These runs cannot be replayed from stored data. The previous search supplied by the browser
+is an untrusted hint for resolving the next question and grants no access to stored turns.
+See [privacy limits](04-security-and-operations.md#7-secrets-privacy-logs-and-audit).
+
 A turn references an immutable request instead of copying its question, prompt, or output; the
 derived title is the only text taken from a question. A client submission key admits at most one
 turn per workspace: the same key and input replay the recorded turn without a new run, while

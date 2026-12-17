@@ -193,6 +193,21 @@ Later LangGraph workflows require separate approval criteria, tool allowlists, s
 - Rotate credentials after exposure, personnel change, or according to provider policy.
 - Never place secrets in images, build arguments, frontend bundles, or repository history.
 
+### Incognito research
+
+The browser keeps the temporary transcript and draft in memory. The API rejects
+`incognito: true` together with a saved conversation or local raw model diagnostics.
+All output modes use the same [redaction boundary](03-domain-model.md). Follow-up resolution
+may receive the preceding search text and current question in a POST body. It does not write
+history. Temporary responses use private, no-store caching. Avoid logging request bodies,
+SQL parameters or model payloads in proxies, drivers and monitoring tools.
+
+This is a content retention control for the application. Scope filters, retrieval metadata,
+canonical archive spans and provider accounting can still reveal research interests.
+Provider processing and retention policies still apply. Explicit downloads, copied prompts,
+browser history for opened source links and original archive documents are outside this control.
+A manual resubmission can incur a second charge because there is no saved answer to replay.
+
 ### Logging and tracing
 
 - Structured logs use request, job, workspace, and trace identifiers.

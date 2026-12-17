@@ -244,6 +244,13 @@ def _check_focus_versions(
         raise ResearchSourceIneligibleError("focus documents unavailable")
 
 
+def _stored_run(request: ResearchRequest, run: RetrievalRun) -> RetrievalRun:
+    if not request.incognito:
+        return run
+    marker = request.for_storage().question
+    return run.model_copy(update={"query_text": marker, "normalized_query": marker})
+
+
 class RetrieveResearchService:
     """Create one request and atomically persist its qualified retrieval result."""
 
@@ -334,6 +341,7 @@ class RetrieveResearchService:
             id=self._identifier_factory(),
             workspace_id=context.workspace_id,
             question=retrieval_input.question,
+            incognito=retrieval_input.incognito,
             resolved_question=(
                 retrieval_input.conversation_turn.resolved_question
                 if retrieval_input.conversation_turn is not None
@@ -452,7 +460,7 @@ class RetrieveResearchService:
         """Retain the credential-free lexical regression path."""
 
         with self._unit_of_work_factory() as unit_of_work:
-            unit_of_work.research.add_request(context, request, conversation_turn)
+            unit_of_work.research.add_request(context, request.for_storage(), conversation_turn)
             if progress is not None:
                 progress(request.id, "SEARCHING_SOURCES")
             snapshot = self._read_scopes(unit_of_work, context, query)
@@ -497,7 +505,7 @@ class RetrieveResearchService:
                 )
                 for rank, hit in enumerate(hits, start=1)
             )
-            unit_of_work.retrieval.add_result(context, run, candidates)
+            unit_of_work.retrieval.add_result(context, _stored_run(request, run), candidates)
             sources = tuple(
                 _canonical_source(candidate.id, hit)
                 for candidate, hit in zip(candidates, hits, strict=True)
@@ -640,7 +648,7 @@ class RetrieveResearchService:
                 fused_ranks=selection.fused_ranks,
                 reranker_scores=selection.reranker_scores,
             )
-            unit_of_work.retrieval.add_result(context, run, candidates)
+            unit_of_work.retrieval.add_result(context, _stored_run(request, run), candidates)
             sources = tuple(
                 _canonical_source(candidate_by_lane[(selected.origin, selected.rank)].id, selected)
                 for selected in selection.candidates
@@ -663,7 +671,7 @@ class RetrieveResearchService:
         """Persist the request and its turn before any provider call; pin document versions."""
 
         with self._unit_of_work_factory() as unit_of_work:
-            unit_of_work.research.add_request(context, request, conversation_turn)
+            unit_of_work.research.add_request(context, request.for_storage(), conversation_turn)
             if not query.filters.document_ids:
                 return None
             versions = unit_of_work.dense_qualifier.current_document_version_ids(

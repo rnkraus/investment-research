@@ -698,10 +698,12 @@ class GenerateValidatedAnswerService:
 
         retrieval_run_id = retrieval_result.retrieval_run.id
         with self._unit_of_work_factory() as unit_of_work:
-            unit_of_work.research.add_answer(context, answer)
+            repository = None if retrieval_result.request.incognito else unit_of_work.research
+            if repository is not None:
+                repository.add_answer(context, answer)
             for state in (AnswerState.RETRIEVING, AnswerState.GENERATING, AnswerState.VALIDATING):
                 answer = self._advance_answer(
-                    unit_of_work.research,
+                    repository,
                     context,
                     answer,
                     state=state,
@@ -730,7 +732,14 @@ class GenerateValidatedAnswerService:
                 completed_at=self._aware_utc_now(),
                 generation_input=generation_input,
             )
-            if not unit_of_work.research.update_answer(context, result.answer):
+            if repository is None:
+                # Only canonical archive spans may outlive this response, never generated text.
+                if result.answer.state is AnswerState.STREAMED:
+                    result = self._reuse_canonical_evidence_spans(
+                        context, unit_of_work.evidence, result
+                    )
+                return result, decision
+            if not repository.update_answer(context, result.answer):
                 raise RuntimeError("answer disappeared before its terminal transition")
             if result.answer.state is AnswerState.STREAMED:
                 result = self._persist_streamed_statements(context, unit_of_work, result)
@@ -1176,7 +1185,7 @@ class GenerateValidatedAnswerService:
 
     @staticmethod
     def _advance_answer(
-        repository: ResearchRepository,
+        repository: ResearchRepository | None,
         context: WorkspaceContext,
         answer: Answer,
         *,
@@ -1194,7 +1203,7 @@ class GenerateValidatedAnswerService:
                 ),
             }
         )
-        if not repository.update_answer(context, advanced):
+        if repository is not None and not repository.update_answer(context, advanced):
             raise RuntimeError("answer disappeared during its lifecycle")
         return advanced
 

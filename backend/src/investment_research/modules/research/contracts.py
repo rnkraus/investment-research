@@ -151,6 +151,7 @@ class ResearchRetrievalInput(
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
+    incognito: bool = False
     # Staged with the request in one transaction; None keeps the legacy standalone request.
     conversation_turn: ConversationTurnAdmission | None = None
 
@@ -163,6 +164,8 @@ class ResearchRetrievalInput(
 
     @model_validator(mode="after")
     def require_focus_in_scope(self) -> Self:
+        if self.incognito and self.conversation_turn is not None:
+            raise ValueError("incognito research cannot admit a saved turn")
         if self.document_ids and not set(self.focus_document_ids).issubset(self.document_ids):
             raise ValueError("focus documents must be within the selected scope")
         return self
