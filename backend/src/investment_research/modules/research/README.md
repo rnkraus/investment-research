@@ -29,6 +29,33 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `conversation_history.py`   | Assembles stored chat history and restorable context without any provider call.          |
 | `follow_up_service.py` | Previews scoped follow-ups with workspace company mentions and rechecks them before admission. |
 | `follow_up.py`              | Resolves English follow-ups to standalone search questions through narrow rules, or asks for clarification. |
+| `follow_up_rewriting.py` | Selects ambiguous references for optional rewriting and defines the [provider boundary](../../infrastructure/generation/README.md#follow-up-proposals). |
+
+## Follow-up rewrite validation
+
+The chat API does not dispatch rewrites yet. `rewrite_candidate` requires a local ambiguous
+reference, a restorable prior scope and a registered issuer in the preceding search.
+A plural reference may also point to an explicit “Compare A and B on …” request when
+no company filter is pinned. The validator uses workspace company mentions, never a
+benchmark name list.
+
+`AccountedFollowUpRewriter.propose` checks the serialized input limit before reserving
+2,000 input and 512 output tokens at the supplied Luna rates. A stable correlation ID
+derives from the workspace and submission key, independent of text or model version.
+The [ledger](../operations/README.md) settles reported usage before validation, even for
+declined proposals. Missing usage consumes the reservation. Duplicate attempts, budget
+denials and provider failures return no proposal.
+
+`validate_rewrite` checks the candidate against the latest input and the supplied local
+resolution. It keeps the original decision on failure. Accepted wording must stand alone,
+preserve the named issuers in order, and keep the requested single period or inherit the
+previous one. The check compares ordered topic terms and question words after limited
+English reference substitutions. It may decline valid paraphrases. It does not prove
+semantic equivalence or factual accuracy.
+
+The returned resolution keeps the original question and the server's filters. The caller
+must recheck workspace access, turn identity, scope and active sources before admission.
+Only newly retrieved, validated evidence can support an answer.
 
 ## Ownership and traceability
 
