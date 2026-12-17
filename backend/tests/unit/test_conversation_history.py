@@ -189,8 +189,13 @@ class FakeUsage:
     calls: list[tuple[UUID, ...]] = field(default_factory=list)
 
     def reports(
-        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+        self,
+        context: WorkspaceContext,
+        research_request_ids: Collection[UUID],
+        *,
+        submission_keys: Mapping[UUID, UUID] | None = None,
     ) -> Mapping[UUID, ResearchUsageReport]:
+        assert submission_keys is not None and set(submission_keys) == set(research_request_ids)
         self.calls.append(tuple(research_request_ids))
         if self.error is not None:
             raise self.error

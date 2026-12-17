@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass, field, replace
 from typing import Protocol
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import (
@@ -18,6 +18,7 @@ from investment_research.modules.operations.domain import (
     ProviderOperationErrorCode,
     ProviderOperationKind,
     ProviderUsage,
+    follow_up_correlation_id,
 )
 from investment_research.modules.research.chat_context import ChatContext, History
 from investment_research.modules.research.contracts import ResearchModel
@@ -177,10 +178,7 @@ class AccountedFollowUpRewriter:
         if not self.provider.fits_budget(candidate):
             return None
         # Keep the claim stable across model upgrades and independent of question text.
-        correlation_id = uuid5(
-            NAMESPACE_URL,
-            f"urn:investment-research:follow-up:{context.workspace_id}:{submission_key}",
-        )
+        correlation_id = follow_up_correlation_id(context.workspace_id, submission_key)
         attempt = ProviderOperationAttempt(
             correlation_id=correlation_id,
             research_request_id=None,

@@ -908,8 +908,11 @@ source and replays the same judgments without another provider call. If the unsu
 ordinals match, it streams the validated subset with contiguous ordinals. The terminal
 `answer.completed` carries `PARTIAL` coverage and a separate `diagnostic` for the
 unsupported claims at their original ordinals. If none pass, `research.failed` carries
-the support warnings instead. These request-only warnings also apply in incognito mode.
-They never create answer statements, stored claims or validated citation links.
+the support warnings instead. Saved chat answers retain support-only warnings separately
+after canonical revalidation. Each warning stores the original ordinal, claim, checker reason,
+candidate IDs, Unicode ranges and excerpt checksums. Warnings never create validated statements,
+citation links or follow-up context. Incognito warnings remain transient. Other validation
+failures retain no proposed text.
 
 For other evidence failures in the local `m1-5-citable-units` profile, a terminal `research.failed` can include an optional
 `diagnostic` object on `EVIDENCE_VALIDATION_FAILED` with `retriable=false`. The development
@@ -1013,7 +1016,11 @@ Each history turn carries `mode`, `state`, `failure`, timestamps, an `outcome`, 
 - `ANSWERED`, `INSUFFICIENT`, `REJECTED`: the latest stored answer version with its validation,
   coverage, configuration versions, and validated statements. Citations are references
   (`evidence_span_id`, relationship, display order); span text is resolved through
-  `GET /api/v1/evidence-spans/{id}`, which rechecks access.
+  `GET /api/v1/evidence-spans/{id}`, which rechecks access. For partially supported or
+  rejected chat answers, optional `support_warnings` restores the separate review cards.
+  The reader resolves passages against the same workspace and retrieval run, checks active
+  document versions and verifies each checksum. If any passage is unavailable, the warning set
+  is withheld to avoid disclosing stale content or misplacing the remaining cards.
 - `OUTPUT_NOT_RETAINED`: prompt exports and source lists are never stored and are not rebuilt.
 - `ANSWER_UNAVAILABLE`: no stored answer can be shown, including while a cited document is being
   deleted or when a stored validated answer has no statements or a statement without a
@@ -1025,8 +1032,18 @@ Each history turn carries `mode`, `state`, `failure`, timestamps, an `outcome`, 
 `restorable = false` with a gap (`DOCUMENTS_UNAVAILABLE`, `RETRIEVAL_NOT_RECORDED`) means the
 scope cannot be reproduced exactly and must not be resubmitted unchanged. `usage` reports
 `RECORDED` with the ledger summary and invoked models, `NONE_RECORDED`, or `UNAVAILABLE`; unknown
-cost is never shown as zero. Usage of all turns is read in one workspace-scoped ledger query. Strict clients must regenerate the contract and extend their stream
-and error-code allowlists before sending `conversation`.
+cost is never shown as zero. Usage of all turns is read in one workspace-scoped ledger query.
+Strict clients must regenerate the contract and extend their stream and error-code allowlists
+before sending `conversation`.
+
+For live and saved turns, `cost_by_operation_micro_usd` groups measured costs by operation.
+Its values sum to `estimated_cost_micro_usd` when present. Repeated calls accumulate within an
+operation. Token counts and estimates include the follow-up rewrite linked by workspace and
+submission key. Incognito resolution returns optional `rewrite_usage` for the client to add
+once to the temporary result. Pinecone operations are excluded from displayed estimates and
+conservative amounts. Ledger records, reservations and budget checks remain unchanged.
+Unmeasured attempts remain separate. A rewrite without an admitted turn has no saved chat
+association and remains accounted for in the workspace ledger.
 
 ## 12. Deterministic and live verification boundaries
 

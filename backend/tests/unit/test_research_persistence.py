@@ -1,6 +1,7 @@
 """Unit tests for research requests, answer lifecycles, and scoped persistence."""
 
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import cast
 from unittest.mock import create_autospec
 from uuid import UUID
@@ -10,7 +11,11 @@ from pydantic import ValidationError
 from sqlalchemy import ForeignKeyConstraint, Table
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.conversation_history import (
+    PostgresConversationHistoryReader,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.conversation_records import SupportWarning, WarningRange
 from investment_research.modules.research.domain import (
     Answer,
     AnswerState,
@@ -466,3 +471,45 @@ def test_research_tables_enforce_workspace_and_traceability_relationships() -> N
         if isinstance(constraint, ForeignKeyConstraint)
     }
     assert ("answers.workspace_id", "answers.id") in statement_targets
+
+
+@pytest.mark.parametrize("case", ["chat", "standalone", "changed", "different_run", "deleted"])
+def test_warnings_round_trip_separately_and_require_the_same_source(case: str) -> None:
+    session = create_autospec(Session, instance=True)
+    row = AnswerRow.from_domain(make_answer(AnswerState.VALIDATING))
+    session.scalar.side_effect = [row, None if case == "standalone" else OTHER_ID]
+    excerpt = "Revenue increased."
+    pointer = WarningRange(
+        candidate_id=OTHER_ID,
+        start=0,
+        end=len(excerpt),
+        sha256=sha256(excerpt.encode()).hexdigest(),
+    )
+    warning = SupportWarning[WarningRange](
+        ordinal=0, text="Unsupported forecast.", reason="No forecast.", passages=(pointer,)
+    )
+    answer = make_answer(AnswerState.REJECTED)
+    assert SqlAlchemyResearchRepository(session).update_answer(
+        make_context(), answer, support_warnings=(warning,)
+    )
+    assert row.rendered_text is None and row.to_domain() == answer
+    assert (row.support_warnings is None) == (case == "standalone")
+    session.scalars.side_effect = [[ResearchRequestRow.from_domain(make_request())], [], [row], []]
+    run = OTHER_ID if case == "different_run" else answer.retrieval_run_id
+    source = "changed" if case == "changed" else excerpt
+    session.execute.return_value = (
+        [] if case == "deleted" else [(OTHER_ID, run, source, 3, "Report")]
+    )
+    records = PostgresConversationHistoryReader(session).read_turns(
+        make_context(), [RESEARCH_REQUEST_ID]
+    )
+    record = records[RESEARCH_REQUEST_ID]
+    assert not record.statements
+    if case == "chat":
+        (saved,) = record.support_warnings
+        assert (saved.ordinal, saved.text, saved.reason) == (0, warning.text, warning.reason)
+        assert saved.passages[0].text == excerpt
+        assert saved.passages[0].page_number == 3
+        assert str(session.execute.call_args.args[0].compile())
+    else:
+        assert not record.support_warnings

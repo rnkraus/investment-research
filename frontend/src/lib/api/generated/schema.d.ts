@@ -876,6 +876,8 @@ export interface components {
             readonly prompt_version: string;
             /** Statements */
             readonly statements: readonly components["schemas"]["ConversationStatement"][];
+            /** Support Warnings */
+            readonly support_warnings?: readonly components["schemas"]["SupportWarning_WarningPassage_"][];
             /**
              * Validation
              * @enum {string}
@@ -1547,6 +1549,29 @@ export interface components {
             readonly search_question: string;
             /** Statements */
             readonly statements: readonly components["schemas"]["HistoryStatement"][];
+        };
+        /**
+         * IncognitoResolution
+         * @description Return temporary rewrite costs without persisting any conversation content.
+         */
+        readonly IncognitoResolution: {
+            readonly clarification?: components["schemas"]["ClarificationReason"] | null;
+            readonly company: components["schemas"]["ResolvedField_UUID_"];
+            readonly decision: components["schemas"]["FollowUpDecision"];
+            /** Original Question */
+            readonly original_question: string;
+            /** Referent Turn Id */
+            readonly referent_turn_id: string | null;
+            readonly reporting_period: components["schemas"]["ResolvedField_tuple_str__________"];
+            readonly rewrite_usage?: components["schemas"]["ResearchUsageSummary"] | null;
+            readonly scope: components["schemas"]["ResearchScope"] | null;
+            /** Scope Origins */
+            readonly scope_origins: {
+                readonly [key: string]: components["schemas"]["FieldOrigin"];
+            };
+            /** Search Question */
+            readonly search_question: string | null;
+            readonly topic: components["schemas"]["ResolvedField_str_"];
         };
         readonly JsonValue: unknown;
         /** @enum {string} */
@@ -2263,6 +2288,10 @@ export interface components {
         readonly ResearchUsageSummary: {
             /** Conservative Cost Micro Usd */
             readonly conservative_cost_micro_usd: number;
+            /** Cost By Operation Micro Usd */
+            readonly cost_by_operation_micro_usd?: {
+                readonly [key: string]: number;
+            };
             /** Estimated Cost Micro Usd */
             readonly estimated_cost_micro_usd: number | null;
             /** Generation Model */
@@ -2403,6 +2432,17 @@ export interface components {
          * @enum {string}
          */
         readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE";
+        /** SupportWarning[WarningPassage] */
+        readonly SupportWarning_WarningPassage_: {
+            /** Ordinal */
+            readonly ordinal: number;
+            /** Passages */
+            readonly passages: readonly components["schemas"]["WarningPassage"][];
+            /** Reason */
+            readonly reason: string;
+            /** Text */
+            readonly text: string;
+        };
         /**
          * TemporalMode
          * @description Eligibility clocks available to a research request.
@@ -2433,6 +2473,15 @@ export interface components {
          * @enum {string}
          */
         readonly ValidationRule: "WORKSPACE_SCOPE" | "ACTIVE_DOCUMENT_VERSION" | "TEMPORAL_ELIGIBILITY" | "RETRIEVAL_CANDIDATE" | "EXACT_SOURCE_SPAN" | "STATEMENT_SUPPORT" | "COVERAGE";
+        /** WarningPassage */
+        readonly WarningPassage: {
+            /** Page Number */
+            readonly page_number: number | null;
+            /** Text */
+            readonly text: string;
+            /** Title */
+            readonly title: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2806,7 +2855,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["FollowUpResolution"];
+                    readonly "application/json": components["schemas"]["IncognitoResolution"];
                 };
             };
             /** @description Not Found */

@@ -17,7 +17,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy import Enum as SqlEnum
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -25,8 +25,10 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.conversation_persistence import (
+    ConversationTurnRow,
     SqlAlchemyConversationRepository,
 )
+from investment_research.modules.research.conversation_records import SupportWarning, WarningRange
 from investment_research.modules.research.conversations import (
     ConversationStaleHistoryError,
     ConversationSubmissionConflictError,
@@ -237,6 +239,9 @@ class AnswerRow(Base):
     generator_version: Mapped[str] = mapped_column(String(128), nullable=False)
     generation_config_version: Mapped[str] = mapped_column(String(128), nullable=False)
     prompt_version: Mapped[str] = mapped_column(String(128), nullable=False)
+    support_warnings: Mapped[list[dict[str, object]] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     rendered_text: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -422,7 +427,13 @@ class SqlAlchemyResearchRepository:
         )
         return None if row is None else row.to_domain()
 
-    def update_answer(self, context: WorkspaceContext, answer: Answer) -> bool:
+    def update_answer(
+        self,
+        context: WorkspaceContext,
+        answer: Answer,
+        *,
+        support_warnings: tuple[SupportWarning[WarningRange], ...] = (),
+    ) -> bool:
         """Advance lifecycle fields without changing answer identity or configuration."""
 
         self._require_scope(context, answer.workspace_id)
@@ -451,6 +462,17 @@ class SqlAlchemyResearchRepository:
             )
 
         row.apply_lifecycle(answer)
+        if (
+            support_warnings
+            and self._session.scalar(
+                select(ConversationTurnRow.id).where(
+                    ConversationTurnRow.workspace_id == context.workspace_id,
+                    ConversationTurnRow.research_request_id == answer.research_request_id,
+                )
+            )
+            is not None
+        ):
+            row.support_warnings = [item.model_dump(mode="json") for item in support_warnings]
         return True
 
     def add_statements(
