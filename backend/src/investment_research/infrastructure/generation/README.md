@@ -156,8 +156,10 @@ generation provider. Research and the evaluation budget wrapper both preflight b
 model spend. An empty catalog takes the insufficient-result path without generation or support.
 
 `citable_answer_profile` pairs the compact v4 generator with the
-`m1-5-citable-units-en-answer-prompt-v26` prompt. The generation configuration identifies the
-selected model, low reasoning effort, and prompt revision. A non-default evidence limit adds an
+`m1-5-citable-units-en-answer-prompt-v27` prompt. The generation configuration identifies the
+selected model, low reasoning effort, and prompt revision. The prompt requires issuer and
+metric alignment and disallows borrowing a calculation from another issuer based on a
+matching amount. A non-default evidence limit adds an
 `-evidence-N` suffix. Historical source-unit and prompt comparisons retain the versions recorded in
 the [RAG quality plan](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
 The prompt and statement schema description require independently understandable claims with
