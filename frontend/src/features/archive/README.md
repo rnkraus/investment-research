@@ -11,7 +11,9 @@ PostgreSQL, or parse document content.
 | `copy.ts`                       | Centralizes English feature text and defaults for later localization.                  |
 | `research-workspace.tsx`        | Composes the compact header, collapsible import panel, and archive research workspace. |
 | `archive-research.tsx`          | Loads the saved-document catalog and coordinates explicit research scope.              |
-| `archive-passage-search.tsx`    | Renders archive search modes and scoped results.                                       |
+| `archive-passage-search.tsx`    | Owns the archive query, search controls and request lifecycle.                         |
+| `archive-matches.tsx`           | Filters returned matches, expands passages and previews the selected original.         |
+| `archive-match-text.ts`         | Prepares literal highlights and bounded text previews.                                 |
 | `keyword-strategy-select.tsx`   | Shares the keyword strategy choices and default between both views.                    |
 | `document-selection.ts`         | Keeps bounded selection and empty-scope admission independent of React.                |
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
@@ -104,15 +106,22 @@ The right sidebar places **Document category** and **Source format** above **Com
 publication filters before pagination. To research a subset shown by these list filters,
 select the documents explicitly. Changing any list filter clears the selection
 while preserving explicit selection mode.
-**Search archive** defaults to **Keyword**, grouping exact ticker matches, document title matches, and indexed
-passages. A company result can set the company filter. A title result opens the
-original document. Passage results show their publication date and PDF page when
-available, and PDF links open at that page. Use quotation marks for a text phrase.
-Company and publication filters narrow title and passage results.
+**Search archive** starts with a centered search field. After submission the controls stay
+above the independently scrolling results. **Keyword** finds companies by ticker, documents
+by title and indexed passages. Use quotes for a phrase. **All**, **Companies**, **Documents**
+and **Passages** filter the returned matches locally. Counts describe the returned items.
+A plus sign indicates additional passages. Keyword and hybrid results highlight literal
+query terms. **Show more** expands long passages without another search.
+
+Selecting a company applies its filter. Filter changes preserve the query and clear stale
+results. A title opens the authorized original in the center column at the matching PDF
+page when available. **Back to results** restores the list and keyboard focus.
+**Open original** opens a separate full view. Company labels use matching document versions
+already available in the catalog.
 **Semantic** searches for passages by meaning. **Hybrid** combines keyword and semantic passage
 ranks using reciprocal rank fusion (RRF). Both use the configured embedding provider under the
 shared workspace budget. **Keyword** and **Hybrid** default to **Weighted OR** and also offer
-**Simple OR** and **Websearch**. All three modes link to original passages and run without answer
+**Simple OR** and **Websearch** under **Search settings**. All three modes link to original passages and run without answer
 generation. Changing modes preserves the query and clears the previous results. Provider
 unavailability and budget exhaustion leave keyword search available.
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
@@ -163,7 +172,7 @@ and **Standard** otherwise. Pointwise reranking can incur additional model charg
 Other available modes can include **Automatic**, query decomposition and listwise Luna reranking.
 Automatic lets the backend decide whether to add targeted searches.
 
-Starter questions fill the draft without submitting a request. Progress, validated
+New chats open with an empty question field and no suggested prompts. Progress, validated
 results, and safe failures remain in the main area. Numbered buttons after a statement
 expand the corresponding quotation in a shared list below the answer. The list counts
 passage groups, including distinct citations to the same document. Conflicting or

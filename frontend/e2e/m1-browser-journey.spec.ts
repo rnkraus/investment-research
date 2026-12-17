@@ -223,10 +223,12 @@ async function verifyArchiveDiscovery(page: Page, capture: DocumentAccepted) {
   const evidencePassage = results
     .getByRole("listitem")
     .filter({ hasText: PDF_EVIDENCE });
-  await evidencePassage
-    .getByRole("link", { name: "Open original", exact: true })
-    .click();
-  await expect(page).toHaveURL(new RegExp(`${original}\\?page=2$`));
+  const passageLink = evidencePassage.getByRole("link", { name: PDF_TITLE });
+  await expect(passageLink).toHaveAttribute("href", original + "?page=2");
+  await passageLink.click();
+  await expect(
+    results.getByRole("region", { name: "Original preview" }),
+  ).toBeVisible();
   await expect(page.locator("iframe")).toHaveAttribute(
     "src",
     /^blob:.*#page=2$/,

@@ -18,18 +18,20 @@ const choices = [
   ],
 ] as const;
 
-function Tool({
+export function ComposerTool({
   name,
   icon,
   highlight,
   children,
   description,
+  iconOnly = false,
 }: {
   name: string;
   icon: ReactNode;
   highlight: boolean;
   children: ReactNode;
   description?: string;
+  iconOnly?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -56,7 +58,9 @@ function Tool({
         >
           {icon}
         </svg>
-        <span className="hidden @min-[46rem]:inline">{name}</span>
+        {!iconOnly && (
+          <span className="hidden @min-[46rem]:inline">{name}</span>
+        )}
       </button>
       <div
         popover="auto"
@@ -69,8 +73,14 @@ function Tool({
           const rect = trigger.current.getBoundingClientRect();
           // A closed popover has no measurable width. Clamp it in CSS before first paint.
           panel.style.left = `clamp(12px, ${rect.left}px, 100vw - var(--panel-width) - 12px)`;
-          panel.style.bottom = window.innerHeight - rect.top + 8 + "px";
-          panel.style.maxHeight = Math.max(80, rect.top - 20) + "px";
+          const below = window.innerHeight - rect.bottom;
+          const down = below > rect.top;
+          panel.style.top = down ? rect.bottom + 8 + "px" : "auto";
+          panel.style.bottom = down
+            ? "auto"
+            : window.innerHeight - rect.top + 8 + "px";
+          panel.style.maxHeight =
+            Math.max(80, (down ? below : rect.top) - 20) + "px";
         }}
         className="fixed inset-auto m-0 [--panel-width:18rem] w-(--panel-width) max-w-[calc(100vw-1.5rem)] overflow-y-auto overscroll-contain rounded-2xl border border-line-strong bg-surface p-4 text-sm text-ink shadow-xl"
       >
@@ -78,6 +88,31 @@ function Tool({
         {children}
       </div>
     </>
+  );
+}
+
+export function SearchSettingsTool({
+  custom,
+  children,
+}: {
+  custom: boolean;
+  children: ReactNode;
+}) {
+  return (
+    <ComposerTool
+      name="Search settings"
+      highlight={custom}
+      description={custom ? "Custom" : "Default"}
+      icon={
+        <>
+          <path d="M3 7h3m4 0h11M3 17h11m4 0h3" />
+          <circle cx="8" cy="7" r="2" />
+          <circle cx="16" cy="17" r="2" />
+        </>
+      }
+    >
+      {children}
+    </ComposerTool>
   );
 }
 
@@ -96,22 +131,9 @@ export function ComposerTools({
   return (
     <div className="flex shrink-0 items-center gap-0.5">
       {children && (
-        <Tool
-          name="Search settings"
-          highlight={custom}
-          description={custom ? "Custom" : "Default"}
-          icon={
-            <>
-              <path d="M3 7h3m4 0h11M3 17h11m4 0h3" />
-              <circle cx="8" cy="7" r="2" />
-              <circle cx="16" cy="17" r="2" />
-            </>
-          }
-        >
-          {children}
-        </Tool>
+        <SearchSettingsTool custom={custom}>{children}</SearchSettingsTool>
       )}
-      <Tool
+      <ComposerTool
         name="Follow-ups"
         description={choices.find(([value]) => mode === value)?.[1]}
         highlight={mode !== DEFAULT_FOLLOW_UP_MODE}
@@ -145,7 +167,7 @@ export function ComposerTools({
             ? "Follow-ups can use up to three previous questions, searches and verified answers. Only current sources count as evidence."
             : "Follow-ups require a connected chat history. This workspace currently handles each question independently."}
         </p>
-      </Tool>
+      </ComposerTool>
     </div>
   );
 }

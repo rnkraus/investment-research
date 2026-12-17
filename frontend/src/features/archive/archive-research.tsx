@@ -957,16 +957,11 @@ export function ArchiveResearch({
           <section
             aria-labelledby="search-heading"
             hidden={!!currentDoc || workspaceView !== "search" || isDeleting}
-            className="min-h-0 overflow-y-auto overscroll-contain p-6"
+            className="min-h-0 flex-1 px-4 pb-4"
           >
-            <h2
-              className="text-2xl font-semibold tracking-tight text-ink"
-              id="search-heading"
-            >
-              {archiveCopy.workspace.views.search}
-            </h2>
             <ArchivePassageSearch
-              key={`${JSON.stringify(filters)}:${answerResetKey}`}
+              key={answerResetKey}
+              documents={documents}
               filters={filters}
               mode={archiveSearchMode}
               onModeChange={setArchiveSearchMode}

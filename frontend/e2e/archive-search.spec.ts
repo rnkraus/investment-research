@@ -88,11 +88,18 @@ test("archive result groups open originals and apply company filters without ask
     .click();
   const input = page.getByLabel("Ticker, title, or keywords");
   const search = page.getByRole("button", { name: "Find matches" });
+  const settings = page.getByRole("button", {
+    name: "Search settings",
+    exact: true,
+  });
+  await settings.click();
   const strategy = page
     .locator("form")
     .filter({ has: search })
     .getByLabel("Keyword strategy", { exact: true });
   await expect(strategy).toHaveValue("weighted_or");
+  await page.keyboard.press("Escape");
+  const centered = (await input.boundingBox())!.y;
   await input.fill('"FY2025 revenue"');
   await search.click();
   const results = page.getByRole("region", { name: "Archive search results" });
@@ -105,9 +112,21 @@ test("archive result groups open originals and apply company filters without ask
   await expect(
     results.getByRole("heading", { name: "Text passages", exact: true }),
   ).toBeVisible();
+  expect((await input.boundingBox())!.y).toBeLessThan(centered);
+  await results.getByRole("button", { name: /^Documents/ }).click();
   await expect(
-    results.getByRole("link", { name: "Northstar earnings brief" }),
+    results.getByRole("heading", { name: "Text passages" }),
+  ).toHaveCount(0);
+  const title = results.getByRole("link", { name: "Northstar earnings brief" });
+  await expect(title).toHaveAttribute("href", ORIGINAL);
+  await title.click();
+  const preview = results.getByRole("region", { name: "Original preview" });
+  await expect(
+    preview.getByRole("link", { name: /Open original/ }),
   ).toHaveAttribute("href", ORIGINAL);
+  await preview.getByRole("button", { name: /Back to results/ }).click();
+  await expect(title).toBeFocused();
+  await results.getByRole("button", { name: /^All/ }).click();
   await results
     .getByRole("button", { name: "Use as company filter for Northstar Grid" })
     .click();
@@ -115,9 +134,14 @@ test("archive result groups open originals and apply company filters without ask
     page.getByRole("button", { name: "Clear company filter" }),
   ).toBeVisible();
   await expect.poll(() => catalogCompanyIds.at(-1)).toBe(COMPANY);
+  await expect(input).toHaveValue('"FY2025 revenue"');
+  await settings.click();
   await strategy.selectOption({ label: "Simple OR" });
+  await page.keyboard.press("Escape");
   await input.fill('"FY2025 revenue"');
   await search.click();
+  await results.getByRole("button", { name: /^Passages/ }).click();
+  await expect(results.locator("mark")).toHaveText("FY2025 revenue");
   await expect(
     results.getByRole("heading", { name: "Northstar earnings brief" }),
   ).toBeVisible();
@@ -140,8 +164,11 @@ test("archive result groups open originals and apply company filters without ask
       lexical_strategy: "plain_or",
     },
   ]);
-  await results.getByRole("link", { name: "Open original" }).click();
-  await expect(page).toHaveURL(new RegExp(`${ORIGINAL}\\?page=2$`));
+  await title.click();
+  await expect(
+    preview.getByRole("link", { name: /Open original/ }),
+  ).toHaveAttribute("href", ORIGINAL + "?page=2");
+  await expect(page).toHaveURL(/\/$/);
   await expect(page.locator("iframe")).toHaveAttribute(
     "src",
     /^blob:.*#page=2$/,
@@ -214,13 +241,18 @@ for (const searchMode of ["semantic", "hybrid"] as const) {
     const strategy = form.getByLabel("Keyword strategy");
     const submit = page.getByRole("button", { name: "Find matches" });
     await expect(mode).toHaveValue("keyword");
+    const settings = form.getByRole("button", { name: "Search settings" });
+    await settings.click();
     await strategy.selectOption({ label: "Websearch" });
+    await page.keyboard.press("Escape");
     await page.getByLabel("Ticker, title, or keywords").fill(query);
     await mode.selectOption(searchMode);
     if (searchMode === "semantic") {
       await expect(strategy).toHaveCount(0);
     } else {
+      await settings.click();
       await expect(strategy).toHaveValue("websearch");
+      await page.keyboard.press("Escape");
     }
     await expect(page.getByLabel("Describe the passage")).toHaveValue(query);
     await expect(page.getByText(/uses the workspace budget/)).toBeVisible();
@@ -254,7 +286,7 @@ for (const searchMode of ["semantic", "hybrid"] as const) {
       results.getByText("A shortage of transformers constrained deployments."),
     ).toBeVisible();
     await expect(
-      results.getByRole("link", { name: "Open original" }),
+      results.getByRole("heading", { level: 4 }).getByRole("link"),
     ).toHaveAttribute("href", `${ORIGINAL}?page=2`);
 
     await mode.selectOption("keyword");
