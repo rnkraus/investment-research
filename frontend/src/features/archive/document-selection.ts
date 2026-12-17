@@ -22,29 +22,64 @@ export function isDocumentSelectable(document: DocumentCatalogEntry): boolean {
   );
 }
 
+export function usesFilterSelection(
+  selection: DocumentSelection,
+  hasSourceFilter: boolean,
+) {
+  return hasSourceFilter && selection.scope === "ALL";
+}
+
+// Keep filter matches out of explicit research and deletion requests.
+export function catalogSelection(
+  selection: DocumentSelection,
+  documents: readonly DocumentCatalogEntry[],
+  hasSourceFilter: boolean,
+): DocumentSelection {
+  if (!usesFilterSelection(selection, hasSourceFilter)) return selection;
+  return { scope: "ALL", documents: documents.filter(isDocumentSelectable) };
+}
+
+export function documentGroupState(
+  selected: ReadonlySet<string>,
+  documents: readonly DocumentCatalogEntry[],
+) {
+  const eligible = documents.filter(isDocumentSelectable);
+  const count = eligible.filter((item) =>
+    selected.has(item.document_id),
+  ).length;
+  return {
+    disabled: eligible.length === 0,
+    checked: count > 0 && count === eligible.length,
+    partial: count > 0 && count < eligible.length,
+  };
+}
+
+export function setDocumentGroupSelected(
+  selection: DocumentSelection,
+  documents: readonly DocumentCatalogEntry[],
+  checked: boolean,
+): DocumentSelection | undefined {
+  const selected = new Map(
+    selection.documents.map((item) => [item.document_id, item]),
+  );
+  for (const document of documents) {
+    if (!isDocumentSelectable(document)) continue;
+    if (checked) selected.set(document.document_id, document);
+    else selected.delete(document.document_id);
+  }
+  if (selected.size > DOCUMENT_SELECTION_LIMIT) return undefined;
+  return { scope: "SELECTED", documents: [...selected.values()] };
+}
+
 export function toggleDocumentSelection(
   selection: DocumentSelection,
   document: DocumentCatalogEntry,
 ): DocumentSelection {
-  if (
-    selection.documents.some(
-      (item) => item.document_id === document.document_id,
-    )
-  ) {
-    return {
-      scope: "SELECTED",
-      documents: selection.documents.filter(
-        (item) => item.document_id !== document.document_id,
-      ),
-    };
-  }
-  if (
-    !isDocumentSelectable(document) ||
-    selection.documents.length >= DOCUMENT_SELECTION_LIMIT
-  ) {
-    return selection;
-  }
-  return { scope: "SELECTED", documents: [...selection.documents, document] };
+  if (!isDocumentSelectable(document)) return selection;
+  const checked = !selection.documents.some(
+    (item) => item.document_id === document.document_id,
+  );
+  return setDocumentGroupSelected(selection, [document], checked) ?? selection;
 }
 
 export function getDeletionDocumentIds(

@@ -1,13 +1,17 @@
-import type { DocumentCatalogEntry } from "@/lib/api/client";
+import type { CompanySummary, DocumentCatalogEntry } from "@/lib/api/client";
 
-import { archiveCopy } from "./copy";
-import { formatSourceAttribution } from "./source-attribution";
+import { archiveCopy } from "./copy.ts";
+import { formatSourceAttribution } from "./source-attribution.ts";
 
 export const OTHER_DOCUMENT_GROUP = "other";
 
 export function groupCatalogDocuments(
   documents: readonly DocumentCatalogEntry[],
+  activeCompanies: readonly CompanySummary[] = [],
 ) {
+  const activeIds = new Set(
+    activeCompanies.map((company) => company.company_id),
+  );
   const groups = new Map<
     string,
     { key: string; label: string; documents: DocumentCatalogEntry[] }
@@ -32,7 +36,11 @@ export function groupCatalogDocuments(
   for (const document of documents) {
     const companies = document.companies ?? [];
     if (companies.length > 0) {
-      for (const company of companies) {
+      // A shared document must not recreate a deselected company group.
+      const matching = companies.filter((company) =>
+        activeIds.has(company.company_id),
+      );
+      for (const company of matching.length ? matching : companies) {
         const label = company.ticker
           ? `${company.name} (${company.ticker})`
           : company.name;
