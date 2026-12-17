@@ -179,6 +179,7 @@ def resolve_incognito(
             payload.context.research_scope(),
             payload.submission_key,
             payload.ai_assisted,
+            payload.history,
         )
     except ConversationError as error:
         raise conversation_api_error(error) from None

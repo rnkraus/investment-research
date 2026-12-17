@@ -284,6 +284,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         instructions = self.instructions.format(
             statement_evidence_limit=self.statement_evidence_limit
         )
+        instructions += self._history_instructions(generation_input)
         if isinstance(generation_input, CitableAnswerGenerationInput) and any(
             item.transcript_contexts for item in generation_input.catalog.sources
         ):
@@ -318,6 +319,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             + len(serialized.encode("utf-8"))
             + len(json.dumps(schema.model_json_schema()).encode("utf-8"))
             - len(scoped.question.encode("utf-8"))
+            - (384 + scoped.chat_context.input_units() if scoped.chat_context else 0)
             - sum(len(source.text.encode("utf-8")) for source in scoped.sources)
             + _REQUEST_FRAMING_OVERHEAD_UNITS
             + _STRICT_SCHEMA_OVERHEAD_UNITS
@@ -383,6 +385,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         payload = {
             "research_request_id": str(scoped.research_request_id),
             "question": scoped.question,
+            **(scoped.chat_context.payload() if scoped.chat_context else {}),
             "sources": sources,
         }
         serialized = json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)

@@ -238,7 +238,12 @@ class CitableAnswerGenerationInput(AnswerGenerationInput):
         """Rerun every input and nested catalog validator, which model copies skip."""
 
         try:
-            return type(self).model_validate(self.model_dump())
+            return type(self).model_validate(
+                {
+                    **self.model_dump(),
+                    "chat_context": self.chat_context.model_dump() if self.chat_context else None,
+                }
+            )
         except ValueError:
             raise CitableUnitError(
                 "ID-selection generation input contains an invalid catalog"

@@ -19,6 +19,7 @@ from investment_research.modules.operations.domain import (
     ProviderOperationKind,
     ProviderUsage,
 )
+from investment_research.modules.research.chat_context import ChatContext, History
 from investment_research.modules.research.contracts import ResearchModel
 from investment_research.modules.research.follow_up import (
     ELIGIBLE_REFERENT_OUTCOMES,
@@ -33,7 +34,7 @@ from investment_research.modules.research.follow_up import (
     _plain,
 )
 
-REWRITE_VERSION = "openai-gpt-6-luna-follow-up-v4"
+REWRITE_VERSION = "openai-gpt-6-luna-follow-up-v5"
 MAX_QUESTION_LENGTH = 512
 MAX_INPUT_TOKENS = 2_000
 MAX_OUTPUT_TOKENS = 512
@@ -50,6 +51,24 @@ _UNSAFE = re.compile(
 class RewriteInput:
     previous_search: str = field(repr=False)
     question: str = field(repr=False)
+    history: History = field(default=(), repr=False)
+
+    def history_payload(self) -> dict[str, object]:
+        if not self.history:
+            return {}
+        return {
+            "history": ChatContext(original_question=self.question, history=self.history).payload()[
+                "history"
+            ]
+        }
+
+    def input_limit(self) -> int:
+        if not self.history:
+            return MAX_INPUT_TOKENS
+        return (
+            MAX_INPUT_TOKENS
+            + ChatContext(original_question=self.question, history=self.history).input_units()
+        )
 
     def __post_init__(self) -> None:
         for text in (self.previous_search, self.question):
@@ -58,7 +77,7 @@ class RewriteInput:
 
 
 def rewrite_candidate(
-    request: FollowUpInput, resolution: FollowUpResolution
+    request: FollowUpInput, resolution: FollowUpResolution, history: History = ()
 ) -> RewriteInput | None:
     """Narrow a checked local resolution to the two questions eligible for rewriting."""
     if (
@@ -78,7 +97,7 @@ def rewrite_candidate(
         return None
     if _UNSAFE.search(_plain(previous)) or _UNSAFE.search(_plain(request.question)):
         return None
-    return RewriteInput(previous, request.question)
+    return RewriteInput(previous, request.question, history)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,7 +119,7 @@ def validate_rewrite(
     if (
         not text
         or len(text) > MAX_QUESTION_LENGTH
-        or candidate != rewrite_candidate(request, resolution)
+        or candidate != rewrite_candidate(request, resolution, candidate.history)
     ):
         return resolution
     text = _plain(text).strip()
@@ -171,7 +190,7 @@ class AccountedFollowUpRewriter:
             model=ResearchModel.LUNA_6.value,
             configuration_version=REWRITE_VERSION,
             maximum_usage=ProviderUsage(
-                input_units=MAX_INPUT_TOKENS, output_units=MAX_OUTPUT_TOKENS
+                input_units=candidate.input_limit(), output_units=MAX_OUTPUT_TOKENS
             ),
             cost_policy=self.cost_policy,
         )

@@ -50,6 +50,7 @@ import {
   buildResearchRequestInput,
   defaultSearchMode,
   formatResearchUsage,
+  incognitoHistory,
   isLunaSearchMode,
   isModelSelectionReady,
   isSearchMode,
@@ -249,6 +250,8 @@ export function ResearchWorkflow({
     )
       ? { ...live, session: storedSession }
       : undefined;
+  const history =
+    temporary && !reset ? incognitoHistory([...temporaryTurns, temporary]) : [];
   const hasPrevious = !!previous || !!temporary;
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
@@ -394,6 +397,7 @@ export function ResearchWorkflow({
         const resolution = await apiClient.conversations.resolveIncognito(
           {
             submission_key: submission,
+            history,
             previous_search: temporary.interpretation ?? temporary.question,
             question: researchInput.question,
             context: researchInput.context,
@@ -556,7 +560,18 @@ export function ResearchWorkflow({
     try {
       for await (const researchEvent of apiClient.streamResearch(
         incognito && resolved
-          ? { ...researchInput, question: resolved }
+          ? {
+              ...researchInput,
+              question: resolved,
+              ...(history.length && researchInput.mode === "answer"
+                ? {
+                    incognito_context: {
+                      original_question: researchInput.question,
+                      history,
+                    },
+                  }
+                : {}),
+            }
           : researchInput,
         controller.signal,
         (event) => {

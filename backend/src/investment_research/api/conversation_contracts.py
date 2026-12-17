@@ -21,6 +21,7 @@ from investment_research.api.contracts import (
     StrictContract,
 )
 from investment_research.modules.operations.domain import ResearchModelUse, ResearchUsageSummary
+from investment_research.modules.research.chat_context import History
 from investment_research.modules.research.conversation_history import (
     ConversationAnswerView,
     ConversationHistory,
@@ -44,6 +45,7 @@ from investment_research.modules.research.follow_up import FollowUpResolution
 class ResolveIncognitoInput(StrictContract):
     question: Question
     previous_search: Question
+    history: History = Field(default=(), repr=False)
     context: ResearchRequestContext = Field(default_factory=ResearchRequestContext)
     submission_key: UUID
     ai_assisted: bool = Field(default=False, strict=True)

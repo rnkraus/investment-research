@@ -141,7 +141,7 @@ export function ComposerTools({
         ))}
         <p className="mt-2 border-t border-line pt-3 text-xs leading-5 text-subtle">
           {onModeChange
-            ? "Only the last search question and your follow-up are sent to Luna for rewriting."
+            ? "Follow-ups can use up to three previous questions, searches and verified answers. Only current sources count as evidence."
             : "Follow-ups require a connected chat history. This workspace currently handles each question independently."}
         </p>
       </Tool>

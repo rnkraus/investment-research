@@ -62,10 +62,13 @@ Unavailable or rejected proposals leave the clarification in place and create no
 
 `rewrite_candidate` requires a local ambiguous reference and a restorable prior scope.
 Company registration, subject count and local term recognition are not prerequisites.
-Only the latest eligible search and current question may be sent for rewriting.
+The latest eligible search and current question may be accompanied by up to three
+linked turns from [bounded history](../../../../../docs/03-domain-model.md). Only resolved
+answers receive the same context. It is excluded from retrieval and evidence validation.
 
 `AccountedFollowUpRewriter.propose` checks the serialized input limit before reserving
-2,000 input and 512 output tokens at the supplied Luna rates. A stable correlation ID
+2,000 base input tokens plus a conservative byte allowance for chat context and
+512 output tokens at the supplied Luna rates. A stable correlation ID
 derives from the workspace and submission key, independent of text or model version.
 The [ledger](../operations/README.md) settles reported usage before validation, even for
 declined proposals. Missing usage consumes the reservation. Duplicate attempts, budget

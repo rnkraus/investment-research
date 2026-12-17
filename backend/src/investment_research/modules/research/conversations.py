@@ -231,6 +231,7 @@ class ConversationTurn(ImmutableResearchModel):
     id: UUID
     workspace_id: UUID
     conversation_id: UUID
+    inherits_question: bool = Field(default=False, exclude=True)
     ordinal: int = Field(ge=0, lt=CONVERSATION_TURN_LIMIT)
     mode: ResearchOutputMode
     state: ConversationTurnState

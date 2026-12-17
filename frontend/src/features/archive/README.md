@@ -95,16 +95,15 @@ citation links. Exported prompts and sources-only results are not regenerated on
 The hat-and-glasses button beside **New chat** in the **Chats** sidebar starts a separate
 **Incognito chat**. The center header shows the icon only while incognito is active.
 Click it to leave. Leaving the chat or reloading discards its draft and transcript.
-Temporary follow-ups send only the preceding search question, the current question,
-explicit scope and control fields to the temporary resolver. Research uses `incognito: true`
+Temporary follow-ups can send up to three linked rounds of questions, searches and
+validated statements to the resolver and answer endpoint. Start fresh resets this context. Research uses `incognito: true`
 without a conversation ID, including for prompt export and sources only. A failed
 temporary request never retries as a saved turn. See [retention limits](../../../../docs/04-security-and-operations.md#incognito-research).
 
 **Follow-ups** defaults to **AI-assisted** in new and reopened chats. Select **Standard**
 to review a rule-based interpretation before searching or **Off** for an independent question. **AI-assisted** submits
 resolved follow-ups automatically and allows one potentially billed Luna rewrite for
-eligible ambiguous references. Only the preceding search question and current question
-are sent for rewriting. Luna interprets the wording without a second semantic check.
+eligible ambiguous references. Saved chats derive the same bounded context on the server. Luna interprets the wording without a second semantic check.
 The draft stays editable if no rewrite is available. The clarification explains whether
 the preview skipped AI, the attempt was unavailable, Luna returned no usable proposal,
 or the output failed safety or format checks.

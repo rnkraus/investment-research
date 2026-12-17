@@ -19,9 +19,10 @@ but they cannot validate, persist, or publish them.
 The API configures the adapter with the Luna client when query providers are configured
 under `m1-5-citable-units`. Only explicitly opted-in chat submissions may call it.
 Preview and history remain provider-free. The local resolver must first return `AMBIGUOUS_REFERENCE`
-with an available scope. Only the latest eligible search question and the new question may
-enter the model input. The adapter limits each to 512 characters and checks a conservative
-2,000-token input budget including schema and framing. Output is capped at 512 tokens.
+with an available scope. The adapter limits the latest search and new question to
+512 characters each. It reserves 2,000 base input tokens including schema and framing, plus
+a UTF-8 byte allowance for up to three historical turns. Historical reference aliases cannot
+select current source units. Output is capped at 512 tokens.
 
 The adapter returns reported usage even for a refusal, incomplete generation or invalid
 proposal. Missing usage raises an error. A parsed proposal remains untrusted and cannot

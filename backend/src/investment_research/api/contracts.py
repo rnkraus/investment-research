@@ -37,6 +37,7 @@ from investment_research.modules.documents.publication import PublicationDateBou
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.operations.domain import ResearchUsageSummary
+from investment_research.modules.research.chat_context import ChatContext
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
     M1_5_STATEMENT_EVIDENCE_LIMIT,
@@ -316,6 +317,7 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
             "shared research context and never generate or validate an answer"
         ),
     )
+    incognito_context: ChatContext | None = Field(default=None, repr=False)
     incognito: bool = Field(
         default=False, strict=True, description="Do not store question or answer text."
     )
@@ -328,6 +330,10 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
 
     @model_validator(mode="after")
     def require_luna_for_strategy(self) -> Self:
+        if self.incognito_context and (
+            not self.incognito or self.mode is not ResearchOutputMode.ANSWER
+        ):
+            raise ValueError("temporary history requires an incognito answer")
         if self.incognito and self.conversation is not None:
             raise ValueError("incognito research cannot be saved to a conversation")
         if self.luna_strategy is not None and not self.rerank_with_luna:

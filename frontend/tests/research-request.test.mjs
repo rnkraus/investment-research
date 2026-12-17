@@ -10,6 +10,7 @@ import {
   citationLocation,
   citationRankLabel,
   formatResearchUsage,
+  incognitoHistory,
   isModelSelectionReady,
   isSearchMode,
   modelLabel,
@@ -17,6 +18,47 @@ import {
 } from "../src/features/archive/research-request.ts";
 
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000001";
+
+test("temporary history stops at a fresh or unavailable turn and omits diagnostics", () => {
+  const turn = (id, interpretation = "Resolved") => ({
+    question: String(id),
+    interpretation,
+    session: {
+      status: "COMPLETED",
+      rejectedStatements: ["excluded"],
+      statements: [
+        {
+          text: "Supported",
+          citations: [
+            {
+              relationship: "SUPPORTS",
+              evidenceSpanId: DOCUMENT_ID,
+              source: "private",
+            },
+          ],
+        },
+      ],
+    },
+  });
+  const turns = [turn(1), turn(2), turn(3), turn(4)];
+  assert.deepEqual(
+    incognitoHistory(turns).map((t) => t.question),
+    ["2", "3", "4"],
+  );
+  delete turns[2].interpretation;
+  assert.deepEqual(incognitoHistory(turns)[0], {
+    question: "3",
+    search_question: "3",
+    statements: [{ text: "Supported", references: [DOCUMENT_ID] }],
+  });
+  turns[2].session.status = "INSUFFICIENT";
+  assert.deepEqual(
+    incognitoHistory(turns).map((t) => t.question),
+    ["4"],
+  );
+  turns[3].session.statements[0].citations = [];
+  assert.deepEqual(incognitoHistory(turns), []);
+});
 
 test("research defaults to pointwise only when Luna reranking is offered", () => {
   assert.equal(defaultSearchMode(), "standard");
