@@ -253,11 +253,16 @@ frontend network. Browser API requests remain same-origin; PostgreSQL, Redis, ob
 the parser are not reachable from the web container.
 
 In the provider-backed runtime, the research form offers independent answer-generation and
-evidence-check model selections. Both default to GPT-6.2 Sol (`gpt-6.2-sol`). The other choices are
-GPT-5.6 Terra (`gpt-5.6-terra`) and GPT-6 Luna (`gpt-6-luna`). The legacy `gpt-5.6-luna` identifier
-remains accepted for API and evaluation compatibility. The browser loads the available choices
-from FastAPI and disables research submission if that load fails. Provider credentials stay
-server-side. The deterministic runtime has no paid-model controls.
+evidence-check model selections. Both prefer GPT-6 Luna when available. See
+[current model selection](11-m1-contracts.md#current-model-selection) for fallback behavior
+and API defaults. Provider credentials stay server-side.
+
+Research starts with **Luna pointwise** when Luna reranking is enabled and **Standard**
+otherwise. New and reopened chats start with **AI-assisted** follow-ups. Both reranking
+and eligible rewrites can incur provider charges. See the
+[conversation contract](11-m1-contracts.md#conversation-turns-and-stored-history)
+for the difference between saved preview and incognito resolution.
+
 The research form is available without a new upload: its default searches eligible saved documents
 in the local workspace. The paginated catalog opens saved originals independently of a question and
 allows selecting 1–100 documents. Research requires every selected source to be `SEARCHABLE`;
@@ -265,9 +270,11 @@ queued, Text extracted, failed, or unprocessed sources are selectable for perman
 Parsing and Indexing block selection. The backend refuses the whole deletion batch if work has
 started, including a leased Text extracted run even after lease expiry; completed Text extracted
 output with no lease and unclaimed queued runs are allowed. Historical embedding/index configuration
-does not block deletion of completed text extraction. Hide/show preserves the selection; Clear selection
-keeps focused scope and blocks
-research submission until sources are chosen again. Refreshing clears the selection. Delete selected
+does not block deletion of completed text extraction. Hiding the list preserves selection. **Clear selection** and
+unchecking the last document clear company and author or username filters and restore
+all eligible documents within any remaining date bounds. Focus stars are preserved.
+Refreshing in selected scope clears the selection and blocks submission until the user
+selects documents again or explicitly switches to all documents. **Delete selected**
 requires a second irreversible-deletion confirmation under [ADR-0019](adr/0019-permanent-local-document-deletion.md).
 The page tracks cleanup in the background for up to five minutes with five seconds between checks,
 without blocking research. If tracking stops, an explicit stale-count warning offers a manual check
@@ -487,12 +494,14 @@ credential-free deterministic provider implementations and incurs no OpenAI or P
 scans application logs for protected values and removes its containers, networks, volumes, and
 uniquely tagged acceptance image after success or failure.
 
-The pasted-text browser journey also starts a saved chat against the isolated API. It checks
-the original citation, confirms a year-specific follow-up without supporting evidence, reopens
-both turns, and resets the next interpretation without submitting it. The fixture has no
+The pasted-text browser journey opens the first incognito citation against the isolated
+API and verifies the original text. It then starts a separate saved chat, checks the
+citation, confirms a year-specific follow-up without supporting evidence, reopens both
+turns, and resets the next interpretation without submitting it. The fixture has no
 answer for the projected year. A separate routed test in `conversations.spec.ts` covers a
 supported follow-up with a new citation. It also exercises lost admission and replay with
-the same submission key, plus draft and source isolation when switching chats.
+the same submission key, draft and source isolation when switching chats, and access to
+the final source above the composer in a 24-turn conversation.
 
 The M1 verifier runs every Playwright spec in `frontend/e2e/`. Specs that answer API calls with
 synthetic routed responses, such as `research-output-modes.spec.ts` for prompt export and

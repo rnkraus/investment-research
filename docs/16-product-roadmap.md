@@ -42,7 +42,8 @@ are resolved as follows:
 
 - Query expansion stays a benchmark capability. Integration is deferred until a product failure
   justifies it.
-- Pointwise stays an optional mode; the default selection is unchanged.
+- The experiment left the default unchanged. [P2.5](#p25-local-desktop-acceptance)
+  later changed the local browser preference.
 - Answer accuracy and abstention are measured in package P4.2, not in another retrieval study.
 - BM25 is dropped from the roadmap.
 
@@ -82,7 +83,7 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | P2.2 | Sources only | A | P1.3 |
 | P2.3 | Transcript API evaluation (deferred to external data integration) | A | — |
 | P2.4 | Focus documents plus archive | B | P1.3 |
-| P2.5 | Chat layout, follow-up questions and conversation context | B | P1.3 |
+| P2.5 | Chat layout, follow-up questions and conversation context ([desktop delivered](#p25-local-desktop-acceptance)) | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
 | P3.1 | SEC EDGAR client and filing import | A | P1.3 |
 | P3.2 | Public sample corpus from SEC | A | P3.1 |
@@ -218,6 +219,28 @@ mechanically would hide their ordering or only move argument lists):
 - Company, period, and subject resolution from earlier turns is visible and editable or
   resettable by the user.
 - Conversation history is never evidence; every new statement is cited again.
+
+#### P2.5 local desktop acceptance
+
+**2026-12-17 · Local desktop scope complete at `f196bb4`.** The owner deferred narrow-screen
+and on-screen keyboard acceptance. Spelling suggestion improvements remain separate.
+
+| Area | Delivered behavior | Regression coverage |
+| --- | --- | --- |
+| Desktop | Independent scrolling, fixed view switch and composer, final source visible in a 24-turn thread | [Workspace](../frontend/e2e/research-workspace.spec.ts), [conversations](../frontend/e2e/conversations.spec.ts) |
+| Research and archive | Separate search view, document filters, prompt export and sources-only access | [Archive](../frontend/e2e/archive-search.spec.ts), [output modes](../frontend/e2e/research-output-modes.spec.ts) |
+| Follow-ups | Inspect and edit the effective question, resolve context problems or turn inheritance off. Reopening or replaying a saved turn reuses its result. | [Conversations](../frontend/e2e/conversations.spec.ts), [API](../backend/tests/unit/test_conversation_routes.py) |
+| Evidence | Each new answer needs fresh evidence. Saved citations reopen inline. Unverified statements retain separate warnings. Incognito citations open without saving questions or answers. | [M1 journeys](../frontend/e2e/m1-browser-journey.spec.ts), [retention rules](04-security-and-operations.md#incognito-research) |
+| Cost | Turn breakdown and chat estimates include reported follow-up costs and exclude Pinecone. | [Cost tests](../frontend/tests/research-cost.test.mjs) |
+
+The [local workspace](../frontend/src/features/archive/README.md) prefers Luna for generation
+and evidence checking, Luna pointwise when enabled, and AI-assisted follow-ups. See
+[API defaults and pending quality evaluation](11-m1-contracts.md#current-model-selection).
+
+Local verification covered 4,048 backend and 197 frontend unit tests. The last local
+Playwright result reported success. The suite lists 49 tests across seven files.
+This record covers deterministic behavior only. Remote CI status and live model quality
+are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 
 ### Phase 3
 
