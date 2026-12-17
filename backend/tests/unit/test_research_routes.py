@@ -3,6 +3,7 @@
 import asyncio
 import json
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from io import StringIO
@@ -14,6 +15,7 @@ from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -98,6 +100,8 @@ from tests.research_fakes import (
     make_retrieval_result,
     mock_generation_service,
 )
+from tests.unit.test_evidence_resolution import make_service as make_citation_service
+from tests.unit.test_evidence_resolution import make_source as make_citation_source
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -1051,6 +1055,38 @@ def test_luna_reranking_requires_runtime_support_and_is_forwarded(
     assert service.calls == [
         (make_context(), ResearchRetrievalInput(question=QUESTION, rerank_with_luna=True))
     ]
+
+
+def test_incognito_citation_opens_in_preview_and_full_view_without_a_saved_answer(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+) -> None:
+    client, research = research_client
+    span = research.result.evidence_spans[0]
+    source = make_citation_source().model_copy(
+        update={
+            "span": span,
+            "document_current_version_id": span.document_version_id,
+            "linked_to_streamed_answer": False,
+        }
+    )
+    resolver, _ = make_citation_service(source)
+    state = cast(FastAPI, client.app).state
+    state.container = replace(state.container, resolve_evidence_span_service=resolver)
+    response = client.post(
+        "/api/v1/research-requests", json={"question": QUESTION, "incognito": True}
+    )
+    events = parse_server_sent_events(response.text)
+    citation = next(e["payload"] for e in events if e["event_name"] == "answer.citation")
+    reference = UUID(citation["evidence_span_id"])
+    assert reference != span.id
+    assert client.get(f"/api/v1/evidence-spans/{span.id}").status_code == 404
+    for _ in range(2):
+        response = client.get(f"/api/v1/evidence-spans/{reference}")
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "private, no-store"
+        assert response.json()["evidence_span_id"] == str(reference)
+        assert response.json()["viewer_url"] == f"/sources/{reference}"
+        assert response.json()["exact_text"] == span.exact_text
 
 
 def test_incognito_cannot_admit_saved_turns(

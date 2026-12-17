@@ -1045,6 +1045,11 @@ conservative amounts. Ledger records, reservations and budget checks remain unch
 Unmeasured attempts remain separate. A rewrite without an admitted turn has no saved chat
 association and remains accounted for in the workspace ledger.
 
+For incognito answers, `answer.citation.evidence_span_id` is an opaque
+[temporary reference](04-security-and-operations.md#incognito-research). The same
+UUID is used for the evidence GET, its response and the source viewer URL. Expired
+or inaccessible references return the ordinary `404 NOT_FOUND` response.
+
 ## 12. Deterministic and live verification boundaries
 
 Normal tests inject deterministic implementations for embeddings, dense indexing/retrieval,

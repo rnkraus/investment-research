@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, func, select
 
@@ -212,7 +213,9 @@ def test_research_api_hides_foreign_documents_like_unknown_documents(
     assert "answer.citation" not in foreign_response.text
 
 
+@pytest.mark.parametrize("incognito", [False, True])
 def test_evidence_api_resolves_a_streamed_citation_to_its_exact_active_source(
+    incognito: bool,
     integration_api_settings: ApiSettings,
     integration_database_engine: Engine,
     tmp_path: Path,
@@ -228,6 +231,7 @@ def test_evidence_api_resolves_a_streamed_citation_to_its_exact_active_source(
         answer_response = client.post(
             "/api/v1/research-requests",
             json={
+                "incognito": incognito,
                 "question": M0_0_FIXTURE_ANSWER_CASE.question,
                 "context": {"document_ids": [str(source.document.id)]},
             },
