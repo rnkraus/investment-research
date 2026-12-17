@@ -205,6 +205,11 @@ referent turn, supplied and cleared filters win, and an explicit reset inherits 
 filter change drops inherited focus, rejects an inherited document selection instead of widening
 it, and never reuses earlier wording, so a follow-up that needs it asks for clarification instead.
 
+An unnamed pair such as "Compare both companies" needs prior context. Standard mode asks
+for clarification. AI-assisted mode can use linked history to identify the pair when
+rewriting is eligible. A self-contained comparison such as "Compare IREN and Nebius"
+does not require a previous turn.
+
 The optional rewriter and the answer model can receive up to three consecutive answered
 turns in chronological order. Each includes the original and effective question and up to
 six validated statements of 600 characters each, with up to ten local reference aliases per

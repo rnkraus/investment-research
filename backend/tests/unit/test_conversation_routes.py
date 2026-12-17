@@ -1173,6 +1173,78 @@ def test_amount_follow_up_after_metric_switch_uses_saved_search(
         assert submitted.conversation_turn.resolved_question == proposed
 
 
+@pytest.mark.parametrize("incognito", [False, True])
+def test_comparison_after_company_switch_uses_linked_history(
+    chat: ChatFixture, rewrite: Mock, incognito: bool
+) -> None:
+    client, service, uow, _ = chat
+    first = "What was IREN's revenue in Q2 2026?"
+    previous = "What was Nebius's revenue in Q2 2026?"
+    question = "Compare both companies."
+    proposed = "Compare IREN and Nebius revenue in Q2 2026."
+    history = expected_history(first) + expected_history("And Nebius?", previous)
+    key = uuid4()
+    rewrite.propose.return_value = RewriteResult(
+        ProviderUsage(input_units=100, output_units=10), proposed
+    )
+    if incognito:
+        response = client.post(
+            "/api/v1/conversations/incognito/resolve",
+            json={
+                "submission_key": str(key),
+                "ai_assisted": True,
+                "history": [item.model_dump(mode="json") for item in history],
+                "previous_search": previous,
+                "question": question,
+                "context": CLEARED,
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["search_question"] == proposed
+        assert not service.calls
+    else:
+        turns = []
+        for index, item in enumerate(history):
+            request_id = uuid4()
+            turns.append(
+                make_turn(index, research_request_id=request_id, submission_key=uuid4()).model_copy(
+                    update={"inherits_question": index > 0}
+                )
+            )
+            record = make_record()
+            uow.history.records[request_id] = replace(
+                record,
+                request=record.request.model_copy(
+                    update={
+                        "id": request_id,
+                        "question": item.question,
+                        "resolved_question": item.search_question if index else None,
+                    }
+                ),
+            )
+        with_existing_chat(uow, *turns)
+        payload = {"question": question, "context": CLEARED, "expected_ordinal": 2}
+        preview = client.post(RESOLVE, json=payload).json()
+        assert preview["rewrite_eligible"] is True
+        rewrite.propose.assert_not_called()
+        request = body(
+            key,
+            conversation_id=str(CONVERSATION_ID),
+            expected_ordinal=2,
+            ai_assisted=True,
+            preview_token=preview["preview_token"],
+        )
+        response = client.post(PATH, json={**request, "context": CLEARED, "question": question})
+        assert response.status_code == 200
+        submitted = service.calls[0][1]
+        assert submitted.conversation_turn is not None
+        assert submitted.conversation_turn.resolved_question == proposed
+        assert submitted.chat_context is not None and submitted.chat_context.history == history
+    rewrite.propose.assert_called_once_with(
+        make_context(), key, RewriteInput(previous, question, history)
+    )
+
+
 def test_incognito_rewrite_uses_only_temporary_context(
     chat: ChatFixture, rewrite: Mock, usage_reader: Mock
 ) -> None:

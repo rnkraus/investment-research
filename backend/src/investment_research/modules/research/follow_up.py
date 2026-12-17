@@ -578,6 +578,21 @@ def _other_one(words: tuple[str, ...]) -> bool:
     )
 
 
+def _pair_reference(words: tuple[str, ...]) -> bool:
+    """Distinguish an unnamed pair from explicit comparisons like 'both A and B'."""
+
+    if "both" not in words:
+        return False
+    if words[-1] == "both":
+        return True
+    return any(
+        word == "both"
+        and words[index + 1] in {"companies", "firms", "issuers"}
+        and (index + 2 == len(words) or words[index + 2] in {"on", "by", "in", "for"})
+        for index, word in enumerate(words[:-1])
+    )
+
+
 def _several_subjects(analysis: _Analysis) -> bool:
     """Whether the question joins several subjects outside its periods and company names."""
 
@@ -678,6 +693,7 @@ def _analyze(text: str, companies: tuple[KnownCompany, ...] = ()) -> _Analysis:
         or _demonstrative_that(tokens)
         or _demonstrative_this(tokens)
         or _other_one(words)
+        or (not mentions and _pair_reference(words))
     ):
         shape = _Shape.CONTEXT_DEPENDENT
     else:
