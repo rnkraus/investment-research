@@ -228,12 +228,13 @@ test("Automatic search and the keyword strategy are independent request choices"
   for (const [control, alternate] of [
     [mode, "standard"],
     [strategy, "weighted_or"],
-    [page.getByLabel("Answer model", { exact: true }), "gpt-6.1-terra"],
-    [page.getByLabel("Evidence-check model", { exact: true }), "gpt-6.1-terra"],
+    [page.getByLabel("Answer model", { exact: true }), "gpt-6.2-sol"],
+    [page.getByLabel("Evidence-check model", { exact: true }), "gpt-6.2-sol"],
   ] as const) {
     if (control === mode) await settings.click();
 
     const original = await control.inputValue();
+    expect(alternate).not.toBe(original);
     await control.selectOption(alternate);
     await expect(result).toHaveCount(0);
     await expect(usage).toHaveCount(0);
