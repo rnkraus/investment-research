@@ -39,8 +39,8 @@ PostgreSQL, or parse document content.
 ## Workspace presentation
 
 The home page is a dark research workspace with separate **Research** and **Search archive**
-views. Switching views keeps the question draft and search state. Its compact header
-offers **Add source**, which opens an inline import panel and moves keyboard focus to it. Closing
+views. Switching views keeps the question draft and search state. The left sidebar
+offers **New document**, which opens an inline import panel and moves keyboard focus to it. Closing
 returns focus to the trigger. The panel stays mounted while hidden: import drafts, selected dates,
 active requests, and processing polls are preserved. The stable workspace callback refreshes the
 catalog after capture and observed processing-state transitions.
@@ -218,8 +218,8 @@ See [usage contracts](../../../../docs/11-m1-contracts.md) for attribution rules
 ```mermaid
 flowchart TD
     PAGE[Home page] --> WORKSPACE[ResearchWorkspace]
-    WORKSPACE --> HEADER[Compact header and Add source]
-    HEADER --> IMPORT[Collapsible DocumentWorkflow]
+    SIDEBAR --> NEW[New document]
+    NEW --> IMPORT[Collapsible DocumentWorkflow]
     IMPORT -->|Capture and processing changes| CATALOG[Refresh scoped catalog]
     WORKSPACE --> ARCHIVE[ArchiveResearch]
     ARCHIVE --> SIDEBAR[Collapsible document selection and deletion]

@@ -23,7 +23,8 @@ examples below are the accepted target contract; generated files must never be e
 ## 2. Fixed M1 configuration
 
 **Local tuning amendment (2026-10-12):** The table below remains the historical M1 baseline
-and programmatic defaults. Normal provider-backed M1/M1.5 API research can now read five
+for comparison. See [current model selection](#current-model-selection) for API defaults.
+Normal provider-backed M1/M1.5 API research can now read five
 bounded overrides from [`config/rag.toml`](../config/rag.toml). Candidate lanes remain capped
 at 20 each; selected context permits 1–32 chunks within the unchanged 24,000-code-point ceiling.
 Each retrieval run stores all four effective limits alongside its unchanged algorithm version;
@@ -625,19 +626,24 @@ workspace, active-version, processing-state, temporal, retrieval-candidate, exac
 coverage checks. A recorded support decision may be reused only for the same statement and exact
 evidence texts; the provider is not called again inside that transaction.
 
-The research request accepts independent `generation_model` and `support_model` allowlisted values;
-both default to `gpt-5.6-terra` for existing callers. Unknown model names fail request validation.
-`GET /api/v1/research-requests/models` reports the active runtime's selectable models. It returns
-empty lists in the deterministic runtime, so the website does not present provider model controls
-there. In the provider-backed runtime, all four Terra/Luna pairs are wired to model-specific
-generation, support, configuration-version, usage, and estimated-cost records. The website blocks
-submission if it cannot load and validate the model-options response; it never silently substitutes
-an unavailable model. Selecting Luna changes only the model used for the chosen role, not canonical
-source qualification or evidence-validation authority.
+### Current model selection
 
-Only the accepted aggregate is persisted and mapped to public answer events. Model tokens or partial
-statements are never streamed before validation. Evidence locators and source-viewer behavior follow
-ADR-0009.
+The API defaults each omitted `generation_model` or `support_model` to `gpt-6.2-sol`.
+Unknown values fail validation. `GET /api/v1/research-requests/models` advertises
+`gpt-6.1-terra`, `gpt-6-luna` and `gpt-6.2-sol` in the provider-backed runtime.
+The local website selects Luna for each role when available, otherwise the first offered
+model for that role. A failed options request blocks submission. The deterministic runtime
+returns empty lists and hides paid-model controls.
+
+These local defaults differ from the Terra baseline in
+[ADR-0008](adr/0008-application-owned-ai-and-vector-adapters.md).
+Representative quality evaluation for Luna remains open. Model selection leaves canonical
+source eligibility and evidence checks unchanged.
+
+The stream never exposes raw model tokens or partial statements before validation.
+Saved answers retain separately flagged unverified statements and their selected passages.
+They are excluded from validated evidence. Incognito answers are transient.
+Evidence locators and source-viewer behavior follow ADR-0009.
 
 ## 9. Provider usage and cost records
 
@@ -954,12 +960,14 @@ standalone and its stream is unchanged. With it, the request becomes one chat tu
 | `conversation_id` | Omitted to start a chat (the server assigns the ID); set to continue one |
 | `expected_ordinal` | Number of turns the client has seen; `0` for a new chat |
 | `reset_context` | Optional, defaults to false. Set true to ignore previous wording and filters. |
+| `ai_assisted` | Optional, defaults to false. Allows one potentially billed Luna rewrite for an eligible follow-up on submission. |
 | `preview_token` | Optional digest from a preview. A changed resolution returns 409 CONVERSATION_STALE. |
 
 For an existing chat, `POST /api/v1/conversations/{conversation_id}/resolve` accepts
 `question`, `expected_ordinal`, optional `context` and optional `reset_context`. It returns
 `expected_ordinal`, `preview_token` and `resolution` with the decision, search question, scope,
-origins and any clarification reason. Preview runs without writes, retrieval or provider calls.
+origins and any clarification reason. The top-level `rewrite_eligible` flag indicates whether
+submission can attempt an AI rewrite. Preview runs without writes, retrieval or provider calls.
 For example, after “What was revenue in 2026?” preview the next turn with
 `{"question":"And in 2027?","expected_ordinal":1}`.
 
@@ -1000,8 +1008,12 @@ client disconnects: `COMPLETED` for any validated answer state, prompt export, o
 turn that is never finished expires to `INTERRUPTED` after 30 minutes
 ([Conversation lifecycle](./03-domain-model.md#conversation-lifecycle)).
 
-Conversation endpoints read stored records only. They never retrieve, generate, validate, or call
-a provider, and the workspace always comes from the trusted server context:
+Unlike saved-chat preview, `POST /api/v1/conversations/incognito/resolve` accepts
+`ai_assisted` (default false) and may call Luna during resolution. It uses a submission
+key and bounded client-supplied context without creating a saved chat.
+
+History reads use stored records without retrieval or provider calls. All conversation
+operations derive the workspace from trusted server context.
 
 | Endpoint | Result |
 | --- | --- |

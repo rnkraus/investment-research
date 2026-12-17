@@ -534,7 +534,9 @@ The fixture corpus can be found through exact ticker lookup, lexical wording, se
 - Retain or refine measured unweighted RRF and bounded multilingual cross-encoder reranking from
   M1.5; do not assume an experiment was adopted if it failed its quality/latency/cost comparison.
 - Context assembly with deterministic eligibility and token budgets.
-- Conversation follow-ups with explicit retained context.
+- Conversation follow-ups with explicit retained context. Build on the
+  [P2.5 local desktop acceptance](16-product-roadmap.md#p25-local-desktop-acceptance)
+  and verify the full M4 exit criteria independently.
 - Statement-level answer generation and server-side evidence validation.
 - Complete, partial, insufficient, and conflicting coverage behavior.
 - Public-knowledge-time and personal-archive-time modes.

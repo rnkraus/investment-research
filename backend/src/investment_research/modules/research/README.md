@@ -413,7 +413,7 @@ Subsequent source-unit preparation, support evaluation, and final evidence reche
 retrieval result to the selected `GenerateValidatedAnswerService` and returns only the validated
 terminal result. In the provider-backed runtime, answer-generation and statement-support models
 are selected independently from the allowlist before retrieval starts. Omitted API selections default to GPT-6.2
-Sol. The web client explicitly selects GPT-6 Luna when available. The API also advertises GPT-5.6 Terra and GPT-6 Luna, and accepts GPT-5.6 Luna for legacy
+Sol. The web client explicitly selects GPT-6 Luna when available. The API also advertises GPT-6.1 Terra and GPT-6 Luna, and accepts GPT-5.6 Luna for legacy
 requests. The credential-free runtime accepts the default Sol/Sol IDs and the legacy Terra/Terra
 pair but uses the same deterministic service for both. Progress, context, and local rejection
 diagnostics are exposed through callbacks; HTTP code delegates retrieval and generation to the
