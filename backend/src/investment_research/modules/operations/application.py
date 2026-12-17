@@ -1,6 +1,6 @@
 """Application services for bounded canonical provider-operation accounting."""
 
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager, nullcontext, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,6 +20,7 @@ from investment_research.modules.operations.domain import (
     ResearchModelUse,
     ResearchUsageReport,
     ResearchUsageSummary,
+    follow_up_correlation_id,
 )
 from investment_research.modules.operations.ports import (
     OperationSpan,
@@ -119,9 +120,36 @@ class ReadResearchUsageService:
     unit_of_work_factory: ProviderOperationUnitOfWorkFactory
 
     def summarize(
-        self, context: WorkspaceContext, research_request_id: UUID
+        self,
+        context: WorkspaceContext,
+        research_request_id: UUID,
+        *,
+        submission_key: UUID | None = None,
     ) -> ResearchUsageSummary | None:
+        if submission_key is not None:
+            return self.reports(
+                context,
+                (research_request_id,),
+                submission_keys={research_request_id: submission_key},
+            )[research_request_id].summary
         return _summarize_attempts(self._owned_attempts(context, research_request_id))
+
+    def rewrite_usage(
+        self, context: WorkspaceContext, submission_key: UUID
+    ) -> ResearchUsageSummary | None:
+        """A temporary chat has no stored request to associate with its rewrite."""
+        correlation = follow_up_correlation_id(context.workspace_id, submission_key)
+        with self.unit_of_work_factory() as unit_of_work:
+            attempts = unit_of_work.provider_operations.list_by_correlation_id(context, correlation)
+        return _summarize_attempts(
+            tuple(
+                a
+                for a in attempts
+                if a.workspace_id == context.workspace_id
+                and a.correlation_id == correlation
+                and _is_rewrite(a)
+            )
+        )
 
     def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
         """Return the usage summary and every model the request invoked, from one ledger read."""
@@ -129,7 +157,11 @@ class ReadResearchUsageService:
         return _report_attempts(self._owned_attempts(context, research_request_id))
 
     def reports(
-        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+        self,
+        context: WorkspaceContext,
+        research_request_ids: Collection[UUID],
+        *,
+        submission_keys: Mapping[UUID, UUID] | None = None,
     ) -> dict[UUID, ResearchUsageReport]:
         """Return one report per request from a single workspace-scoped ledger read.
 
@@ -141,18 +173,23 @@ class ReadResearchUsageService:
         }
         if not grouped:
             return {}
+        rewrites = {
+            follow_up_correlation_id(context.workspace_id, key): request_id
+            for request_id, key in (submission_keys or {}).items()
+            if request_id in grouped
+        }
         with self.unit_of_work_factory() as unit_of_work:
             attempts = unit_of_work.provider_operations.list_by_correlation_ids(
-                context, tuple(grouped)
+                context, (*grouped, *rewrites)
             )
         for attempt in attempts:
-            # Same ownership rule as a single summary: workspace, correlation, and request match.
+            if attempt.workspace_id != context.workspace_id:
+                continue
+            if _is_rewrite(attempt) and attempt.correlation_id in rewrites:
+                grouped[rewrites[attempt.correlation_id]].append(attempt)
+                continue
             owned = grouped.get(attempt.correlation_id)
-            if (
-                owned is not None
-                and attempt.workspace_id == context.workspace_id
-                and attempt.research_request_id == attempt.correlation_id
-            ):
+            if owned is not None and attempt.research_request_id == attempt.correlation_id:
                 owned.append(attempt)
         return {
             request_id: _report_attempts(tuple(attempts))
@@ -173,6 +210,14 @@ class ReadResearchUsageService:
             if attempt.workspace_id == context.workspace_id
             and attempt.research_request_id == research_request_id
         )
+
+
+def _is_rewrite(attempt: ProviderOperation) -> bool:
+    return (
+        attempt.operation is ProviderOperationKind.FOLLOW_UP_REWRITE
+        and attempt.research_request_id is None
+        and not attempt.owner_deleted
+    )
 
 
 def _report_attempts(owned_attempts: tuple[ProviderOperation, ...]) -> ResearchUsageReport:
@@ -197,10 +242,12 @@ def _summarize_attempts(
     generation_model: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    estimated_cost: int | None = None
+    costs: dict[ProviderOperationKind, int] = {}
     conservative_cost = 0
     unknown_usage_attempts = 0
     for attempt in owned_attempts:
+        if attempt.provider.lower() == "pinecone":
+            continue
         if attempt.state is not ProviderOperationState.SUCCEEDED:
             unknown_usage_attempts += 1
             conservative_cost += (
@@ -216,7 +263,7 @@ def _summarize_attempts(
             continue
         if attempt.actual_cost_micro_usd is None:
             raise RuntimeError("succeeded provider operation with usage has no actual cost")
-        estimated_cost = (estimated_cost or 0) + attempt.actual_cost_micro_usd
+        costs[attempt.operation] = costs.get(attempt.operation, 0) + attempt.actual_cost_micro_usd
         if attempt.provider in TOKEN_USAGE_PROVIDERS:
             input_tokens = (input_tokens or 0) + attempt.input_units
             output_tokens = (output_tokens or 0) + attempt.output_units
@@ -225,7 +272,8 @@ def _summarize_attempts(
         generation_model=generation_model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,
-        estimated_cost_micro_usd=estimated_cost,
+        estimated_cost_micro_usd=sum(costs.values()) if costs else None,
+        cost_by_operation_micro_usd=costs,
         conservative_cost_micro_usd=conservative_cost,
         unknown_usage_attempts=unknown_usage_attempts,
     )

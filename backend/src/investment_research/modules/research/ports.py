@@ -18,7 +18,11 @@ from investment_research.modules.research.contracts import (
     ExactAnswerRequest,
     ResearchRetrievalResult,
 )
-from investment_research.modules.research.conversation_records import ResearchTurnRecord
+from investment_research.modules.research.conversation_records import (
+    ResearchTurnRecord,
+    SupportWarning,
+    WarningRange,
+)
 from investment_research.modules.research.conversations import (
     Conversation,
     ConversationTurn,
@@ -118,7 +122,13 @@ class ResearchRepository(Protocol):
     ) -> Answer | None:
         """Return a scoped answer without disclosing inaccessible identifiers."""
 
-    def update_answer(self, context: WorkspaceContext, answer: Answer) -> bool:
+    def update_answer(
+        self,
+        context: WorkspaceContext,
+        answer: Answer,
+        *,
+        support_warnings: tuple[SupportWarning[WarningRange], ...] = (),
+    ) -> bool:
         """Advance a scoped answer by exactly one permitted lifecycle transition."""
 
     def add_statements(
@@ -274,7 +284,11 @@ class ResearchUsageReader(Protocol):
     """Recorded provider usage of research requests, read from the canonical ledger."""
 
     def reports(
-        self, context: WorkspaceContext, research_request_ids: Collection[UUID]
+        self,
+        context: WorkspaceContext,
+        research_request_ids: Collection[UUID],
+        *,
+        submission_keys: Mapping[UUID, UUID] | None = None,
     ) -> Mapping[UUID, ResearchUsageReport]:
         """Return usage and invoked models per request in one read; no summary means none."""
 

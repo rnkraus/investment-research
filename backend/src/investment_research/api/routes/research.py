@@ -520,7 +520,7 @@ async def stream_research_events(
         if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
             try:
                 provider_usage = await run_in_threadpool(
-                    usage_service.summarize, context, result.answer.research_request_id
+                    _turn_usage, usage_service, context, result.answer.research_request_id, turn
                 )
             except SQLAlchemyError, ValidationError:
                 logger.warning("research.usage_summary_unavailable")
@@ -532,17 +532,31 @@ async def stream_research_events(
         yield frame
 
 
+def _turn_usage(
+    service: ReadResearchUsageService,
+    context: WorkspaceContext,
+    request_id: UUID,
+    turn: _ConversationTurnRun | None,
+) -> ResearchUsageSummary | None:
+    if turn is None:
+        return service.summarize(context, request_id)
+    return service.summarize(context, request_id, submission_key=turn.admission.submission_key)
+
+
 async def _retrieval_usage(
     usage_service: ReadResearchUsageService | None,
     context: WorkspaceContext,
     research_request_id: UUID,
+    turn: _ConversationTurnRun | None,
 ) -> RetrievalUsage:
     """Label retrieval costs as recorded, none recorded, or unknown; never guess zero."""
 
     if usage_service is None:
         return RetrievalUsage(status=RetrievalUsageStatus.UNAVAILABLE)
     try:
-        summary = await run_in_threadpool(usage_service.summarize, context, research_request_id)
+        summary = await run_in_threadpool(
+            _turn_usage, usage_service, context, research_request_id, turn
+        )
     except SQLAlchemyError, ValidationError:
         logger.warning("research.usage_summary_unavailable")
         return RetrievalUsage(status=RetrievalUsageStatus.UNAVAILABLE)
@@ -577,7 +591,7 @@ async def stream_research_output_events(
             if isinstance(export, ConversationTurn):
                 return (_replayed_turn_event(export),)
             request_id = export.context.research_request_id
-            usage = await _retrieval_usage(usage_service, context, request_id)
+            usage = await _retrieval_usage(usage_service, context, request_id, turn)
             return (
                 ResearchPromptExportEvent(
                     research_request_id=request_id, export=export, retrieval_usage=usage
@@ -591,7 +605,7 @@ async def stream_research_output_events(
         )
         if isinstance(summary, ConversationTurn):
             return (_replayed_turn_event(summary),)
-        usage = await _retrieval_usage(usage_service, context, summary.research_request_id)
+        usage = await _retrieval_usage(usage_service, context, summary.research_request_id, turn)
         return (
             ResearchSourcesEvent(
                 research_request_id=summary.research_request_id,

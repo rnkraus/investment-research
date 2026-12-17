@@ -31,6 +31,7 @@ from investment_research.modules.research.conversation_history import (
     RestoredResearchContext,
     UsageAvailability,
 )
+from investment_research.modules.research.conversation_records import SupportWarning, WarningPassage
 from investment_research.modules.research.conversations import (
     CONVERSATION_TURN_LIMIT,
     Conversation,
@@ -145,6 +146,9 @@ class ConversationAnswer(StrictContract):
     validation: Literal["VALIDATED", "INSUFFICIENT", "REJECTED"]
     coverage: CoverageStatus | None
     statements: tuple[ConversationStatement, ...]
+    support_warnings: tuple[SupportWarning[WarningPassage], ...] = Field(
+        default_factory=tuple, exclude_if=lambda items: not items
+    )
     insufficient_message: str | None = None
     generator_version: str
     prompt_version: str
@@ -312,6 +316,7 @@ def _answer(answer: ConversationAnswerView) -> ConversationAnswer:
             )
             for statement in answer.statements
         ),
+        support_warnings=answer.support_warnings,
         insufficient_message=answer.insufficient_message,
         generator_version=answer.generator_version,
         prompt_version=answer.prompt_version,

@@ -2,13 +2,15 @@
 
 This read-only adapter joins research, retrieval, evidence, and document rows, like the deletion
 adapters, because no single module owns all of them. Every query is workspace-scoped and returns
-references only: evidence span text stays behind the access-checked evidence endpoint.
+validated citations by reference. Warning passages are separately checked against active sources.
 """
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
+from hashlib import sha256
 from uuid import UUID
 
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -16,10 +18,14 @@ from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.evidence.persistence import EvidenceSpanRow, StatementEvidenceRow
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.persistence import ChunkRow, StructureBlockRow
 from investment_research.modules.research.conversation_records import (
     ConversationCitationRecord,
     ConversationStatementRecord,
     ResearchTurnRecord,
+    SupportWarning,
+    WarningPassage,
+    WarningRange,
 )
 from investment_research.modules.research.domain import Answer
 from investment_research.modules.research.persistence import (
@@ -28,7 +34,9 @@ from investment_research.modules.research.persistence import (
     ResearchRequestRow,
 )
 from investment_research.modules.search.domain import RetrievalFilters
-from investment_research.modules.search.persistence import RetrievalRunRow
+from investment_research.modules.search.persistence import RetrievalCandidateRow, RetrievalRunRow
+
+_WARNING_LIST = TypeAdapter(tuple[SupportWarning[WarningRange], ...])
 
 
 class PostgresConversationHistoryReader:
@@ -77,6 +85,7 @@ class PostgresConversationHistoryReader:
                     )
 
         answers: dict[UUID, Answer] = {}
+        stored: dict[UUID, tuple[SupportWarning[WarningRange], ...]] = {}
         for answer_row in self._session.scalars(
             select(AnswerRow)
             .where(
@@ -85,8 +94,14 @@ class PostgresConversationHistoryReader:
             )
             .order_by(AnswerRow.version_number.desc())
         ):
-            answers.setdefault(answer_row.research_request_id, answer_row.to_domain())
+            if answer_row.research_request_id not in answers:
+                answers[answer_row.research_request_id] = answer_row.to_domain()
+                if answer_row.support_warnings:
+                    stored[answer_row.research_request_id] = _WARNING_LIST.validate_python(
+                        answer_row.support_warnings
+                    )
 
+        warnings = self._warnings(context, answers, stored)
         statements, cited = self._statements(context, {a.id: a for a in answers.values()})
         return {
             request_id: ResearchTurnRecord(
@@ -94,10 +109,84 @@ class PostgresConversationHistoryReader:
                 filters=filters.get(request_id),
                 answer=answers.get(request_id),
                 statements=statements.get(request_id, ()),
+                support_warnings=warnings.get(request_id, ()),
                 cited_document_ids=frozenset(cited.get(request_id, ())),
             )
             for request_id, request in requests.items()
         }
+
+    def _warnings(
+        self,
+        context: WorkspaceContext,
+        answers: Mapping[UUID, Answer],
+        stored: Mapping[UUID, tuple[SupportWarning[WarningRange], ...]],
+    ) -> dict[UUID, tuple[SupportWarning[WarningPassage], ...]]:
+        """Resolve only unchanged original passages belonging to this answer's retrieval run."""
+        if not stored:
+            return {}
+        ids = {
+            ref.candidate_id for items in stored.values() for item in items for ref in item.passages
+        }
+        workspace = context.workspace_id
+        rows = self._session.execute(
+            select(
+                RetrievalCandidateRow.id,
+                RetrievalCandidateRow.retrieval_run_id,
+                StructureBlockRow.text,
+                StructureBlockRow.page_number,
+                DocumentVersionRow.title,
+            )
+            .select_from(RetrievalCandidateRow)
+            .join(ChunkRow, ChunkRow.id == RetrievalCandidateRow.chunk_id)
+            .join(StructureBlockRow, StructureBlockRow.id == ChunkRow.structure_block_id)
+            .join(DocumentVersionRow, DocumentVersionRow.id == ChunkRow.document_version_id)
+            .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+            .where(
+                RetrievalCandidateRow.workspace_id == workspace,
+                RetrievalCandidateRow.id.in_(ids),
+                ChunkRow.workspace_id == workspace,
+                StructureBlockRow.workspace_id == workspace,
+                StructureBlockRow.document_version_id == ChunkRow.document_version_id,
+                StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
+                DocumentVersionRow.workspace_id == workspace,
+                DocumentRow.workspace_id == workspace,
+                DocumentRow.current_version_id == DocumentVersionRow.id,
+                DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+            )
+        )
+        sources = {
+            (run, candidate): (text, page, title) for candidate, run, text, page, title in rows
+        }
+        result: dict[UUID, tuple[SupportWarning[WarningPassage], ...]] = {}
+        for request_id, items in stored.items():
+            resolved = []
+            for item in items:
+                passages = []
+                for ref in item.passages:
+                    source = sources.get((answers[request_id].retrieval_run_id, ref.candidate_id))
+                    if source is None:
+                        break
+                    text, page, title = source
+                    excerpt = text[ref.start : ref.end]
+                    if (
+                        ref.end > len(text)
+                        or not excerpt
+                        or sha256(excerpt.encode()).hexdigest() != ref.sha256
+                    ):
+                        break
+                    passages.append(WarningPassage(title=title, page_number=page, text=excerpt))
+                else:
+                    resolved.append(
+                        SupportWarning[WarningPassage](
+                            ordinal=item.ordinal,
+                            text=item.text,
+                            reason=item.reason,
+                            passages=tuple(passages),
+                        )
+                    )
+            if len(resolved) == len(items):
+                result[request_id] = tuple(resolved)
+        return result
 
     def active_document_ids(
         self, context: WorkspaceContext, document_ids: Collection[UUID]

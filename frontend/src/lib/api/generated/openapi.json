@@ -869,6 +869,13 @@
             "title": "Statements",
             "type": "array"
           },
+          "support_warnings": {
+            "items": {
+              "$ref": "#/components/schemas/SupportWarning_WarningPassage_"
+            },
+            "title": "Support Warnings",
+            "type": "array"
+          },
           "validation": {
             "enum": [
               "VALIDATED",
@@ -2431,6 +2438,103 @@
           "statements"
         ],
         "title": "HistoryTurn",
+        "type": "object"
+      },
+      "IncognitoResolution": {
+        "description": "Return temporary rewrite costs without persisting any conversation content.",
+        "properties": {
+          "clarification": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ClarificationReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "company": {
+            "$ref": "#/components/schemas/ResolvedField_UUID_"
+          },
+          "decision": {
+            "$ref": "#/components/schemas/FollowUpDecision"
+          },
+          "original_question": {
+            "title": "Original Question",
+            "type": "string"
+          },
+          "referent_turn_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Referent Turn Id"
+          },
+          "reporting_period": {
+            "$ref": "#/components/schemas/ResolvedField_tuple_str__________"
+          },
+          "rewrite_usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchUsageSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "scope_origins": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldOrigin"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ScopeField"
+            },
+            "title": "Scope Origins",
+            "type": "object"
+          },
+          "search_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Search Question"
+          },
+          "topic": {
+            "$ref": "#/components/schemas/ResolvedField_str_"
+          }
+        },
+        "required": [
+          "decision",
+          "original_question",
+          "search_question",
+          "referent_turn_id",
+          "topic",
+          "reporting_period",
+          "company",
+          "scope",
+          "scope_origins"
+        ],
+        "title": "IncognitoResolution",
         "type": "object"
       },
       "JsonValue": {},
@@ -4082,6 +4186,18 @@
             "title": "Conservative Cost Micro Usd",
             "type": "integer"
           },
+          "cost_by_operation_micro_usd": {
+            "additionalProperties": {
+              "maximum": 9007199254740991.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "propertyNames": {
+              "$ref": "#/components/schemas/ProviderOperationKind"
+            },
+            "title": "Cost By Operation Micro Usd",
+            "type": "object"
+          },
           "estimated_cost_micro_usd": {
             "anyOf": [
               {
@@ -4479,6 +4595,44 @@
         "title": "SourceLocatorKind",
         "type": "string"
       },
+      "SupportWarning_WarningPassage_": {
+        "additionalProperties": false,
+        "properties": {
+          "ordinal": {
+            "minimum": 0.0,
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/WarningPassage"
+            },
+            "minItems": 1,
+            "title": "Passages",
+            "type": "array"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "text": {
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "text",
+          "reason",
+          "passages"
+        ],
+        "title": "SupportWarning[WarningPassage]",
+        "type": "object"
+      },
       "TemporalMode": {
         "description": "Eligibility clocks available to a research request.",
         "enum": [
@@ -4555,6 +4709,37 @@
         ],
         "title": "ValidationRule",
         "type": "string"
+      },
+      "WarningPassage": {
+        "additionalProperties": false,
+        "properties": {
+          "page_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Number"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "page_number",
+          "text"
+        ],
+        "title": "WarningPassage",
+        "type": "object"
       }
     }
   },
@@ -5082,7 +5267,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FollowUpResolution"
+                  "$ref": "#/components/schemas/IncognitoResolution"
                 }
               }
             },

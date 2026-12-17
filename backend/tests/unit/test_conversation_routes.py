@@ -29,7 +29,7 @@ from investment_research.api.dependencies import (
 from investment_research.api.routes.research import _ConversationTurnRun, stream_research_events
 from investment_research.main import create_app
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.operations.domain import ProviderUsage
+from investment_research.modules.operations.domain import ProviderOperationKind, ProviderUsage
 from investment_research.modules.research.application import AnswerResearchRequestService
 from investment_research.modules.research.chat_context import History, HistoryStatement, HistoryTurn
 from investment_research.modules.research.company_priority import company_lookup_terms
@@ -61,6 +61,7 @@ from tests.research_fakes import QUESTION as STORED_QUESTION
 from tests.unit.test_conversation_history import (
     COMPANY_ID,
     SPAN_ID,
+    SUMMARY,
     FakeUsage,
     HistoryUnitOfWork,
     make_history_service,
@@ -963,8 +964,22 @@ def rewrite(chat: ChatFixture, companies: FakeCompanies) -> Mock:
     return rewriter
 
 
+@pytest.fixture
+def usage_reader(chat: ChatFixture) -> Mock:
+    client, _, _, _ = chat
+    state = cast(FastAPI, client.app).state
+    reader = Mock()
+    summary = SUMMARY.model_copy(
+        update={"cost_by_operation_micro_usd": {ProviderOperationKind.FOLLOW_UP_REWRITE: 3}}
+    )
+    reader.summarize.return_value = summary
+    reader.rewrite_usage.return_value = summary
+    state.container = replace(state.container, research_usage_service=reader)
+    return reader
+
+
 def test_ai_submission_only_after_local_preview_and_replay_checks(
-    chat: ChatFixture, rewrite: Mock
+    chat: ChatFixture, rewrite: Mock, usage_reader: Mock
 ) -> None:
     client, service, uow, _ = chat
     preview = client.post(RESOLVE, json={"question": AI_QUESTION, "expected_ordinal": 1}).json()
@@ -984,7 +999,11 @@ def test_ai_submission_only_after_local_preview_and_replay_checks(
     assert submit(ai_assisted=True, preview_token="0" * 64).status_code == 409
     rewrite.propose.assert_not_called()
     assert len(uow.conversations.turns) == 1
-    assert submit(ai_assisted=True, preview_token=preview["preview_token"]).status_code == 200
+    response = submit(ai_assisted=True, preview_token=preview["preview_token"])
+    assert response.status_code == 200
+    usage = parse_server_sent_events(response.text)[-1]["payload"]["provider_usage"]
+    assert usage["cost_by_operation_micro_usd"] == {"FOLLOW_UP_REWRITE": 3}
+    usage_reader.summarize.assert_called_once_with(make_context(), REQUEST_ID, submission_key=key)
     submitted = service.calls[0][1]
     assert submitted.question == AI_QUESTION
     assert submitted.company_id == COMPANY_ID and submitted.document_ids
@@ -1154,7 +1173,10 @@ def test_amount_follow_up_after_metric_switch_uses_saved_search(
         assert submitted.conversation_turn.resolved_question == proposed
 
 
-def test_incognito_rewrite_uses_only_temporary_context(chat: ChatFixture, rewrite: Mock) -> None:
+def test_incognito_rewrite_uses_only_temporary_context(
+    chat: ChatFixture, rewrite: Mock, usage_reader: Mock
+) -> None:
+    key = uuid4()
     client, _, uow, _ = chat
     records = dict(uow.history.records)
     proposed = "How much revenue did IREN generate during Q2 2026?"
@@ -1164,7 +1186,7 @@ def test_incognito_rewrite_uses_only_temporary_context(chat: ChatFixture, rewrit
     response = client.post(
         "/api/v1/conversations/incognito/resolve",
         json={
-            "submission_key": str(uuid4()),
+            "submission_key": str(key),
             "ai_assisted": True,
             "previous_search": "How much ARR does IREN have in 2026 Q2?",
             "question": "What about revenue?",
@@ -1174,6 +1196,10 @@ def test_incognito_rewrite_uses_only_temporary_context(chat: ChatFixture, rewrit
     assert response.status_code == 200
     assert "no-store" in response.headers["cache-control"]
     assert response.json()["search_question"] == proposed
+    assert response.json()["rewrite_usage"]["cost_by_operation_micro_usd"] == {
+        "FOLLOW_UP_REWRITE": 3
+    }
+    usage_reader.rewrite_usage.assert_called_once_with(make_context(), key)
     assert uow.history.records == records
     rewrite.propose.assert_called_once()
 

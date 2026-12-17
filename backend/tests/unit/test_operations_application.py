@@ -40,6 +40,7 @@ from investment_research.modules.operations.domain import (
     ResearchModelUse,
     ResearchUsageReport,
     ResearchUsageSummary,
+    follow_up_correlation_id,
 )
 from investment_research.modules.operations.ports import (
     OperationSpan,
@@ -215,11 +216,65 @@ def test_research_usage_separates_measured_units_and_retry_reservations() -> Non
         generation_model="gpt-6.2-sol",
         input_tokens=1050,
         output_tokens=104,
-        estimated_cost_micro_usd=43,
+        estimated_cost_micro_usd=38,
+        cost_by_operation_micro_usd={
+            ProviderOperationKind.QUERY_EMBEDDING: 7,
+            ProviderOperationKind.STATEMENT_SUPPORT: 11,
+            ProviderOperationKind.ANSWER_GENERATION: 20,
+        },
         conservative_cost_micro_usd=500,
         unknown_usage_attempts=1,
     )
     uow.repository_mock.list_by_correlation_id.assert_called_once_with(make_context(), REQUEST_ID)
+
+
+def test_chat_rewrite_costs_belong_only_to_the_workspace_submission() -> None:
+    uow = RecordingUnitOfWork()
+    service = ReadResearchUsageService(uow.open)
+    context = make_context()
+    key = uuid4()
+    correlation = follow_up_correlation_id(context.workspace_id, key)
+    rewrite = make_started_operation(reserved_cost_micro_usd=10).model_copy(
+        update={
+            "correlation_id": correlation,
+            "research_request_id": None,
+            "operation": ProviderOperationKind.FOLLOW_UP_REWRITE,
+            "state": ProviderOperationState.SUCCEEDED,
+            "actual_cost_micro_usd": 3,
+            "input_units": 10,
+            "output_units": 2,
+            "completed_at": COMPLETED_AT,
+            "duration_ms": 1,
+        }
+    )
+    attempts = (
+        rewrite,
+        rewrite.model_copy(update={"workspace_id": FOREIGN_WORKSPACE_ID}),
+        rewrite.model_copy(update={"correlation_id": uuid4()}),
+    )
+    uow.repository_mock.list_by_correlation_id.return_value = attempts
+    rerank = rewrite.model_copy(
+        update={
+            "correlation_id": REQUEST_ID,
+            "research_request_id": REQUEST_ID,
+            "operation": ProviderOperationKind.RERANKING,
+        }
+    )
+    uow.repository_mock.list_by_correlation_ids.return_value = (
+        *attempts,
+        rerank,
+        rerank.model_copy(update={"id": uuid4()}),
+    )
+    summary = service.summarize(context, REQUEST_ID, submission_key=key)
+    assert summary is not None
+    assert summary.estimated_cost_micro_usd == 9
+    assert summary.cost_by_operation_micro_usd == {
+        ProviderOperationKind.RERANKING: 6,
+        ProviderOperationKind.FOLLOW_UP_REWRITE: 3,
+    }
+    assert summary.input_tokens == 30
+    temporary = service.rewrite_usage(context, key)
+    assert temporary is not None and temporary.estimated_cost_micro_usd == 3
 
 
 def test_research_usage_report_lists_invoked_models_once_from_owned_attempts_only() -> None:
@@ -339,6 +394,7 @@ def test_research_usage_distinguishes_unavailable_and_zero_measurements() -> Non
         input_tokens=0,
         output_tokens=0,
         estimated_cost_micro_usd=0,
+        cost_by_operation_micro_usd={ProviderOperationKind.QUERY_EMBEDDING: 0},
         conservative_cost_micro_usd=0,
         unknown_usage_attempts=0,
     )

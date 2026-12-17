@@ -20,6 +20,8 @@ from investment_research.modules.operations.domain import ResearchUsageReport
 from investment_research.modules.research.conversation_records import (
     ConversationStatementRecord,
     ResearchTurnRecord,
+    SupportWarning,
+    WarningPassage,
 )
 from investment_research.modules.research.conversations import (
     Conversation,
@@ -102,6 +104,7 @@ class ConversationAnswerView:
     generator_version: str
     prompt_version: str
     completed_at: datetime | None
+    support_warnings: tuple[SupportWarning[WarningPassage], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +162,14 @@ class ReadConversationHistoryService:
             active = unit_of_work.history.active_document_ids(context, referenced)
 
         # One ledger read for all visible requests; removed placeholders have no usage.
-        usage = self._usage(context, tuple(records))
+        usage = self._usage(
+            context,
+            {
+                turn.research_request_id: turn.submission_key
+                for turn in turns
+                if turn.research_request_id is not None and turn.research_request_id in records
+            },
+        )
         return ConversationHistory(
             conversation=conversation,
             turns=tuple(self.turn_view(turn, records, active, usage) for turn in turns),
@@ -215,16 +225,18 @@ class ReadConversationHistoryService:
         )
 
     def _usage(
-        self, context: WorkspaceContext, research_request_ids: tuple[UUID, ...]
+        self, context: WorkspaceContext, submission_keys: Mapping[UUID, UUID]
     ) -> Mapping[UUID, ResearchUsageReport] | None:
         """Read every request's usage at once; None means unknown, never zero."""
 
         if self.usage_reader is None:
             return None
-        if not research_request_ids:
+        if not submission_keys:
             return {}
         try:
-            return self.usage_reader.reports(context, research_request_ids)
+            return self.usage_reader.reports(
+                context, tuple(submission_keys), submission_keys=submission_keys
+            )
         except Exception as error:
             # Usage is reported as unknown, never as zero, and never fails the history read.
             logger.warning(
@@ -260,7 +272,7 @@ def _outcome(
     if answer.state is AnswerState.INSUFFICIENT:
         return ConversationTurnOutcome.INSUFFICIENT, _answer_view(answer, ())
     if answer.state is AnswerState.REJECTED:
-        return ConversationTurnOutcome.REJECTED, _answer_view(answer, ())
+        return ConversationTurnOutcome.REJECTED, _answer_view(answer, (), record.support_warnings)
     if answer.state is not AnswerState.STREAMED or not record.cited_document_ids <= active:
         # A cited source is being deleted: never show statements derived from it.
         return ConversationTurnOutcome.ANSWER_UNAVAILABLE, None
@@ -269,7 +281,9 @@ def _outcome(
         # answer can no longer be verified, so it is withheld rather than shown uncited.
         logger.warning("conversation.answer_evidence_incomplete")
         return ConversationTurnOutcome.ANSWER_UNAVAILABLE, None
-    return ConversationTurnOutcome.ANSWERED, _answer_view(answer, record.statements)
+    return ConversationTurnOutcome.ANSWERED, _answer_view(
+        answer, record.statements, record.support_warnings
+    )
 
 
 def _evidence_complete(statements: tuple[ConversationStatementRecord, ...]) -> bool:
@@ -285,12 +299,15 @@ def _evidence_complete(statements: tuple[ConversationStatementRecord, ...]) -> b
 
 
 def _answer_view(
-    answer: Answer, statements: tuple[ConversationStatementRecord, ...]
+    answer: Answer,
+    statements: tuple[ConversationStatementRecord, ...],
+    support_warnings: tuple[SupportWarning[WarningPassage], ...] = (),
 ) -> ConversationAnswerView:
     return ConversationAnswerView(
         state=answer.state,
         coverage=answer.coverage_status,
         statements=statements,
+        support_warnings=support_warnings,
         insufficient_message=answer.rendered_text
         if answer.state is AnswerState.INSUFFICIENT
         else None,

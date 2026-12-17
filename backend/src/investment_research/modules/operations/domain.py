@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Annotated, Final, Self
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import (
     AwareDatetime,
@@ -117,6 +117,13 @@ class ProviderCostSummary(BaseModel):
         return self.actual_cost_micro_usd + self.active_reserved_cost_micro_usd
 
 
+def follow_up_correlation_id(workspace_id: UUID, submission_key: UUID) -> UUID:
+    """Identify a rewrite independently of the later research request."""
+    return uuid5(
+        NAMESPACE_URL, f"urn:investment-research:follow-up:{workspace_id}:{submission_key}"
+    )
+
+
 class ResearchUsageSummary(BaseModel):
     """Content-free provider usage for one completed research request."""
 
@@ -128,6 +135,9 @@ class ResearchUsageSummary(BaseModel):
     estimated_cost_micro_usd: PublicUsageAmount | None
     conservative_cost_micro_usd: PublicUsageAmount
     unknown_usage_attempts: PublicUsageAmount
+    cost_by_operation_micro_usd: dict[ProviderOperationKind, PublicUsageAmount] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
 
 class ResearchModelUse(BaseModel):

@@ -199,8 +199,9 @@ these application events.
 A failed statement-support check shows an **Unverified statement** warning above the
 affected claim and its reviewed passages. The local source-ID profile uses one batched
 support call. The other claims keep their validated citations when the canonical recheck
-confirms the same result. Only the supported subset is saved with partial coverage.
-Warnings and explanations are transient and excluded from stored answers and default logs.
+confirms the same result. The supported subset receives partial coverage.
+Saved chats retain support warnings separately from validated content. Incognito keeps
+them only in memory. Default logs exclude the proposed text and checker explanations.
 If no claim passes, the UI shows only warnings and the stored outcome remains rejected.
 Source eligibility, provider and schema failures still use the failure card.
 

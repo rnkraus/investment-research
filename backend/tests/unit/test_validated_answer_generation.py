@@ -1205,3 +1205,22 @@ def test_partial_support_cannot_override_invalid_span() -> None:
     assert result.answer.state is AnswerState.REJECTED
     assert not result.statements
     uow.research_mock.add_statements.assert_not_called()
+    assert not uow.research_mock.update_answer.call_args.kwargs["support_warnings"]
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_review_only_warnings_preserve_order_without_becoming_evidence(mixed: bool) -> None:
+    uow = RecordingAnswerValidationUnitOfWork()
+    proposal = make_answer_proposal()
+    accepted = proposal.statements[0]
+    rejected = accepted.model_copy(update={"text": "An unsupported inference."})
+    statements = (rejected, accepted) if mixed else (rejected,)
+    service, _ = make_service(uow, proposal.model_copy(update={"statements": statements}))
+    result = service.generate(make_context(), make_retrieval_result())
+    warnings = uow.research_mock.update_answer.call_args.kwargs["support_warnings"]
+    assert len(warnings) == 1
+    assert (warnings[0].ordinal, warnings[0].text) == (0, rejected.text)
+    assert warnings[0].passages[0].candidate_id == rejected.evidence[0].retrieval_candidate_id
+    assert [s.text for s in result.statements] == ([accepted.text] if mixed else [])
+    assert rejected.text not in (result.answer.rendered_text or "")
+    assert len(result.statement_evidence) == int(mixed)

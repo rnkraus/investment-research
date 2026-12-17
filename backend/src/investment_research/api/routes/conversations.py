@@ -3,10 +3,12 @@
 Only temporary follow-up resolution may request an accounted provider rewrite.
 """
 
+from dataclasses import dataclass, fields
 from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response, status
+from pydantic import ValidationError
 from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.api.contracts import ErrorCode, ErrorResponse
@@ -33,6 +35,7 @@ from investment_research.api.dependencies import (
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
+from investment_research.modules.operations.domain import ResearchUsageSummary
 from investment_research.modules.research.conversations import (
     ConversationBusyError,
     ConversationError,
@@ -162,17 +165,25 @@ def require_incognito(container: ContainerDependency) -> None:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class IncognitoResolution(FollowUpResolution):
+    """Return temporary rewrite costs without persisting any conversation content."""
+
+    rewrite_usage: ResearchUsageSummary | None = None
+
+
 @router.post("/incognito/resolve", responses=_ERRORS, dependencies=[Depends(require_incognito)])
 def resolve_incognito(
     payload: ResolveIncognitoInput,
+    container: ContainerDependency,
     resolver: ResolveConversationServiceDependency,
     context: WorkspaceContextDependency,
     response: Response,
-) -> FollowUpResolution:
+) -> IncognitoResolution:
     """Resolve untrusted temporary context without reading or writing conversation history."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        return resolver.resolve_incognito(
+        resolution = resolver.resolve_incognito(
             context,
             payload.question,
             payload.previous_search,
@@ -180,6 +191,25 @@ def resolve_incognito(
             payload.submission_key,
             payload.ai_assisted,
             payload.history,
+        )
+        usage = None
+        if payload.ai_assisted and container.research_usage_service is not None:
+            try:
+                usage = container.research_usage_service.rewrite_usage(
+                    context, payload.submission_key
+                )
+            except SQLAlchemyError, ValidationError:
+                usage = ResearchUsageSummary(
+                    generation_model=None,
+                    input_tokens=None,
+                    output_tokens=None,
+                    estimated_cost_micro_usd=None,
+                    conservative_cost_micro_usd=0,
+                    unknown_usage_attempts=1,
+                )
+        return IncognitoResolution(
+            **{field.name: getattr(resolution, field.name) for field in fields(FollowUpResolution)},
+            rewrite_usage=usage,
         )
     except ConversationError as error:
         raise conversation_api_error(error) from None

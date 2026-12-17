@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import NamedTuple
 from uuid import UUID, uuid4
 
@@ -66,6 +67,7 @@ from investment_research.modules.research.contracts import (
     UnvalidatedGeneratedAnswer,
     ValidatedAnswerResult,
 )
+from investment_research.modules.research.conversation_records import SupportWarning, WarningRange
 from investment_research.modules.research.domain import (
     Answer,
     AnswerState,
@@ -162,6 +164,35 @@ class _RecordingStatementSupportEvaluator:
             )
             for ordinal, request in requests.items()
         }
+
+
+def _support_warnings(
+    proposal: UnvalidatedGeneratedAnswer,
+    decision: EvidenceValidationDecision,
+) -> tuple[SupportWarning[WarningRange], ...]:
+    reasons = {
+        f.statement_ordinal: f.support_reason or f.reason or "Insufficient support."
+        for f in decision.findings
+        if not f.passed and f.rule is ValidationRule.STATEMENT_SUPPORT
+    }
+    return tuple(
+        SupportWarning[WarningRange](
+            ordinal=index,
+            text=statement.text,
+            reason=reasons[index],
+            passages=tuple(
+                WarningRange(
+                    candidate_id=ref.retrieval_candidate_id,
+                    start=ref.start_character,
+                    end=ref.end_character,
+                    sha256=sha256(ref.exact_text.encode()).hexdigest(),
+                )
+                for ref in statement.evidence
+            ),
+        )
+        for index, statement in enumerate(proposal.statements)
+        if index in reasons
+    )
 
 
 class _PreValidation(NamedTuple):
@@ -602,7 +633,7 @@ class GenerateValidatedAnswerService:
             if on_rejection is not None:
                 on_rejection(generated_answer, decision)
         elif on_rejection is not None and not pre_validation.decision.accepted:
-            # The original proposal is transient. Only the supported subset was committed.
+            # Only the supported subset was committed as validated statements.
             on_rejection(generated_answer, pre_validation.decision)
         return result
 
@@ -726,11 +757,11 @@ class GenerateValidatedAnswerService:
                 and f.rule is ValidationRule.STATEMENT_SUPPORT
                 and f.statement_ordinal is not None
             )
-            mixed = 0 < len(unsupported) < len(generated_answer.statements) and all(
+            support_only = bool(unsupported) and all(
                 f.passed or f.rule in {ValidationRule.STATEMENT_SUPPORT, ValidationRule.COVERAGE}
                 for f in decision.findings
             )
-            if (decision.accepted and decision.statements) or mixed:
+            if (decision.accepted and decision.statements) or support_only:
                 # Replay recorded support judgments; canonical sources may not have changed.
                 recorded = pre_validation.support_evaluator
                 decision = self._validate(
@@ -746,7 +777,7 @@ class GenerateValidatedAnswerService:
                     expected_unsupported=unsupported,
                 )
                 if (
-                    mixed
+                    support_only
                     and decision.accepted
                     and len(decision.statements)
                     != (len(generated_answer.statements) - len(unsupported))
@@ -765,7 +796,16 @@ class GenerateValidatedAnswerService:
                         context, unit_of_work.evidence, result
                     )
                 return result, decision
-            if not repository.update_answer(context, result.answer):
+            warnings: tuple[SupportWarning[WarningRange], ...] = ()
+            if support_only and (
+                decision.accepted
+                or (
+                    len(unsupported) == len(generated_answer.statements)
+                    and decision == pre_validation.decision
+                )
+            ):
+                warnings = _support_warnings(generated_answer, pre_validation.decision)
+            if not repository.update_answer(context, result.answer, support_warnings=warnings):
                 raise RuntimeError("answer disappeared before its terminal transition")
             if result.answer.state is AnswerState.STREAMED:
                 result = self._persist_streamed_statements(context, unit_of_work, result)

@@ -1,6 +1,7 @@
 """PostgreSQL tests for reading stored conversation history without provider calls."""
 
 from dataclasses import replace
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -42,8 +43,14 @@ from investment_research.modules.research.conversation_history import (
     RestoredContextGap,
     UsageAvailability,
 )
+from investment_research.modules.research.conversation_records import SupportWarning, WarningRange
 from investment_research.modules.research.conversations import ConversationNotFoundError
-from investment_research.modules.research.domain import ResearchOutputMode, ResearchRequest
+from investment_research.modules.research.domain import (
+    AnswerState,
+    ResearchOutputMode,
+    ResearchRequest,
+)
+from investment_research.modules.research.persistence import SqlAlchemyResearchRepository
 from tests.integration.factories import (
     FIXTURE_TIME,
     AnswerResultFixture,
@@ -275,3 +282,48 @@ def test_ledger_batch_read_is_workspace_scoped(integration_database_engine: Engi
 
     assert [operation.correlation_id for operation in own] == [second]
     assert none == ()
+
+
+@pytest.mark.parametrize("valid_hash", [True, False])
+def test_history_rechecks_warning_ranges_without_creating_citations(
+    integration_database_engine: Engine, valid_hash: bool
+) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Warning passage")
+    chat_id = uuid4()
+    turn = admission(chat_id, 0)
+    owned = replace(source, request=admit(engine, source, turn))
+    retrieval = make_retrieval_result(owned)
+    persist_retrieval_result(engine, owned, retrieval)
+    answer = make_answer_result(owned, retrieval)
+    excerpt = owned.chunks[0].text[:10]
+    pointer = WarningRange(
+        candidate_id=retrieval.candidates[0].id,
+        start=0,
+        end=len(excerpt),
+        sha256=sha256(excerpt.encode()).hexdigest() if valid_hash else "0" * 64,
+    )
+    warning = SupportWarning[WarningRange](
+        ordinal=0, text="Unverified claim", reason="Unsupported", passages=(pointer,)
+    )
+    with transactional_session(create_session_factory(engine)) as session:
+        repo = SqlAlchemyResearchRepository(session)
+        repo.add_answer(owned.context, answer.snapshots[0])
+        session.flush()
+        for snapshot in answer.snapshots[1:-1]:
+            assert repo.update_answer(owned.context, snapshot)
+        rejected = answer.answer.model_copy(
+            update={"state": AnswerState.REJECTED, "rendered_text": None, "coverage_status": None}
+        )
+        assert repo.update_answer(owned.context, rejected, support_warnings=(warning,))
+    finish(engine, source, turn.turn_id, FIXTURE_TIME)
+    view = reader(engine).read(source.context, chat_id).turns[0]
+    assert view.outcome is ConversationTurnOutcome.REJECTED
+    assert view.answer is not None and not view.answer.statements
+    if valid_hash:
+        saved = view.answer.support_warnings[0]
+        assert saved.reason == warning.reason
+        assert saved.passages[0].text == excerpt
+        assert saved.passages[0].title == source.version.title
+    else:
+        assert not view.answer.support_warnings

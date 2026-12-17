@@ -597,10 +597,11 @@ same evidence rules before saving the answer. Previously recorded support decisi
 only for the same statement and exact evidence text; sources that became ineligible before the
 final recheck cannot become published citations. If only some support judgments fail and the
 canonical replay agrees, the validated subset receives PARTIAL coverage. The request callback
-reports the original failed judgments separately for transient warnings. Visible streamed text is rebuilt from accepted
-statements rather than copied
-from the generator's untrusted `rendered_text`. Insufficient output uses an application-owned
-message, and rejected output retains safe rule findings but no generated content.
+reports the original failed judgments for the live warnings. Saved chat answers also retain
+support-only warnings in `answers.support_warnings` in the final transaction. The history
+reader checks the original passage references before display. Only accepted statements
+contribute to rendered answer text and follow-up history. Insufficient output uses an
+application-owned message. Other rejections retain only safe rule findings.
 
 An answer-generator failure occurs before the answer unit of work opens. A statement-support
 provider call receives its own committed budget reservation and usage finalization while no answer
