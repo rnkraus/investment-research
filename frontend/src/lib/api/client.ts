@@ -1,3 +1,4 @@
+import { conversationApi, type Admission } from "./conversations.ts";
 import {
   type CompanySummary,
   type CompanyCatalogPage,
@@ -132,6 +133,7 @@ export function createApiClient(
   fetchImplementation: FetchImplementation = globalThis.fetch.bind(globalThis),
 ) {
   return {
+    conversations: conversationApi(fetchImplementation),
     async listCompanies(
       query: string,
       cursor?: string,
@@ -539,6 +541,7 @@ export function createApiClient(
     async *streamResearch(
       input: ResearchRequestInput,
       signal?: AbortSignal,
+      onTurn?: (turn: Admission) => void,
     ): AsyncGenerator<ResearchStreamEvent> {
       const connection = new AbortController();
       const total = AbortSignal.timeout(RESEARCH_TOTAL_TIMEOUT_MS);
@@ -565,7 +568,12 @@ export function createApiClient(
             `The web server did not receive a complete research response (HTTP ${response.status}). The API connection may have timed out. The server may still finish; retrying can incur another provider charge.`,
           );
         }
-        yield* decodeResearchStream(response, resetIdleTimer);
+        yield* decodeResearchStream(
+          response,
+          resetIdleTimer,
+          input.conversation,
+          onTurn,
+        );
       } catch (error) {
         signal?.throwIfAborted();
         if (combined.aborted) {

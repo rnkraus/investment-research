@@ -1,4 +1,6 @@
 import {
+  type ResearchTurnEvent,
+  type ResearchRequestInput,
   type ResearchContextSummary,
   type ResearchPromptExport,
   type ResearchSourceHit,
@@ -348,7 +350,9 @@ function isUsageAmount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function isResearchUsageSummary(value: unknown): value is ResearchUsageSummary {
+export function isResearchUsageSummary(
+  value: unknown,
+): value is ResearchUsageSummary {
   return (
     isRecord(value) &&
     Object.keys(value).length === 6 &&
@@ -492,7 +496,9 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
   return false;
 }
 
-function parseServerSentEvent(frame: string): ResearchStreamEvent | undefined {
+function parseServerSentEvent(
+  frame: string,
+): ResearchStreamEvent | ResearchTurnEvent | undefined {
   let eventName: string | undefined;
   const dataLines: string[] = [];
 
@@ -517,6 +523,26 @@ function parseServerSentEvent(frame: string): ResearchStreamEvent | undefined {
   } catch {
     throw new ApiProtocolError();
   }
+  if (
+    eventName === "research.turn" &&
+    isRecord(payload) &&
+    payload.event === eventName &&
+    payload.schema_version === "1.0" &&
+    isUuid(payload.turn_id) &&
+    isUuid(payload.conversation_id) &&
+    isNonNegativeInteger(payload.ordinal) &&
+    typeof payload.replayed === "boolean" &&
+    (payload.state === "PENDING" ||
+      payload.state === "COMPLETED" ||
+      payload.state === "FAILED" ||
+      payload.state === "REMOVED") &&
+    (payload.state === "REMOVED"
+      ? payload.research_request_id === null
+      : isUuid(payload.research_request_id)) &&
+    (payload.replayed || payload.state === "PENDING")
+  ) {
+    return payload as ResearchTurnEvent;
+  }
   if (!isResearchStreamEvent(payload) || payload.event !== eventName) {
     throw new ApiProtocolError();
   }
@@ -526,7 +552,36 @@ function parseServerSentEvent(frame: string): ResearchStreamEvent | undefined {
 export async function* decodeResearchStream(
   response: Response,
   onActivity: () => void,
+  conversation?: ResearchRequestInput["conversation"],
+  onTurn?: (turn: ResearchTurnEvent) => void,
 ): AsyncGenerator<ResearchStreamEvent> {
+  let turn: ResearchTurnEvent | undefined;
+  function parseFrame(frame: string) {
+    const event = parseServerSentEvent(frame);
+    if (!event) return;
+    if (event.event === "research.turn") {
+      if (
+        !conversation ||
+        turn ||
+        event.ordinal !== conversation.expected_ordinal ||
+        (conversation.conversation_id &&
+          conversation.conversation_id !== event.conversation_id)
+      )
+        throw new ApiProtocolError();
+      turn = event;
+      onTurn?.(event);
+      return;
+    }
+    if (
+      conversation &&
+      (!turn ||
+        turn.replayed ||
+        turn.research_request_id !== event.research_request_id)
+    )
+      throw new ApiProtocolError();
+    return event;
+  }
+
   if (response.body === null) {
     throw new ApiProtocolError();
   }
@@ -547,7 +602,7 @@ export async function* decodeResearchStream(
 
       let boundary = buffer.indexOf("\n\n");
       while (boundary >= 0) {
-        const event = parseServerSentEvent(buffer.slice(0, boundary));
+        const event = parseFrame(buffer.slice(0, boundary));
         buffer = buffer.slice(boundary + 2);
         if (event !== undefined) {
           yield event;
@@ -561,11 +616,12 @@ export async function* decodeResearchStream(
     }
 
     if (buffer.trim()) {
-      const event = parseServerSentEvent(buffer);
+      const event = parseFrame(buffer);
       if (event !== undefined) {
         yield event;
       }
     }
+    if (conversation && !turn) throw new ApiProtocolError();
   } finally {
     reader.releaseLock();
   }
