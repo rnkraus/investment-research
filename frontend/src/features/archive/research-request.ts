@@ -218,31 +218,42 @@ const costFormat = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 6,
 });
 
-/** Describe provider usage and estimated cost without implying vector-query charges. */
-export function formatResearchUsage(
+export function formatCost(microUsd: number) {
+  return costFormat.format(microUsd / 1_000_000);
+}
+
+export function usageDetails(
   usage: NonNullable<ResearchSession["providerUsage"]>,
-): string {
+) {
   const details: string[] = [];
-  if (usage.generation_model !== null) {
+  if (usage.generation_model !== null)
     details.push(modelLabel(usage.generation_model));
-  }
   if (usage.input_tokens !== null && usage.output_tokens !== null) {
     details.push(`${tokenFormat.format(usage.input_tokens)} input tokens`);
     details.push(`${tokenFormat.format(usage.output_tokens)} output tokens`);
   }
-  if (usage.estimated_cost_micro_usd !== null) {
-    details.push(
-      `Est. ${costFormat.format(usage.estimated_cost_micro_usd / 1_000_000)}`,
+  return details;
+}
+
+export function usageWarnings(
+  usage: NonNullable<ResearchSession["providerUsage"]>,
+) {
+  const warnings: string[] = [];
+  if (usage.conservative_cost_micro_usd > 0)
+    warnings.push(
+      `${formatCost(usage.conservative_cost_micro_usd)} counted conservatively`,
     );
-  }
-  if (usage.conservative_cost_micro_usd > 0) {
-    details.push(
-      `${costFormat.format(usage.conservative_cost_micro_usd / 1_000_000)} counted conservatively`,
-    );
-  }
-  if (usage.unknown_usage_attempts > 0) {
-    details.push("Some usage unavailable");
-  }
+  if (usage.unknown_usage_attempts > 0) warnings.push("Some usage unavailable");
+  return warnings;
+}
+
+export function formatResearchUsage(
+  usage: NonNullable<ResearchSession["providerUsage"]>,
+): string {
+  const details = usageDetails(usage);
+  if (usage.estimated_cost_micro_usd !== null)
+    details.push(`Est. ${formatCost(usage.estimated_cost_micro_usd)}`);
+  details.push(...usageWarnings(usage));
   details.push("Vector database query charges excluded");
   return details.join(" · ");
 }

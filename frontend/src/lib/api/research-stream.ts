@@ -350,12 +350,34 @@ function isUsageAmount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+const costOperations = new Set([
+  "QUERY_EMBEDDING",
+  "FOLLOW_UP_REWRITE",
+  "QUERY_PLANNING",
+  "RERANKING",
+  "ANSWER_GENERATION",
+  "STATEMENT_SUPPORT",
+]);
+
+function validBreakdown(value: Record<string, unknown>) {
+  if (!Object.hasOwn(value, "cost_by_operation_micro_usd"))
+    return Object.keys(value).length === 6;
+  const costs = value.cost_by_operation_micro_usd;
+  if (!isRecord(costs) || Object.keys(value).length !== 7) return false;
+  let total = 0;
+  for (const [operation, amount] of Object.entries(costs)) {
+    if (!costOperations.has(operation) || !isUsageAmount(amount)) return false;
+    total += amount;
+  }
+  return total === value.estimated_cost_micro_usd;
+}
+
 export function isResearchUsageSummary(
   value: unknown,
 ): value is ResearchUsageSummary {
   return (
     isRecord(value) &&
-    Object.keys(value).length === 6 &&
+    validBreakdown(value) &&
     (value.generation_model === null ||
       (typeof value.generation_model === "string" &&
         /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$/.test(value.generation_model))) &&

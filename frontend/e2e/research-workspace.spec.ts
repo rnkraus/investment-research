@@ -280,6 +280,10 @@ test("adjacent citations stay compact and open the correct original on desktop a
         input_tokens: 12_480,
         output_tokens: 842,
         estimated_cost_micro_usd: 18_400,
+        cost_by_operation_micro_usd: {
+          FOLLOW_UP_REWRITE: 400,
+          ANSWER_GENERATION: 18_000,
+        },
         conservative_cost_micro_usd: 0,
         unknown_usage_attempts: 0,
       },
@@ -358,8 +362,21 @@ test("adjacent citations stay compact and open the correct original on desktop a
   await expect(
     page.getByText("12,480 input tokens", { exact: false }),
   ).toHaveText(
-    "GPT-6.2 Sol · 12,480 input tokens · 842 output tokens · Est. $0.0184 · Vector database query charges excluded",
+    "GPT-6.2 Sol · 12,480 input tokens · 842 output tokens · Est. $0.0184",
   );
+  const price = page.getByRole("button", { name: "Est. $0.0184" });
+  await expect(price).toHaveCount(2);
+  await expect(page.getByText("Chat total", { exact: true })).toBeVisible();
+  await price.first().hover();
+  const tooltip = page.getByRole("tooltip");
+  await expect(tooltip).toContainText("Follow-up rewrite$0.0004");
+  await expect(tooltip).toContainText("Answer generation$0.0180");
+  await expect(tooltip).toContainText("Pinecone excluded");
+  await page.mouse.move(0, 0);
+  await price.last().focus();
+  await expect(tooltip).toContainText("Follow-up rewrite$0.0004");
+  await price.last().press("Escape");
+  await expect(tooltip).toBeHidden();
   await expect(page.locator("blockquote")).toBeHidden();
   await page.getByText("Show cited text", { exact: true }).click();
   await expect(page.locator("blockquote")).toHaveText(excerpts.join(" "));

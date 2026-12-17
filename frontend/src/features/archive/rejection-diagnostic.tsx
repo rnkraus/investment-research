@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type {
   DocumentCatalogEntry,
   ResearchRejectionDiagnostic,
@@ -108,20 +109,13 @@ function ReviewedPassages({
           .slice(range.start_character, range.end_character)
           .join("");
         return (
-          <div
-            key={`${range.retrieval_candidate_id}:${range.start_character}:${range.end_character}`}
-            className="mt-3"
-          >
-            <p className="text-xs font-semibold">
-              {copy.evidence} {index + 1}: {title}
-              {source.page_number != null
-                ? ` · ${copy.page} ${source.page_number}`
-                : ""}
-            </p>
-            <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-warning pl-3 text-sm leading-6">
-              {quote}
-            </blockquote>
-          </div>
+          <WarningQuote
+            key={index}
+            index={index}
+            title={title}
+            page={source.page_number}
+            text={quote}
+          />
         );
       })}
     </>
@@ -140,6 +134,54 @@ export function StatementWarning({
       f.statement_ordinal === statement.ordinal,
   );
   return (
+    <WarningCard
+      reason={finding?.support_reason ?? finding?.reason}
+      text={statement.text}
+    >
+      <ReviewedPassages
+        statement={statement}
+        sources={sources}
+        documents={documents}
+      />
+    </WarningCard>
+  );
+}
+
+export function WarningQuote({
+  index,
+  title,
+  page,
+  text,
+}: {
+  index: number;
+  title: string;
+  page?: number | null;
+  text: string;
+}) {
+  const copy = archiveCopy.rejectionDiagnostic;
+  return (
+    <div className="mt-3">
+      <p className="text-xs font-semibold">
+        {copy.evidence} {index + 1}: {title}
+        {page != null ? ` · ${copy.page} ${page}` : ""}
+      </p>
+      <blockquote className="mt-2 whitespace-pre-wrap break-words border-l-2 border-warning pl-3 text-sm leading-6">
+        {text}
+      </blockquote>
+    </div>
+  );
+}
+
+export function WarningCard({
+  reason,
+  text,
+  children,
+}: {
+  reason?: string;
+  text: string;
+  children: ReactNode;
+}) {
+  return (
     <aside
       className="rounded-xl border border-warning-line bg-warning-tint px-4 py-3 text-ink"
       aria-label="Unverified statement"
@@ -147,17 +189,9 @@ export function StatementWarning({
       <h4 className="text-sm font-semibold text-warning">
         Unverified statement
       </h4>
-      <p className="mt-1 text-sm leading-5 text-warning">
-        {finding?.support_reason ?? finding?.reason}
-      </p>
-      <p className="mt-3 whitespace-pre-wrap break-words leading-7">
-        {statement.text}
-      </p>
-      <ReviewedPassages
-        statement={statement}
-        sources={sources}
-        documents={documents}
-      />
+      <p className="mt-1 text-sm leading-5 text-warning">{reason}</p>
+      <p className="mt-3 whitespace-pre-wrap break-words leading-7">{text}</p>
+      {children}
     </aside>
   );
 }
