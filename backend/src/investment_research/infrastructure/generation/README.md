@@ -12,6 +12,22 @@ but they cannot validate, persist, or publish them.
 | `deterministic.py`        | Implements the bounded synthetic M0.0 fixture case without a model or network call.     |
 | `openai.py`               | Implements the bounded M1 typed Responses API adapter behind the same application port. |
 | `openai_citable_units.py` | Implements the opt-in M1.5 source-unit ID profile used by Research evaluation.           |
+| `openai_follow_up.py` | Implements the single-attempt Luna adapter for follow-up proposals. |
+
+## Follow-up proposals
+
+The adapter is tested offline and is not connected to the API. The existing preview and
+history paths remain provider-free. The local resolver must first return `AMBIGUOUS_REFERENCE`
+with an available scope. Only the latest eligible search question and the new question may
+enter the model input. The adapter limits each to 512 characters and checks a conservative
+2,000-token input budget including schema and framing. Output is capped at 512 tokens.
+
+The adapter returns reported usage even for a refusal, incomplete generation or invalid
+proposal. Missing usage raises an error. A parsed proposal remains untrusted and cannot
+authorize retrieval, select filters or supply evidence. Before runtime activation, enforce
+the [operation and accounting requirements](../../../../scripts/README.md#follow-up-experiment-baseline)
+and pass the result through [research validation](../../modules/research/README.md#follow-up-rewrite-validation)
+with a fresh local resolution.
 
 ## Trust boundary
 
