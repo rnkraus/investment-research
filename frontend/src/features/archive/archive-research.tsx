@@ -831,14 +831,6 @@ export function ArchiveResearch({
                 <p className="mt-2">{archiveCopy.catalog.selectionLimit}</p>
               ) : null}
             </div>
-            <details className="mt-4 text-xs text-subtle">
-              <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-accent">
-                {archiveCopy.catalog.selectionHelp}
-              </summary>
-              <p className="mt-2 leading-5">
-                {archiveCopy.catalog.selectionHint}
-              </p>
-            </details>
           </section>
         </ArchiveSidebarTabs>
       </WorkspaceSidebar>

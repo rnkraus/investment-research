@@ -99,7 +99,6 @@ export const archiveCopy = {
     otherSources: "Other sources",
     documentActions: "Actions for",
     documentUpdated: "Document updated:",
-    selectionHelp: "Selection help",
     metadataDetails: "Document details",
     editSourceAttribution: "Edit source attribution",
     saveSourceAttribution: "Save source attribution",
@@ -130,8 +129,6 @@ export const archiveCopy = {
     selectionReset:
       "The document list was refreshed. Select your documents again before asking a focused question.",
     selectionLimit: "You can select up to 100 documents at a time.",
-    selectionHint:
-      "Select Searchable documents for research. Queued, Text extracted, Failed, and unprocessed documents can be selected for deletion only. The server refuses deletion if processing has started or indexing is still unfinished. Parsing and Indexing documents cannot be selected. Hiding the list or loading more keeps selection; refreshing clears it. Dates are shown in UTC.",
     unknownDate: "Unknown",
     published: "Published",
     captured: "Captured",
