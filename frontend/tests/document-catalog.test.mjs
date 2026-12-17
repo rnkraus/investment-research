@@ -12,7 +12,21 @@ import {
   getDeletionDocumentIds,
   resetDocumentSelection,
   toggleDocumentSelection,
+  catalogSelection,
+  documentGroupState,
+  setDocumentGroupSelected,
 } from "../src/features/archive/document-selection.ts";
+
+import { groupCatalogDocuments } from "../src/features/archive/document-groups.ts";
+import {
+  archiveScopeReducer as reduceScope,
+  archiveScopeView as view,
+  initialArchiveScope as initialScope,
+} from "../src/features/archive/archive-scope.ts";
+import {
+  selectionFilters,
+  restoredAttributions,
+} from "../src/features/archive/archive-filters.ts";
 
 const DOCUMENT_ID = "10000000-0000-4000-8000-000000000001";
 const VERSION_ID = "10000000-0000-4000-8000-000000000002";
@@ -472,4 +486,457 @@ test("selection is bounded at 100, but removing an existing source remains possi
     }),
     undefined,
   );
+});
+
+test("multi-select catalog and research share exact filters and repeat parameters across pages", async () => {
+  const choices = [
+    { kind: "author", value: "Sam Lee" },
+    { kind: "handle", value: "@Pat" },
+    { kind: "handle", value: "@Sam" },
+  ];
+  const filters = selectionFilters([VERSION_ID, DOCUMENT_ID], choices);
+  assert.deepEqual(filters, {
+    company_ids: [DOCUMENT_ID, VERSION_ID],
+    source_authors: ["Sam Lee"],
+    source_handles: ["@Pat", "@Sam"],
+  });
+  assert.deepEqual(restoredAttributions(filters), choices);
+  const client = createApiClient(async (url) => {
+    const query = new URL(url, "http://localhost").searchParams;
+    for (const [k, v] of Object.entries(filters))
+      assert.deepEqual(query.getAll(k), v);
+    return new Response(JSON.stringify({ items: [], next_cursor: null }));
+  });
+  await client.listDocuments(undefined, undefined, filters);
+  await client.listDocuments(
+    { created_at: CREATED_AT, document_id: DOCUMENT_ID },
+    undefined,
+    filters,
+  );
+  const single = selectionFilters([DOCUMENT_ID], choices.slice(0, 1));
+  assert.equal(single.company_id, DOCUMENT_ID);
+  assert.deepEqual(restoredAttributions(single), choices.slice(0, 1));
+});
+
+test("group checkboxes reflect shared selections and skip busy documents", () => {
+  const shared = entry();
+  const other = entry({ document_id: RUN_ID });
+  const busy = entry({
+    document_id: VERSION_ID,
+    processing: { state: "PARSING" },
+  });
+  const group = [shared, other, busy];
+  const initial = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, shared);
+  assert.equal(
+    documentGroupState(
+      view({ ...initialScope, selection: initial }, group).selectedIds,
+      group,
+    ).partial,
+    true,
+  );
+  assert.equal(
+    documentGroupState(
+      view({ ...initialScope, selection: initial }, group).selectedIds,
+      [busy],
+    ).disabled,
+    true,
+  );
+  const selected = setDocumentGroupSelected(initial, group, true);
+  assert.deepEqual(getResearchDocumentIds(selected), [DOCUMENT_ID, RUN_ID]);
+  assert.equal(
+    documentGroupState(
+      view({ ...initialScope, selection: selected }, group).selectedIds,
+      group,
+    ).checked,
+    true,
+  );
+  const remaining = setDocumentGroupSelected(selected, [shared], false);
+  assert.deepEqual(getDeletionDocumentIds(remaining), [RUN_ID]);
+  const cleared = setDocumentGroupSelected(remaining, group, false);
+  assert.equal(cleared.scope, "SELECTED");
+  assert.equal(getResearchDocumentIds(cleared), undefined);
+});
+
+test("group selection respects the unique document limit atomically", () => {
+  const group = Array.from({ length: 100 }, (_, i) =>
+    entry({ document_id: String(i) }),
+  );
+  const initial = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, entry());
+  assert.equal(setDocumentGroupSelected(initial, group, true), undefined);
+  assert.deepEqual(getResearchDocumentIds(initial), [DOCUMENT_ID]);
+  const full = setDocumentGroupSelected(
+    initial,
+    [entry(), ...group.slice(1)],
+    true,
+  );
+  assert.equal(full.documents.length, 100);
+});
+
+test("source filters check eligible matches without creating explicit IDs", () => {
+  const docs = [
+    entry(),
+    entry({ document_id: RUN_ID }),
+    entry({ document_id: VERSION_ID, processing: { state: "INDEXING" } }),
+  ];
+  assert.equal(
+    catalogSelection(EMPTY_DOCUMENT_SELECTION, docs, false),
+    EMPTY_DOCUMENT_SELECTION,
+  );
+  const filtered = catalogSelection(EMPTY_DOCUMENT_SELECTION, docs, true);
+  assert.equal(
+    documentGroupState(
+      new Set(filtered.documents.map((doc) => doc.document_id)),
+      docs,
+    ).checked,
+    true,
+  );
+  assert.deepEqual(getResearchDocumentIds(filtered), []);
+  assert.equal(getDeletionDocumentIds(filtered), undefined);
+  const refined = setDocumentGroupSelected(filtered, [docs[0]], false);
+  assert.deepEqual(getResearchDocumentIds(refined), [RUN_ID]);
+  assert.equal(catalogSelection(refined, docs, true), refined);
+  const cleared = resetDocumentSelection(refined);
+  assert.deepEqual(catalogSelection(cleared, docs, true).documents, []);
+});
+
+test("filter matches are not capped or silently truncated when refining a large group", () => {
+  const docs = Array.from({ length: 102 }, (_, i) =>
+    entry({ document_id: String(i) }),
+  );
+  const filtered = catalogSelection(EMPTY_DOCUMENT_SELECTION, docs, true);
+  assert.equal(filtered.documents.length, 102);
+  assert.equal(
+    setDocumentGroupSelected(filtered, docs.slice(0, 1), false),
+    undefined,
+  );
+  assert.equal(
+    setDocumentGroupSelected(filtered, docs.slice(0, 2), false).documents
+      .length,
+    100,
+  );
+});
+
+const matches = [entry(), entry({ document_id: RUN_ID })];
+const companyFilter = {
+  type: "companies",
+  companies: [{ company_id: VERSION_ID, name: "Grid" }],
+};
+const sourceFilter = {
+  type: "attributions",
+  attributions: [{ kind: "handle", value: "@Pat" }],
+};
+const checkFirst = {
+  type: "check",
+  items: [matches[0]],
+  catalog: matches,
+  checked: true,
+};
+
+test("filter selection controls visibility, checks and pagination until the final source is cleared", () => {
+  let state = initialScope;
+  assert.equal(view(state, matches).hideUnselected, false);
+  for (const action of [
+    companyFilter,
+    sourceFilter,
+    { type: "companies", companies: [] },
+    { ...sourceFilter, attributions: [{ kind: "author", value: "Pat" }] },
+  ]) {
+    state = reduceScope(state, action);
+    const result = view(state, matches);
+    assert.equal(result.hideUnselected, true);
+    assert.equal(result.canPaginate, true);
+    assert.equal(documentGroupState(result.selectedIds, matches).checked, true);
+    assert.deepEqual(result.documentIds, []);
+    assert.deepEqual(result.deletionDocuments, []);
+    state = reduceScope(state, { type: "visibility", hide: false });
+    assert.equal(view(state, matches).hideUnselected, false);
+  }
+  state = reduceScope(state, { type: "attributions", attributions: [] });
+  assert.equal(view(state, matches).hideUnselected, false);
+  assert.equal(view(state, matches).selectedIds.size, 0);
+});
+
+test("manual visibility survives filters and explicit refinement keeps the other pages", () => {
+  const hidden = reduceScope(initialScope, { type: "visibility", hide: true });
+  const filtered = reduceScope(hidden, companyFilter);
+  const refined = reduceScope(filtered, { ...checkFirst, checked: false });
+  const result = view(refined, matches);
+  assert.deepEqual(result.visibleDocuments, [matches[1]]);
+  assert.deepEqual(result.documentIds, [RUN_ID]);
+  assert.equal(result.canPaginate, false);
+  assert.equal(result.filterSelection, false);
+  const shown = reduceScope(refined, { type: "visibility", hide: false });
+  assert.deepEqual(view(shown, matches).visibleDocuments, matches);
+  assert.deepEqual(view(shown, matches).documentIds, [RUN_ID]);
+  const all = reduceScope(shown, { type: "scope", scope: "ALL" });
+  assert.equal(view(all, matches).hideUnselected, true);
+  assert.equal(
+    view(reduceScope(filtered, { type: "companies", companies: [] }), matches)
+      .hideUnselected,
+    true,
+  );
+  assert.deepEqual(reduceScope(filtered, { type: "reset" }), initialScope);
+});
+
+test("dates reset document IDs while list filters and refresh preserve explicit scope", () => {
+  const selected = reduceScope(initialScope, checkFirst);
+  for (const action of [
+    { type: "dates", dates: { published_from: "2026-01-01" } },
+    { type: "dates", dates: {} },
+  ]) {
+    const next = view(reduceScope(selected, action), matches);
+    assert.deepEqual(next.documentIds, []);
+    assert.equal(next.hideUnselected, false);
+  }
+  for (const action of [
+    { type: "list", filters: { media_type: "text/plain" } },
+    { type: "refresh" },
+  ]) {
+    const state = reduceScope(selected, action);
+    assert.equal(view(state, matches).documentIds, undefined);
+    assert.equal(state.notice, "reset");
+    assert.deepEqual(view(state, matches).deletionDocuments, []);
+  }
+});
+
+test("focus and eligibility follow selection, version changes and the three-document cap", () => {
+  const selected = reduceScope(initialScope, checkFirst);
+  const focus = (document) => ({ type: "focus", document });
+  assert.equal(reduceScope(selected, focus(matches[1])), selected);
+  const focused = reduceScope(selected, focus(matches[0]));
+  assert.equal(view(focused, matches).focusConflict, false);
+  assert.equal(
+    view(focused, [entry({ document_version_id: RUN_ID })]).focusConflict,
+    true,
+  );
+  const cleared = reduceScope(focused, { ...checkFirst, checked: false });
+  assert.equal(view(cleared, matches).focusConflict, false);
+  assert.deepEqual(view(cleared, matches).focusIds, [DOCUMENT_ID]);
+  const restricted = reduceScope(cleared, {
+    ...checkFirst,
+    items: [matches[1]],
+  });
+  assert.equal(view(restricted, matches).focusConflict, true);
+  assert.equal(
+    view(reduceScope(restricted, focus(matches[0])), matches).focusConflict,
+    false,
+  );
+  const full = [...matches, entry({ document_id: VERSION_ID })].reduce(
+    (state, doc) => reduceScope(state, focus(doc)),
+    initialScope,
+  );
+  assert.equal(reduceScope(full, focus(entry({ document_id: "extra" }))), full);
+});
+
+test("chat restoration derives checks from saved scope and ignores stale completions", () => {
+  const saved = {
+    company_ids: [VERSION_ID],
+    source_handles: ["@Pat"],
+    document_ids: [],
+    focus_document_ids: null,
+  };
+  const restore = (saved) =>
+    reduceScope(initialScope, {
+      type: "chat",
+      saved,
+      createdAt: CREATED_AT,
+      unavailable: false,
+    });
+  const loaded = (state, saved, catalog = matches) =>
+    reduceScope(state, { type: "loaded", saved, catalog });
+  const filtered = loaded(restore(saved), saved);
+  assert.equal(view(filtered, matches).hideUnselected, true);
+  assert.equal(filtered.attributions[0].value, "@Pat");
+  assert.deepEqual(view(filtered, matches).deletionDocuments, []);
+  const explicit = {
+    ...saved,
+    document_ids: [RUN_ID],
+    focus_document_ids: [RUN_ID],
+  };
+  const pending = restore(explicit);
+  assert.equal(view(pending, matches).documentIds, undefined);
+  assert.equal(loaded(pending, saved), pending);
+  const ready = view(loaded(pending, explicit), matches);
+  assert.deepEqual(ready.documentIds, [RUN_ID]);
+  assert.deepEqual(ready.focusIds, [RUN_ID]);
+  assert.deepEqual([...ready.selectedIds], [RUN_ID]);
+  const missing = loaded(pending, explicit, [matches[0]]);
+  assert.equal(missing.scopeWarning, true);
+  assert.equal(view(missing, matches).documentIds, undefined);
+  const reset = reduceScope(pending, { type: "reset" });
+  assert.equal(loaded(reset, explicit), reset);
+});
+
+test("revealing other sources is display-only, deduplicated and reversible", () => {
+  const hidden = reduceScope(initialScope, companyFilter);
+  const reveal = reduceScope(hidden, { type: "visibility", hide: false });
+  const filtered = [matches[0]];
+  const shown = view(reveal, filtered, matches);
+  assert.deepEqual(shown.visibleDocuments, matches);
+  assert.deepEqual([...shown.selectedIds], [DOCUMENT_ID]);
+  assert.equal(shown.inScopeIds.has(RUN_ID), false);
+  assert.deepEqual(shown.deletionDocuments, []);
+  assert.deepEqual(shown.documentIds, []);
+  assert.equal(reveal.companies, hidden.companies);
+  assert.equal(view(reveal, [], matches).visibleDocuments.length, 2);
+  assert.equal(view(reveal, [], matches).selectedIds.size, 0);
+  const again = reduceScope(reveal, { type: "visibility", hide: true });
+  assert.deepEqual(view(again, filtered, matches).visibleDocuments, filtered);
+  assert.equal(
+    view(reduceScope(reveal, sourceFilter), filtered, matches).hideUnselected,
+    true,
+  );
+  assert.equal(
+    view(reduceScope(reveal, { type: "refresh" }), filtered, matches)
+      .hideUnselected,
+    false,
+  );
+});
+
+test("clearing the last document or group deliberately restores all saved documents", () => {
+  const group = { ...checkFirst, items: matches };
+  const both = reduceScope(initialScope, group);
+  const one = reduceScope(both, { ...checkFirst, checked: false });
+  assert.equal(one.selection.scope, "SELECTED");
+  assert.deepEqual(view(one, matches).documentIds, [RUN_ID]);
+  for (const cleared of [
+    reduceScope(one, { ...checkFirst, items: [matches[1]], checked: false }),
+    reduceScope(both, { ...group, checked: false }),
+    reduceScope(both, { type: "clear-selection" }),
+  ]) {
+    assert.equal(cleared.selection.scope, "ALL");
+    const result = view(cleared, matches);
+    assert.deepEqual(result.documentIds, []);
+    assert.equal(result.selectedIds.size, 0);
+    assert.deepEqual(result.deletionDocuments, []);
+  }
+  const waiting = reduceScope(initialScope, {
+    type: "scope",
+    scope: "SELECTED",
+  });
+  assert.equal(view(waiting, matches).documentIds, undefined);
+});
+
+test("the last manual deselection clears every source filter and preserves dates", () => {
+  const dates = { published_from: "2026-01-01" };
+  const dated = reduceScope(initialScope, { type: "dates", dates });
+  const hidden = reduceScope(dated, { type: "visibility", hide: true });
+  const companies = reduceScope(hidden, companyFilter);
+  const filtered = reduceScope(companies, {
+    type: "attributions",
+    attributions: [
+      { kind: "author", value: "Sam" },
+      { kind: "handle", value: "@Pat" },
+    ],
+  });
+  const partial = reduceScope(filtered, { ...checkFirst, checked: false });
+  assert.equal(partial.companies.length, 1);
+  assert.equal(partial.attributions.length, 2);
+  assert.deepEqual(view(partial, matches).documentIds, [RUN_ID]);
+  for (const cleared of [
+    reduceScope(partial, {
+      ...checkFirst,
+      items: [matches[1]],
+      checked: false,
+    }),
+    reduceScope(filtered, { ...checkFirst, items: matches, checked: false }),
+    reduceScope(filtered, { type: "clear-selection" }),
+    reduceScope(partial, { type: "clear-selection" }),
+  ]) {
+    assert.equal(cleared.selection.scope, "ALL");
+    assert.deepEqual(cleared.companies, []);
+    assert.deepEqual(cleared.attributions, []);
+    assert.deepEqual(cleared.publicationDates, dates);
+    const result = view(cleared, matches);
+    assert.deepEqual(result.documentIds, []);
+    assert.equal(result.hideUnselected, false);
+    assert.equal(result.selectedIds.size, 0);
+    assert.deepEqual(result.deletionDocuments, []);
+  }
+});
+
+test("unchecking one of two company groups updates picker, query and shared rows together", () => {
+  const first = companyFilter.companies[0];
+  const second = { company_id: RUN_ID, name: "Cloud" };
+  const both = reduceScope(initialScope, {
+    type: "companies",
+    companies: [first, second],
+  });
+  const shared = entry({ companies: [first, second] });
+  const remaining = reduceScope(both, {
+    type: "remove-company",
+    companyId: first.company_id,
+  });
+  assert.deepEqual(remaining.companies, [second]);
+  const filters = selectionFilters(
+    remaining.companies.map((item) => item.company_id),
+    remaining.attributions,
+  );
+  assert.equal(filters.company_id, RUN_ID);
+  assert.equal(filters.company_ids, undefined);
+  const result = view(remaining, [shared]);
+  assert.equal(result.hideUnselected, true);
+  assert.deepEqual(result.documentIds, []);
+  assert.deepEqual(result.deletionDocuments, []);
+  assert.deepEqual(
+    groupCatalogDocuments(result.visibleDocuments, remaining.companies).map(
+      (group) => group.key,
+    ),
+    ["company:" + RUN_ID],
+  );
+  assert.equal(result.selectedIds.has(DOCUMENT_ID), true);
+  const cleared = reduceScope(remaining, {
+    type: "remove-company",
+    companyId: RUN_ID,
+  });
+  assert.deepEqual(cleared.companies, []);
+  assert.equal(view(cleared, [shared]).hideUnselected, false);
+  const withAuthor = reduceScope(remaining, sourceFilter);
+  const authorOnly = reduceScope(withAuthor, {
+    type: "remove-company",
+    companyId: RUN_ID,
+  });
+  assert.deepEqual(authorOnly.attributions, sourceFilter.attributions);
+  assert.equal(view(authorOnly, matches).filterSelection, true);
+});
+
+test("removing a company preserves earlier individual exclusions after catalog reload", () => {
+  const first = companyFilter.companies[0];
+  const second = { company_id: RUN_ID, name: "Cloud" };
+  const both = reduceScope(initialScope, {
+    type: "companies",
+    companies: [first, second],
+  });
+  const a = entry({ companies: [first] });
+  const b = entry({ document_id: RUN_ID, companies: [second] });
+  const c = entry({ document_id: VERSION_ID, companies: [second] });
+  const refined = reduceScope(both, {
+    type: "check",
+    catalog: [a, b, c],
+    items: [c],
+    checked: false,
+  });
+  assert.deepEqual(refined.companies, both.companies);
+  for (const action of [
+    { type: "remove-company", companyId: first.company_id },
+    { type: "check", catalog: [a, b, c], items: [a], checked: false },
+  ]) {
+    const narrowed = reduceScope(refined, action);
+    assert.deepEqual(narrowed.companies, [second]);
+    const refreshing = reduceScope(narrowed, { type: "refresh" });
+    const loaded = reduceScope(refreshing, {
+      type: "loaded",
+      saved: narrowed.pending,
+      catalog: [b, c],
+    });
+    assert.deepEqual(view(loaded, [b, c]).documentIds, [RUN_ID]);
+    assert.deepEqual(loaded.companies, [second]);
+    const changed = reduceScope(refreshing, {
+      type: "loaded",
+      saved: narrowed.pending,
+      catalog: [{ ...b, document_version_id: DOCUMENT_ID }, c],
+    });
+    assert.equal(changed.scopeWarning, true);
+    assert.equal(view(changed, [c]).documentIds, undefined);
+  }
 });
