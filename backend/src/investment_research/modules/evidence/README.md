@@ -182,15 +182,16 @@ flowchart LR
     PORT --> SOURCE[CanonicalEvidenceSpanSource]
     SOURCE --> ACTIVE{Active current version?}
     ACTIVE -->|no| HIDDEN[Unavailable]
-    ACTIVE -->|yes| LINKED{Linked to validated streamed answer?}
+    ACTIVE -->|yes| LINKED{Validated saved link or valid owner-bound temporary reference?}
     LINKED -->|no| HIDDEN
     LINKED -->|yes| RESULT[ResolvedEvidenceSpan]
 ```
 
 `CanonicalEvidenceSpanSource` is a set of database facts, not an authorization result. The
 application service fails closed unless the span belongs to the trusted workspace, its document is
-active, its version is still current, and at least one validated statement in a streamed answer
-links to it. Every failed condition raises the same application error, so callers cannot distinguish
+active, its version is still current, and either a validated statement in a streamed answer
+links to it or the caller presents a valid [incognito reference](../../../../../docs/04-security-and-operations.md#incognito-research).
+Every failed condition raises the same application error, so callers cannot distinguish
 an unknown identifier from inaccessible or stale evidence.
 
 `ResolvedEvidenceSpan` contains the authorized domain span, its document identifier, and the title

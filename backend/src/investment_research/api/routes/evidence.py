@@ -78,7 +78,7 @@ def resolve_evidence_span(
         )
     response.headers["cache-control"] = "private, no-store"
     return EvidenceSpanResult(
-        evidence_span_id=span.id,
+        evidence_span_id=evidence_span_id,
         document_id=resolved.document_id,
         document_version_id=span.document_version_id,
         document_title=resolved.document_title,
@@ -90,6 +90,6 @@ def resolve_evidence_span(
         exact_text=span.exact_text,
         text_sha256=span.text_sha256,
         locator=locator,
-        viewer_url=f"/sources/{span.id}",
+        viewer_url=f"/sources/{evidence_span_id}",
         adjacency=resolved.adjacency,
     )

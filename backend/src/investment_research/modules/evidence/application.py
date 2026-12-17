@@ -1,8 +1,11 @@
 """Application service for fail-closed canonical evidence validation."""
 
+from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
-from uuid import UUID
+from threading import Lock
+from time import monotonic
+from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
@@ -79,8 +82,36 @@ def _span_adjacency(
 class ResolveEvidenceSpanService:
     """Authorize one exact citation against current canonical archive state."""
 
+    _TEMPORARY_LIMIT = 4096
+    _TEMPORARY_SECONDS = 3600
+
     def __init__(self, unit_of_work_factory: EvidenceReadUnitOfWorkFactory) -> None:
         self._unit_of_work_factory = unit_of_work_factory
+        self._temporary: OrderedDict[UUID, tuple[float, WorkspaceContext, UUID]] = OrderedDict()
+        self._lock = Lock()
+
+    def issue_incognito_reference(self, context: WorkspaceContext, span_id: UUID) -> UUID:
+        """Issue a local, identity-bound reference for a validated outgoing citation."""
+        with self._lock:
+            now = monotonic()
+            while self._temporary and (
+                len(self._temporary) >= self._TEMPORARY_LIMIT
+                or next(iter(self._temporary.values()))[0] <= now
+            ):
+                self._temporary.popitem(last=False)
+            reference = uuid4()
+            self._temporary[reference] = (now + self._TEMPORARY_SECONDS, context, span_id)
+            return reference
+
+    def _temporary_span(self, context: WorkspaceContext, reference: UUID) -> UUID | None:
+        with self._lock:
+            entry = self._temporary.get(reference)
+            if entry is None:
+                return None
+            expires, owner, span_id = entry
+            if expires <= monotonic() or owner != context:
+                raise EvidenceSpanUnavailableError("evidence span is unavailable")
+            return span_id
 
     def resolve(
         self,
@@ -89,18 +120,21 @@ class ResolveEvidenceSpanService:
     ) -> ResolvedEvidenceSpan:
         """Return one current validated span or the uniform unavailable outcome."""
 
+        temporary = self._temporary_span(context, evidence_span_id)
+        span_id = temporary or evidence_span_id
         with self._unit_of_work_factory() as unit_of_work:
             source = unit_of_work.evidence_spans.get_span_source(
                 context,
-                evidence_span_id,
+                span_id,
             )
 
         if (
             source is None
+            or source.span.id != span_id
             or source.span.workspace_id != context.workspace_id
             or source.document_lifecycle_state is not DocumentLifecycleState.ACTIVE
             or source.document_current_version_id != source.span.document_version_id
-            or not source.linked_to_streamed_answer
+            or (temporary is None and not source.linked_to_streamed_answer)
         ):
             raise EvidenceSpanUnavailableError("evidence span is unavailable")
 

@@ -160,6 +160,8 @@ flowchart LR
 ```
 
 The evidence route accepts no workspace identifier and exposes no object-storage location. It maps
-unknown, foreign, stale, and unlinked span identifiers to the same `404 NOT_FOUND` response. A
+unknown, foreign, stale, expired and unlinked canonical identifiers to the same `404 NOT_FOUND`
+response. Incognito citations use [temporary references](../../../../../docs/04-security-and-operations.md#incognito-research)
+issued only for validated output. A
 successful response identifies the exact immutable document version, page, character range, text,
 and hash, and its viewer target points back through the protected original-document route.

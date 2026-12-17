@@ -203,6 +203,15 @@ answer excerpts with span references in POST bodies. The API treats these as unt
 replaces span IDs with local aliases for providers and does not persist this context. Temporary responses use private, no-store caching. Avoid logging request bodies,
 SQL parameters or model payloads in proxies, drivers and monitoring tools.
 
+The local single-process API issues a random UUID for each validated incognito citation.
+Only the span ID, trusted user and workspace IDs, and expiry are mapped in memory.
+The mapping expires after one hour, is capped at 4,096 entries with oldest-first eviction,
+and is lost on API restart. Expired entries are reclaimed on issuance. The browser
+can reopen a citation in a separate tab within that lifetime, including after leaving
+the chat. Every read rechecks the owner, workspace, active document and current version.
+An unlinked canonical span ID alone grants no access. Multi-process deployment would
+require a shared expiry mechanism before enabling this feature.
+
 This is a content retention control for the application. Scope filters, retrieval metadata,
 canonical archive spans and provider accounting can still reveal research interests.
 Provider processing and retention policies still apply. Explicit downloads, copied prompts,

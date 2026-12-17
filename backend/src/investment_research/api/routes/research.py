@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
@@ -59,6 +59,7 @@ from investment_research.api.research_diagnostics import (
 )
 from investment_research.api.routes.conversations import conversation_api_error, require_incognito
 from investment_research.infrastructure.logging import current_request_id
+from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -150,6 +151,7 @@ def get_research_models(
 def build_research_stream_events(
     result: ValidatedAnswerResult,
     *,
+    citation_ids: Mapping[UUID, UUID] | None = None,
     diagnostic: ResearchRejectionDiagnostic | None = None,
     provider_usage: ResearchUsageSummary | None = None,
 ) -> tuple[ResearchStreamEvent, ...]:
@@ -210,7 +212,11 @@ def build_research_stream_events(
             AnswerCitationEvent(
                 research_request_id=request_id,
                 statement_id=statement.id,
-                evidence_span_id=relationship.evidence_span_id,
+                evidence_span_id=(
+                    citation_ids[relationship.evidence_span_id]
+                    if citation_ids is not None
+                    else relationship.evidence_span_id
+                ),
                 relationship=ApiEvidenceRelationship(relationship.relationship.value),
                 display_order=relationship.display_order,
                 retrieval_rank=result.citation_context_ranks.get(relationship.id),
@@ -452,6 +458,7 @@ async def stream_research_events(
     *,
     rejection_details_enabled: bool = False,
     support_warnings_enabled: bool = False,
+    citations: ResolveEvidenceSpanService | None = None,
     usage_service: ReadResearchUsageService | None = None,
     turn: _ConversationTurnRun | None = None,
 ) -> AsyncGenerator[bytes]:
@@ -524,8 +531,20 @@ async def stream_research_events(
                 )
             except SQLAlchemyError, ValidationError:
                 logger.warning("research.usage_summary_unavailable")
+        citation_ids = None
+        if retrieval_input.incognito and result.answer.state is AnswerState.STREAMED:
+            if citations is None or result.answer.workspace_id != context.workspace_id:
+                raise RuntimeError("incognito citation resolution unavailable")
+            citation_ids = {
+                span.id: citations.issue_incognito_reference(context, span.id)
+                for span in result.evidence_spans
+                if span.workspace_id == context.workspace_id
+            }
         return build_research_stream_events(
-            result, diagnostic=rejection_diagnostic, provider_usage=provider_usage
+            result,
+            citation_ids=citation_ids,
+            diagnostic=rejection_diagnostic,
+            provider_usage=provider_usage,
         )
 
     async for frame in _stream_channel(channel, produce, http_request_id):
@@ -736,6 +755,7 @@ def answer_research_request(
             retrieval_input,
             current_request_id(),
             support_warnings_enabled=True,
+            citations=container.resolve_evidence_span_service,
             rejection_details_enabled=not request.incognito
             and (
                 container.settings.research_profile == "m1-5-citable-units"

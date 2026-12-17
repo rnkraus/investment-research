@@ -155,6 +155,50 @@ def test_resolve_keeps_unknown_publication_date_instead_of_using_capture_time() 
     assert result.published_at is None
 
 
+def test_temporary_reference_is_scoped_and_never_opens_the_canonical_id() -> None:
+    source = make_source().model_copy(update={"linked_to_streamed_answer": False})
+    service, uow = make_service(source)
+    owner = make_context()
+    reference = service.issue_incognito_reference(owner, SPAN_ID)
+    assert reference != SPAN_ID
+    for field in ("user_id", "workspace_id"):
+        with pytest.raises(EvidenceSpanUnavailableError):
+            service.resolve(owner.model_copy(update={field: FOREIGN_WORKSPACE_ID}), reference)
+    assert not uow.reader.calls
+    for _ in range(2):
+        assert service.resolve(owner, reference).span == source.span
+    with pytest.raises(EvidenceSpanUnavailableError):
+        service.resolve(owner, SPAN_ID)
+    for change in (
+        {"document_current_version_id": OTHER_VERSION_ID},
+        {"document_lifecycle_state": "DELETED"},
+        {"span": make_span(workspace_id=FOREIGN_WORKSPACE_ID)},
+    ):
+        uow.reader.result = source.model_copy(update=change)
+        with pytest.raises(EvidenceSpanUnavailableError):
+            service.resolve(owner, reference)
+    uow.reader.result = None
+    with pytest.raises(EvidenceSpanUnavailableError):
+        service.resolve(owner, reference)
+
+
+def test_incognito_references_expire_and_evict_oldest(monkeypatch: pytest.MonkeyPatch) -> None:
+    service, _ = make_service(make_source())
+    owner = make_context()
+    now = 100.0
+    monkeypatch.setattr("investment_research.modules.evidence.application.monotonic", lambda: now)
+    monkeypatch.setattr(service, "_TEMPORARY_LIMIT", 1)
+    first = service.issue_incognito_reference(owner, SPAN_ID)
+    second = service.issue_incognito_reference(owner, SPAN_ID)
+    with pytest.raises(EvidenceSpanUnavailableError):
+        service.resolve(owner, first)
+    assert service.resolve(owner, second).span.id == SPAN_ID
+    now += 3600
+    with pytest.raises(EvidenceSpanUnavailableError):
+        service.resolve(owner, second)
+    assert service.resolve(owner, SPAN_ID).span.id == SPAN_ID
+
+
 @pytest.mark.parametrize(
     ("tail", "ends_block", "following_whitespace"),
     [(" \nA separate sentence.", False, " \n"), ("\n\n", True, "\n\n")],
