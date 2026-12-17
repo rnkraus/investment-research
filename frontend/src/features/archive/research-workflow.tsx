@@ -733,43 +733,6 @@ export function ResearchWorkflow({
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-subtle">
               {archiveCopy.research.description}
             </p>
-
-            {!hasPrevious &&
-              !question.trim() &&
-              submittedScope === undefined &&
-              !errorMessage && (
-                <div className="mx-auto mt-6 grid max-w-lg gap-2">
-                  {archiveCopy.research.starters.map((prompt) => (
-                    <button
-                      type="button"
-                      key={prompt}
-                      disabled={isBusy}
-                      className="group flex items-center justify-between gap-4 rounded-xl border border-line px-4 py-3 text-left text-sm text-muted transition-colors hover:border-accent-deep hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
-                      onClick={() => {
-                        setSpellingEdits(undefined);
-                        setQuestion(prompt);
-                        document.getElementById(questionInputId)?.focus();
-                      }}
-                    >
-                      {prompt}
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 16 16"
-                        className="shrink-0 text-subtle group-hover:text-accent"
-                        aria-hidden="true"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <path d="M4 12 12 4M4 4h8v8" />
-                      </svg>
-                    </button>
-                  ))}
-                </div>
-              )}
           </div>
           {incognito ? (
             <IncognitoTurns
