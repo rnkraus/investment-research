@@ -52,6 +52,81 @@ async function askQuestion(page: Page, question: string, statement: string) {
   await expect(page.getByText("Evidence coverage: COMPLETE")).toBeVisible();
 }
 
+async function verifySavedChat(page: Page) {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const chats = page.getByRole("tab", { name: "Chats" });
+  const field = page.getByLabel("Research question");
+  const thread = page.getByTestId("research-scroll");
+  const submissions: string[] = [];
+  page.on("request", (request) => {
+    if (
+      request.method() === "POST" &&
+      new URL(request.url()).pathname === "/api/v1/research-requests"
+    )
+      submissions.push(request.postDataJSON().question);
+  });
+
+  await chats.click();
+  await button("New chat").click();
+  await expect(
+    page.getByText(/This local runtime uses deterministic research/),
+  ).toBeVisible();
+  await askQuestion(page, TEXT_QUESTION, TEXT_STATEMENT);
+  await expect(button("Refresh chat")).toBeEnabled();
+  await button("Show citation 1").click();
+  await expect(thread.getByText(TEXT_EVIDENCE, { exact: true })).toBeVisible();
+  const href = await thread
+    .getByRole("link", { name: /^Open original source:/ })
+    .getAttribute("href");
+  expect(href).toMatch(/^\/sources\//);
+
+  // The fixture only supports the original question, never the projected year.
+  await field.fill("And in 2027?");
+  await button("Ask the archive").click();
+  const interpretation = (year: number) =>
+    TEXT_QUESTION.replace("?", ` in ${year}?`);
+  await expect(
+    page.getByText(interpretation(2027), { exact: true }),
+  ).toBeVisible();
+  expect(submissions).toEqual([TEXT_QUESTION]);
+  await button("Use interpretation").click();
+  await expect(
+    thread.getByText("Insufficient evidence", { exact: true }),
+  ).toBeVisible();
+  await expect(button("Refresh chat")).toBeEnabled();
+  await expect(thread.getByText(TEXT_STATEMENT, { exact: true })).toHaveCount(
+    1,
+  );
+
+  await page.reload();
+  await chats.click();
+  await button(TEXT_QUESTION).click();
+  const stored = thread.getByRole("article");
+  await expect(stored).toHaveCount(2);
+  await expect(stored.first()).toContainText(TEXT_STATEMENT);
+  await stored.first().getByText("1 citation", { exact: true }).click();
+  await expect(stored.first().getByRole("link")).toHaveAttribute("href", href!);
+  await expect(stored.last()).toContainText("And in 2027?");
+  await expect(stored.last().getByRole("link")).toHaveCount(0);
+  await stored.last().getByText("Search interpretation").click();
+  await expect(stored.last()).toContainText(interpretation(2027));
+
+  await field.fill("And in 2028?");
+  await button("Ask the archive").click();
+  await expect(
+    page.getByText(interpretation(2028), { exact: true }),
+  ).toBeVisible();
+  await page
+    .getByRole("status")
+    .filter({ hasText: interpretation(2028) })
+    .getByRole("button", { name: "Reset context" })
+    .click();
+  await expect(field).toHaveValue("And in 2028?");
+  await expect(button("Use interpretation")).toHaveCount(0);
+  expect(submissions).toEqual([TEXT_QUESTION, "And in 2027?"]);
+}
+
 async function openCitation(page: Page): Promise<Page> {
   await page.getByRole("link", { name: /^Open original source:/ }).click();
   const preview = page.getByRole("complementary", { name: "Source preview" });
@@ -170,9 +245,11 @@ test.describe("M1 visible browser journey", () => {
       }),
     });
     await source.getByLabel(`Actions for ${PDF_TITLE}`).click();
-    await source.getByText("Edit source attribution", { exact: true }).click();
-    const author = source.getByLabel("Author or organization (optional)");
-    const handle = source.getByLabel("Username (optional)");
+    await source.getByRole("button", { name: "Edit document info" }).click();
+    const info = page.getByTestId("document-info");
+    await info.getByText("Edit source attribution", { exact: true }).click();
+    const author = info.getByLabel("Author or organization (optional)");
+    const handle = info.getByLabel("Username (optional)");
     await expect(author).toHaveValue("Northstar Research");
     await expect(handle).toHaveValue("@NorthstarIR");
     await author.fill("Northstar Investor Relations");
@@ -183,12 +260,13 @@ test.describe("M1 visible browser journey", () => {
       ),
     ).toBe(true);
     await handle.fill("@NorthstarPR");
-    await source
-      .getByRole("button", { name: "Save source attribution" })
-      .click();
+    await info.getByRole("button", { name: "Save source attribution" }).click();
     await expect(
       page.getByText(`Document updated: ${PDF_TITLE}`, { exact: true }),
     ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Close document", exact: true })
+      .click();
     await page
       .locator("summary")
       .getByText("Northstar Investor Relations (@NorthstarPR)", { exact: true })
@@ -201,7 +279,9 @@ test.describe("M1 visible browser journey", () => {
       })
       .check();
     await askQuestion(page, PDF_QUESTION, PDF_STATEMENT);
-    await page.getByText("Show cited text", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Show citation 1", exact: true })
+      .click();
     await expect(page.getByText(PDF_EVIDENCE, { exact: true })).toBeVisible();
     await expect(
       page
@@ -289,26 +369,25 @@ test.describe("M1 visible browser journey", () => {
       })
       .check();
     await askQuestion(page, PDF_QUESTION, PDF_STATEMENT);
-    await page.getByText("Show cited text", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Show citation 1", exact: true })
+      .click();
     await expect(page.getByText(PDF_EVIDENCE, { exact: true })).toBeVisible();
 
-    const filter = page.getByRole("searchbox", { name: "Author or username" });
-    const find = page.getByRole("button", {
-      name: "Find authors or usernames",
-    });
+    const filter = page.getByRole("combobox", { name: "Author or username" });
     await filter.fill("Northstar Research");
-    await find.click();
     await expect(
       page.getByText("No matching authors or usernames."),
     ).toBeVisible();
+    await filter.fill("northstar");
+    await expect(
+      page.getByRole("option", { name: "@NorthstarPR", exact: true }),
+    ).toBeVisible();
     await filter.fill("@northstar");
-    await find.click();
     await page
-      .getByRole("button", { name: "@NorthstarPR", exact: true })
+      .getByRole("option", { name: "@NorthstarPR", exact: true })
       .click();
-    await expect(page.getByText("Username:", { exact: false })).toContainText(
-      "@NorthstarPR",
-    );
+    await expect(filter).toHaveValue("@NorthstarPR");
     const researchRequest = page.waitForRequest(
       (request) =>
         request.method() === "POST" &&
@@ -364,22 +443,27 @@ test.describe("M1 visible browser journey", () => {
       }),
     });
     await source.getByLabel(`Actions for ${TEXT_TITLE}`).click();
-    await source.getByText("Edit source attribution", { exact: true }).click();
-    const handle = source.getByLabel("Username (optional)");
+    await source.getByRole("button", { name: "Edit document info" }).click();
+    const info = page.getByTestId("document-info");
+    await info.getByText("Edit source attribution", { exact: true }).click();
+    const handle = info.getByLabel("Username (optional)");
     await expect(handle).toHaveValue("NorthstarNews");
     await handle.clear();
-    await source
-      .getByRole("button", { name: "Save source attribution" })
-      .click();
+    await info.getByRole("button", { name: "Save source attribution" }).click();
     await expect(
       page.getByText(`Document updated: ${TEXT_TITLE}`, { exact: true }),
     ).toBeVisible();
+    await page
+      .getByRole("button", { name: "Close document", exact: true })
+      .click();
     await expect(
       source.getByText("@NorthstarNews", { exact: true }),
     ).toHaveCount(0);
 
     await askQuestion(page, TEXT_QUESTION, TEXT_STATEMENT);
-    await page.getByText("Show cited text", { exact: true }).click();
+    await page
+      .getByRole("button", { name: "Show citation 1", exact: true })
+      .click();
     await expect(page.getByText(TEXT_EVIDENCE, { exact: true })).toBeVisible();
 
     const sourcePage = await openCitation(page);
@@ -393,6 +477,8 @@ test.describe("M1 visible browser journey", () => {
     await expect(highlight).toHaveText(TEXT_EVIDENCE);
     await expect(highlight).toHaveCount(1);
     await expect(sourcePage.locator("pre")).toHaveText(sourceText);
+    await sourcePage.close();
+    await verifySavedChat(page);
   });
 
   test("saved-source selection survives hiding and pagination and clears safely", async ({
@@ -579,7 +665,12 @@ test.describe("M1 visible browser journey", () => {
     await expect(
       page.getByRole("button", { name: "Clear selection", exact: true }),
     ).toBeDisabled();
-    await page.getByText("Catalog source 1", { exact: true }).click();
+    await page
+      .getByRole("checkbox", {
+        name: "Select document: Catalog source 1",
+        exact: true,
+      })
+      .check();
     await expect(
       page.getByRole("checkbox", {
         name: "Select document: Catalog source 1",
@@ -587,6 +678,16 @@ test.describe("M1 visible browser journey", () => {
       }),
     ).toBeChecked();
 
+    const titleButton = page
+      .getByTestId("documents-scroll")
+      .getByRole("button", { name: "Catalog source 1", exact: true });
+    await titleButton.click();
+    await expect(page.locator("#workspace-content pre")).toHaveText(
+      "Saved text: <script>not executable</script> 🧪\n",
+    );
+    await page
+      .getByRole("button", { name: "Close document", exact: true })
+      .click();
     await page.getByLabel("Actions for Catalog source 1").click();
     const popupPromise = page.waitForEvent("popup");
     await page

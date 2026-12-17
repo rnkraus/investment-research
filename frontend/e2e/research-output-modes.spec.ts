@@ -85,8 +85,9 @@ async function routeResearch(
 
 async function submit(page: Page, mode: string, button: string) {
   await page.goto("/");
-  await page.getByText(/· Search settings/).click();
-  await page.getByRole("radio", { name: mode }).check();
+  await page
+    .getByLabel("Result", { exact: true })
+    .selectOption({ label: mode });
   await page.getByLabel("Research question").fill(QUESTION);
   await page.getByRole("button", { name: button, exact: true }).click();
 }
@@ -303,12 +304,29 @@ test("focus selection stays separate from exclusive search and survives a result
   await page.goto("/");
   const focus = (i: number) =>
     page.getByRole("button", { name: "Focus: Example " + i, exact: true });
-  for (const i of [0, 1, 2]) await focus(i).click();
+  await focus(0).click();
+  const priority = (i: number) =>
+    page.getByRole("checkbox", {
+      name: "Prioritize: Example " + i,
+      exact: true,
+    });
+  await expect(priority(0)).toBeChecked();
+  await priority(1).check();
+  await expect(focus(1)).toHaveAttribute("aria-pressed", "true");
+  await focus(2).click();
+  await expect(priority(3)).toBeDisabled();
+  await page
+    .getByRole("button", {
+      name: "Remove filter: Focus · Example 2",
+      exact: true,
+    })
+    .click();
+  await expect(priority(2)).not.toBeChecked();
+  await focus(2).click();
   await expect(focus(3)).toBeDisabled();
   await page.getByRole("button", { name: "Remove focus: Example 2" }).click();
   await expect(focus(3)).toBeEnabled();
-  await page.getByText(/· Search settings/).click();
-  await page.getByRole("radio", { name: "Sources only" }).check();
+  await page.getByLabel("Result", { exact: true }).selectOption("sources_only");
   await page.getByLabel("Research question").fill(QUESTION);
   const request = page.waitForRequest("**/api/v1/research-requests");
   const submitButton = page.getByRole("button", {
@@ -331,4 +349,23 @@ test("focus selection stays separate from exclusive search and survives a result
   await expect(page.getByTestId("sources-only")).toHaveCount(0);
   await page.getByRole("button", { name: "Clear focus" }).click();
   await expect(focus(0)).toHaveAttribute("aria-pressed", "false");
+  await page
+    .getByRole("checkbox", {
+      name: "Include in search: Example 1",
+      exact: true,
+    })
+    .check();
+  await expect(
+    page.getByRole("checkbox", {
+      name: "Select document: Example 1",
+      exact: true,
+    }),
+  ).toBeChecked();
+  await page
+    .getByRole("button", { name: "Reset context", exact: true })
+    .click();
+  await expect(
+    page.getByRole("radio", { name: "All saved documents" }),
+  ).toBeChecked();
+  await expect(page.getByLabel("Research question")).toHaveValue(QUESTION);
 });

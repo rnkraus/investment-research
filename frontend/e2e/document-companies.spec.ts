@@ -110,6 +110,9 @@ test("a document can save company selections and recover from a conflicting edit
   await page.goto("/");
   await page.getByLabel("Actions for Synthetic source").click();
   await page
+    .getByRole("button", { name: "Edit document info", exact: true })
+    .click();
+  await page
     .getByRole("button", { name: "Edit companies for Synthetic source" })
     .click();
   const editor = page.getByRole("region", {
@@ -140,6 +143,9 @@ test("a document can save company selections and recover from a conflicting edit
   await expect(
     page.getByText("Document updated: Synthetic source"),
   ).toBeVisible();
+  await page
+    .getByRole("button", { name: "Close document", exact: true })
+    .click();
   await expect(
     page.getByText("Blue Ridge (BLRG)", { exact: true }),
   ).toBeVisible();
@@ -147,6 +153,9 @@ test("a document can save company selections and recover from a conflicting edit
   await page
     .getByLabel("Actions for Synthetic source")
     .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Edit document info", exact: true })
     .click();
   await page
     .getByRole("button", { name: "Edit companies for Synthetic source" })
@@ -211,7 +220,6 @@ test("company and publication filters scope the catalog and research even when d
     });
   });
   await context.route("**/api/v1/companies?*", (route) => {
-    expect(new URL(route.request().url()).searchParams.get("q")).toBe("BLRG");
     return route.fulfill({ json: { items: [created], next_cursor: null } });
   });
   await context.route("**/api/v1/research-requests/models", (route) =>
@@ -239,16 +247,29 @@ test("company and publication filters scope the catalog and research even when d
 
   await page.goto("/");
   await expect(
-    page.getByText(otherSource.title, { exact: true }),
+    page
+      .getByTestId("documents-scroll")
+      .getByText(otherSource.title, { exact: true }),
   ).toBeVisible();
-  await page.getByLabel("Find a company by name or ticker").fill("BLRG");
-  await page.getByRole("button", { name: "Find companies" }).click();
-  await page.getByRole("button", { name: "Blue Ridge (BLRG)" }).click();
-  await expect(page.getByText(otherSource.title, { exact: true })).toHaveCount(
-    0,
-  );
+  const companyFilter = page.getByLabel("Find a company by name or ticker");
+  await companyFilter.click();
+  const blueRidge = page.getByRole("option", { name: "Blue Ridge (BLRG)" });
+  await expect(blueRidge).toBeVisible();
+  await companyFilter.fill("Ridge");
+  await expect(page.getByText("No matching companies.")).toBeVisible();
+  await companyFilter.fill("blr");
+  await expect(blueRidge).toBeVisible();
+  await companyFilter.press("ArrowDown");
+  await companyFilter.press("Enter");
   await expect(
-    page.getByText(filteredSource.title, { exact: true }),
+    page
+      .getByTestId("documents-scroll")
+      .getByText(otherSource.title, { exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page
+      .getByTestId("documents-scroll")
+      .getByText(filteredSource.title, { exact: true }),
   ).toBeVisible();
   await page.getByLabel("Published from").fill("2026-12-01");
   await page.getByLabel("Published through").fill("2026-11-30");
@@ -280,9 +301,7 @@ test("company and publication filters scope the catalog and research even when d
   await page.getByLabel("Processing status").selectOption("NO_STATUS");
   await listFiltered;
   await page.getByRole("button", { name: "Hide documents" }).click();
-  await expect(
-    page.getByText("Blue Ridge (BLRG)", { exact: true }),
-  ).toBeVisible();
+  await expect(companyFilter).toHaveValue("Blue Ridge (BLRG)");
   await page
     .getByLabel("Research question")
     .fill("What did Blue Ridge report?");
@@ -300,15 +319,21 @@ test("company and publication filters scope the catalog and research even when d
   await page.getByRole("button", { name: "Clear company filter" }).click();
   await page.getByRole("button", { name: "Show documents" }).click();
   await expect(
-    page.getByText(filteredSource.title, { exact: true }),
+    page
+      .getByTestId("documents-scroll")
+      .getByText(filteredSource.title, { exact: true }),
   ).toBeVisible();
-  await expect(page.getByText(otherSource.title, { exact: true })).toHaveCount(
-    0,
-  );
+  await expect(
+    page
+      .getByTestId("documents-scroll")
+      .getByText(otherSource.title, { exact: true }),
+  ).toHaveCount(0);
   await page.getByLabel("Source format").selectOption("");
   await page.getByLabel("Processing status").selectOption("");
   await page.getByRole("button", { name: "Clear dates" }).click();
   await expect(
-    page.getByText(otherSource.title, { exact: true }),
+    page
+      .getByTestId("documents-scroll")
+      .getByText(otherSource.title, { exact: true }),
   ).toBeVisible();
 });
