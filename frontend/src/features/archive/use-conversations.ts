@@ -16,6 +16,7 @@ type Active = {
   title: string;
   turns: readonly Turn[];
   waiting?: boolean;
+  incognito?: boolean;
 };
 const blank = (): Active => ({
   key: "draft-" + crypto.randomUUID(),
@@ -35,7 +36,12 @@ function period(value: string) {
 }
 
 export function useConversations(onSwitch: (detail?: Conversation) => void) {
-  const [active, setActive] = useState<Active>();
+  const [active, setActive] = useState<Active>({
+    key: "draft-initial",
+    title: "New chat",
+    turns: [],
+  });
+  const [privateDraft, setPrivateDraft] = useState("");
   const [rows, setRows] = useState<readonly Summary[]>([]);
   const [cursor, setCursor] = useState<string | null>();
   const [loading, setLoading] = useState(false);
@@ -70,10 +76,11 @@ export function useConversations(onSwitch: (detail?: Conversation) => void) {
       if (!request.signal.aborted) setListError(true);
     }
   }
-  function switchTo(next?: Active, detail?: Conversation) {
+  function switchTo(next: Active, detail?: Conversation) {
     read.current?.abort();
     setLoading(false);
     setError("");
+    setPrivateDraft("");
     setActive(next);
     onSwitch(detail);
   }
@@ -129,8 +136,9 @@ export function useConversations(onSwitch: (detail?: Conversation) => void) {
       setWriting(false);
     }
   }
-  const key = active?.id ?? active?.key ?? "standalone";
+  const key = active.id ?? active.key;
   function draft(text: string) {
+    if (active.incognito) return setPrivateDraft(text);
     setDrafts((old) => ({ ...old, [key]: text }));
   }
   function admitted(event: Admission) {
@@ -178,7 +186,7 @@ export function useConversations(onSwitch: (detail?: Conversation) => void) {
     setDrafts({});
     setRows([]);
     setCursor(null);
-    switchTo();
+    switchTo(blank());
     void refresh();
   }
   return {
@@ -198,9 +206,15 @@ export function useConversations(onSwitch: (detail?: Conversation) => void) {
     open,
     create,
     change,
-    standalone: () => switchTo(),
+    incognito: () =>
+      switchTo({
+        key: "incognito",
+        title: "Incognito chat",
+        incognito: true,
+        turns: [],
+      }),
     purge,
-    question: drafts[key] ?? "",
+    question: active.incognito ? privateDraft : (drafts[key] ?? ""),
     draft,
     admitted,
     sync,

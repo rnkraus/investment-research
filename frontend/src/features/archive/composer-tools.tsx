@@ -13,7 +13,7 @@ const choices = [
   [
     "ai",
     "AI-assisted",
-    "Use a model for unclear follow-ups. May add cost and latency.",
+    "Use rules first, then let Luna clarify eligible questions automatically. This may incur a charge.",
   ],
 ] as const;
 
@@ -127,7 +127,7 @@ export function ComposerTools({
               value={value}
               aria-label={label}
               checked={mode === value}
-              disabled={(!onModeChange && value !== "off") || value === "ai"}
+              disabled={!onModeChange && value !== "off"}
               onChange={() => onModeChange?.(value)}
               className="mt-1 self-start accent-accent"
             />
@@ -141,7 +141,7 @@ export function ComposerTools({
         ))}
         <p className="mt-2 border-t border-line pt-3 text-xs leading-5 text-subtle">
           {onModeChange
-            ? "Standard uses rules only. AI-assisted resolution is not enabled."
+            ? "Only the last search question and your follow-up are sent to Luna for rewriting."
             : "Follow-ups require a connected chat history. This workspace currently handles each question independently."}
         </p>
       </Tool>

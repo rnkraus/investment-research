@@ -1,6 +1,6 @@
 """Workspace-scoped conversation listing, stored history, rename, and permanent deletion.
 
-Every endpoint reads stored records only; none retrieves, generates, or calls a provider.
+Only temporary follow-up resolution may request an accounted provider rewrite.
 """
 
 from typing import Annotated, Any
@@ -19,12 +19,14 @@ from investment_research.api.conversation_contracts import (
     ConversationSummary,
     InvalidConversationCursorError,
     ResolveConversationInput,
+    ResolveIncognitoInput,
     decode_conversation_cursor,
     encode_conversation_cursor,
     to_conversation_detail,
     to_conversation_summary,
 )
 from investment_research.api.dependencies import (
+    ContainerDependency,
     ManageConversationsServiceDependency,
     ReadConversationHistoryServiceDependency,
     ResolveConversationServiceDependency,
@@ -39,7 +41,11 @@ from investment_research.modules.research.conversations import (
     ConversationSubmissionConflictError,
     ConversationTurnLimitError,
 )
-from investment_research.modules.research.follow_up_service import ClarificationRequiredError
+from investment_research.modules.research.follow_up import FollowUpResolution
+from investment_research.modules.research.follow_up_service import (
+    ClarificationRequiredError,
+    RewriteFailure,
+)
 
 
 def conversation_api_error(error: ConversationError) -> ApiError:
@@ -49,7 +55,15 @@ def conversation_api_error(error: ConversationError) -> ApiError:
         return ApiError(
             status_code=409,
             code=ErrorCode.CLARIFICATION_REQUIRED,
-            message=f"{error.reason.value}: clarify the question or reset the context.",
+            message={
+                RewriteFailure.UNAVAILABLE: "AI rewriting was unavailable or already attempted. "
+                "Edit the question or reset the context.",
+                RewriteFailure.NO_PROPOSAL: "Luna returned no usable search question. "
+                "Add more detail or reset the context.",
+                RewriteFailure.REJECTED: "The rewrite failed safety or format checks. "
+                "Edit the question or reset the context.",
+                None: f"{error.reason.value}: clarify the question or reset the context.",
+            }[error.rewrite_failure],
         )
     if isinstance(error, ConversationNotFoundError):
         return ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="conversation not found")
@@ -136,6 +150,44 @@ def list_conversations(
         if page.next_after is None
         else encode_conversation_cursor(*page.next_after),
     )
+
+
+def require_incognito(container: ContainerDependency) -> None:
+    """Fail before any paid operation when an unsafe diagnostic sink is enabled."""
+    if container.settings.local_model_failure_output:
+        raise ApiError(
+            status_code=422,
+            code=ErrorCode.INVALID_REQUEST,
+            message="Incognito requires raw model diagnostics to be disabled.",
+        )
+
+
+@router.post("/incognito/resolve", responses=_ERRORS, dependencies=[Depends(require_incognito)])
+def resolve_incognito(
+    payload: ResolveIncognitoInput,
+    resolver: ResolveConversationServiceDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> FollowUpResolution:
+    """Resolve untrusted temporary context without reading or writing conversation history."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return resolver.resolve_incognito(
+            context,
+            payload.question,
+            payload.previous_search,
+            payload.context.research_scope(),
+            payload.submission_key,
+            payload.ai_assisted,
+        )
+    except ConversationError as error:
+        raise conversation_api_error(error) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="temporary follow-up could not be resolved",
+        ) from None
 
 
 @router.post(

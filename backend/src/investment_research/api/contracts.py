@@ -316,6 +316,9 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
             "shared research context and never generate or validate an answer"
         ),
     )
+    incognito: bool = Field(
+        default=False, strict=True, description="Do not store question or answer text."
+    )
     conversation: ResearchConversationInput | None = Field(
         default=None,
         description=(
@@ -325,6 +328,8 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
 
     @model_validator(mode="after")
     def require_luna_for_strategy(self) -> Self:
+        if self.incognito and self.conversation is not None:
+            raise ValueError("incognito research cannot be saved to a conversation")
         if self.luna_strategy is not None and not self.rerank_with_luna:
             raise ValueError("A Luna strategy requires Luna reranking")
         return self

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { startIncognito } from "./incognito";
 
 const DOCUMENT = "10000000-0000-4000-8000-000000000001";
 const VERSION = "10000000-0000-4000-8000-000000000002";
@@ -246,6 +247,7 @@ test("company and publication filters scope the catalog and research even when d
   });
 
   await page.goto("/");
+  await startIncognito(page);
   await expect(
     page
       .getByTestId("documents-scroll")

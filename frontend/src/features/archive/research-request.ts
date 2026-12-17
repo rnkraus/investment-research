@@ -36,6 +36,10 @@ export const SEARCH_MODES = [
 
 export type SearchMode = (typeof SEARCH_MODES)[number];
 
+export function defaultSearchMode(options?: ResearchModelOptions): SearchMode {
+  return options?.luna_reranking_enabled ? "pointwise" : "standard";
+}
+
 export function isSearchMode(value: string): value is SearchMode {
   return (SEARCH_MODES as readonly string[]).includes(value);
 }
@@ -46,6 +50,7 @@ export function isLunaSearchMode(mode: SearchMode): boolean {
 
 export interface ResearchRequestChoices {
   readonly question: string;
+  readonly incognito: boolean;
   readonly searchMode: SearchMode;
   readonly lexicalStrategy: LexicalSearchStrategy;
   readonly generationModel: ResearchModel;
@@ -76,6 +81,7 @@ export function buildResearchRequestInput(
   const { searchMode } = choices;
   return {
     question: choices.question,
+    incognito: choices.incognito,
     mode: choices.outputMode ?? "answer",
     lexical_strategy: options.provider_enabled
       ? choices.lexicalStrategy

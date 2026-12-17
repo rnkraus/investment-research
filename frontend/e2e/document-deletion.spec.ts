@@ -1,4 +1,5 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { startIncognito } from "./incognito";
 
 const FIRST = "10000000-0000-4000-8000-000000000001";
 const SECOND = "10000000-0000-4000-8000-000000000002";
@@ -151,11 +152,12 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     return route.fulfill({ json: receipt(id, complete) });
   });
   await page.goto("/");
+  await startIncognito(page);
   const ask = page.getByRole("button", {
     name: "Ask the archive",
     exact: true,
   });
-  await expect(ask).toBeEnabled();
+  await expect(ask).toBeDisabled();
   const question = page.getByLabel("Research question");
   const prompt = "What do these synthetic sources say?";
   const allDocuments = page.getByRole("radio", {
@@ -163,6 +165,7 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     exact: true,
   });
   await question.fill(prompt);
+  await expect(ask).toBeEnabled();
   await ask.click();
   const oldAnswer = page.getByRole("heading", {
     name: "Insufficient evidence",
@@ -226,8 +229,8 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
   await expect(ask).toBeDisabled();
   // Restoring the same scope and question must not revive a deleted result.
   await allDocuments.check();
-  await expect(ask).toBeEnabled();
   await question.fill(prompt);
+  await expect(ask).toBeEnabled();
   await expect(oldAnswer).toHaveCount(0);
   complete = true;
   await expect(
@@ -309,6 +312,7 @@ for (const status of [404, 409, 422, 500]) {
       return route.fulfill({ status: 404 });
     });
     await page.goto("/");
+    await startIncognito(page);
     const selected = page.getByRole("checkbox", {
       name: "Select document: Synthetic searchable source",
       exact: true,
@@ -343,7 +347,10 @@ for (const status of [404, 409, 422, 500]) {
     } else {
       await expect(deletionRejection(page)).toBeVisible();
       await expect(selected).toBeChecked();
-      await expect(question).toHaveValue(prompt);
+      await expect(question).toHaveValue("");
+      await expect(
+        page.getByTestId("research-scroll").getByText(prompt, { exact: true }),
+      ).toBeVisible();
       await expect(result).toBeVisible();
       expect(checks).toBe(0);
     }
@@ -475,6 +482,9 @@ test("expired automatic tracking is explicit and a manual check refreshes the st
   await page
     .getByRole("radio", { name: "All saved documents", exact: true })
     .check();
+  await page
+    .getByLabel("Research question")
+    .fill("What did the sources report?");
   await expect(
     page.getByRole("button", { name: "Ask the archive", exact: true }),
   ).toBeEnabled();

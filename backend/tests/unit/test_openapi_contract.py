@@ -32,6 +32,7 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/api/v1/companies/{company_id}",
         "/api/v1/companies/{company_id}/ticker",
         "/api/v1/conversations",
+        "/api/v1/conversations/incognito/resolve",
         "/api/v1/conversations/{conversation_id}",
         "/api/v1/conversations/{conversation_id}/resolve",
         "/api/v1/documents",

@@ -130,6 +130,7 @@ test("confirm a follow-up and reopen its cited answer without re-running history
     const input = route.request().postDataJSON();
     const current = requests.length === 0 ? turn : followUp;
     expect(input.question).toBe(current.question);
+    expect(input.conversation.ai_assisted).toBe(false);
     expect(input.conversation.expected_ordinal).toBe(current.ordinal);
     if (current.ordinal === 1)
       expect(input.conversation).toMatchObject({
@@ -198,6 +199,10 @@ test("confirm a follow-up and reopen its cited answer without re-running history
   await page.goto("/");
   await chats.click();
   await button("New chat").click();
+  await button("Follow-ups").click();
+  await expect(page.getByRole("radio", { name: "AI-assisted" })).toBeChecked();
+  await page.getByRole("radio", { name: "Standard" }).check();
+  await page.keyboard.press("Escape");
   await field.fill(turn.question);
   await button("Ask the archive").click();
   await expect(button("Refresh chat")).toBeEnabled();
@@ -220,6 +225,14 @@ test("confirm a follow-up and reopen its cited answer without re-running history
   await button("Corvane").click();
   await expect(page.getByText(turn.question, { exact: true })).toBeVisible();
   await expect(page.getByText(statement.text, { exact: true })).toBeVisible();
+  const info = button("Search interpretation");
+  const interpreted = page.getByText(followUp.search_question, { exact: true });
+  await expect(interpreted).toBeHidden();
+  await info.focus();
+  await expect(interpreted).toBeVisible();
+  await button("Edit question").click();
+  await expect(field).toHaveValue(followUp.search_question);
+  await expect(interpreted).toBeHidden();
   await page.getByText("1 citation", { exact: true }).click();
   await expect(page.locator(`a[href="/sources/${id(7)}"]`)).toBeVisible();
   await page.getByLabel("Actions for Corvane").click();
@@ -360,4 +373,341 @@ test("switch chats without leaking drafts or unavailable evidence", async ({
   await expect(page.getByText("Verified statement")).toHaveCount(0);
   await open("Corvane");
   await expect(field).toHaveValue("Unsent draft");
+});
+
+test("AI-assisted follow-ups run automatically and preserve the key on retry", async ({
+  page,
+}) => {
+  const keys: string[] = [];
+  const question = "How did it change in 2027?";
+  const token = "b".repeat(64);
+  await page.route("**/api/v1/conversations**", (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/resolve"))
+      return route.fulfill({
+        json: {
+          expected_ordinal: 1,
+          preview_token: token,
+          rewrite_eligible: true,
+          resolution: {
+            original_question: question,
+            decision: "CLARIFICATION_REQUIRED",
+            clarification: "AMBIGUOUS_REFERENCE",
+            search_question: null,
+          },
+        },
+      });
+    return route.fulfill({
+      json: url.endsWith(summary.id)
+        ? { ...summary, turns: [turn] }
+        : { items: [summary], next_cursor: null },
+    });
+  });
+  await page.route("**/api/v1/research-requests", (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.question).toBe(question);
+    expect(input.conversation).toMatchObject({
+      ai_assisted: true,
+      conversation_id: summary.id,
+      expected_ordinal: 1,
+      reset_context: false,
+      preview_token: token,
+    });
+    keys.push(input.conversation.submission_key);
+    if (keys.length === 1) return route.abort("connectionreset");
+    return route.fulfill({
+      status: 409,
+      json: {
+        error: {
+          code: "CLARIFICATION_REQUIRED",
+          message:
+            "Luna returned no usable search question. Add more detail or reset the context.",
+        },
+      },
+    });
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const field = page.getByLabel("Research question");
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await button("Corvane").click();
+  await button("Follow-ups").click();
+  await page.getByRole("radio", { name: "Standard" }).check();
+  await page.keyboard.press("Escape");
+  await field.fill(question);
+  await button("Ask the archive").click();
+  await expect(page.getByText("Clarification needed")).toBeVisible();
+  await expect(button("Use AI and search")).toHaveCount(0);
+  await button("Follow-ups").click();
+  await page.getByRole("radio", { name: "AI-assisted" }).check();
+  await page.keyboard.press("Escape");
+  expect(keys).toHaveLength(0);
+  await button("Ask the archive").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "before a response arrived",
+  );
+  await button("Ask the archive").click();
+  await expect(page.getByText("Clarification needed")).toBeVisible();
+  await expect(
+    page.getByText(/Luna returned no usable search question/),
+  ).toBeVisible();
+  await expect(field).toHaveValue(question);
+  await expect(button("Use AI and search")).toHaveCount(0);
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0]]);
+});
+
+test("AI metric switch exposes the saved interpretation on hover", async ({
+  page,
+}) => {
+  const prior = {
+    ...turn,
+    question: "How much ARR does IREN have in 2026 Q2?",
+  };
+  const follow = {
+    ...turn,
+    id: id(4),
+    ordinal: 1,
+    research_request_id: id(5),
+    question: "What about revenue?",
+    search_question: "What was IREN's revenue in Q2 2026?",
+  };
+  let submissions = 0;
+  await page.route("**/api/v1/conversations**", (route) => {
+    const url = route.request().url();
+    if (url.endsWith("/resolve"))
+      return route.fulfill({
+        json: {
+          expected_ordinal: 1,
+          preview_token: "a".repeat(64),
+          rewrite_eligible: true,
+          resolution: {
+            original_question: follow.question,
+            decision: "CLARIFICATION_REQUIRED",
+            clarification: "AMBIGUOUS_REFERENCE",
+            search_question: null,
+          },
+        },
+      });
+    return route.fulfill({
+      json: url.endsWith(summary.id)
+        ? { ...summary, turns: submissions ? [prior, follow] : [prior] }
+        : { items: [summary], next_cursor: null },
+    });
+  });
+  await page.route("**/api/v1/research-requests", (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.question).toBe(follow.question);
+    expect(input.conversation.ai_assisted).toBe(true);
+    submissions++;
+    const events = [
+      {
+        event: "research.turn",
+        conversation_id: summary.id,
+        turn_id: follow.id,
+        ordinal: 1,
+        state: "PENDING",
+        replayed: false,
+      },
+      {
+        event: "answer.insufficient",
+        coverage: "INSUFFICIENT",
+        message: "Insufficient evidence.",
+      },
+    ];
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: events
+        .map(
+          (event) =>
+            "event: " +
+            event.event +
+            "\ndata: " +
+            JSON.stringify({
+              ...event,
+              schema_version: "1.0",
+              research_request_id: follow.research_request_id,
+            }) +
+            "\n\n",
+        )
+        .join(""),
+    });
+  });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await button("Corvane").click();
+  await button("Follow-ups").click();
+  await expect(page.getByRole("radio", { name: "AI-assisted" })).toBeChecked();
+  await page.keyboard.press("Escape");
+  const field = page.getByLabel("Research question");
+  await field.fill(follow.question);
+  await button("Ask the archive").click();
+  const info = button("Search interpretation");
+  await expect(info).toBeVisible();
+  const text = page.getByText(follow.search_question, { exact: true });
+  await expect(text).toBeHidden();
+  await info.hover();
+  await expect(text).toBeVisible();
+  await button("Edit question").click();
+  await expect(field).toHaveValue(follow.search_question);
+  expect(submissions).toBe(1);
+});
+
+test("new chat shows four steps and incognito follow-ups stay out of history", async ({
+  page,
+}) => {
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const field = page.getByLabel("Research question");
+  await page.route("**/api/v1/research-requests/models", (route) =>
+    route.fulfill({
+      json: {
+        provider_enabled: true,
+        generation_models: ["gpt-6.2-sol", "gpt-6-luna"],
+        luna_reranking_enabled: true,
+        support_models: ["gpt-6.1-terra", "gpt-6-luna"],
+      },
+    }),
+  );
+  await page.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(summary.id)
+        ? { ...summary, turns: [turn] }
+        : { items: [], next_cursor: null },
+    }),
+  );
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const placements: unknown[] = [];
+  const privateQuestion = "Temporary question about revenue?";
+  const search = "Temporary question about revenue in 2027?";
+  await page.route("**/api/v1/conversations/incognito/resolve", (route) => {
+    const body = route.request().postDataJSON();
+    expect(body.previous_search).toBe(privateQuestion);
+    expect(body.question).toBe("And 2027?");
+    expect(body.ai_assisted).toBe(true);
+    return route.fulfill({
+      json: {
+        decision: "RESOLVED",
+        original_question: body.question,
+        search_question: search,
+        scope: filters,
+      },
+    });
+  });
+  await page.route("**/api/v1/research-requests", async (route) => {
+    const input = route.request().postDataJSON();
+    expect(input.generation_model).toBe("gpt-6-luna");
+    expect(input.support_model).toBe("gpt-6-luna");
+    expect(input.rerank_with_luna).toBe(true);
+    expect(input.luna_strategy).toBe("pointwise");
+    expect(input.incognito).toBe(placements.length > 0);
+    if (placements.length === 2) expect(input.question).toBe(search);
+    placements.push(input.conversation);
+    await gate;
+    const events = [
+      ...(input.conversation
+        ? [
+            {
+              event: "research.turn",
+              conversation_id: summary.id,
+              turn_id: turn.id,
+              ordinal: 0,
+              state: "PENDING",
+              replayed: false,
+            },
+          ]
+        : []),
+      {
+        event: "answer.insufficient",
+        coverage: "INSUFFICIENT",
+        message: "No supporting evidence.",
+      },
+    ];
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: events
+        .map(
+          (e) =>
+            "event: " +
+            e.event +
+            "\ndata: " +
+            JSON.stringify({
+              ...e,
+              schema_version: "1.0",
+              research_request_id: turn.research_request_id,
+            }) +
+            "\n\n",
+        )
+        .join(""),
+    });
+  });
+  await page.goto("/");
+  await expect(page.getByLabel("Answer model", { exact: true })).toHaveValue(
+    "gpt-6-luna",
+  );
+  await expect(
+    page.getByLabel("Evidence-check model", { exact: true }),
+  ).toHaveValue("gpt-6-luna");
+  await button("Search settings").click();
+  await expect(page.getByLabel("Search mode", { exact: true })).toHaveValue(
+    "pointwise",
+  );
+  await page.keyboard.press("Escape");
+  await field.fill("Independent draft");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  const research = page.getByRole("region", { name: "Ask the archive" });
+  const headerIcon = research.getByRole("button", { name: /incognito chat/i });
+  await expect(headerIcon).toHaveCount(0);
+  await expect(
+    research.getByRole("button", { name: "Start new chat" }),
+  ).toHaveCount(0);
+  const startIncognito = page
+    .getByRole("tabpanel", { name: "Chats" })
+    .getByRole("button", { name: "Start incognito chat" });
+  await button("New chat").click();
+  await field.fill(turn.question);
+  await button("Ask the archive").click();
+  try {
+    await expect.poll(() => placements.length).toBe(1);
+    expect(placements[0]).toMatchObject({ expected_ordinal: 0 });
+    await expect(
+      page.getByTestId("research-scroll").getByRole("listitem"),
+    ).toHaveCount(4);
+    await expect(startIncognito).toBeDisabled();
+  } finally {
+    release();
+  }
+  await expect(headerIcon).toHaveCount(0);
+  await startIncognito.click();
+  await expect(headerIcon).toBeVisible();
+  await expect(field).toHaveValue("");
+  await field.fill(privateQuestion);
+  await button("Ask the archive").click();
+  await expect(field).toHaveValue("");
+  await field.fill("And 2027?");
+  await button("Ask the archive").click();
+  await expect(field).toHaveValue("");
+  expect(placements.slice(1)).toEqual([undefined, undefined]);
+  await expect(
+    research.getByText(privateQuestion, { exact: true }),
+  ).toBeVisible();
+  await field.fill("Secret draft");
+  await research.getByRole("button", { name: "Leave incognito chat" }).click();
+  await expect(headerIcon).toHaveCount(0);
+  await expect(field).toHaveValue("");
+  await expect(page.getByText(privateQuestion, { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Secret draft")).toHaveCount(0);
+  await button("Independent draft").click();
+  await expect(field).toHaveValue("Independent draft");
+  await startIncognito.click();
+  await field.fill("Secret draft");
+  await page.reload();
+  await expect(field).toHaveValue("");
+  await expect(headerIcon).toHaveCount(0);
 });

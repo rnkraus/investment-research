@@ -3,6 +3,8 @@
 import type { Admission, Preview } from "@/lib/api/conversations";
 import type { Conversations } from "./use-conversations";
 import { ConversationTurns, Interpretation } from "./conversation-turns";
+import { IncognitoButton } from "./incognito-button";
+import { IncognitoTurns, type IncognitoTurn } from "./incognito-turns";
 import { FollowUpPreview } from "./follow-up-preview";
 import { ComposerTools, type FollowUpMode } from "./composer-tools";
 import {
@@ -46,6 +48,7 @@ import { ResearchProgress } from "./research-progress";
 import {
   acceptedSpelling,
   buildResearchRequestInput,
+  defaultSearchMode,
   formatResearchUsage,
   isLunaSearchMode,
   isModelSelectionReady,
@@ -130,7 +133,9 @@ export function ResearchWorkflow({
   const acceptSpellingButton = useRef<HTMLButtonElement>(null);
   const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
   const { question, draft: setQuestion, active } = chat;
-  const [followMode, setFollowMode] = useState<FollowUpMode>("standard");
+  const incognito = active.incognito === true;
+  const [temporaryTurns, setTemporaryTurns] = useState<IncognitoTurn[]>([]);
+  const [followMode, setFollowMode] = useState<FollowUpMode>("ai");
   const [independent, setIndependent] = useState(false);
   const [seenReset, setSeenReset] = useState(resetVersion);
   const [live, setLive] = useState<{
@@ -140,19 +145,19 @@ export function ResearchWorkflow({
   const [pending, setPending] = useState<{
     key: string;
     input: ResearchRequestInput;
-    preview: Preview;
+    preview: Pick<Preview, "resolution">;
+    clarificationMessage?: string;
   }>();
   const retry = useRef<{ key: string; submission: string } | null>(null);
   const reset =
     followMode === "off" || independent || resetVersion !== seenReset;
-  const previous = active?.turns.at(-1);
+  const previous = active.turns.at(-1);
   const blocked =
-    !!active &&
-    (scopeWarning ||
-      active.waiting ||
-      previous?.outcome === "RUNNING" ||
-      chat.loading ||
-      chat.writing);
+    scopeWarning ||
+    active.waiting ||
+    previous?.outcome === "RUNNING" ||
+    chat.loading ||
+    chat.writing;
   function editQuestion(text: string) {
     if (isBusy) return;
     setSpellingEdits(undefined);
@@ -173,7 +178,7 @@ export function ResearchWorkflow({
   }, []);
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
-  const [searchMode, setSearchMode] = useState<SearchMode>("standard");
+  const [selectedSearchMode, setSearchMode] = useState<SearchMode>();
   const [outputMode, setOutputMode] = useState<ResearchOutputMode>("answer");
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
@@ -195,10 +200,12 @@ export function ResearchWorkflow({
     refresh: refreshModelOptions,
     retry: retryModelOptions,
   } = useResearchModelOptions();
+  const searchMode = selectedSearchMode ?? defaultSearchMode(modelOptions);
 
   const input = buildResearchRequestInput(
     {
       question,
+      incognito,
       searchMode,
       lexicalStrategy,
       generationModel,
@@ -214,15 +221,34 @@ export function ResearchWorkflow({
   const shownPreview =
     pending &&
     pending.key === intentKey &&
-    pending.input.conversation?.reset_context === reset &&
+    (incognito
+      ? pending.input.incognito && !reset
+      : pending.input.conversation?.conversation_id === active.id &&
+        pending.input.conversation?.expected_ordinal === active.turns.length &&
+        pending.input.conversation?.reset_context === reset) &&
     !isBusy
       ? pending
       : undefined;
   const scope =
     input &&
-    researchScopeKey(
-      active && live ? { ...input, question: live.question } : input,
-    );
+    researchScopeKey(live ? { ...input, question: live.question } : input);
+  const savedSearch = active?.turns.find(
+    (turn) =>
+      storedSession.researchRequestId &&
+      turn.research_request_id === storedSession.researchRequestId,
+  )?.search_question;
+  const interpretation =
+    live?.interpretation ??
+    (savedSearch !== live?.question ? savedSearch : undefined);
+  const temporary =
+    incognito &&
+    live &&
+    ["COMPLETED", "INSUFFICIENT", "PROMPT_EXPORTED", "SOURCES_LISTED"].includes(
+      storedSession.status,
+    )
+      ? { ...live, session: storedSession }
+      : undefined;
+  const hasPrevious = !!previous || !!temporary;
   const scopeChanged = submittedScope !== undefined && scope !== submittedScope;
   const session = scopeChanged ? EMPTY_RESEARCH_SESSION : storedSession;
   const finalHits =
@@ -242,6 +268,16 @@ export function ResearchWorkflow({
       : [];
   const spellingPreview =
     spellingEdits && spellingSegments(question, spellingEdits);
+
+  useEffect(() => {
+    if (!incognito) return;
+    // Do not restore a temporary transcript from the browser back/forward cache.
+    function discard(event: PageTransitionEvent) {
+      if (event.persisted) chat.create();
+    }
+    window.addEventListener("pagehide", discard);
+    return () => window.removeEventListener("pagehide", discard);
+  }, [incognito, chat]);
 
   useEffect(() => {
     if (spellingEdits) {
@@ -341,7 +377,50 @@ export function ResearchWorkflow({
   ) {
     setErrorMessage(undefined);
     setPending(undefined);
-    if (!active) return runResearch(researchInput, controller);
+    if (incognito) {
+      if (!temporary || reset) return runResearch(researchInput, controller);
+      const key = JSON.stringify([
+        temporary.session.researchRequestId,
+        followMode,
+        researchScopeKey(researchInput),
+      ]);
+      const submission =
+        retry.current?.key === key
+          ? retry.current.submission
+          : crypto.randomUUID();
+      retry.current = { key, submission };
+      try {
+        const resolution = await apiClient.conversations.resolveIncognito(
+          {
+            submission_key: submission,
+            previous_search: temporary.interpretation ?? temporary.question,
+            question: researchInput.question,
+            context: researchInput.context,
+            ai_assisted: followMode === "ai",
+          },
+          controller.signal,
+        );
+        if (controller.signal.aborted) return;
+        if (
+          resolution.decision === "CLARIFICATION_REQUIRED" ||
+          (resolution.decision === "RESOLVED" && followMode === "standard")
+        ) {
+          setPending({
+            key: researchScopeKey(researchInput),
+            input: researchInput,
+            preview: { resolution },
+          });
+          finishRequest(controller);
+          return;
+        }
+        return runResearch(researchInput, controller, { resolution });
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setErrorMessage(safeErrorMessage(error));
+        finishRequest(controller);
+        return;
+      }
+    }
     const raw = researchInput.context!;
     // An empty filter in the UI is an explicit clear, not a request to silently inherit it.
     const context = {
@@ -358,6 +437,7 @@ export function ResearchWorkflow({
       active.id,
       expected_ordinal,
       reset,
+      followMode,
       researchScopeKey(researchInput),
     ]);
     const submission =
@@ -394,14 +474,32 @@ export function ResearchWorkflow({
           ...prepared,
           conversation: {
             ...conversation,
+            ai_assisted:
+              followMode === "ai" &&
+              !reset &&
+              expected_ordinal > 0 &&
+              preview.rewrite_eligible === true,
             preview_token: preview.preview_token,
           },
         };
+        if (
+          checked.conversation.ai_assisted ||
+          (followMode === "ai" && preview.resolution.decision === "RESOLVED")
+        ) {
+          retry.current = { key, submission };
+          return runResearch(checked, controller, preview);
+        }
         if (preview.resolution.decision !== "STANDALONE") {
           setPending({
             key: researchScopeKey(researchInput),
             input: checked,
             preview,
+            clarificationMessage:
+              followMode === "ai" &&
+              !reset &&
+              preview.resolution.clarification === "AMBIGUOUS_REFERENCE"
+                ? "AI rewriting is unavailable for this follow-up. No AI request was sent. Add more detail or reset the context."
+                : undefined,
           });
           retry.current = { key, submission };
           finishRequest(controller);
@@ -422,20 +520,32 @@ export function ResearchWorkflow({
   async function runResearch(
     researchInput: ResearchRequestInput,
     controller: AbortController,
+    preview = shownPreview?.preview,
   ) {
     let admission: Admission | undefined;
-    if (active) {
-      setLive({
-        question: researchInput.question,
-        interpretation:
-          shownPreview?.preview.resolution.search_question ?? undefined,
-      });
-      setPending(undefined);
-      requestAnimationFrame(() => {
-        if (thread.current)
-          thread.current.scrollTop = thread.current.scrollHeight;
-      });
-    } else if (thread.current) thread.current.scrollTop = 0;
+    if (
+      researchInput.incognito !== incognito ||
+      (incognito && researchInput.conversation)
+    ) {
+      setErrorMessage("Chat mode changed. Please try again.");
+      finishRequest(controller);
+      return;
+    }
+    const resolved =
+      preview?.resolution.decision === "RESOLVED"
+        ? (preview.resolution.search_question ?? undefined)
+        : undefined;
+    if (temporary) setTemporaryTurns((old) => [...old, temporary]);
+    setLive({
+      question: researchInput.question,
+      interpretation: resolved,
+    });
+    setPending(undefined);
+    requestAnimationFrame(() => {
+      if (thread.current)
+        thread.current.scrollTop = thread.current.scrollHeight;
+    });
+
     setSubmittedScope(researchScopeKey(researchInput));
     let currentSession = beginResearchSession(researchInput.mode);
     setSession(currentSession);
@@ -444,7 +554,9 @@ export function ResearchWorkflow({
 
     try {
       for await (const researchEvent of apiClient.streamResearch(
-        researchInput,
+        incognito && resolved
+          ? { ...researchInput, question: resolved }
+          : researchInput,
         controller.signal,
         (event) => {
           if (controller.signal.aborted) return;
@@ -471,6 +583,16 @@ export function ResearchWorkflow({
         throw new ResearchSequenceError();
       }
 
+      if (
+        incognito &&
+        currentSession.status !== "FAILED" &&
+        !controller.signal.aborted
+      ) {
+        setQuestion("");
+        setIndependent(false);
+        setSeenReset(resetVersion);
+        retry.current = null;
+      }
       if (currentSession.status === "COMPLETED") {
         await loadSources(currentSession, controller.signal);
       }
@@ -482,7 +604,24 @@ export function ResearchWorkflow({
           researchRequestId: currentSession.researchRequestId,
           retrievalContext: currentSession.retrievalContext,
         });
-        setErrorMessage(safeErrorMessage(error));
+        if (
+          !admission &&
+          researchInput.conversation?.ai_assisted &&
+          error instanceof ApiRequestError &&
+          error.code === "CLARIFICATION_REQUIRED" &&
+          preview
+        ) {
+          setLive(undefined);
+          setSubmittedScope(undefined);
+          setPending({
+            key: researchScopeKey(researchInput),
+            input: researchInput,
+            preview,
+            clarificationMessage: error.message,
+          });
+        } else {
+          setErrorMessage(safeErrorMessage(error));
+        }
       }
     } finally {
       if (admission && !controller.signal.aborted)
@@ -498,7 +637,7 @@ export function ResearchWorkflow({
     event.preventDefault();
     if (
       blocked ||
-      (active && !question.trim()) ||
+      !question.trim() ||
       !input ||
       !modelSelectionReady ||
       requestController.current ||
@@ -526,7 +665,7 @@ export function ResearchWorkflow({
   function chooseSpelling(accept: boolean) {
     if (
       blocked ||
-      (active && !question.trim()) ||
+      !question.trim() ||
       !input ||
       !modelSelectionReady ||
       requestController.current ||
@@ -559,29 +698,33 @@ export function ResearchWorkflow({
       aria-labelledby="research-heading"
       className="flex h-full min-h-0 flex-col px-4 pb-4"
     >
-      {active && (
-        <header className="mx-auto mb-2 flex w-full max-w-[50rem] items-center gap-3 text-xs text-subtle">
-          <strong className="min-w-0 flex-1 truncate text-sm text-muted">
-            {active.title}
-          </strong>
-          {active.id && (
-            <button
-              type="button"
-              disabled={isBusy || chat.loading || chat.writing}
-              onClick={() => void chat.open(active.id!)}
-            >
-              Refresh chat
-            </button>
-          )}
+      <header className="mx-auto mb-2 flex w-full max-w-[50rem] items-center gap-3 text-xs text-subtle">
+        <strong className="min-w-0 flex-1 truncate text-sm text-muted">
+          {active.title}
+        </strong>
+        {active.id && (
           <button
             type="button"
             disabled={isBusy || chat.loading || chat.writing}
-            onClick={chat.create}
-            className="text-accent"
+            onClick={() => void chat.open(active.id!)}
           >
-            Start new chat
+            Refresh chat
           </button>
-        </header>
+        )}
+        {incognito && (
+          <IncognitoButton
+            active
+            disabled={isBusy || chat.loading || chat.writing}
+            onClick={chat.create}
+          />
+        )}
+      </header>
+      {incognito && (
+        <p className="mx-auto mb-2 w-full max-w-[50rem] text-xs leading-5 text-muted">
+          Questions and answers stay out of chat history and archive storage.
+          Switching chats or reloading clears this chat. Usage and source
+          metadata remain. External providers may process and retain content.
+        </p>
       )}
       <div
         ref={thread}
@@ -591,7 +734,7 @@ export function ResearchWorkflow({
         <div className="mx-auto flex min-h-full max-w-[50rem] flex-col py-6 wrap-anywhere">
           <div
             className={
-              !previous && submittedScope === undefined && !errorMessage
+              !hasPrevious && submittedScope === undefined && !errorMessage
                 ? "my-auto text-center"
                 : "sr-only"
             }
@@ -606,19 +749,8 @@ export function ResearchWorkflow({
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-subtle">
               {archiveCopy.research.description}
             </p>
-            {!active &&
-              submittedScope === undefined &&
-              !errorMessage &&
-              !question && (
-                <button
-                  type="button"
-                  className="mt-3 text-sm text-accent"
-                  onClick={chat.create}
-                >
-                  Start a saved chat
-                </button>
-              )}
-            {!previous &&
+
+            {!hasPrevious &&
               !question.trim() &&
               submittedScope === undefined &&
               !errorMessage && (
@@ -655,7 +787,9 @@ export function ResearchWorkflow({
                 </div>
               )}
           </div>
-          {active && (
+          {incognito ? (
+            <IncognitoTurns turns={temporaryTurns} edit={editQuestion} />
+          ) : (
             <ConversationTurns
               edit={editQuestion}
               turns={active.turns.filter(
@@ -668,10 +802,10 @@ export function ResearchWorkflow({
           {submittedScope !== undefined && !scopeChanged && (
             <p className="mt-6 ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-raised px-4 py-3 text-base leading-6 text-ink">
               {live?.question ?? question}
+              {live && interpretation && (
+                <Interpretation text={interpretation} edit={editQuestion} />
+              )}
             </p>
-          )}
-          {!scopeChanged && live?.interpretation && (
-            <Interpretation text={live.interpretation} edit={editQuestion} />
           )}
           <div aria-live="polite" className="mt-7">
             {session.progressStages.includes("LUNA_FALLBACK") ? (
@@ -694,7 +828,7 @@ export function ResearchWorkflow({
                 {archiveCopy.research.scopeChanged}
               </p>
             ) : null}
-            {(active || !scopeChanged) && errorMessage !== undefined ? (
+            {errorMessage !== undefined ? (
               <p
                 className="rounded-2xl border border-danger-line bg-danger-tint px-4 py-3 text-sm text-danger"
                 role="alert"
@@ -839,7 +973,7 @@ export function ResearchWorkflow({
         </div>
       </div>{" "}
       <div className="mx-auto max-h-[55dvh] w-full max-w-[50rem] shrink-0 overflow-y-auto overscroll-contain">
-        {active && previous && (
+        {hasPrevious && (
           <div className="mb-2 flex items-center gap-3 text-xs text-muted">
             {scopeWarning
               ? "Saved filters cannot be restored. Reset context before sending."
@@ -867,6 +1001,7 @@ export function ResearchWorkflow({
         {shownPreview && (
           <FollowUpPreview
             resolution={shownPreview.preview.resolution}
+            clarificationMessage={shownPreview.clarificationMessage}
             reset={clearContext}
             edit={() =>
               editQuestion(
@@ -961,6 +1096,8 @@ export function ResearchWorkflow({
             {archiveCopy.research.questionLabel}
           </label>
           <textarea
+            autoComplete={incognito ? "off" : undefined}
+            spellCheck={incognito ? false : undefined}
             rows={1}
             className="block min-h-7 max-h-[18dvh] w-full resize-none bg-transparent text-base leading-6 text-ink outline-none placeholder:text-subtle [field-sizing:content]"
             disabled={isBusy}
@@ -1020,9 +1157,9 @@ export function ResearchWorkflow({
               </select>
             </div>
             <ComposerTools
-              mode={active ? followMode : "off"}
+              mode={followMode}
               onModeChange={
-                active && !isBusy
+                !isBusy
                   ? (mode) => {
                       setFollowMode(mode);
                       setIndependent(false);
@@ -1145,7 +1282,7 @@ export function ResearchWorkflow({
               disabled={
                 isBusy ||
                 blocked ||
-                (!!active && !question.trim()) ||
+                !question.trim() ||
                 shownPreview?.preview.resolution.decision ===
                   "CLARIFICATION_REQUIRED" ||
                 !modelSelectionReady ||

@@ -19,6 +19,8 @@ export function ConversationList({
           active={chat.active?.id ?? ""}
           open={chat.open}
           create={chat.create}
+          incognito={!!chat.active.incognito}
+          toggleIncognito={chat.active.incognito ? chat.create : chat.incognito}
           rename={chat.change}
           remove={(id) => void chat.change(id)}
         />
@@ -50,15 +52,6 @@ export function ConversationList({
           <button type="button" onClick={() => void chat.refresh()}>
             Refresh list
           </button>
-          {chat.active && (
-            <button
-              type="button"
-              className="text-accent"
-              onClick={chat.standalone}
-            >
-              Single question
-            </button>
-          )}
         </div>
       </fieldset>
       {chat.loading && (
