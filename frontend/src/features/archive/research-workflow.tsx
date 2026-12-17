@@ -153,7 +153,14 @@ export function ResearchWorkflow({
     preview: Pick<Preview, "resolution">;
     clarificationMessage?: string;
   }>();
-  const retry = useRef<{ key: string; submission: string } | null>(null);
+  const retry = useRef<{
+    key: string;
+    submission: string;
+    interrupted?: {
+      input: ResearchRequestInput;
+      preview?: Pick<Preview, "resolution">;
+    };
+  } | null>(null);
   const reset =
     followMode === "off" || independent || resetVersion !== seenReset;
   const previous = active.turns.at(-1);
@@ -414,6 +421,13 @@ export function ResearchWorkflow({
       followMode,
       researchScopeKey(researchInput),
     ]);
+    // Admission may already have advanced the chat past the preview's ordinal.
+    // Replay the exact submission so the server can check its key first.
+    if (retry.current?.key === key && retry.current.interrupted) {
+      const { input, preview } = retry.current.interrupted;
+      retry.current = { key, submission: retry.current.submission };
+      return runResearch(input, controller, preview);
+    }
     const submission =
       retry.current?.key === key
         ? retry.current.submission
@@ -586,6 +600,17 @@ export function ResearchWorkflow({
       }
     } catch (error) {
       if (!controller.signal.aborted) {
+        if (
+          !admission &&
+          researchInput.conversation?.conversation_id &&
+          retry.current?.submission ===
+            researchInput.conversation.submission_key &&
+          (error instanceof ApiTransportError ||
+            error instanceof ApiProtocolError ||
+            (error instanceof ApiRequestError && error.status >= 500))
+        ) {
+          retry.current.interrupted = { input: researchInput, preview };
+        }
         setSession({
           ...EMPTY_RESEARCH_SESSION,
           mode: currentSession.mode,
@@ -750,7 +775,7 @@ export function ResearchWorkflow({
               )}
             />
           )}
-          {submittedScope !== undefined && !scopeChanged && (
+          {submittedScope !== undefined && (!scopeChanged || temporary) && (
             <p className="mt-6 ml-auto max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-surface-raised px-4 py-3 text-base leading-6 text-ink">
               {live?.question ?? question}
               {live && interpretation && (

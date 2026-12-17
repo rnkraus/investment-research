@@ -172,8 +172,8 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     return route.fulfill({ json: receipt(id, complete) });
   });
   await page.goto("/");
-  await expandDocumentGroup(page);
   await startIncognito(page);
+  await expandDocumentGroup(page);
   const ask = page.getByRole("button", {
     name: "Ask the archive",
     exact: true,
@@ -334,8 +334,8 @@ for (const status of [404, 409, 422, 500]) {
       return route.fulfill({ status: 404 });
     });
     await page.goto("/");
-    await expandDocumentGroup(page);
     await startIncognito(page);
+    await expandDocumentGroup(page);
     const selected = page.getByRole("checkbox", {
       name: "Select document: Synthetic searchable source",
       exact: true,
@@ -362,6 +362,7 @@ for (const status of [404, 409, 422, 500]) {
         page.getByText(/Status updates automatically every five seconds/),
       ).toBeVisible();
       expect(checks).toBeGreaterThan(0);
+      await expandDocumentGroup(page);
       await expect(selected).not.toBeChecked();
       await selected.check();
       await question.fill(prompt);
