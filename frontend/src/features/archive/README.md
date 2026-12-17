@@ -48,24 +48,61 @@ the same controls open in drawers. The question and current result remain mounte
 viewing a document. The document title opens its saved version in the center. The three-dot
 menu also offers a separate tab and a central editor for category, attribution and companies.
 
-The right sidebar lists loaded searchable documents for explicit selection and focus.
-The checkbox and star on the left use the same state. At most three focus documents
-can be prioritized within the search scope. Conflicting selections block submission.
-Chips above the question remove individual filters. **Reset context** clears the company,
+The [archive scope reducer](./archive-scope.ts) owns applied filters, explicit selection,
+focus and the manual visibility preference. The document list, checkboxes, focus
+eligibility and research and deletion IDs derive from this state. Picker drafts are
+local. The server applies the catalog filters before pagination.
+
+**Hide unselected** hides unchecked rows and empty groups without changing the research
+scope. While the scope is All, any company, author or username filter automatically
+checks selectable matches and turns **Hide unselected** on by default. Uncheck it to
+browse other sources without changing the research filters. After the filtered pages,
+the catalog loads additional pages with the same date and list filters. Documents
+outside the source filters can be opened but cannot be selected or focused. Changing
+the company, author or username selection restores the automatic default. Clearing
+the last source filter or switching to explicit selection restores the manual preference.
+Dates and list-only filters do not automatically check documents. Resetting context or
+opening a chat clears the manual preference. Restored source filters follow the same
+rules as newly applied ones. Automatic checks do not enable deletion or send explicit
+document IDs. Unchecking an active company group removes that company from the
+picker and the research filters. Other company and attribution filters remain active.
+Reports shared with a remaining selected company still appear under that company.
+When the last company is removed and no other source filters remain, the scope returns
+to all documents within the applied date bounds.
+
+Unchecking individual documents or other groups loads remaining pages and switches
+to an explicit selection of the remaining selectable matches, subject to the
+100-document limit. A company loses its checkmark when its last selected document
+is removed. Narrowing the filters revalidates any remaining explicit selection by
+document ID and version before submission. Choose All again to return to the filter-based selection.
+
+The checkbox beside a group arrow selects or clears all selectable documents in that
+filtered group without opening it. A dash indicates a partial selection. Selecting a
+group loads remaining catalog pages first. A failed page or a selection exceeding
+100 unique documents leaves the previous selection intact. Shared documents have one
+selection across groups. Use individual checkboxes to refine the selection and stars
+to prioritize up to three documents within the search scope. The right sidebar shows read-only titles. Expand the
+selected count to review the selection without changing it. The focus list appears only
+when at least one document is starred. Conflicting selections block submission.
+Chips above the question show dates, document selection and focus. **Reset context** clears the company,
 dates, author, explicit selection and focus while retaining the draft and model settings.
-Company and author suggestions match prefixes of names, tickers or handles.
-The **Company filter** searches companies by name or ticker. A selected company scopes catalog
-pages and new research requests to its assigned documents. Explicit document selections further
-narrow the company scope. Changing the company clears the document selection.
-**Publication date** lets users apply a start day, an end day, or both to the list and new
-questions. The bounds are inclusive UTC days and combine with any selected company. Applying
+Company and author suggestions match prefixes of names, tickers or handles. Choosing a
+suggestion clears the search text. Company and attribution selections appear as checkmarks
+only in the open picker. Choose a checked option to remove it or use the field's clear
+button to remove all choices for that field. Each picker accepts up to
+20 selections. A document matches if any selected company, author or username matches.
+Explicit document selections and publication dates narrow this scope further.
+Changing a filter clears the document selection.
+**Publication date** sits below **Author / Username**. Use the checkmark to the right
+of the date fields to apply a start day, an end day, or both to the list and new questions. The bounds are inclusive UTC days and combine with any selected company. Applying
 or clearing the dates clears the explicit document selection.
-The **Source attribution filter** selects an author or username from the active catalog. It
+The **Author / Username** filter selects exact names and handles from the active catalog. It
 combines with the company and publication filters across the document list, discovery, and
 research.
-**Source format** and **Processing status** filter only the document list. They combine with
-company and publication filters before pagination. To research a subset shown by these list
-filters, select the documents explicitly. Changing either list filter clears the selection
+The right sidebar places **Document category** and **Source format** above **Company** and
+**Processing status** at the bottom. These three list filters combine with company and
+publication filters before pagination. To research a subset shown by these list filters,
+select the documents explicitly. Changing any list filter clears the selection
 while preserving explicit selection mode.
 **Search archive** defaults to **Keyword**, grouping exact ticker matches, document title matches, and indexed
 passages. A company result can set the company filter. A title result opens the
@@ -81,11 +118,13 @@ unavailability and budget exhaustion leave keyword search available.
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
 available. A document with several company assignments appears under each company and shares one
 selection. Unassigned documents are grouped by username or author name, with an **Other sources**
-group for documents without attribution. Counts reflect the loaded catalog pages.
+group for documents without attribution. Groups start collapsed and can be expanded individually.
+Loading more pages preserves the open state of existing groups.
+Counts reflect the loaded catalog pages.
 Permanent deletion controls remain at the top of the sidebar.
 
-**Search scope** comes first in the right sidebar, followed by company, publication date,
-author and focus documents. **Search settings** beside submit opens the available research
+**Search scope** comes first in the right sidebar, followed by category, format, company,
+publication date, author, optional focus documents and processing status. **Search settings** beside submit opens the available research
 search modes and keyword strategies. Research opens in a new chat. **Chats → New chat**
 starts another local draft. The first accepted request creates the saved conversation.
 Unsent regular drafts survive chat switches in memory until reload. Opening
@@ -320,7 +359,10 @@ flowchart LR
 `research-workspace.tsx` always mounts `ArchiveResearch`, including after a page reload with no new
 upload, and keeps `DocumentWorkflow` mounted behind the import toggle. Capture and each observed
 processing-state transition notify the workspace to refresh the catalog.
-The catalog loads 20 entries per request and appends pages using the server's unmodified cursor.
+The catalog loads 20 entries per request. Scrolling near the end of the document sidebar
+automatically fetches the next page using the server's cursor. A short list continues loading
+until it fills the panel or reaches the final page. Failed requests leave the loaded entries
+in place and offer a retry. Filter changes and refreshes cancel pending page requests.
 Titles, media, language, byte size, publication, capture, and availability dates are shown alongside
 the latest processing snapshot. Unknown dates remain unknown; displayed dates use UTC.
 
@@ -329,10 +371,12 @@ workspace. Checkboxes select 1–100 documents, automatically enabling selected 
 requires every selected document to be `SEARCHABLE`. Queued, Text extracted, Failed, and unprocessed
 documents can be selected for deletion only; Parsing and Indexing cannot be selected. Backend
 admission rechecks processing eligibility as described below. Loading more preserves selection.
-The document rows and pagination can be hidden and shown without changing selection or making
-another request. Scope controls and the selected count remain visible. Clicking a document title
-toggles its checkbox. Clear selection removes all chosen documents while preserving focused scope,
-so submission stays blocked until documents are selected again or all-source scope is chosen.
+Hiding the document sidebar preserves the current selection and loaded pages. Scope controls and the selected count remain visible. Clicking a document title
+opens its saved version. **Clear selection**, removing the selection chip and unchecking
+the last document or group clear company, author and username filters and turn off
+**Hide unselected**. The scope returns to **All saved documents** or all matching
+documents if date bounds remain. Focus stars and list-only filters are preserved.
+Choosing **Selected documents** before picking a document keeps submission disabled.
 Refreshing clears selection but preserves selected scope, visibly disabling submission until the
 user selects again or explicitly chooses all sources. List errors also block selected-scope
 submission, never silently widening a question. Selection controls are disabled during research.
@@ -374,8 +418,8 @@ On a conflicting edit, **Reload assignments** loads the latest saved selection b
 
 ## Permanent local deletion
 
-Delete selected appears at the top of the document sidebar. Hover over or focus the adjacent info
-button to read what permanent deletion removes. Collapsing the sidebar also hides its controls
+The trash button sits beside Refresh in the Documents header. Hover over it or focus it
+to read what permanent deletion removes, even with no selection. Escape hides the hint. Collapsing the sidebar also hides its controls
 without cancelling accepted cleanup; reopening restores its tracked status. All-source scope,
 empty selection, failed catalog reads, and ongoing research disable deletion. A second explicit
 confirmation lists the frozen selection and explains irreversible source/dependent-answer removal

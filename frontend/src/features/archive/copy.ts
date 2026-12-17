@@ -94,7 +94,8 @@ export const archiveCopy = {
   },
   catalog: {
     heading: "Documents",
-    description: "Expand a group to browse or select its sources.",
+    hideUnselected: "Hide unselected",
+    noSelection: "No documents selected.",
     otherSources: "Other sources",
     documentActions: "Actions for",
     documentUpdated: "Document updated:",
@@ -114,10 +115,9 @@ export const archiveCopy = {
     showDocuments: "Show documents",
     clearSelection: "Clear selection",
     deleteSelected: "Delete selected",
-    deletionHelp: "About permanent deletion",
     deletionHint:
       "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
-    loadMore: "Load more documents",
+    retryPage: "Retry loading documents",
     empty:
       "No documents saved yet. Choose Add source to import a PDF or paste text.",
     unavailable:
@@ -126,7 +126,7 @@ export const archiveCopy = {
     selectDocument: "Select document",
     selected: "Selected documents",
     selectionRequired:
-      "Research requires a non-empty selection containing only Searchable documents, or all saved documents.",
+      "Select one or more searchable documents in Documents, or switch to all documents.",
     selectionReset:
       "The document list was refreshed. Select your documents again before asking a focused question.",
     selectionLimit: "You can select up to 100 documents at a time.",
@@ -260,9 +260,6 @@ export const archiveCopy = {
   focus: {
     focus: "Focus",
     supplementary: "Supplementary",
-    clear: "Clear focus",
-    remove: "Remove focus",
-    hint: "Prioritize up to three documents. Other eligible sources can still contribute.",
     conflict:
       "Some focus documents are unavailable or outside your selection. Restore the scope or remove them before searching.",
     missing: "No selected passage from",

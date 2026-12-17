@@ -168,13 +168,16 @@ unit, PostgreSQL, OpenAPI-drift, and generated-TypeScript checks cover the new c
 The website initially loads 20 rows and appends additional cursor pages on demand. It displays
 source metadata and the latest processing snapshot, with unknown dates explicitly unknown and
 known dates shown in UTC. Users may search all eligible saved sources or select 1–100 documents
-marked `SEARCHABLE`; an empty selected scope disables submission instead of becoming an all-source
-request. Loading more preserves selection. Manual refresh, capture, and observed processing-state
+marked `SEARCHABLE`. Clear selection, removing the selection chip and unchecking the last
+document or group clear company and attribution filters and return to all eligible sources
+within the applied date bounds. The catalog shows unselected rows again.
+Choosing Selected documents before checking a source keeps submission disabled.
+Loading more preserves selection. Manual refresh, capture, and observed processing-state
 transitions reload the first page and clear selection without changing selected scope. A catalog
 failure blocks selected-scope submission, and selection controls are locked during research.
 Hiding or showing the document rows preserves selection and does not trigger a catalog request.
-Scope and selected count remain visible while the rows are hidden. Document titles toggle their
-checkboxes; Clear selection removes all selected IDs without widening focused scope to all sources.
+Scope and selected count remain visible while the rows are hidden. Document titles open the
+saved version. Only explicit document IDs are eligible for a confirmed deletion request.
 
 `/documents/{document_id}/versions/{document_version_id}` opens a complete original independently
 of a question. It uses the existing integrity-checking original endpoint, renders PDF bytes or
@@ -185,6 +188,17 @@ Deterministic frontend tests cover the contract and selection rules; browser jou
 extended for reload, original opening, pagination, multi-selection, hiding/showing, clearing, and
 refresh. Local production build and browser verification must be confirmed separately, not inferred
 from unit tests.
+
+#### Multiple company and attribution filters
+
+The document catalog, archive search and research context accept `company_ids` (up to 20
+distinct UUIDs) and `source_authors` plus `source_handles` (up to 20 distinct entries
+combined). Repeat query keys on catalog GET requests. Use arrays in JSON requests.
+Company IDs, authors and handles form one OR condition, including single-value fields.
+Publication bounds and explicit document restrictions intersect with that condition.
+Exact selections cannot be combined with a non-null legacy value in the same group
+(`company_id` or `source_attribution`). Existing single-value requests remain supported.
+In a chat, supplying a group replaces its entire prior set. Explicit empty lists clear it.
 
 ### 3.4 Permanent-deletion follow-up
 

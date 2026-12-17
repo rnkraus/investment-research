@@ -7,9 +7,9 @@ export function SourceAttributionFilter({
   disabled,
   onChange,
 }: {
-  readonly selected: SourceAttributionChoice | null;
+  readonly selected: readonly SourceAttributionChoice[];
   readonly disabled: boolean;
-  readonly onChange: (choice: SourceAttributionChoice | null) => void;
+  readonly onChange: (choice: readonly SourceAttributionChoice[]) => void;
 }) {
   return (
     <ArchiveScopePicker
@@ -17,7 +17,7 @@ export function SourceAttributionFilter({
       disabled={disabled}
       onChange={onChange}
       search={apiClient.findSourceAttributions}
-      itemKey={(item) => `${item.kind}:${item.value}`}
+      itemKey={(item) => `${item.kind}:${item.value.toLowerCase()}`}
       itemLabel={(item) => item.value}
       terms={(item) => [item.value]}
       title="Author / Username"

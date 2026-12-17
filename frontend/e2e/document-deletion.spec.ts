@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { startIncognito } from "./incognito";
 
@@ -90,7 +91,7 @@ async function mockResearch(context: BrowserContext) {
   );
 }
 
-test("the deletion warning is available from the sidebar info button", async ({
+test("the trash button explains permanent deletion on hover and keyboard focus", async ({
   page,
   context,
 }) => {
@@ -98,14 +99,27 @@ test("the deletion warning is available from the sidebar info button", async ({
   await page.goto("/");
   const sidebar = page.getByRole("region", { name: "Documents", exact: true });
   const hint = sidebar.getByRole("button", {
-    name: "About permanent deletion",
+    name: "Delete selected",
+    exact: true,
   });
   const warning = sidebar.getByRole("tooltip");
 
+  const hideUnselected = sidebar.getByRole("checkbox", {
+    name: "Hide unselected",
+  });
+  await expect(hideUnselected).not.toBeChecked();
+  await hideUnselected.check();
+  await expect(sidebar.getByText("No documents selected.")).toBeVisible();
   await expect(
-    sidebar.getByText("Expand a group to browse or select its sources."),
+    sidebar.getByRole("checkbox", { name: /^Select group:/ }),
+  ).toHaveCount(0);
+  await hideUnselected.uncheck();
+  await expect(
+    sidebar.getByRole("checkbox", { name: /^Select group:/ }).first(),
   ).toBeVisible();
   await expect(warning).toBeHidden();
+  await expect(hint).toBeDisabled();
+  await expect(hint.locator("svg")).toHaveCount(1);
   await hint.hover();
   await expect(warning).toHaveText(
     "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
@@ -118,6 +132,12 @@ test("the deletion warning is available from the sidebar info button", async ({
 
   await hint.focus();
   await expect(warning).toBeVisible();
+  await hint.press("Enter");
+  await expect(
+    sidebar.getByRole("heading", {
+      name: "Permanently delete selected documents?",
+    }),
+  ).toHaveCount(0);
   await hint.press("Escape");
   await expect(warning).toBeHidden();
 });
@@ -152,6 +172,7 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
     return route.fulfill({ json: receipt(id, complete) });
   });
   await page.goto("/");
+  await expandDocumentGroup(page);
   await startIncognito(page);
   const ask = page.getByRole("button", {
     name: "Ask the archive",
@@ -273,6 +294,7 @@ for (const state of ["CAPTURED", "LEXICAL_READY"] as const) {
       route.fulfill({ json: receipt(FIRST, true) }),
     );
     await page.goto("/");
+    await expandDocumentGroup(page);
     await page
       .getByRole("checkbox", {
         name: "Select document: Synthetic waiting source",
@@ -312,6 +334,7 @@ for (const status of [404, 409, 422, 500]) {
       return route.fulfill({ status: 404 });
     });
     await page.goto("/");
+    await expandDocumentGroup(page);
     await startIncognito(page);
     const selected = page.getByRole("checkbox", {
       name: "Select document: Synthetic searchable source",
@@ -373,6 +396,7 @@ test("a Text extracted source that is still being indexed is rejected without cl
     throw new Error("A rejected batch must not start status tracking");
   });
   await page.goto("/");
+  await expandDocumentGroup(page);
   await page
     .getByRole("checkbox", {
       name: "Select document: Synthetic leased source",
@@ -413,6 +437,7 @@ test("an uncertain submission checks receipts instead of repeating the destructi
     route.fulfill({ json: receipt(FIRST, true) }),
   );
   await page.goto("/");
+  await expandDocumentGroup(page);
   await page
     .getByRole("checkbox", {
       name: "Select document: Synthetic searchable source",
@@ -458,6 +483,7 @@ test("expired automatic tracking is explicit and a manual check refreshes the st
     route.fulfill({ json: receipt(FIRST, complete) }),
   );
   await page.goto("/");
+  await expandDocumentGroup(page);
   await page
     .getByRole("checkbox", {
       name: "Select document: Synthetic searchable source",
