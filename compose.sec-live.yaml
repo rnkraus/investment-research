@@ -1,0 +1,45 @@
+# Explicit, one-off metadata probe. Never start it with the normal application.
+services:
+  sec-live:
+    profiles: ["sec-live"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    entrypoint: ["/app/.venv/bin/python", "/app/verify_sec_live.py"]
+    user: "65532:65532"
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    pids_limit: 32
+    environment:
+      CI: ${CI:-}
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
+      INVESTMENT_RESEARCH_RUNTIME_LOCATION: container
+      REDIS_PASSWORD_FILE: /run/secrets/redis_password
+      REDIS_PORT: 6379
+    secrets:
+      - redis_password
+    volumes:
+      - type: bind
+        source: ./backend/scripts/verify_sec_live.py
+        target: /app/verify_sec_live.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./tmp/sec-live
+        target: /results
+        bind:
+          create_host_path: false
+    networks:
+      - backend
+      - sec-egress
+    depends_on:
+      redis:
+        condition: service_healthy
+
+networks:
+  sec-egress: {}

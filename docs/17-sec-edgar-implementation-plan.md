@@ -1,6 +1,7 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4 verified offline through read-only document selection.
+**Status:** Step 4 verified offline through read-only document selection. Block
+4.8.1 adds an opt-in diagnostic. Live compatibility is still pending.
 The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
@@ -372,6 +373,48 @@ leading zeros. Missing, invalid or mismatched issuer values raise `SecAccessErro
 before cache writes. Invalid cached responses count as misses. The [regression
 tests](../backend/tests/unit/test_sec_submissions.py) cover both cache paths
 using synthetic submissions.
+
+### Block 4.8.1 — Opt-in EDGAR diagnostics
+
+The [one-off Compose profile](../compose.sec-live.yaml) mounts the
+[probe](../backend/scripts/verify_sec_live.py) read-only and writes only to
+the ignored `tmp/sec-live/` directory. Create that directory with write access
+for the container user (UID 65532). Compose passes the configured contact and
+the existing Redis credential to the container. Keep the shared Redis service
+on the application's Compose project. No API, database or AI credentials are needed
+by the probe. The base Compose configuration still requires its usual settings.
+
+The CLI requires `--live` and rejects a nonempty `CI` variable. Before block 4.8.2,
+confirm the Redis check, contact and current SEC access policy, verify container
+startup with `--help` and obtain approval for live access. A run allows up to
+30 admitted HTTP attempts including retries, with a 180-second budget for starting
+requests and waiting. Blocking operations can overrun the budget. The shared
+admission key remains unchanged. HTTP 403/429, exhausted admission retries and
+gate failures stop the run. Individual format errors allow independent checks
+to continue.
+
+- Check ticker associations and independently fetch submissions for NVIDIA,
+  Nebius, IREN, ASML, JPMorgan and Eversource. Sample one available history file
+  per issuer and two for JPMorgan. This samples files rather than traversing
+  every historical page.
+- Use recent NVIDIA, IREN and ASML form rows plus fixed public 6-K controls for
+  Nebius and ASML and one joint 10-K under two CIKs. Fixed controls test index
+  parsing independently and cannot authorize imports. No original is requested.
+- For each JSON case, start with an empty run-specific cache slot and immediately
+  measure a second cache-only read. A miss is a warning. Index HTML stays uncached.
+  Remove only this run's keys on exit. Existing TTLs bound abandoned keys.
+- Each run directory contains bounded, untrusted HTTP 200 bodies as `.bin` files
+  and a `report.json`. Keep raw files local. Do not execute or render them.
+  Cold times include transport, waits, recording and adapter validation.
+  HTTP times include connection setup. Wait times cover retry sleeps.
+  Parse times measure a separate domain replay and checks. Warm times include
+  cache validation. Cache bytes measure stored payloads, with zero for misses
+  when the slot is empty.
+
+Exit codes are 0 for completion with no failures (warnings allowed), 1 for
+case failures and 2 for a controlled stop or configuration error. The
+[offline tests](../backend/tests/unit/test_sec_live_probe.py) use simulated
+HTTP and Redis. Normal CI must never invoke the live CLI.
 
 ## Acceptance scenarios
 

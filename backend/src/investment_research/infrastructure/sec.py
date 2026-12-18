@@ -46,6 +46,12 @@ _SLOT_MS = 201
 def open_sec_client(
     queue: QueueSettings, settings: SecClientSettings
 ) -> Iterator[SecMetadataReader]:
+    with open_sec_redis(queue) as redis:
+        yield SecHttpClient(settings, redis=redis)
+
+
+@contextmanager
+def open_sec_redis(queue: QueueSettings) -> Iterator[Redis]:
     """Own a bounded Redis pool for the lifetime of the metadata reader."""
     with Redis.from_url(
         queue.require_redis_url(),
@@ -54,21 +60,25 @@ def open_sec_client(
         retry=Retry(NoBackoff(), 0),
         max_connections=8,
     ) as redis:
-        yield SecHttpClient(settings, redis=redis)
+        yield redis
+
+
+class SecAdmissionError(SecAccessError):
+    """The shared gate could not enforce admission or backoff."""
 
 
 def _require_admission(redis: Redis | None) -> None:
     """Reserve one slot across endpoints and processes. Never release it early."""
     if redis is None:
-        raise SecAccessError("SEC request admission is unavailable")
+        raise SecAdmissionError("SEC request admission is unavailable")
     try:
         granted = redis.set(_ADMISSION_KEY, "1", nx=True, px=_SLOT_MS)
     except RedisError, OSError:
-        raise SecAccessError("SEC request admission is unavailable") from None
+        raise SecAdmissionError("SEC request admission is unavailable") from None
     if granted is None:
         raise SecRateLimitedError("SEC request slot is occupied")
     if granted is not True:
-        raise SecAccessError("Invalid SEC admission response")
+        raise SecAdmissionError("Invalid SEC admission response")
 
 
 # Compare and extend atomically so concurrent failures cannot shorten a pause.
@@ -84,13 +94,13 @@ return "OK"
 
 def _pause(redis: Redis | None, seconds: int) -> None:
     if redis is None:
-        raise SecAccessError("SEC backoff is unavailable")
+        raise SecAdmissionError("SEC backoff is unavailable")
     try:
         result = redis.eval(_EXTEND_SLOT, 1, _ADMISSION_KEY, str(seconds * 1000))
     except RedisError, OSError:
-        raise SecAccessError("SEC backoff is unavailable") from None
+        raise SecAdmissionError("SEC backoff is unavailable") from None
     if result not in ("OK", b"OK"):
-        raise SecAccessError("Invalid SEC backoff response")
+        raise SecAdmissionError("Invalid SEC backoff response")
 
 
 def _retry_after(value: str | None) -> int | None:
@@ -175,10 +185,13 @@ class SecHttpClient(SecMetadataReader):
             "data.sec.gov", f"/submissions/{file.filename}", cik=file.cik, history=file
         )
 
+    def _cache(self, cik: str | None, history: SecHistoryFile | None) -> SecMetadataCache:
+        return SecMetadataCache(self._redis, cik, history)
+
     def _get(
         self, host: str, path: str, *, cik: str | None = None, history: SecHistoryFile | None = None
     ) -> dict[str, object]:
-        cache = SecMetadataCache(self._redis, cik, history)
+        cache = self._cache(cik, history)
 
         def fetch(deadline: float) -> dict[str, object]:
             cached = cache.read()
@@ -223,10 +236,16 @@ class SecHttpClient(SecMetadataReader):
                 if attempt == retries or delay >= _remaining(deadline):
                     raise
             attempt += 1
-            sleep(delay)
+            self._wait(delay)
+
+    def _wait(self, delay: int) -> None:
+        sleep(delay)
 
     def _attempt(self, host: str, path: str, deadline: float, accept: str) -> bytes:
         _require_admission(self._redis)
+        return self._request(host, path, deadline, accept)
+
+    def _request(self, host: str, path: str, deadline: float, accept: str) -> bytes:
         settings = self._settings
         connection = HTTPSConnection(
             host, timeout=min(settings.connect_timeout_seconds, _remaining(deadline))
