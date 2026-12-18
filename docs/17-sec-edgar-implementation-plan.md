@@ -1,10 +1,10 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4 verified offline through read-only document selection. Block
-4.8.1 adds an opt-in diagnostic. Live compatibility is still pending.
-The local Step 2 recovery log reached the final
-HTTP recovery check after the required Redis probes. The excerpt omitted the
-SEC confirmation line and exit code. The application has no live SEC wiring yet.
+**Status:** Step 4 covers read-only discovery, document selection and resumable
+filing searches. The block 4.9.6 parallel Redis probe requires the isolated
+Docker check. The initial opt-in EDGAR sample informed the historical filename
+and joint filing fixes. A fresh live comparison remains pending. The application
+has no live SEC website wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -572,6 +572,29 @@ and continue with fresh page capacity. Completion can then return zero items.
 Issue `next_cursor` only after a further match is proven. Compare the concatenated
 results with uninterrupted discovery in the
 [continuation tests](../backend/tests/unit/test_sec_continuations.py).
+
+### Block 4.9.6 — Integrated search and load checks
+
+The [synthetic load tests](../backend/tests/unit/test_sec_search_load.py) run
+through the filing service, HTTP adapter, cache and Redis continuation adapter
+with in-memory HTTP responses, a simulated Redis gate and a virtual clock.
+The existing backend unit job runs them through `scripts.verify_backend`.
+
+- Search 73 history files of 2,000 rows each with sparse and absent 10-K
+  matches. An oversized recent response forces a fresh read per operation.
+  Expect four recent reads, 73 distinct history reads and three continuations.
+  Check all HTTP targets, per-operation limits, rolling admission spacing and
+  ordered results. These are deterministic checks, not network latency estimates.
+- Exhaust the time budget during a slot wait. Resume from the first unread file
+  and preserve same-day order. Confirm that a saved search survives a simulated
+  Redis outage and provider cooldown while its checkpoint remains available.
+- The [isolated queue verifier](../backend/scripts/verify_queue_recovery.py)
+  uses two concurrent searches with independent Redis pools, a shared admission
+  key and synthetic SEC transport. Each must return its own partial result,
+  resume through a new pool and replay the token from cache. The existing CI
+  queue-recovery job exercises this path. Run `uv run --locked python -m
+  scripts.verify_queue_recovery` from `backend/` with Docker available.
+  Require a zero exit status for the entire check.
 
 ## Acceptance scenarios
 

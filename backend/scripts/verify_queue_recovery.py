@@ -65,10 +65,12 @@ CAPTURE_PROBE_CODE = """\
 import json
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPResponse
 from io import BytesIO
 from pathlib import Path
+from threading import Barrier
 from unittest.mock import Mock, patch
 
 from pydantic import SecretStr
@@ -247,16 +249,61 @@ try:
                 raise AssertionError("Expired SEC continuation remained usable")
             print("SEC continuation replay and expiry verified.", flush=True)
 
-        with broker.client() as peer, patch.object(sec, "_ADMISSION_KEY", "probe:sec:short"):
+        # Two independent pools share the real gate. Only the SEC transport is synthetic.
+        issuers = ("0000000051", "0000000054")
+        responses = {}
+        for issuer in issuers:
+            history = f"CIK{issuer}-submissions-001.json"
+            recent = {
+                "form": ["10-K"], "filingDate": ["2026-03-01"],
+                "accessionNumber": [f"{issuer}-26-000001"], "primaryDocument": ["new.htm"],
+            }
+            files = [{
+                "name": history, "filingCount": 1,
+                "filingFrom": "2025-03-01", "filingTo": "2025-03-01",
+            }]
+            responses[f"/submissions/CIK{issuer}.json"] = json.dumps({
+                "cik": issuer, "filings": {"recent": recent, "files": files},
+            }).encode()
+            responses[f"/submissions/{history}"] = json.dumps({
+                "form": ["10-K"], "filingDate": ["2025-03-01"],
+                "accessionNumber": [f"{issuer}-25-000001"], "primaryDocument": ["old.htm"],
+            }).encode()
+
+        def metadata(host, path, deadline, accept):
+            assert host == "data.sec.gov" and accept == "application/json"
+            return responses[path]
+
+        parallel = Barrier(2)
+        bounded = SecClientSettings(
+            contact_email="research@example.test", max_retries=0, max_operation_requests=1,
+        )
+
+        def search(issuer):
+            with sec.open_sec_filing_service(container.settings, bounded) as service:
+                parallel.wait(timeout=10)
+                page = service.list_filings(SecFilingQuery(cik=issuer))
+            assert page.status == "incomplete" and page.incomplete_reason == "request_budget"
+            assert [r.accession_number for r in page.items] == [f"{issuer}-26-000001"]
+            assert page.continuation_cursor
+            query = SecFilingQuery(cik=issuer, continuation_cursor=page.continuation_cursor)
+            with sec.open_sec_filing_service(container.settings, bounded) as resumed:
+                last = resumed.list_filings(query)
+                assert last.status == "complete" and resumed.list_filings(query) == last
+                assert [r.accession_number for r in last.items] == [f"{issuer}-25-000001"]
+
+        with (
+            patch.object(sec, "_ADMISSION_KEY", "probe:sec:parallel"),
+            patch.object(sec, "HTTPSConnection", side_effect=AssertionError("unexpected HTTPS")),
+            patch.object(sec.SecHttpClient, "_request", side_effect=metadata) as transport,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
             started = time.monotonic()
             sec._require_admission(broker)
-            try:
-                sec._require_admission(peer)
-            except sec._SlotBusyError as busy:
-                assert 0 < busy.milliseconds <= 201
-                time.sleep(busy.milliseconds / 1000 + 0.01)
-                sec._require_admission(peer)
-            assert time.monotonic() - started >= 0.200
+            list(pool.map(search, issuers))
+            assert time.monotonic() - started >= 0.800
+            assert sorted(c.args[1] for c in transport.call_args_list) == sorted(responses)
+        print("SEC parallel search, shared admission and continuation replay verified.", flush=True)
 
         # Exercise the actual pool, HTTP parser and cache without any SEC traffic.
         with patch.object(sec, "HTTPSConnection") as https:
