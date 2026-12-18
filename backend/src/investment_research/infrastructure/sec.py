@@ -4,15 +4,35 @@ import json
 from http.client import HTTPException, HTTPResponse, HTTPSConnection
 from re import fullmatch
 
-from investment_research.modules.sec import SecAccessError, SecHttpError, SecMetadataReader
+from redis import Redis
+from redis.exceptions import RedisError
+
+from investment_research.modules.sec import (
+    SecAccessError,
+    SecHttpError,
+    SecMetadataReader,
+    SecRateLimitedError,
+)
 from investment_research.settings_models import SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
+_ADMISSION_KEY = "investment-research:sec:request-slot:v1"
+# Five admissions per second, with one extra millisecond for Redis clock granularity.
+_SLOT_MS = 201
 
 
-def _require_admission() -> None:
-    """Keep live requests disabled until shared rate limiting is available."""
-    raise SecAccessError("SEC request admission is unavailable")
+def _require_admission(redis: Redis | None) -> None:
+    """Reserve one slot across endpoints and processes. Never release it early."""
+    if redis is None:
+        raise SecAccessError("SEC request admission is unavailable")
+    try:
+        granted = redis.set(_ADMISSION_KEY, "1", nx=True, px=_SLOT_MS)
+    except RedisError, OSError:
+        raise SecAccessError("SEC request admission is unavailable") from None
+    if granted is None:
+        raise SecRateLimitedError("SEC request slot is occupied")
+    if granted is not True:
+        raise SecAccessError("Invalid SEC admission response")
 
 
 def _reject_constant(value: str) -> object:
@@ -44,8 +64,9 @@ def _read_metadata(response: HTTPResponse) -> dict[str, object]:
 
 
 class SecHttpClient(SecMetadataReader):
-    def __init__(self, settings: SecClientSettings) -> None:
+    def __init__(self, settings: SecClientSettings, *, redis: Redis | None = None) -> None:
         self._settings = settings
+        self._redis = redis
 
     def company_tickers(self) -> dict[str, object]:
         return self._get("www.sec.gov", "/files/company_tickers_exchange.json")
@@ -56,7 +77,7 @@ class SecHttpClient(SecMetadataReader):
         return self._get("data.sec.gov", f"/submissions/CIK{cik.zfill(10)}.json")
 
     def _get(self, host: str, path: str) -> dict[str, object]:
-        _require_admission()
+        _require_admission(self._redis)
         settings = self._settings
         connection = HTTPSConnection(host, timeout=settings.connect_timeout_seconds)
         try:

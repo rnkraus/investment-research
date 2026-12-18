@@ -65,12 +65,14 @@ CAPTURE_PROBE_CODE = """\
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from pydantic import SecretStr
 from redis import Redis
 from sqlalchemy import select
 
 from investment_research.bootstrap import build_api_container
+from investment_research.infrastructure import sec
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -186,6 +188,17 @@ try:
         container.settings.require_redis_url(), socket_connect_timeout=2, socket_timeout=2,
     ) as broker:
         assert broker.llen(PROCESSING_QUEUE_NAME) == 0, "isolated processing queue is not empty"
+
+        # Exercise the installed Redis driver's SET NX response and expiry semantics.
+        # Use a longer slot only in this isolated probe to tolerate slow CI scheduling.
+        with broker.client() as peer, patch.object(sec, "_SLOT_MS", 10000):
+            sec._require_admission(broker)
+            try:
+                sec._require_admission(peer)
+            except sec.SecRateLimitedError:
+                assert 0 < broker.pttl(sec._ADMISSION_KEY) <= 10000
+            else:
+                raise AssertionError("independent Redis clients admitted the same SEC slot")
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.

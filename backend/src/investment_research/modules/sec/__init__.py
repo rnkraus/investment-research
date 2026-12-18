@@ -7,6 +7,10 @@ class SecAccessError(Exception):
     """SEC access is unavailable or the response cannot be used."""
 
 
+class SecRateLimitedError(SecAccessError):
+    """Another caller has consumed the current shared request slot."""
+
+
 class SecHttpError(SecAccessError):
     """Retain the HTTP status without exposing the response body."""
 

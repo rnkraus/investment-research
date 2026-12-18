@@ -1,7 +1,7 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 2 in progress. Block 2.1 adds an offline-tested SEC metadata client.
-Live access remains disabled.
+**Status:** Step 2 in progress. The metadata client supports shared Redis admission.
+The application has no live SEC wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -96,14 +96,29 @@ the issuer and filing fields before use.
 
 `SecClientSettings` requires a contact email for the identifying User-Agent.
 Connect and read timeouts default to 5 and 30 seconds. No application startup
-configuration or new credentials are required. The adapter blocks requests before
-opening a connection. [Synthetic tests](../backend/tests/unit/test_sec_http.py)
+configuration or new credentials are required. [Synthetic tests](../backend/tests/unit/test_sec_http.py)
 exercise the transport without contacting EDGAR.
+
+### Block 2.2 — Shared request admission
+
+Each HTTPS attempt needs an atomic Redis `SET NX PX` reservation before connecting.
+Both SEC hosts share one key across workspaces. All callers must use the same Redis
+database and supply a synchronous client with bounded connection and socket timeouts.
+The caller owns the Redis connection pool.
+
+The 201 ms slot spaces admissions at most five per rolling second while Redis retains
+the key. The extra millisecond accounts for clock granularity. A failed HTTP attempt
+keeps its slot. A busy slot raises `SecRateLimitedError` immediately. Missing Redis,
+connection errors and unexpected replies block access without a local fallback.
+Redis state loss can reset the current slot. This limits admission times, not arrival
+times at the SEC.
+
+[Deterministic tests](../backend/tests/unit/test_sec_admission.py) cover contention,
+time boundaries and outages. The [isolated queue check](../backend/scripts/verify_queue_recovery.py)
+also verifies contention and expiry configuration with two real Redis connections.
 
 ### Remaining blocks
 
-- **2.2** Enforce a shared Redis request budget across all callers. Keep the
-  adapter closed if admission is unavailable.
 - **2.3** Add bounded retries, shared backoff and an overall time budget.
 - **2.4** Cache validated public metadata separately from workspace records.
 - **2.5** Verify integration and operational configuration before enabling any
