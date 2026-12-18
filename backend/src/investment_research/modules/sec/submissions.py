@@ -89,7 +89,7 @@ def parse_historical_filings(
     payload: dict[str, object], file: SecHistoryFile
 ) -> tuple[SecFiling, ...]:
     """History files contain the column arrays directly, without an issuer envelope."""
-    rows = _parse_columns(payload, file.cik)
+    rows = _parse_columns(payload, file.cik, historical=True)
     dates = payload["filingDate"]
     try:
         if (
@@ -103,7 +103,7 @@ def parse_historical_filings(
     return rows
 
 
-def _parse_columns(columns: object, cik: str) -> tuple[SecFiling, ...]:
+def _parse_columns(columns: object, cik: str, *, historical: bool = False) -> tuple[SecFiling, ...]:
     if not isinstance(columns, dict) or not _REQUIRED.issubset(columns):
         raise SecAccessError("Invalid SEC filing structure")
     forms = columns["form"]
@@ -125,6 +125,9 @@ def _parse_columns(columns: object, cik: str) -> tuple[SecFiling, ...]:
         if form not in _FORMS:
             continue
         report = optional("reportDate", index)
+        primary = columns["primaryDocument"][index]
+        if not isinstance(primary, str):
+            raise SecAccessError("Invalid SEC filing metadata")
         try:
             filing = SecFiling.model_validate(
                 {
@@ -134,7 +137,7 @@ def _parse_columns(columns: object, cik: str) -> tuple[SecFiling, ...]:
                     "filing_date": _date(columns["filingDate"][index]),
                     "report_date": _date(report) if report is not None else None,
                     "acceptance_datetime": _accepted(optional("acceptanceDateTime", index)),
-                    "primary_document": columns["primaryDocument"][index],
+                    "primary_document": None if historical and primary == "" else primary,
                     "primary_document_description": optional("primaryDocDescription", index),
                 }
             )

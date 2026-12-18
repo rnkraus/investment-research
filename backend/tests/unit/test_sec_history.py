@@ -10,7 +10,7 @@ from investment_research.infrastructure.sec_cache import SecMetadataCache
 from investment_research.modules.sec import SecAccessError, SecHttpError, SecMetadataReader
 from investment_research.modules.sec.contracts import SecFilingQuery, SecHistoryFile
 from investment_research.modules.sec.filings import iter_filing_batches
-from investment_research.modules.sec.submissions import parse_submissions
+from investment_research.modules.sec.submissions import parse_historical_filings, parse_submissions
 from tests.unit.test_sec_http import respond
 from tests.unit.test_sec_retries import Scenario, reply
 
@@ -24,6 +24,48 @@ ENTRY = {
     "filingTo": "2024-03-01",
     "filingCount": 1,
 }
+
+
+LEGACY_FILE = SecHistoryFile(
+    cik=CIK, number=1, filing_from=date(1999, 3, 1), filing_to=date(2000, 3, 1), filing_count=2
+)
+
+
+def legacy_columns(primary: object) -> dict[str, object]:
+    """Synthetic mixed history matching the NVDA and ES empty filename cases."""
+    return {
+        "form": ["10-K", "10-K"],
+        "filingDate": ["2000-03-01", "1999-03-01"],
+        "accessionNumber": ["0000000077-00-000002", "0000000077-99-000001"],
+        "primaryDocument": ["annual.htm", primary],
+    }
+
+
+def test_empty_historical_filename_preserves_both_filings() -> None:
+    rows = parse_historical_filings(legacy_columns(""), LEGACY_FILE)
+    assert [(row.accession_number, row.primary_document) for row in rows] == [
+        ("0000000077-00-000002", "annual.htm"),
+        ("0000000077-99-000001", None),
+    ]
+
+
+def test_missing_historical_filename_blocks_direct_index_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = Scenario(monkeypatch)
+    available, missing = parse_historical_filings(legacy_columns(""), LEGACY_FILE)
+    assert available.is_selectable
+    assert not missing.is_selectable
+    with pytest.raises(SecAccessError, match="without a primary document"):
+        case.client.filing_documents(missing)
+    case.factory.assert_not_called()
+    case.redis.set.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", [None, " ", "../annual.htm", "folder/annual.htm"])
+def test_invalid_historical_filename_still_rejects_batch(invalid: object) -> None:
+    with pytest.raises(SecAccessError):
+        parse_historical_filings(legacy_columns(invalid), LEGACY_FILE)
 
 
 def columns(index: int, year: int = 2024) -> dict[str, object]:

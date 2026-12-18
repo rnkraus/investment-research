@@ -15,6 +15,8 @@ def _directory(filing: SecFiling) -> str:
 
 
 def filing_index_path(filing: SecFiling) -> str:
+    if not filing.is_selectable:
+        raise SecAccessError("Cannot verify SEC index without a primary document")
     return f"{_directory(filing)}{filing.accession_number}-index.htm"
 
 

@@ -89,6 +89,8 @@ def test_invalid_envelope(data: dict[str, object]) -> None:
         {"extra": [1]},
         {"reportDate": []},
         {"primaryDocument": None},
+        {"primaryDocument": ["report.htm", ""]},
+        {"primaryDocument": ["report.htm", None]},
         {"accessionNumber": ["0000000077-26-000001", "invalid"]},
         {"filingDate": ["2026-03-01", "2026-02-29"]},
         {"filingDate": ["2026-03-01", "20260302"]},

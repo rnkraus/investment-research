@@ -67,6 +67,8 @@ class SecFilingService:
                     filing = row
         if filing is None:
             raise SecSelectionError("SEC filing not found")
+        if not filing.is_selectable:
+            raise SecSelectionError("SEC filing has no primary document")
 
         documents = self._reader.filing_documents(filing)
         if any(

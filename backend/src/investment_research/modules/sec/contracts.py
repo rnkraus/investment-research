@@ -105,8 +105,13 @@ class SecFiling(SecFilingReference):
     form: SecForm
     report_date: date | None = None
     acceptance_datetime: AwareDatetime | None = None
-    primary_document: SecFilename
+    primary_document: SecFilename | None
     primary_document_description: SecDescription | None = None
+
+    @property
+    def is_selectable(self) -> bool:
+        """A missing historical filename prevents verification of the filing index."""
+        return self.primary_document is not None
 
 
 class SecDocumentIdentity(SecFilingIdentity):

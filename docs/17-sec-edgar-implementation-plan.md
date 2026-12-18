@@ -416,6 +416,21 @@ case failures and 2 for a controlled stop or configuration error. The
 [offline tests](../backend/tests/unit/test_sec_live_probe.py) use simulated
 HTTP and Redis. Normal CI must never invoke the live CLI.
 
+### Block 4.8.3 — Historical filings without a primary filename
+
+Only in historical submissions, map an explicit empty `primaryDocument` string
+to `None` for supported forms. Keep the filing in filtered, paginated results.
+Missing columns, nulls and unsafe names still invalidate the response. Recent
+submissions continue to require a valid filename.
+
+Derive `SecFiling.is_selectable` from the presence of the filename. Disable
+expansion for unavailable filings. The service rejects both index listing and
+document selection with `SecSelectionError` before requesting the index.
+The HTTP adapter also refuses to build an index path for such filings.
+Individual document eligibility still requires separate index validation.
+See the [history tests](../backend/tests/unit/test_sec_history.py) and
+[service tests](../backend/tests/unit/test_sec_filing_service.py).
+
 ## Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the table column as well as the row.

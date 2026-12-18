@@ -88,6 +88,7 @@ def test_full_synthetic_run(case: Scenario, tmp_path: Path) -> None:
         responses.extend(connection(columns(i)) for i in range(2, 2 + len(files)))
         if symbol in live.CONTROLS:
             control = live.CONTROLS[symbol]
+            assert control.primary_document is not None
             root = filing_index_path(control).rsplit("/", 1)[0] + "/"
             body = index(row(1, control.primary_document, control.form), FIRST, SECOND)
             responses.append(html(body, root))
@@ -137,6 +138,7 @@ def test_directory_failure_does_not_block_independent_cases(
 ) -> None:
     monkeypatch.setattr(live, "ISSUERS", {"NBIS": live.ISSUERS["NBIS"]})
     control = live.CONTROLS["NBIS"]
+    assert control.primary_document is not None
     body = index(row(1, control.primary_document, "6-K"), FIRST, SECOND)
     case.factory.side_effect = [
         connection({}),

@@ -16,7 +16,7 @@ from investment_research.modules.sec.contracts import (
 )
 from investment_research.modules.sec.filing_index import parse_filing_index
 from tests.unit.test_sec_filing_index import FILING, FIRST, PRIMARY, SECOND, index, row
-from tests.unit.test_sec_history import CIK, DAY, ENTRY, FILE, columns, snapshot
+from tests.unit.test_sec_history import CIK, DAY, ENTRY, FILE, columns, legacy_columns, snapshot
 
 REFERENCE = SecFilingReference(
     cik=CIK, accession_number=FILING.accession_number, filing_date=FILING.filing_date
@@ -70,6 +70,26 @@ def test_primary_and_each_exhibit_resolve_independently(
         document_type=doc.document_type,
     )
     assert SecFilingService(reader).resolve_document(selection).document == doc
+
+
+def test_missing_primary_keeps_filing_visible_but_blocks_index_and_selection(reader: Mock) -> None:
+    reader.submissions.return_value = snapshot(
+        {**ENTRY, "filingFrom": "1999-03-01", "filingTo": "2000-03-01", "filingCount": 2}
+    )
+    reader.historical_submissions.return_value = legacy_columns("")
+    service = SecFilingService(reader)
+    page = service.list_filings(SecFilingQuery(cik=CIK, forms=("10-K",)))
+    available, missing = page.items
+    assert available.is_selectable and not missing.is_selectable
+    ref = SecFilingReference(
+        cik=CIK, accession_number=missing.accession_number, filing_date=missing.filing_date
+    )
+    selection = SecDocumentSelection.model_validate({**SELECTION.model_dump(), **ref.model_dump()})
+    with pytest.raises(SecSelectionError, match="no primary document"):
+        service.list_filing_documents(ref)
+    with pytest.raises(SecSelectionError, match="no primary document"):
+        service.resolve_document(selection)
+    reader.filing_documents.assert_not_called()
 
 
 def test_historical_filing_uses_verified_row(reader: Mock) -> None:
