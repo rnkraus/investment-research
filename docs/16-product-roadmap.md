@@ -244,9 +244,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 
 ### Phase 3
 
-**P3.1 SEC EDGAR client.**
-- Ticker-to-CIK resolution, submissions, and filings (10-K, 10-Q, 8-K including exhibits such as
-  EX-99.1 earnings releases).
+**P3.1 SEC EDGAR client and manual filing import.** [Implementation plan](17-sec-edgar-implementation-plan.md)
+- Resolve tickers to CIKs and browse submissions for 10-K, 10-Q, 8-K, 20-F and 6-K.
+- Select primary documents and individual exhibits, including EX-99.1 and EX-99.2.
 - Declared user agent, rate limits, caching, and bounded retries per current SEC fair-access
   rules, verified before live use.
 - Imports run through the existing document pipeline; originals keep the filing accession number,

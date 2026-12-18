@@ -1,0 +1,130 @@
+# P3.1 — SEC EDGAR client and manual filing import
+
+**Status:** Step 2 in progress. Block 2.1 adds an offline-tested SEC metadata client.
+Live access remains disabled.
+
+**Goal:** Find a company, choose a filing or an individual exhibit, import it into
+the current workspace and open the exact passage cited by a research answer.
+
+The [product roadmap](16-product-roadmap.md#phase-3) defines scope. At the start of
+each step, review the existing code, decide how to implement that step and agree on
+the first work block and its checks. Leave later design choices open. Follow the
+[repository workflow](../AGENTS.md#implementation-step-order) and verify each step
+before moving on.
+
+## Steps
+
+| Step | Goal | Completion check |
+| --- | --- | --- |
+| 1. Scope and service boundaries | Map company lookup, filing discovery and manual import onto existing services. Identify the reads a future MCP server can reuse. | Walk through a 10-Q and a 6-K exhibit from selection to citation. Record ownership, missing capabilities and decisions needed before coding. |
+| 2. SEC access | Establish reliable access to approved SEC endpoints. Verify current [SEC fair-access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) before live use. | Synthetic tests cover an identifying user agent, shared rate limits, caching, bounded retries and failure handling. |
+| 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
+| 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
+| 5. Manual import | Preserve the selected original and its provenance through the existing archive pipeline. | Keep the CIK, accession number, form, document identity, filing date and reported period when available. Distinguish publication from import time. Retrying an import avoids duplicate processing and respects workspace boundaries. |
+| 6. HTML and tables | Safely extract readable text from HTML, including inline XBRL documents, while preserving section and table context. | Trace sample passages and table values back to the original. Prevent active content execution and surface unsupported content explicitly. |
+| 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
+| 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
+| 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
+
+## Step 1 — Browse first, import selected documents
+
+In **New document → SEC EDGAR**, search by ticker or name, confirm the issuer,
+filter by form and date, then expand a filing. Each primary document and exhibit
+has its own checkbox. Selections can span filings. Show the selected count and
+enable **Import selected** only when at least one document is selected.
+
+```mermaid
+sequenceDiagram
+    participant UI as Website
+    participant API as FastAPI
+    participant SEC as SEC service
+    participant EDGAR as SEC.gov
+    participant Archive as Document capture
+    UI->>API: Search issuers or browse filings
+    API->>SEC: Request metadata
+    SEC->>EDGAR: Read issuer, filing or exhibit metadata on cache miss
+    EDGAR-->>SEC: Metadata
+    SEC-->>API: Matching records
+    API-->>UI: Results and selectable documents
+    UI->>API: Import selected document identifiers
+    API->>SEC: Check selection in the trusted workspace
+    loop Each confirmed document
+        alt Already imported
+            SEC-->>API: Existing document and processing status
+        else New document
+            SEC->>EDGAR: Fetch verified original
+            EDGAR-->>SEC: Original bytes
+            SEC->>Archive: Capture original and provenance
+            Archive-->>SEC: Document and processing identifiers
+            SEC-->>API: Capture result
+        end
+    end
+    API-->>UI: Per-document results and progress
+```
+
+Browsing, previewing, checking boxes and cancelling create no archive entries,
+processing jobs or embeddings. A bounded metadata cache is allowed. Only explicit
+confirmation starts import. Reject empty selections and verify each identifier
+against the filing server-side. Never accept arbitrary download URLs.
+
+| Responsibility | Existing boundary and remaining decision |
+| --- | --- |
+| Issuer lookup | The SEC service resolves the public CIK. [Companies](../backend/src/investment_research/modules/companies/README.md) owns local company identities. Decide how to link them in step 3. Browsing never creates a local company. |
+| Filing discovery | Share read-only issuer, filing and document lookups with the future MCP adapter. Keep import outside its tool set. |
+| Capture | Reuse [document capture](../backend/src/investment_research/modules/documents/README.md) and its durable processing intent. Define provenance and concurrent retry handling in step 5. |
+| Processing and evidence | Existing capture supports PDF and pasted text. Define safe HTML handling and exact source locations in steps 6–7. Only eligible, searchable documents enter research. |
+
+### Walkthroughs to verify during implementation
+
+- **10-Q:** Select the primary report only. Import it, wait for searchable status,
+  ask about a table value and open its citation at the matching row and period.
+- **6-K:** Select only EX-99.2. Leave the cover document and EX-99.1 unchecked.
+  Import the exhibit, ask about its contents and reopen the same passage from
+  saved history. Retrying the selection must not duplicate the exhibit or embeddings.
+
+## Step 2 — SEC access
+
+### Block 2.1 — Metadata client
+
+The [read interface](../backend/src/investment_research/modules/sec/__init__.py)
+supports the SEC [ticker and exchange directory](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+and [submissions by CIK](https://www.sec.gov/search-filings/edgar-application-programming-interfaces).
+The [HTTPS adapter](../backend/src/investment_research/infrastructure/sec.py) builds
+fixed GET targets, pads positive CIKs to ten digits and rejects redirects.
+Each attempt expects a JSON object of at most 16 MiB. Steps 3 and 4 will validate
+the issuer and filing fields before use.
+
+`SecClientSettings` requires a contact email for the identifying User-Agent.
+Connect and read timeouts default to 5 and 30 seconds. No application startup
+configuration or new credentials are required. The adapter blocks requests before
+opening a connection. [Synthetic tests](../backend/tests/unit/test_sec_http.py)
+exercise the transport without contacting EDGAR.
+
+### Remaining blocks
+
+- **2.2** Enforce a shared Redis request budget across all callers. Keep the
+  adapter closed if admission is unavailable.
+- **2.3** Add bounded retries, shared backoff and an overall time budget.
+- **2.4** Cache validated public metadata separately from workspace records.
+- **2.5** Verify integration and operational configuration before enabling any
+  opt-in live check. CI stays offline.
+
+## Acceptance scenarios
+
+- Run both walkthroughs with synthetic filings. Verify the table column as well as the row.
+- Cancel after selecting documents and verify zero captures and embedding calls.
+  Import two exhibits from different filings and confirm that only those two appear.
+- Cover all five forms and both exhibit types in discovery tests. Exercise an
+  unavailable SEC response and an unsupported document without reporting success.
+
+Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
+the [security requirements](04-security-and-operations.md) and existing
+[source anchors](adr/0009-stable-source-anchors.md). Decide how HTML is isolated
+and cited before implementing that format.
+
+## Later work
+
+The website calls native services through FastAPI. P3.5 exposes shared read
+operations through a local MCP server. Manual import stays in the website.
+The public sample corpus (P3.2), demo (P3.3), normalized XBRL metrics (P3.4)
+and automatic synchronization (P6.3) have separate acceptance criteria.
