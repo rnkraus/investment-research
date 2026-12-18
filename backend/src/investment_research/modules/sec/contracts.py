@@ -247,6 +247,7 @@ class SecFilingCheckpoint(_SecRecord):
     query: SecFilingQuery
     snapshot_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     next_file: int = Field(ge=0, lt=999)
+    emitted_in_page: int = Field(default=0, ge=0)
     candidates: tuple[SecFiling, ...] = Field(max_length=101)
     seen: dict[
         Annotated[str, Field(pattern=r"^[0-9]{10}-[0-9]{2}-[0-9]{6}$")],
@@ -257,7 +258,8 @@ class SecFilingCheckpoint(_SecRecord):
     def validate_checkpoint(self) -> Self:
         if (
             self.query.continuation_cursor is not None
-            or len(self.candidates) > self.query.limit + 1
+            or self.emitted_in_page >= self.query.limit
+            or self.emitted_in_page + len(self.candidates) > self.query.limit + 1
         ):
             raise ValueError("Invalid SEC checkpoint")
         if any(row.cik != self.query.cik for row in self.candidates):

@@ -73,7 +73,7 @@ class SecFilingService:
             if store is None or scan is None or scan.interrupted is None:
                 raise
             return SecFilingPage(
-                items=(),
+                items=scan.partial_items,
                 status="incomplete",
                 continuation_cursor=store.save(scan.interrupted),
                 incomplete_reason=error.reason,

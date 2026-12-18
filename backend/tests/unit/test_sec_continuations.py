@@ -75,7 +75,11 @@ def interrupted(store: Store) -> tuple[Mock, str]:
     reader.historical_submissions.side_effect = stop
     page = service(reader, store).list_filings(QUERY)
     assert page.status == "incomplete" and page.incomplete_reason == "request_budget"
-    assert not page.items and page.next_cursor is None and page.continuation_cursor
+    assert numbers(page) == [1]
+    assert page.next_cursor is None and page.continuation_cursor
+    saved = store.adapter.load(page.continuation_cursor)
+    assert [row.filing_date.day for row in saved.candidates] == [4, 3]
+    assert page.items[0].accession_number in saved.seen
     assert [c.args[0].number for c in reader.historical_submissions.call_args_list] == [2, 1]
     reader.historical_submissions.side_effect = read
     reader.historical_submissions.reset_mock()
@@ -88,7 +92,7 @@ def test_replay_preserves_candidates_and_skips_scanned_history(store: Store) -> 
     for _ in range(2):
         result = service(reader, store).list_filings(query)
         assert result.status == "complete"
-        assert numbers(result) == [1, 2, 3]
+        assert numbers(result) == [2, 3]
     assert [c.args[0].number for c in reader.historical_submissions.call_args_list] == [1, 1]
     store.redis.setex.assert_called_once()
     assert token not in repr(query)
@@ -152,6 +156,7 @@ def test_page_boundary_is_restored_and_cursors_are_exclusive(store: Store) -> No
     read = reader.historical_submissions.side_effect
     reader.historical_submissions.side_effect = SecRequestLimitError()
     paused = svc.list_filings(SecFilingQuery(cik=CIK, after=page.next_cursor))
+    assert numbers(paused) == [2]
     assert paused.continuation_cursor
     with pytest.raises(ValidationError):
         SecFilingQuery(
@@ -161,10 +166,12 @@ def test_page_boundary_is_restored_and_cursors_are_exclusive(store: Store) -> No
     result = svc.list_filings(
         SecFilingQuery(cik=CIK, continuation_cursor=paused.continuation_cursor)
     )
-    assert numbers(result) == [2, 3]
+    assert numbers(result) == [3]
 
 
-@pytest.mark.parametrize("value", [b"", b"corrupted", b"x" * (CONTINUATION_BYTES + 1)])
+@pytest.mark.parametrize(
+    "value", [b"", b"corrupted", b"x" * (CONTINUATION_BYTES + 1)], ids=["empty", "bad", "large"]
+)
 def test_missing_changed_or_oversized_state(store: Store, value: bytes) -> None:
     _, token = interrupted(store)
     store.data[next(iter(store.data))] = value
@@ -263,9 +270,106 @@ def test_sparse_search_crosses_three_continuations_without_skips(store: Store) -
         start = len(visited)
         page = svc.list_filings(query)
         assert page.status == "incomplete" and page.continuation_cursor
+        assert not page.items  # All remaining files can still contribute same-day ties.
         assert len(visited) - start == 19
         query = QUERY.model_copy(update={"continuation_cursor": page.continuation_cursor})
     start = len(visited)
     page = svc.list_filings(query)
     assert page.status == "complete" and numbers(page) == [41, 1]
     assert visited == list(range(73, 0, -1))
+
+
+@pytest.mark.parametrize("error", [SecOperationDeadlineError, SecRequestLimitError])
+def test_safe_prefix_holds_boundary_day_and_preserves_page_limit(
+    store: Store, error: type[SecAccessError]
+) -> None:
+    reader = reader_for(
+        [(1, 20, "6-K"), (2, 19, "6-K"), (3, 18, "6-K"), (4, 17, "6-K"), (5, 16, "6-K")],
+        [(6, 18, "10-K"), (3, 18, "6-K")],
+    )
+    svc = service(reader, store)
+    read = reader.historical_submissions.side_effect
+    reader.historical_submissions.side_effect = error()
+    first = svc.list_filings(QUERY)
+    assert numbers(first) == [1, 2] and first.continuation_cursor
+    reader.historical_submissions.side_effect = read
+    resumed = svc.list_filings(
+        QUERY.model_copy(update={"continuation_cursor": first.continuation_cursor})
+    )
+    assert numbers(resumed) == [6] and resumed.status == "more_available"
+    assert (
+        resumed.next_cursor
+        and resumed.next_cursor.accession_number == resumed.items[-1].accession_number
+    )
+    last = svc.list_filings(QUERY.model_copy(update={"after": resumed.next_cursor}))
+    assert numbers(last) == [3, 4, 5] and last.status == "complete"
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3, 4, 6, 10, 100])
+def test_interrupted_and_uninterrupted_scans_return_identical_sequences(
+    store: Store, limit: int
+) -> None:
+    reader = reader_for(
+        [(1, 9, "6-K"), (2, 7, "6-K"), (3, 5, "6-K"), (4, 1, "10-K")],
+        [(5, 8, "10-K"), (6, 6, "6-K"), (7, 3, "8-K")],
+        [(8, 7, "10-K"), (2, 7, "6-K"), (9, 3, "6-K")],
+        [(10, 5, "6-K"), (11, 4, "10-K"), (9, 3, "6-K")],
+        [(12, 2, "6-K")],
+    )
+    svc = service(reader, store)
+    expected = numbers(svc.list_filings(QUERY.model_copy(update={"limit": 100})))
+    assert expected == [1, 5, 8, 2, 6, 10, 3, 11, 9, 12, 4]
+    read = reader.historical_submissions.side_effect
+
+    def bounded(file: SecHistoryFile) -> object:
+        if reader.historical_submissions.call_count > allowance:
+            raise SecRequestLimitError()
+        return read(file)
+
+    reader.historical_submissions.side_effect = bounded
+    base = QUERY.model_copy(update={"limit": limit})
+    query = base
+    actual: list[int] = []
+    for _ in range(50):
+        reader.historical_submissions.reset_mock()
+        allowance = 1 if query.continuation_cursor else 0
+        page = svc.list_filings(query)
+        actual.extend(numbers(page))
+        assert actual == expected[: len(actual)]
+        if page.status == "complete":
+            break
+        query = base.model_copy(
+            update={"continuation_cursor": page.continuation_cursor, "after": page.next_cursor}
+        )
+    else:
+        pytest.fail("Search did not terminate")
+    assert actual == expected
+
+
+@pytest.mark.parametrize("further_match", [True, False])
+def test_full_safe_page_does_not_promise_an_unknown_next_match(
+    store: Store, further_match: bool
+) -> None:
+    reader = reader_for([(1, 5, "6-K")], [(2, 4, "10-K" if further_match else "8-K")])
+    svc = service(reader, store)
+    query = QUERY.model_copy(update={"limit": 1})
+    read = reader.historical_submissions.side_effect
+    reader.historical_submissions.side_effect = SecOperationDeadlineError()
+    first = svc.list_filings(query)
+    assert first.status == "incomplete" and numbers(first) == [1]
+    assert first.next_cursor is None and first.continuation_cursor
+    reader.historical_submissions.side_effect = read
+    last = svc.list_filings(
+        query.model_copy(update={"continuation_cursor": first.continuation_cursor})
+    )
+    assert last.status == "complete"
+    assert numbers(last) == ([2] if further_match else [])
+
+
+def test_checkpoint_rejects_impossible_page_counts(store: Store) -> None:
+    _, token = interrupted(store)
+    saved = store.adapter.load(token)
+    assert saved.emitted_in_page == 1
+    for emitted in (-1, saved.query.limit):
+        with pytest.raises(ValidationError):
+            type(saved).model_validate({**saved.model_dump(), "emitted_in_page": emitted})

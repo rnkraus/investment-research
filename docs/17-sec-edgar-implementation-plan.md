@@ -526,8 +526,8 @@ no website or MCP route yet.
 | `more_available` | At least one further match is known | Pass `next_cursor` as `after` |
 | `incomplete` | A history read hit the operation budget | Pass only `continuation_cursor` with the same filters and page size |
 
-An incomplete page identifies `time_budget` or `request_budget` and currently
-holds all candidates back. Never interpret empty items alone as completion.
+An incomplete page identifies `time_budget` or `request_budget` and returns
+the safe prefix described in block 4.9.5. Never infer completion from item count.
 The [scan](../backend/src/investment_research/modules/sec/filings.py) preserves
 the original page boundary, first unread file position, up to limit plus one
 candidates, and per-accession row digests for conflict detection. On resume,
@@ -550,6 +550,28 @@ oversized state explicitly and never issue a token for an unsuccessful write.
 Checkpoint persistence follows the interrupted operation and can add Redis
 latency. See the [offline tests](../backend/tests/unit/test_sec_continuations.py)
 and the cross-connection expiry check in the isolated queue verifier.
+
+### Block 4.9.5 — Stable partial results
+
+History descriptors are sorted by descending end date. When a history read
+hits a local operation limit, the first unread file bounds the latest possible
+filing date across all remaining files. Emit only matching candidates strictly
+newer than that bound. Hold the entire boundary day because an unseen accession
+can precede another filing on that day. This assumes an unchanged, accurate
+manifest. Reject inconsistent metadata on discovery.
+
+Append each successful response once. A replay of the same request replaces
+that response. Resume with the original page size. The checkpoint retains
+only pending candidates (remaining capacity plus one lookahead), digests for
+all seen accessions, and the count already emitted in the current page.
+Older checkpoints default to zero emitted. The original filter and exclusive
+page boundary stay fixed so the history file offset remains valid.
+
+When a full page is safe but no further match is known, return `incomplete`
+and continue with fresh page capacity. Completion can then return zero items.
+Issue `next_cursor` only after a further match is proven. Compare the concatenated
+results with uninterrupted discovery in the
+[continuation tests](../backend/tests/unit/test_sec_continuations.py).
 
 ## Acceptance scenarios
 

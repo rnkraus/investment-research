@@ -40,6 +40,7 @@ class FilingScan:
         self.candidates: list[SecFiling] = []
         self.seen: dict[str, str] = {}
         self.interrupted: SecFilingCheckpoint | None = None
+        self.partial_items: tuple[SecFiling, ...] = ()
         self._checkpoint = checkpoint
         if checkpoint is None:
             if query.continuation_cursor is not None:
@@ -55,6 +56,30 @@ class FilingScan:
         self.query = checkpoint.query
         self.seen = checkpoint.seen.copy()
         self.candidates = list(checkpoint.candidates)
+
+    @property
+    def page_capacity(self) -> int:
+        emitted = self._checkpoint.emitted_in_page if self._checkpoint else 0
+        return self.query.limit - emitted
+
+    def _pause(self, offset: int, unread_until: date, snapshot_digest: str) -> None:
+        # Files are ordered by descending filing_to. Same-day accessions can still outrank us.
+        self.partial_items = tuple(
+            row for row in self.candidates[: self.page_capacity] if row.filing_date > unread_until
+        )
+        count = len(self.partial_items)
+        emitted = self.query.limit - self.page_capacity + count
+        # An exactly full page can lack proof of a further match. Continue scanning
+        # with a fresh page capacity, retaining the file position and seen digests.
+        self.interrupted = SecFilingCheckpoint(
+            version="sec-scan-v1",
+            query=self.query,
+            snapshot_digest=snapshot_digest,
+            next_file=offset,
+            emitted_in_page=0 if emitted == self.query.limit else emitted,
+            candidates=tuple(self.candidates[count:]),
+            seen=self.seen,
+        )
 
     def _unique(self, rows: tuple[SecFiling, ...]) -> tuple[SecFiling, ...]:
         batch: list[SecFiling] = []
@@ -101,14 +126,7 @@ class FilingScan:
             except SecOperationBudgetError:
                 # A second interruption at the same offset must not mint endless tokens.
                 if self._checkpoint is None or offset > start:
-                    self.interrupted = SecFilingCheckpoint(
-                        version="sec-scan-v1",
-                        query=query,
-                        snapshot_digest=snapshot.hexdigest(),
-                        next_file=offset,
-                        candidates=tuple(self.candidates),
-                        seen=self.seen,
-                    )
+                    self._pause(offset, file.filing_to, snapshot.hexdigest())
                 raise
             batch = self._unique(parse_historical_filings(payload, file))
         yield batch, None
@@ -135,17 +153,18 @@ def list_filings(reader: SecMetadataReader, query: SecFilingQuery) -> SecFilingP
 def scan_page(reader: SecMetadataReader, scan: FilingScan) -> SecFilingPage:
     query = scan.query
     candidates = scan.candidates
+    capacity = scan.page_capacity
     for batch, unread_until in scan.batches(reader):
         candidates.extend(row for row in batch if _matches(row, query))
         candidates.sort(key=_position, reverse=True)
-        del candidates[query.limit + 1 :]
-        if len(candidates) <= query.limit:
+        del candidates[capacity + 1 :]
+        if len(candidates) <= capacity:
             continue
-        last = candidates[query.limit - 1]
+        last = candidates[capacity - 1]
         # An unseen filing on the boundary day can still outrank the last accession.
         if unread_until is None or unread_until < last.filing_date:
             return SecFilingPage(
-                items=tuple(candidates[: query.limit]),
+                items=tuple(candidates[:capacity]),
                 status="more_available",
                 next_cursor=SecFilingCursor(
                     cik=query.cik,
