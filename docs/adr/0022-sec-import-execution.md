@@ -37,7 +37,7 @@ Return 202 with an import ID after commit. A scoped request UUID and canonical
 ordered selection fingerprint make a lost response replayable. Return the same
 job for the same request and reject changed input under that key. Concurrent
 submissions must have one canonical effect. This key is separate from document
-identity, which block 4.14 owns.
+identity, which [ADR-0023](./0023-sec-document-identity.md) defines.
 
 ### Execute and recover
 
@@ -59,9 +59,10 @@ identity, which block 4.14 owns.
   cooldown. On gate failure stop external access. Defer throttled work until
   allowed without sleeping through a lease. Bound deferrals and total attempts
   durably. A busy issuer must not monopolize the worker.
-- Commit each successful capture independently through the documents service.
-  Atomically link the item, provenance, immutable capture and processing intent
-  or reconcile via a stable scoped capture key after a crash. Check the fence
+- Reserve or reuse each verified source under ADR-0023. Commit each new capture
+  independently through the documents service. Atomically link the item,
+  provenance, immutable capture and processing intent. Reconcile uncertain
+  outcomes through the scoped source binding after a crash. Check the fence
   at commit. A stale delivery must never recreate purged content. Apply
   [ADR-0021](./0021-content-free-capture-replay-retention.md) to replay retention.
 - Checkpoint completed items. If the task cannot safely start another download,

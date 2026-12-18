@@ -2,7 +2,8 @@
 
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
 selection of multiple documents across filings. Block 4.12 verified the live
-metadata sample. Block 4.13 proposes the Step 5 import architecture. Website
+metadata sample. Blocks 4.13 and 4.14 propose the Step 5 import architecture
+and document identity rules. Website
 integration, original downloads and import jobs remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -62,10 +63,17 @@ sequenceDiagram
         SEC-->>Worker: Verified documents or filing error
         opt Filing verified
             loop Each pending document
-                Worker->>SEC: Fetch verified original unless already present
-                Worker->>Archive: Capture original and provenance or reuse existing record
-                Archive-->>Worker: Document and processing identifiers or item error
-                Worker->>DB: Record item outcome
+                Worker->>DB: Reserve scoped source or check existing binding
+                alt Compatible retained source
+                    Worker->>DB: Link verified issuer and record existing capture
+                else Reservation acquired
+                    Worker->>SEC: Download verified original
+                    Worker->>Archive: Capture original with scoped source claim
+                    Archive->>DB: Commit capture, source, item and processing intent together
+                    Archive-->>Worker: Document and processing identifiers
+                else Contention or conflict
+                    Worker->>DB: Defer busy item or report source conflict
+                end
             end
         end
         Worker->>DB: Persist progress or bounded retry
@@ -691,9 +699,21 @@ before enabling imports. Keep the synchronous block 4.11 contract unchanged.
 Invoke it separately per filing in the worker. A failed filing leaves
 successful siblings intact.
 
-Before Step 5, settle document identity including joint filers and amendments
-in block 4.14 and HTML isolation in block 4.15. Confirm the proposed count
-limit and set the remaining resource bounds before runtime activation.
+Confirm the proposed count limit and set the remaining resource bounds before
+runtime activation.
+
+### Block 4.14 — Proposed SEC document identity
+
+[ADR-0023](adr/0023-sec-document-identity.md) defines source reuse and the
+Step 5 concurrency and deletion checks. Preserve separate issuer verification
+for joint filings. After verification, use the workspace, accession and exact
+filename to identify one retained SEC source. Different exhibits retain their
+own originals. Existing captures keep their actual processing state.
+
+Both stored live samples yielded 29 matching index entries under the two
+issuer CIKs for the joint Eversource filing. This verifies index agreement
+only. Test capture and reuse with synthetic originals in Step 5. Amendments
+remain excluded. Decide HTML isolation in block 4.15 before Step 5.
 
 ## Acceptance scenarios
 

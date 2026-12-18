@@ -42,6 +42,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | ADR | Decision | Status |
 |---|---|---|
 | [ADR-0022](./0022-sec-import-execution.md) | Durable SEC import jobs per filing, shared admission and partial results | Proposed for P3.1 Step 5 |
+| [ADR-0023](./0023-sec-document-identity.md) | Workspace-scoped SEC source identity, joint filer provenance and amendment handling | Proposed for P3.1 Step 5 |
 
 Accepted M2 decisions are linked from
 [M2 contracts](../15-m2-contracts.md); acceptance freezes implementation constraints, not a claim
