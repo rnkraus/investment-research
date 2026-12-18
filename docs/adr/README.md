@@ -39,7 +39,11 @@ Write the ADR immediately before the decision becomes an implementation constrai
 
 ## 3. Proposed ADRs
 
-No ADR is currently proposed. Accepted M2 decisions are linked from
+| ADR | Decision | Status |
+|---|---|---|
+| [ADR-0022](./0022-sec-import-execution.md) | Durable SEC import jobs per filing, shared admission and partial results | Proposed for P3.1 Step 5 |
+
+Accepted M2 decisions are linked from
 [M2 contracts](../15-m2-contracts.md); acceptance freezes implementation constraints, not a claim
 that their runtime changes or tests already exist.
 

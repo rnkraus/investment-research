@@ -1,10 +1,9 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
-selection of multiple documents across filings. The initial opt-in EDGAR sample
-informed the historical filename
-and joint filing fixes. A fresh live comparison remains pending. The application
-has no live SEC website wiring yet.
+selection of multiple documents across filings. Block 4.12 verified the live
+metadata sample. Block 4.13 proposes the Step 5 import architecture. Website
+integration, original downloads and import jobs remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -41,6 +40,8 @@ sequenceDiagram
     participant UI as Website
     participant API as FastAPI
     participant SEC as SEC service
+    participant DB as PostgreSQL
+    participant Worker as Celery worker
     participant EDGAR as SEC.gov
     participant Archive as Document capture
     UI->>API: Search issuers or browse filings
@@ -50,24 +51,28 @@ sequenceDiagram
     SEC-->>API: Matching records
     API-->>UI: Results and selectable documents
     UI->>API: Import selected document identifiers
-    API->>SEC: Check selection in the trusted workspace
-    loop Each distinct issuer and filing in the selection
-        SEC->>EDGAR: Recheck filing metadata on cache miss and read a fresh index
-        EDGAR-->>SEC: Current filing index
-        SEC->>SEC: Verify selected rows against this index
-    end
-    loop Each confirmed document
-        alt Already imported
-            SEC-->>API: Existing document and processing status
-        else New document
-            SEC->>EDGAR: Fetch verified original
-            EDGAR-->>SEC: Original bytes
-            SEC->>Archive: Capture original and provenance
-            Archive-->>SEC: Document and processing identifiers
-            SEC-->>API: Capture result
+    API->>SEC: Validate selection in the trusted workspace
+    SEC->>DB: Commit job, ordered items and filing outbox intents
+    SEC-->>API: Import ID
+    API-->>UI: 202 Accepted with import ID
+    loop Each filing delivered through the outbox and broker
+        Worker->>DB: Claim pending filing work
+        Worker->>SEC: Resolve pending selections under one filing budget
+        SEC->>EDGAR: Check metadata on miss and read a fresh index
+        SEC-->>Worker: Verified documents or filing error
+        opt Filing verified
+            loop Each pending document
+                Worker->>SEC: Fetch verified original unless already present
+                Worker->>Archive: Capture original and provenance or reuse existing record
+                Archive-->>Worker: Document and processing identifiers or item error
+                Worker->>DB: Record item outcome
+            end
         end
+        Worker->>DB: Persist progress or bounded retry
     end
-    API-->>UI: Per-document results and progress
+    UI->>API: Poll import status by ID
+    API->>DB: Read workspace-scoped progress
+    API-->>UI: Ordered item outcomes and processing status
 ```
 
 Browsing, previewing, checking boxes and cancelling create no archive entries,
@@ -664,6 +669,31 @@ The [service tests](../backend/tests/unit/test_sec_filing_service.py) cover
 duplicates, ordering and changes between confirmations. The [adapter
 tests](../backend/tests/unit/test_sec_discovery.py) verify the exact requests
 for two historical 6-K exhibits and a recent 10-Q under one shared budget.
+
+### Block 4.12 — Live metadata comparison
+
+The opt-in probe completed 20 cases in 20 requests with no warnings or
+failures, versus four failures and one warning in the first run. NVIDIA and
+Eversource history, both joint 10-K controls and the JPMorgan cache check
+passed. All 11 cacheable cases hit on reread. Total elapsed time fell from
+11.14 to 4.83 seconds and recorded waits from 6.01 to 1.00 seconds. These
+are sample observations. HTTP latency varied between runs.
+
+The live sample included two of JPMorgan's 73 history files. Full traversal
+and multi-selection used synthetic transport. Neither run tested downloads.
+
+### Block 4.13 — Proposed manual import execution
+
+[ADR-0022](adr/0022-sec-import-execution.md) defines the proposed boundary
+between synchronous discovery and durable import. The Step 1 diagram shows
+the target workflow. Step 5 must verify the ADR's failure and recovery cases
+before enabling imports. Keep the synchronous block 4.11 contract unchanged.
+Invoke it separately per filing in the worker. A failed filing leaves
+successful siblings intact.
+
+Before Step 5, settle document identity including joint filers and amendments
+in block 4.14 and HTML isolation in block 4.15. Confirm the proposed count
+limit and set the remaining resource bounds before runtime activation.
 
 ## Acceptance scenarios
 
