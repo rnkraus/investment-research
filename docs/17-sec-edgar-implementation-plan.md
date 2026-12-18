@@ -4,8 +4,9 @@
 selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
-delivery, transfer, reservation and PDF archive capture through block 5.7.
-Worker execution, live transfer, HTML processing and the website remain pending.
+delivery, transfer, reservation, PDF capture and internal worker execution
+through block 5.8. Product activation, live transfer, HTML processing and the
+website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -830,11 +831,9 @@ The first outbox generation is zero. After the unstarted grace period, a lost
 publication can advance the filing fence and create a successor atomically.
 Exhaustion blocks delivery. Publication never increments item attempts.
 
-Keep `enable_sec_delivery` off in production and the
-[task adapter](../backend/src/investment_research/infrastructure/queue/sec_tasks.py)
-unregistered until the filing executor can recheck ownership, generation,
-item state and deletion eligibility. Register the executor before enabling
-the scan. Byte settlement, capture and purge fencing remain activation gates.
+Block 5.8 pairs the optional delivery scan with the
+[task adapter](../backend/src/investment_research/infrastructure/queue/sec_tasks.py).
+Default deployments keep both disabled pending purge fencing and activation.
 [PostgreSQL coverage](../backend/tests/integration/test_sec_confirmation_postgresql.py)
 uses simulated publication. Live SEC access is unnecessary.
 
@@ -924,8 +923,49 @@ times never populate unknown publication or availability timestamps.
 [Unit tests](../backend/tests/unit/test_sec_capture.py) use local immutable
 storage. [PostgreSQL tests](../backend/tests/integration/test_sec_capture_postgresql.py)
 cover atomic binding, joint issuer reuse, stale workers, rollback after binding
-and lost acknowledgements. Worker and purge integration remain pending.
+and lost acknowledgements. Purge integration remains pending.
 HTML remains disabled for capture under ADR-0024.
+
+### Block 5.8 — Execute and resume confirmed filings
+
+The internal M1 worker accepts explicit `SecWorkerOptions` containing client
+settings, upload limit and archive category. Worker construction shares the
+Redis admission gate across metadata and transfers and reuses the archive
+dispatcher. No environment switch, public route or default category is enabled.
+The normal worker does not claim SEC work. Keep live execution disabled until
+deletion safety and the later acceptance gates are verified.
+
+1. [Claim the current delivery](../backend/src/investment_research/infrastructure/database/sec_execution.py)
+   in the trusted workspace. Require a claimed or published event, matching
+   filing generation, no existing lease and due items. Start the first attempt
+   before metadata I/O. Use a 180-second lease and Celery soft and hard limits
+   of 150 and 170 seconds. Never hold a transaction across provider calls.
+2. [Resolve the due selection once](../backend/src/investment_research/modules/sec/execution.py).
+   A group verification failure settles those positions together. For each
+   verified PDF reserve or reuse the source and checkpoint independently.
+   Reject HTML before reserving bytes. Yield before starting another item
+   when less than one download budget plus 15 seconds remains.
+3. Persist transient failures with a due time and stop further downloads on
+   shared access failures. Allow up to three automatic attempts per position.
+   Commit a successor with the lease release when work remains. The next
+   execution revalidates only due positions. Never reset item attempts on
+   broker redelivery. A stale task cannot finalize a newer generation.
+4. The delivery scan recovers at most one expired filing per claim. Charge
+   abandoned reservations in full and retain committed bindings. Uncertain
+   failures leave the lease for repair. Exhausted delivery marks open positions
+   failed even when the worker never started.
+
+[Migration 0033](../backend/migrations/versions/0033_sec_execution.py) records
+the start of each delivery sequence. Each execution allows three publication
+generations. Only SEC permits up to 1,200 generations per filing (100 positions,
+three automatic attempts plus one reserved for manual recovery, three deliveries
+each). Manual recovery and status access are separate work. Rollback refuses
+active leases or incompatible continuation state.
+
+[Unit coverage](../backend/tests/unit/test_sec_execution.py) and
+[PostgreSQL scenarios](../backend/tests/integration/test_sec_execution_postgresql.py)
+use synthetic data, including duplicate delivery, cooldown, exhaustion,
+abandoned reservations and independent checkpoints.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

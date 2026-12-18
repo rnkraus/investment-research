@@ -18,6 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.delivery.domain import (
+    SEC_MAX_GENERATIONS,
     DeliveryErrorCategory,
     OutboxEvent,
     OutboxKind,
@@ -27,7 +28,11 @@ from investment_research.modules.delivery.domain import (
 OUTBOX_CHECKS = (
     ("schema_version = 'outbox-event.v1'", "schema_version"),
     ("kind IN ('PROCESS_DOCUMENT', 'PURGE_DOCUMENT', 'SEC_FILING')", "supported_kind"),
-    ("generation BETWEEN 0 AND 2", "bounded_generation"),
+    (
+        "generation BETWEEN 0 AND 2 OR "
+        f"(kind = 'SEC_FILING' AND generation BETWEEN 3 AND {SEC_MAX_GENERATIONS - 1})",
+        "bounded_generation",
+    ),
     ("attempt_count BETWEEN 0 AND 3", "bounded_attempt_count"),
     (
         "state IN ('PENDING', 'CLAIMED', 'RETRY_WAIT', 'PUBLISHED', 'BLOCKED', 'CANCELLED')",

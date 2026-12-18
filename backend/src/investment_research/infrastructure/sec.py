@@ -94,7 +94,7 @@ def open_sec_redis(queue: QueueSettings) -> Iterator[Redis]:
         yield redis
 
 
-class SecAdmissionError(SecAccessError):
+class SecAdmissionError(SecTransportError):
     """The shared gate could not enforce admission or backoff."""
 
 

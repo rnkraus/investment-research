@@ -49,6 +49,9 @@ from investment_research.infrastructure.database.metadata import get_model_metad
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
+from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
+from investment_research.infrastructure.database.sec_sources import SecSourceReservations
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     create_database_engine,
@@ -125,6 +128,8 @@ from investment_research.infrastructure.search.pinecone import (
     create_pinecone_dense_retriever,
 )
 from investment_research.infrastructure.search.postgresql import PostgresArchiveSearchReader
+from investment_research.infrastructure.sec import SecHttpClient, open_sec_redis
+from investment_research.infrastructure.sec_download import SecOriginalDownloader
 from investment_research.modules.companies.application import CompanyService
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.delivery.dispatch import DispatchCapturedProcessingService
@@ -145,6 +150,7 @@ from investment_research.modules.documents.deletion import (
     SubmitDocumentDeletionService,
 )
 from investment_research.modules.documents.deletion_ports import OriginalPurger
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.listing import ListDocumentsService
 from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
@@ -211,11 +217,15 @@ from investment_research.modules.search.ports import (
     EmbeddingProvider,
 )
 from investment_research.modules.search.query_embedding import AccountedQueryEmbedding
+from investment_research.modules.sec.application import SecFilingService
+from investment_research.modules.sec.execution import ExecuteSecFilingService
+from investment_research.modules.sec.sources import SecDownloadLimits
 from investment_research.settings import (
     ApiSettings,
     DatabaseSettings,
     ObjectStorageSettings,
     QueueSettings,
+    SecClientSettings,
     WorkerSettings,
 )
 
@@ -394,6 +404,8 @@ class WorkerContainer:
     execute_outbox_repair_service: ExecuteOutboxRepairService
 
     _resources: ExitStack = field(repr=False, compare=False)
+
+    sec_executor: ExecuteSecFilingService | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -646,6 +658,29 @@ def _build_research_planning(
     return query_planner, luna_reranker, rewriter
 
 
+def _capture_dispatcher(
+    sessions: SessionFactory,
+    settings: QueueSettings,
+    processing_profile: ProcessingProfile,
+    identity_context_provider: IdentityContextProvider,
+) -> DispatchCapturedProcessingService:
+    return DispatchCapturedProcessingService(
+        delivery_service=DrainOutboxService(
+            unit_of_work_factory=create_outbox_delivery_unit_of_work_factory(
+                sessions,
+                maximum_processing_attempts=processing_profile.maximum_attempts,
+            ),
+            publisher=BoundedCeleryOutboxPublisher(
+                QueueSettings(
+                    runtime_location=settings.runtime_location,
+                    redis_url=settings.redis_url,
+                )
+            ),
+        ),
+        identity_context_provider=identity_context_provider,
+    )
+
+
 def _assemble_api_container(
     settings: ApiSettings, options: ApiCompositionOptions, resources: ExitStack
 ) -> ApiContainer:
@@ -659,20 +694,8 @@ def _assemble_api_container(
     queue_application = create_celery_app(settings)
     resources.callback(queue_application.close)
     identity_context_provider = FixedLocalIdentityContextProvider()
-    processing_dispatcher = DispatchCapturedProcessingService(
-        delivery_service=DrainOutboxService(
-            unit_of_work_factory=create_outbox_delivery_unit_of_work_factory(
-                database.session_factory,
-                maximum_processing_attempts=processing_profile.maximum_attempts,
-            ),
-            publisher=BoundedCeleryOutboxPublisher(
-                QueueSettings(
-                    runtime_location=settings.runtime_location,
-                    redis_url=settings.redis_url,
-                )
-            ),
-        ),
-        identity_context_provider=identity_context_provider,
+    processing_dispatcher = _capture_dispatcher(
+        database.session_factory, settings, processing_profile, identity_context_provider
     )
     object_storage = _build_object_storage(settings, resources)
     operation_tracer = create_operation_tracer(
@@ -878,10 +901,20 @@ def _assemble_api_container(
     )
 
 
+@dataclass(frozen=True, slots=True)
+class SecWorkerOptions:
+    """Explicit composition only until the deletion and activation gates pass."""
+
+    client: SecClientSettings = field(repr=False)
+    category: DocumentCategory
+    upload_limit: int
+
+
 def build_worker_container(
     settings: WorkerSettings,
     *,
     parser: DocumentParser | None = None,
+    sec: SecWorkerOptions | None = None,
 ) -> WorkerContainer:
     """Wire document processing without constructing API-only services."""
 
@@ -1002,7 +1035,34 @@ def build_worker_container(
             if acceptance_dense_index is not None
             else dense_index_writer,
         )
+        sec_executor = None
+        if sec is not None:
+            if settings.processing_profile != "m1" or sec.upload_limit <= 0:
+                raise ValueError("SEC imports require M1 and a positive upload limit")
+            redis = resources.enter_context(open_sec_redis(settings))
+            sessions = database.session_factory
+            archive = CaptureDocumentService(
+                object_storage=object_storage.adapter,
+                unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
+                max_upload_bytes=sec.upload_limit,
+                processing_dispatcher=_capture_dispatcher(
+                    sessions, settings, processing_profile, identity_context_provider
+                ),
+                processing_profile=processing_profile,
+            )
+            sec_executor = ExecuteSecFilingService(
+                PostgresFilingExecution(sessions),
+                SecFilingService(SecHttpClient(sec.client, redis=redis)),
+                SecSourceReservations(
+                    sessions, SecDownloadLimits(sec.upload_limit, settings.max_parser_request_bytes)
+                ),
+                SecArchiveCapture(
+                    sessions, SecOriginalDownloader(sec.client, redis=redis), archive
+                ),
+                sec.category,
+            )
         return WorkerContainer(
+            sec_executor=sec_executor,
             _resources=resources,
             settings=settings,
             identity_context_provider=identity_context_provider,
@@ -1034,6 +1094,7 @@ def build_worker_container(
                         database.session_factory,
                         maximum_processing_attempts=processing_profile.maximum_attempts,
                         enable_purge_repair=True,
+                        enable_sec_delivery=sec_executor is not None,
                     ),
                     publisher=BoundedCeleryOutboxPublisher(
                         QueueSettings(

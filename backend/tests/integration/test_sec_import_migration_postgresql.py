@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import Engine, inspect, select
+from sqlalchemy import Engine, inspect, select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
@@ -226,13 +226,33 @@ def test_outbox_upgrade_preserves_existing_filings_and_rejects_foreign_delivery(
     with Session(engine) as session, session.begin():
         session.add(original)
         session.flush()
-        session.add(group)
+        # Seed the original schema without referencing newer ORM columns.
+        session.execute(
+            text(
+                "INSERT INTO sec_import_filings (workspace_id, id,job_id, "
+                "cik, accession_number,filing_date,generation) "
+                "VALUES (:workspace,:filing,:job,:cik,:accession,:day,1)"
+            ),
+            dict(
+                workspace=workspace,
+                filing=filing_id,
+                job=group.job_id,
+                cik=CIK,
+                accession=ACCESSION,
+                day=group.filing_date,
+            ),
+        )
     command.upgrade(config, "head")
     with Session(engine) as session, session.begin():
         assert (
             session.scalar(select(OutboxEventRow).where(OutboxEventRow.sec_filing_id == filing_id))
             is None
         )
+        restored = session.get(SecImportFilingRow, (workspace, filing_id))
+        assert restored is not None and restored.delivery_start == 1
+        with pytest.raises(IntegrityError), session.begin_nested():
+            restored.delivery_start = 2
+            session.flush()
         foreign = OutboxEvent.for_sec_filing(
             workspace_id=second.workspace.id, filing_id=filing_id, created_at=FIXTURE_TIME
         )
@@ -247,3 +267,11 @@ def test_outbox_upgrade_preserves_existing_filings_and_rejects_foreign_delivery(
         command.downgrade(config, "0031_sec_imports")
     with Session(engine) as session:
         assert session.get(OutboxEventRow, local.event_id) is not None
+
+    with Session(engine) as session, session.begin():
+        continuation = OutboxEvent.for_sec_filing(
+            workspace_id=workspace, filing_id=filing_id, generation=3, created_at=FIXTURE_TIME
+        )
+        session.add(OutboxEventRow(**continuation.model_dump(), sec_filing_id=filing_id))
+    with pytest.raises(DBAPIError, match="Cannot discard SEC execution state"):
+        command.downgrade(config, "0032_sec_outbox")

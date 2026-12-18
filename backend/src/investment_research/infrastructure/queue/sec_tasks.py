@@ -8,6 +8,11 @@ from pydantic import ValidationError
 from investment_research.infrastructure.queue.celery import SEC_FILING_TASK_NAME
 from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.sec.execution import HARD_LIMIT_SECONDS, SOFT_LIMIT_SECONDS
+
+
+class SecFilingExecutionError(RuntimeError):
+    """Report a failed execution without serializing provider or document data."""
 
 
 class InvalidSecFilingJobError(ValueError):
@@ -26,6 +31,8 @@ def register_sec_filing_task(
         shared=False,
         ignore_result=True,
         max_retries=0,
+        soft_time_limit=SOFT_LIMIT_SECONDS,
+        time_limit=HARD_LIMIT_SECONDS,
         throws=(InvalidSecFilingJobError,),
         typing=True,
     )
@@ -37,4 +44,8 @@ def register_sec_filing_task(
         context = resolve_context()
         if job.workspace_id != context.workspace_id:
             raise InvalidSecFilingJobError("Invalid SEC filing job")
-        execute(context, job)
+        try:
+            execute(context, job)
+        except Exception:
+            # Only the durable recovery scan may schedule another attempt.
+            raise SecFilingExecutionError("SEC filing execution interrupted") from None

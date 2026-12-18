@@ -26,6 +26,7 @@ from investment_research.infrastructure.queue.celery import (
 )
 from investment_research.infrastructure.queue.sec_tasks import (
     InvalidSecFilingJobError,
+    SecFilingExecutionError,
     register_sec_filing_task,
 )
 from investment_research.modules.delivery.contracts import SecFilingJobV1
@@ -217,3 +218,9 @@ def test_sec_task_validates_scope_and_rejects_source_fields() -> None:
         executor.assert_not_called()
         task.run(payload=payload)
         executor.assert_called_once_with(context, job)
+
+        assert task.soft_time_limit == 150
+        assert task.time_limit == 170
+        executor.side_effect = RuntimeError("private-input")
+        with pytest.raises(SecFilingExecutionError, match=r"^SEC filing execution interrupted$"):
+            task.run(payload=payload)

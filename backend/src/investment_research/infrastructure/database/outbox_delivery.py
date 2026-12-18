@@ -7,6 +7,10 @@ from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
+from investment_research.infrastructure.database.sec_execution import (
+    fail_undeliverable,
+    recover_expired_filing,
+)
 from investment_research.modules.delivery.budget import validate_target_limit
 from investment_research.modules.delivery.domain import (
     OUTBOX_MAX_ATTEMPTS,
@@ -357,6 +361,7 @@ class SqlAlchemyOutboxDeliveryRepository:
 
     def _claim_due_sec(self, context: WorkspaceContext, *, now: datetime) -> OutboxEvent | None:
         """Reserve only current, unclaimed filings with confirmed pending items."""
+        recover_expired_filing(self._session, context, now)
         event = OutboxEventRow
         filing = SecImportFilingRow
         item = SecImportItemRow
@@ -367,7 +372,7 @@ class SqlAlchemyOutboxDeliveryRepository:
                 item.job_id == filing.job_id,
                 item.cik == filing.cik,
                 item.accession_number == filing.accession_number,
-                item.status == "PENDING",
+                item.status.in_(("PENDING", "RETRY_WAIT")),
             )
             .exists()
         )
@@ -390,6 +395,7 @@ class SqlAlchemyOutboxDeliveryRepository:
                 pending,
                 or_(
                     self._due(now),
+                    event.state == OutboxState.BLOCKED,
                     and_(
                         event.state == OutboxState.PUBLISHED,
                         event.published_at <= cutoff,
@@ -409,11 +415,15 @@ class SqlAlchemyOutboxDeliveryRepository:
         row: OutboxEventRow
         target: SecImportFilingRow
         row, target = candidate
+        if row.state is OutboxState.BLOCKED:
+            fail_undeliverable(self._session, target)
+            return row.to_domain()
         if row.state is OutboxState.PUBLISHED:
             published = row.to_domain()
-            if published.generation == OUTBOX_MAX_GENERATIONS - 1:
+            if target.generation - target.delivery_start >= OUTBOX_MAX_GENERATIONS - 1:
                 blocked = published.block_exhausted_recovery(now=now)
                 self._store(row, blocked)
+                fail_undeliverable(self._session, target)
                 return blocked
             successor = published.redeliver_unstarted(now=now)
             target.generation += 1

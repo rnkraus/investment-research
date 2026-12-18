@@ -75,6 +75,7 @@ class SecImportFilingRow(Base):
         CheckConstraint(_CIK, name="cik"),
         CheckConstraint(_ACCESSION, name="accession"),
         CheckConstraint("generation >= 1", name="generation"),
+        CheckConstraint("delivery_start BETWEEN 1 AND generation", name="delivery_start"),
         CheckConstraint("(lease_token IS NULL) = (lease_expires_at IS NULL)", name="lease"),
         Index("ix_sec_filing_lease", "workspace_id", "lease_expires_at"),
     )
@@ -86,6 +87,7 @@ class SecImportFilingRow(Base):
     accession_number: Mapped[str] = mapped_column(String(20))
     filing_date: Mapped[date]
     generation: Mapped[int] = mapped_column(default=1)
+    delivery_start: Mapped[int] = mapped_column(server_default="1")
     lease_token: Mapped[UUID | None]
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
