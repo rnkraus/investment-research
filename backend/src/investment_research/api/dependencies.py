@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import Depends, Request
 
-from investment_research.bootstrap import ApiContainer
+from investment_research.bootstrap import ApiContainer, SecApiServices
 from investment_research.modules.companies.application import CompanyService
 from investment_research.modules.documents.application import (
     CaptureDocumentService,
@@ -41,6 +41,15 @@ def get_container(request: Request) -> ApiContainer:
 
 
 ContainerDependency = Annotated[ApiContainer, Depends(get_container)]
+
+
+def get_sec_services(container: ContainerDependency) -> SecApiServices:
+    if container.sec is None:
+        raise RuntimeError("SEC services are not configured")
+    return container.sec
+
+
+SecServicesDependency = Annotated[SecApiServices, Depends(get_sec_services)]
 
 
 def get_company_service(container: ContainerDependency) -> CompanyService:

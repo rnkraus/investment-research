@@ -24,12 +24,15 @@ from investment_research.api.routes.evidence import router as evidence_router
 from investment_research.api.routes.health import router as health_router
 from investment_research.api.routes.processing import router as processing_router
 from investment_research.api.routes.research import router as research_router
+from investment_research.api.routes.sec import router as sec_router
 from investment_research.bootstrap import build_api_container
 from investment_research.infrastructure.logging import configure_logging
-from investment_research.settings import ApiSettings, get_api_settings
+from investment_research.settings import ApiSettings, SecClientSettings, get_api_settings
 
 
-def create_app(settings: ApiSettings | None = None) -> FastAPI:
+def create_app(
+    settings: ApiSettings | None = None, *, sec: SecClientSettings | None = None
+) -> FastAPI:
     """Create the API with explicit dependencies and no runtime schema mutation."""
 
     resolved_settings = settings or get_api_settings()
@@ -37,7 +40,11 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         configure_logging(process_name="api", level=resolved_settings.log_level)
-        container = build_api_container(resolved_settings)
+        container = (
+            build_api_container(resolved_settings)
+            if sec is None
+            else build_api_container(resolved_settings, sec=sec)
+        )
         application.state.container = container
         try:
             yield
@@ -66,6 +73,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     application.include_router(processing_router)
     application.include_router(research_router)
     application.include_router(health_router)
+    if sec is not None:
+        application.include_router(sec_router)
     install_openapi(application)
     application.add_middleware(
         RequestBodyLimitMiddleware,

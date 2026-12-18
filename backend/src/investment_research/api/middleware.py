@@ -15,6 +15,7 @@ from investment_research.infrastructure.logging import (
     current_request_id,
     request_log_context,
 )
+from investment_research.modules.sec.import_limits import MAX_MANIFEST_BYTES
 
 MULTIPART_OVERHEAD_ALLOWANCE_BYTES = 64 * 1024
 PRIVATE_JSON_BODY_LIMIT_BYTES = 64 * 1024
@@ -23,6 +24,8 @@ REQUEST_ID_HEADER = b"x-request-id"
 
 def _private_json_method(path: str) -> str | None:
     path = path.rstrip("/")
+    if path.startswith("/api/v1/sec/"):
+        return "POST"
     if path in {"/api/v1/companies", "/api/v1/archive-search"}:
         return "POST"
     if re.fullmatch(r"/api/v1/companies/[^/]+(?:/ticker)?", path):
@@ -182,6 +185,12 @@ class RequestBodyLimitMiddleware:
             if private_method is not None and scope.get("method") == private_method
             else self._max_request_body_bytes
         )
+        if (
+            scope.get("path", "").rstrip("/") == "/api/v1/sec/imports"
+            and scope.get("method") == "POST"
+        ):
+            # The identifier manifest has its own cap, independent of original file sizes.
+            request_limit = MAX_MANIFEST_BYTES
         if content_length is not None and content_length > request_limit:
             await self._send_too_large(scope, receive, send)
             return

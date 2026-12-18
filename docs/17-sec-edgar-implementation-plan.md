@@ -5,8 +5,8 @@ selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
 delivery, transfer, reservation, PDF capture, worker execution, status reads
-and selective recovery through block 5.9. Product activation, live transfer, HTML processing and the
-website remain pending.
+selective recovery and opt-in HTTP routes through block 5.10. Product
+activation, live transfer, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -812,7 +812,7 @@ preceding admission. Manual recovery takes the same lock.
 [Unit tests](../backend/tests/unit/test_sec_confirmation.py) cover decision order,
 commit failure and sequence limits. [Integration tests](../backend/tests/integration/test_sec_confirmation_postgresql.py)
 cover concurrency, isolation, grouping, capacity and rollback.
-No product endpoint invokes confirmation yet.
+The opt-in HTTP adapter calls this service in block 5.10.
 
 ### Block 5.4 — Filing outbox and Celery transport
 
@@ -1001,7 +1001,48 @@ validation, snapshots and replay. [PostgreSQL tests](../backend/tests/integratio
 cover concurrency, isolation, recovery and rollback. The
 [capture tests](../backend/tests/integration/test_sec_capture_postgresql.py)
 check processing status for both new and reused originals.
-HTTP routes and website controls remain pending.
+The internal HTTP adapter follows below. Website controls remain pending.
+
+### Block 5.10 — Opt-in FastAPI routes
+
+[SEC routes](../backend/src/investment_research/api/routes/sec.py) are registered
+only when the M1 application factory receives explicit `sec` client settings.
+The normal application and OpenAPI schema omit the routes. No environment
+switch enables them. Register the corresponding worker before operational
+use. Purge fencing and format activation remain prerequisites.
+
+All paths below use `/api/v1/sec`. The server resolves the workspace. Send
+POST inputs as `application/json` objects without query parameters. Responses
+use `Cache-Control: private, no-store`. Discovery uses POST to keep search
+terms and continuation tokens out of URLs. Only confirmation and explicit
+recovery can enqueue work.
+
+| Method and path | Request and result |
+| --- | --- |
+| GET `/limits` | Read the maximum item count, manifest bytes and enabled formats. |
+| POST `/companies/search` | Send `term` and optional `limit` for ranked public issuers. |
+| POST `/companies/resolve` | Use the same input for exact resolution, ambiguity or no match. |
+| POST `/filings/search` | Send CIK, optional forms, inclusive filing dates, limit and at most one cursor. Preserve paging semantics and the original filters when resuming. |
+| POST `/filings/documents` | Send CIK, accession number and filing date. Return index rows with primary and importable flags. HTML remains visible but disabled. |
+| POST `/imports` | Send a request UUID and ordered selections. Return HTTP 202 with `import_id` after commit or identical replay. |
+| GET `/imports/{import_id}` | Return ordered positions, counts, overall status and separate processing states. |
+| POST `/imports/{import_id}/retry` | Send explicit zero-based `positions`. Return HTTP 202 with the same import ID on acceptance or replay. |
+
+The middleware enforces 128 KiB for the manifest, including streamed bodies.
+The [HTTP models](../backend/src/investment_research/api/sec_contracts.py)
+preserve strict JSON validation. Submit only selection fields from the index
+and parent filing. A discovery hint never authorizes transfer. The worker
+revalidates selections and rejects unsupported formats before download.
+
+Return 404 for foreign or missing imports, 409 for conflicting confirmation,
+ineligible recovery or stale continuation, 429 for capacity or throttling and
+503 for unavailable dependencies. Errors use the existing safe envelope.
+After an uncertain confirmation retry the same UUID and ordered selection.
+
+[HTTP tests](../backend/tests/unit/test_sec_routes.py) exercise the routes
+offline. The [PostgreSQL test](../backend/tests/integration/test_sec_routes_postgresql.py)
+uses application startup, real scoped admission, polling and recovery without
+contacting EDGAR or publishing to a broker.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 
