@@ -364,6 +364,15 @@ against capture, embedding and answer generation during discovery. Stopping
 after browsing models cancellation at the service boundary. Live EDGAR
 compatibility, website cancellation and original import remain unverified.
 
+### Block 4.7.1 — Submissions issuer normalization
+
+Normalize the requested and returned CIKs to ten digits before comparison.
+Accept equivalent positive integers and ASCII digit strings with or without
+leading zeros. Missing, invalid or mismatched issuer values raise `SecAccessError`
+before cache writes. Invalid cached responses count as misses. The [regression
+tests](../backend/tests/unit/test_sec_submissions.py) cover both cache paths
+using synthetic submissions.
+
 ## Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the table column as well as the row.

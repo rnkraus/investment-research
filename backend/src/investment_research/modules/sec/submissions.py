@@ -45,8 +45,12 @@ def parse_submissions(
     payload: dict[str, object], cik: str
 ) -> tuple[tuple[SecFiling, ...], tuple[SecHistoryFile, ...]]:
     expected = normalize_cik(cik)
+    try:
+        actual = normalize_cik(payload.get("cik"))
+    except ValueError:
+        raise SecAccessError("Invalid SEC issuer CIK") from None
     filings = payload.get("filings")
-    if payload.get("cik") != expected or not isinstance(filings, dict):
+    if actual != expected or not isinstance(filings, dict):
         raise SecAccessError("Unexpected SEC metadata structure or issuer")
     recent = _parse_columns(filings.get("recent"), expected)
     files = filings.get("files", [])

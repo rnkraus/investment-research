@@ -118,3 +118,32 @@ def test_invalid_filing_is_neither_cached_nor_reused() -> None:
     cache.write(valid)
     redis.getrange.return_value = redis.setex.call_args.args[2]
     assert cache.read() == valid
+
+
+@pytest.mark.parametrize("value", ["0000320193", "320193", 320193])
+def test_equivalent_issuer_formats_survive_cache_round_trip(value: object) -> None:
+    data = {**snapshot("10-Q"), "cik": value}
+    redis = Mock(spec=Redis)
+    cache = SecMetadataCache(redis, "0000320193")
+    (filing,) = parse_recent_filings(data, "320193")
+    assert filing.cik == "0000320193"
+    cache.write(data)
+    redis.getrange.return_value = redis.setex.call_args.args[2]
+    assert cache.read() == data
+
+
+@pytest.mark.parametrize(
+    "issuer",
+    [{}, {"cik": "320194"}, {"cik": None}, {"cik": "abc"}, {"cik": True}, {"cik": 0}],
+)
+def test_invalid_or_foreign_issuer_is_not_cached(issuer: dict[str, object]) -> None:
+    data = {"filings": snapshot("10-Q")["filings"], **issuer}
+    redis = Mock(spec=Redis)
+    cache = SecMetadataCache(redis, "0000320193")
+    with pytest.raises(SecAccessError):
+        parse_recent_filings(data, "320193")
+    with pytest.raises(SecAccessError):
+        cache.write(data)
+    redis.setex.assert_not_called()
+    redis.getrange.return_value = json.dumps(data).encode()
+    assert cache.read() is None
