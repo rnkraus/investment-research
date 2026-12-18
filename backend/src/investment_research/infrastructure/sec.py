@@ -1,7 +1,7 @@
 """Budgeted HTTPS adapter for public SEC metadata."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -23,7 +23,17 @@ from investment_research.modules.sec import (
     SecMetadataReader,
     SecRateLimitedError,
 )
-from investment_research.modules.sec.contracts import SecHistoryFile, normalize_cik
+from investment_research.modules.sec.contracts import (
+    SecFiling,
+    SecFilingDocument,
+    SecHistoryFile,
+    normalize_cik,
+)
+from investment_research.modules.sec.filing_index import (
+    MAX_INDEX_BYTES,
+    filing_index_path,
+    parse_filing_index,
+)
 from investment_research.settings_models import QueueSettings, SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -110,28 +120,35 @@ class _TransientTransportError(SecAccessError):
     """Retryable failure of a read-only request."""
 
 
-def _read_metadata(
-    response: HTTPResponse, sock: socket, deadline: float, read_timeout: int
-) -> dict[str, object]:
-    if response.headers.get_content_type() != "application/json":
+def _read_body(
+    response: HTTPResponse, sock: socket, deadline: float, read_timeout: int, accept: str
+) -> bytes:
+    if response.headers.get_content_type() != accept:
+        if accept == "text/html":
+            raise SecAccessError("Expected SEC HTML filing index")
         raise SecAccessError("Expected SEC JSON metadata")
+    limit = MAX_INDEX_BYTES if accept == "text/html" else MAX_METADATA_BYTES
     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
         raise SecAccessError("Unsupported SEC response encoding")
-    if response.length is not None and response.length > MAX_METADATA_BYTES:
+    if response.length is not None and response.length > limit:
         raise SecAccessError("SEC metadata exceeds size limit")
     expected = response.length
     data = bytearray()
-    while len(data) <= MAX_METADATA_BYTES and not response.isclosed():
+    while len(data) <= limit and not response.isclosed():
         sock.settimeout(min(read_timeout, _remaining(deadline)))
-        block = response.read1(min(65536, MAX_METADATA_BYTES + 1 - len(data)))
+        block = response.read1(min(65536, limit + 1 - len(data)))
         if not block:
             break
         data.extend(block)
     _remaining(deadline)
-    if len(data) > MAX_METADATA_BYTES:
+    if len(data) > limit:
         raise SecAccessError("SEC metadata exceeds size limit")
     if expected is not None and len(data) != expected:
         raise SecAccessError("Incomplete SEC metadata")
+    return bytes(data)
+
+
+def _json_metadata(data: bytes) -> dict[str, object]:
     try:
         payload = json.loads(data.decode("utf-8"), parse_constant=reject_nonfinite)
     except ValueError, RecursionError:
@@ -161,21 +178,36 @@ class SecHttpClient(SecMetadataReader):
     def _get(
         self, host: str, path: str, *, cik: str | None = None, history: SecHistoryFile | None = None
     ) -> dict[str, object]:
-        deadline = monotonic() + self._settings.total_timeout_seconds
         cache = SecMetadataCache(self._redis, cik, history)
-        retries = self._settings.max_retries
-        attempt = 0
-        while True:
-            _remaining(deadline)
+
+        def fetch(deadline: float) -> dict[str, object]:
             cached = cache.read()
             _remaining(deadline)
             if cached is not None:
                 return cached
+            result = _json_metadata(self._attempt(host, path, deadline, "application/json"))
+            _remaining(deadline)
+            cache.write(result)
+            return result
+
+        return self._retry(fetch)
+
+    def filing_documents(self, filing: SecFiling) -> tuple[SecFilingDocument, ...]:
+        def fetch(deadline: float) -> tuple[SecFilingDocument, ...]:
+            body = self._attempt("www.sec.gov", filing_index_path(filing), deadline, "text/html")
+            return parse_filing_index(filing, body)
+
+        return self._retry(fetch)
+
+    def _retry[T](self, fetch: Callable[[float], T]) -> T:
+        deadline = monotonic() + self._settings.total_timeout_seconds
+        retries = self._settings.max_retries
+        attempt = 0
+        while True:
+            _remaining(deadline)
             delay = 2**attempt
             try:
-                result = self._attempt(host, path, deadline)
-                _remaining(deadline)
-                cache.write(result)
+                result = fetch(deadline)
                 _remaining(deadline)
                 return result
             except SecHttpError as error:
@@ -193,7 +225,7 @@ class SecHttpClient(SecMetadataReader):
             attempt += 1
             sleep(delay)
 
-    def _attempt(self, host: str, path: str, deadline: float) -> dict[str, object]:
+    def _attempt(self, host: str, path: str, deadline: float, accept: str) -> bytes:
         _require_admission(self._redis)
         settings = self._settings
         connection = HTTPSConnection(
@@ -210,7 +242,7 @@ class SecHttpClient(SecMetadataReader):
                 path,
                 headers={
                     "User-Agent": f"Investment Research Archive {settings.contact_email}",
-                    "Accept": "application/json",
+                    "Accept": accept,
                     "Accept-Encoding": "identity",
                 },
             )
@@ -221,7 +253,7 @@ class SecHttpClient(SecMetadataReader):
                         response.status,
                         retry_after_seconds=_retry_after(response.headers.get("Retry-After")),
                     )
-                return _read_metadata(response, sock, deadline, settings.read_timeout_seconds)
+                return _read_body(response, sock, deadline, settings.read_timeout_seconds, accept)
         except TimeoutError, ConnectionError, IncompleteRead:
             raise _TransientTransportError("SEC transport failed") from None
         except HTTPException, OSError:

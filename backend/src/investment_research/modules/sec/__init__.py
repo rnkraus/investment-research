@@ -2,7 +2,7 @@
 
 from typing import Protocol
 
-from investment_research.modules.sec.contracts import SecHistoryFile
+from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, SecHistoryFile
 
 
 class SecAccessError(Exception):
@@ -34,3 +34,5 @@ class SecMetadataReader(Protocol):
     def submissions(self, cik: str) -> dict[str, object]: ...
 
     def historical_submissions(self, file: SecHistoryFile) -> dict[str, object]: ...
+
+    def filing_documents(self, filing: SecFiling) -> tuple[SecFilingDocument, ...]: ...

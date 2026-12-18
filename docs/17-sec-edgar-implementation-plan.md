@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Block 4.4 covers filtered filing pages with offline tests.
+**Status:** Block 4.5 covers filing index discovery with offline tests.
 The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
@@ -93,7 +93,7 @@ supports the SEC [ticker and exchange directory](https://www.sec.gov/search-fili
 and [submissions by CIK](https://www.sec.gov/search-filings/edgar-application-programming-interfaces).
 The [HTTPS adapter](../backend/src/investment_research/infrastructure/sec.py) builds
 fixed GET targets, pads positive CIKs to ten digits and rejects redirects.
-Each attempt expects a JSON object of at most 16 MiB. The directory and recent
+These JSON endpoints expect an object of at most 16 MiB. The directory and recent
 filing parsers validate the corresponding records before caching.
 
 `SecClientSettings` requires a contact email for the identifying User-Agent.
@@ -310,6 +310,26 @@ size may change. The fingerprint detects filter mismatches and grants no
 authority. Each request reads available metadata independently. Refresh from
 the first page to see newer filings or corrections. See the [pagination
 tests](../backend/tests/unit/test_sec_filing_pages.py).
+
+### Block 4.5 — Filing index and exhibits
+
+`filing_documents(filing)` builds a fixed HTTPS index path under
+`www.sec.gov/Archives/edgar/data/` from the issuer CIK and accession. It shares
+request admission, retries and deadlines with JSON reads. Each call fetches
+the index directly (UTF-8 HTML, at most 2 MiB). No HTML is cached.
+
+The [index parser](../backend/src/investment_research/modules/sec/filing_index.py)
+reads the Document Format Files table without executing scripts or following
+links. It requires the expected primary form and filename. Document links must
+match the exact filing directory and displayed filename, including when wrapped
+in a recognized inline XBRL viewer path. Reject duplicate sequences or filenames.
+Return candidates in sequence order, preserving distinct exhibits of the same
+type. Exclude graphics, the full submission text and the separate Data Files table.
+
+The [offline tests](../backend/tests/unit/test_sec_filing_index.py) use synthetic
+6-K and 10-Q examples. Live HTML compatibility remains unverified. Block 4.6
+must resolve the filing from issuer submissions before using the index. Only
+step 5 may fetch a selected original after confirmation.
 
 ## Acceptance scenarios
 
