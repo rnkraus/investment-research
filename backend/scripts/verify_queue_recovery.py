@@ -64,6 +64,7 @@ POLL_INTERVAL_SECONDS = 0.25
 CAPTURE_PROBE_CODE = """\
 import json
 import sys
+import time
 from datetime import UTC, datetime, timedelta
 from http.client import HTTPResponse
 from io import BytesIO
@@ -204,14 +205,14 @@ try:
     ) as broker:
         assert broker.llen(PROCESSING_QUEUE_NAME) == 0, "isolated processing queue is not empty"
 
-        # Exercise the installed Redis driver's SET NX response and expiry semantics.
+        # Exercise the atomic reservation and remaining TTL with two real connections.
         # Use a longer slot only in this isolated probe to tolerate slow CI scheduling.
         with broker.client() as peer, patch.object(sec, "_SLOT_MS", 10000):
             sec._require_admission(broker)
             try:
                 sec._require_admission(peer)
-            except sec.SecRateLimitedError:
-                assert 0 < broker.pttl(sec._ADMISSION_KEY) <= 10000
+            except sec._SlotBusyError as busy:
+                assert 0 < broker.pttl(sec._ADMISSION_KEY) <= busy.milliseconds <= 10000
             else:
                 raise AssertionError("independent Redis clients admitted the same SEC slot")
             sec._pause(broker, 60)
@@ -226,6 +227,17 @@ try:
             assert SecMetadataCache(peer).read() == directory
             assert 0 < peer.ttl(cache.key) <= 86400
             assert peer.pttl(sec._ADMISSION_KEY) > 0
+
+        with broker.client() as peer, patch.object(sec, "_ADMISSION_KEY", "probe:sec:short"):
+            started = time.monotonic()
+            sec._require_admission(broker)
+            try:
+                sec._require_admission(peer)
+            except sec._SlotBusyError as busy:
+                assert 0 < busy.milliseconds <= 201
+                time.sleep(busy.milliseconds / 1000 + 0.01)
+                sec._require_admission(peer)
+            assert time.monotonic() - started >= 0.200
 
         # Exercise the actual pool, HTTP parser and cache without any SEC traffic.
         with patch.object(sec, "HTTPSConnection") as https:

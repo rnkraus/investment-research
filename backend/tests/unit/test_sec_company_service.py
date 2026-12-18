@@ -17,7 +17,7 @@ from tests.unit.test_sec_http import CONTACT, DIRECTORY, respond
 def test_search_then_resolve_from_shared_directory_without_submissions() -> None:
     redis = Mock(spec=Redis)
     redis.getrange.return_value = b""
-    redis.set.return_value = True
+    redis.eval.return_value = 0
     settings = SecClientSettings(contact_email=CONTACT)
     service = SecCompanyService(SecHttpClient(settings, redis=redis))
     rows = [
@@ -41,7 +41,7 @@ def test_search_then_resolve_from_shared_directory_without_submissions() -> None
         assert len(result.company.listings) == 2
         assert other.resolve_company(SecCompanyQuery(term="absent")).status == "NOT_FOUND"
         assert redis.getrange.call_count == 3
-        redis.set.assert_called_once()
+        redis.eval.assert_called_once()
         redis.setex.assert_called_once()
         https.assert_called_once()
         assert https.return_value.request.call_args.args == (
@@ -66,7 +66,7 @@ def test_service_preserves_provider_failures() -> None:
 def test_conflicting_names_never_reach_cache_or_resolution() -> None:
     redis = Mock(spec=Redis)
     redis.getrange.return_value = b""
-    redis.set.return_value = True
+    redis.eval.return_value = 0
     service = SecCompanyService(
         SecHttpClient(SecClientSettings(contact_email=CONTACT), redis=redis)
     )

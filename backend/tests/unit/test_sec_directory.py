@@ -124,12 +124,12 @@ def test_bad_cache_entry_revalidated_and_bad_http_response_never_stored() -> Non
     redis = Mock(spec=Redis)
     invalid = json.dumps({"fields": DIRECTORY["fields"], "data": [[False, "A", "B", "C"]]}).encode()
     redis.getrange.return_value = invalid
-    redis.set.return_value = True
+    redis.eval.return_value = 0
     client = sec.SecHttpClient(SecClientSettings(contact_email=CONTACT), redis=redis)
     with patch.object(sec, "HTTPSConnection") as factory:
         respond(factory.return_value, invalid, b"Content-Type: application/json\r\n")
         with pytest.raises(SecAccessError, match="entry"):
             client.company_tickers()
         factory.assert_called_once()
-    redis.set.assert_called_once()
+    redis.eval.assert_called_once()
     redis.setex.assert_not_called()

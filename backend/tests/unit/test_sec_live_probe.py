@@ -105,12 +105,14 @@ def test_full_synthetic_run(case: Scenario, tmp_path: Path) -> None:
                     )
                 )
     case.factory.side_effect = responses
+    case.reserve.side_effect = [121] + [0] * len(responses)
     run = probe(case, tmp_path)
     assert run.run() == 0
+    assert run.results[0].wait_ms == 121
     assert run.requests == case.factory.call_count == len(responses) == 18
     assert sum(r.cache == "hit" for r in run.results) == 9
     assert all(r.requests == 1 and r.body_bytes > 0 for r in run.results)
-    assert all(c.args[0] == sec._ADMISSION_KEY for c in case.redis.set.call_args_list)
+    assert all(c.args[2] == sec._ADMISSION_KEY for c in case.reserve.call_args_list)
     assert len(list(run.output.glob("*.bin"))) == 18
     assert {r.case for r in run.results if r.cache == "not_applicable"} == {
         "NVDA-10-Q",
@@ -159,7 +161,7 @@ def test_stop_on_denial(case: Scenario, tmp_path: Path, status: int) -> None:
     assert run.requests == 1
     assert not list(run.output.glob("*.bin"))
     if status == 429:
-        assert case.redis.eval.call_args.args[1:] == (1, sec._ADMISSION_KEY, "600000")
+        assert case.extend.call_args.args[1:] == (1, sec._ADMISSION_KEY, "600000")
 
 
 def test_budget_includes_retries(
@@ -174,7 +176,7 @@ def test_budget_includes_retries(
 
 
 def test_redis_outage_stops_before_https(case: Scenario, tmp_path: Path) -> None:
-    case.redis.set.side_effect = RedisError()
+    case.reserve.side_effect = RedisError()
     case.redis.unlink.side_effect = RedisError()
     run = probe(case, tmp_path)
     assert run.run() == 2

@@ -59,7 +59,7 @@ def test_missing_historical_filename_blocks_direct_index_request(
     with pytest.raises(SecAccessError, match="without a primary document"):
         case.client.filing_documents(missing)
     case.factory.assert_not_called()
-    case.redis.set.assert_not_called()
+    case.reserve.assert_not_called()
 
 
 @pytest.mark.parametrize("invalid", [None, " ", "../annual.htm", "folder/annual.htm"])
@@ -189,7 +189,7 @@ def test_history_retry_target_and_cache_isolation(monkeypatch: pytest.MonkeyPatc
     conn = connection(columns(2))
     case.factory.side_effect = [reply(503), conn]
     assert case.client.historical_submissions(FILE) == columns(2)
-    assert case.redis.set.call_count == 2
+    assert case.reserve.call_count == 2
     assert case.waits == [1]
     assert case.factory.call_args.args[0] == "data.sec.gov"
     assert conn.request.call_args.args == ("GET", "/submissions/CIK0000000042-submissions-001.json")

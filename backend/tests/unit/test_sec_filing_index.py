@@ -228,7 +228,7 @@ def test_fixed_index_target_shared_retry_and_no_document_download(
     case.factory.side_effect = [reply(503), conn]
     assert len(case.client.filing_documents(FILING)) == 3
     assert case.waits == [1]
-    assert case.redis.set.call_count == case.factory.call_count == 2
+    assert case.reserve.call_count == case.factory.call_count == 2
     assert case.factory.call_args.args[0] == "www.sec.gov"
     assert conn.request.call_args.args == ("GET", ROOT + "0000000077-26-000001-index.htm")
     assert conn.request.call_args.kwargs["headers"]["Accept"] == "text/html"

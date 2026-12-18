@@ -53,8 +53,7 @@ def test_runtime_retry_cache_and_cleanup(monkeypatch: pytest.MonkeyPatch) -> Non
         patch.object(sec, "sleep") as sleep,
     ):
         redis = factory.return_value.__enter__.return_value
-        redis.set.return_value = True
-        redis.eval.return_value = b"OK"
+        redis.eval.side_effect = [0, b"OK", 0]
         redis.getrange.return_value = b""
         with sec.open_sec_client(QUEUE, settings) as reader:
             assert reader.company_tickers() == DIRECTORY
@@ -63,11 +62,15 @@ def test_runtime_retry_cache_and_cleanup(monkeypatch: pytest.MonkeyPatch) -> Non
         options = factory.call_args.kwargs
         assert options["socket_connect_timeout"] == options["socket_timeout"] == 2
         assert options["max_connections"] == 8
-        assert https.call_count == redis.set.call_count == 2
+        assert https.call_count == 2
         assert redis.getrange.call_count == 3
         assert success.request.call_args.kwargs["headers"]["User-Agent"].endswith(CONTACT)
         sleep.assert_called_once_with(1)
-        redis.eval.assert_called_once()
+        assert [c.args[0] for c in redis.eval.call_args_list] == [
+            sec._RESERVE_SLOT,
+            sec._EXTEND_SLOT,
+            sec._RESERVE_SLOT,
+        ]
         redis.setex.assert_called_once()
         factory.return_value.__exit__.assert_called_once()
 
@@ -80,7 +83,7 @@ def test_broker_failure_closes_pool_without_https(monkeypatch: pytest.MonkeyPatc
     ):
         redis = factory.return_value.__enter__.return_value
         redis.getrange.side_effect = RedisConnectionError("synthetic broker failure")
-        redis.set.side_effect = RedisConnectionError("synthetic broker failure")
+        redis.eval.side_effect = RedisConnectionError("synthetic broker failure")
         with (
             pytest.raises(SecAccessError, match="admission"),
             sec.open_sec_client(QUEUE, load_sec_client_settings(env_file=None)) as reader,

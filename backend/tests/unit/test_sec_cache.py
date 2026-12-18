@@ -53,10 +53,10 @@ def test_shared_hit_no_http_or_admission_and_no_ttl_refresh(
     first.clear()
     case.now = ttl - 1
     assert fetch() == expected
-    assert case.redis.set.call_count == case.factory.call_count == case.redis.setex.call_count == 1
+    assert case.reserve.call_count == case.factory.call_count == case.redis.setex.call_count == 1
     case.now = ttl
     assert fetch() == expected
-    assert case.redis.set.call_count == case.factory.call_count == case.redis.setex.call_count == 2
+    assert case.reserve.call_count == case.factory.call_count == case.redis.setex.call_count == 2
 
 
 def test_collision_and_directory_isolation(case: Scenario) -> None:
@@ -76,7 +76,7 @@ def test_collision_and_directory_isolation(case: Scenario) -> None:
 )
 def test_cache_miss_still_requires_admission(case: Scenario, raw: object) -> None:
     case.redis.getrange.side_effect = [raw]
-    case.redis.set.side_effect = RedisError()
+    case.reserve.side_effect = RedisError()
     with pytest.raises(SecAccessError, match="admission"):
         case.client.submissions("42")
     case.factory.assert_not_called()
@@ -84,10 +84,10 @@ def test_cache_miss_still_requires_admission(case: Scenario, raw: object) -> Non
 
 def test_retry_rechecks_cache_before_next_admission(case: Scenario) -> None:
     case.redis.getrange.side_effect = [b"", json.dumps(DIRECTORY)]
-    case.redis.set.return_value = None
+    case.reserve.return_value = 121
     assert case.client.company_tickers() == DIRECTORY
-    assert case.waits == [1]
-    case.redis.set.assert_called_once()
+    assert case.waits == [0.121]
+    case.reserve.assert_called_once()
     case.factory.assert_not_called()
 
 
@@ -158,5 +158,5 @@ def test_corrupt_json_is_replaced_only_after_admission(case: Scenario) -> None:
     case.redis.getrange.side_effect = [json.dumps({**DIRECTORY, "extra": float("nan")})]
     case.factory.return_value = reply(200)
     assert case.client.company_tickers() == DIRECTORY
-    case.redis.set.assert_called_once()
+    case.reserve.assert_called_once()
     case.redis.setex.assert_called_once()

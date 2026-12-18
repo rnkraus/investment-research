@@ -111,7 +111,7 @@ The caller owns the Redis connection pool.
 
 The 201 ms slot spaces admissions at most five per rolling second while Redis retains
 the key. The extra millisecond accounts for clock granularity. A failed HTTP attempt
-keeps its slot. A busy slot raises `SecRateLimitedError` immediately. Missing Redis,
+keeps its slot. Block 4.9.1 bounds waiting for a busy slot. Missing Redis,
 connection errors and unexpected replies block access without a local fallback.
 Redis state loss can reset the current slot. This limits admission times, not arrival
 times at the SEC.
@@ -123,7 +123,7 @@ also verifies contention and expiry configuration with two real Redis connection
 ### Block 2.3 — Retries and shared backoff
 
 The client allows two retries by default (`max_retries` from 0 to 2). Every attempt
-needs fresh admission. Busy slots, timeouts, connection failures such as resets and
+needs fresh admission. Transport timeouts, connection failures such as resets and
 incomplete HTTP reads consume attempts. Wait one second before the first retry and
 two before the second. Redis failures, invalid metadata, redirects and permanent
 HTTP errors such as 403 and 404 stop the call.
@@ -390,7 +390,7 @@ confirm the Redis check, contact and current SEC access policy, verify container
 startup with `--help` and obtain approval for live access. A run allows up to
 30 admitted HTTP attempts including retries, with a 180-second budget for starting
 requests and waiting. Blocking operations can overrun the budget. The shared
-admission key remains unchanged. HTTP 403/429, exhausted admission retries and
+admission key remains unchanged. HTTP 403/429, exhausted slot waits and
 gate failures stop the run. Individual format errors allow independent checks
 to continue.
 
@@ -407,7 +407,7 @@ to continue.
 - Each run directory contains bounded, untrusted HTTP 200 bodies as `.bin` files
   and a `report.json`. Keep raw files local. Do not execute or render them.
   Cold times include transport, waits, recording and adapter validation.
-  HTTP times include connection setup. Wait times cover retry sleeps.
+  HTTP times include connection setup. Wait times cover slot waits and retry sleeps.
   Parse times measure a separate domain replay and checks. Warm times include
   cache validation. Cache bytes measure stored payloads, with zero for misses
   when the slot is empty.
@@ -447,6 +447,21 @@ Keep the requested issuer in `SecFilingDocument.cik`. The normalized
 and document identity. Never follow index links. Revalidate the index when
 resolving a selection. Step 5 must construct the original path from verified
 metadata. The discovery tests do not establish original download availability.
+
+### Block 4.9.1 — Bounded slot waits
+
+One Redis Lua script reserves the existing shared key with `SET NX PX` or
+returns its remaining lifetime via `PTTL`. Only a successful reservation returns
+zero. Round an occupied key with zero milliseconds left up to one millisecond.
+Reject missing expiries, invalid replies and Redis errors before opening HTTPS.
+
+For a remaining lifetime of 1–201 ms, sleep for that interval and retry admission
+within the original request deadline. Recheck the JSON cache first. Slot waits
+consume no transport retries, even when retries are disabled. Bound contention
+to one second per HTTP attempt, including repeated losses to other callers.
+Report longer shared pauses immediately as `SecRateLimitedError`. A slot wait
+that would exhaust the request deadline raises `SecDeadlineError`. Existing
+HTTP retry delays and shared backoff extensions still apply.
 
 ## Acceptance scenarios
 

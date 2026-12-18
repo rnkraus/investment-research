@@ -116,7 +116,7 @@ class Probe(SecHttpClient):
         self.keys.add(self.slot.key)
         return self.slot
 
-    def _wait(self, delay: int) -> None:
+    def _wait(self, delay: float) -> None:
         start = monotonic()
         if start + delay >= self.deadline:
             raise StopProbeError("run budget exhausted")

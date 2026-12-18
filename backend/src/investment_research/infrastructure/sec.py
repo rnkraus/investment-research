@@ -40,6 +40,15 @@ MAX_METADATA_BYTES = 16 * 1024 * 1024
 _ADMISSION_KEY = "investment-research:sec:request-slot:v1"
 # Five admissions per second, with one extra millisecond for Redis clock granularity.
 _SLOT_MS = 201
+_MAX_SLOT_WAIT_MS = 1000
+
+# Only a successful reservation returns zero. An occupied key can have PTTL 0.
+_RESERVE_SLOT = """
+if redis.call('SET', KEYS[1], '1', 'NX', 'PX', ARGV[1]) then return 0 end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl == 0 then return 1 end
+return ttl
+"""
 
 
 @contextmanager
@@ -67,18 +76,24 @@ class SecAdmissionError(SecAccessError):
     """The shared gate could not enforce admission or backoff."""
 
 
+class _SlotBusyError(SecRateLimitedError):
+    def __init__(self, milliseconds: int) -> None:
+        self.milliseconds = milliseconds
+        super().__init__("SEC request slot is occupied")
+
+
 def _require_admission(redis: Redis | None) -> None:
     """Reserve one slot across endpoints and processes. Never release it early."""
     if redis is None:
         raise SecAdmissionError("SEC request admission is unavailable")
     try:
-        granted = redis.set(_ADMISSION_KEY, "1", nx=True, px=_SLOT_MS)
+        remaining: object = redis.eval(_RESERVE_SLOT, 1, _ADMISSION_KEY, str(_SLOT_MS))
     except RedisError, OSError:
         raise SecAdmissionError("SEC request admission is unavailable") from None
-    if granted is None:
-        raise SecRateLimitedError("SEC request slot is occupied")
-    if granted is not True:
+    if type(remaining) is not int or remaining < 0:
         raise SecAdmissionError("Invalid SEC admission response")
+    if remaining:
+        raise _SlotBusyError(remaining)
 
 
 # Compare and extend atomically so concurrent failures cannot shorten a pause.
@@ -216,13 +231,30 @@ class SecHttpClient(SecMetadataReader):
         deadline = monotonic() + self._settings.total_timeout_seconds
         retries = self._settings.max_retries
         attempt = 0
+        wait_started: float | None = None
+        waited_ms = 0
         while True:
             _remaining(deadline)
+            if wait_started is not None and monotonic() - wait_started >= _MAX_SLOT_WAIT_MS / 1000:
+                raise SecRateLimitedError("SEC request slot wait exhausted")
             delay = 2**attempt
             try:
                 result = fetch(deadline)
                 _remaining(deadline)
                 return result
+            except _SlotBusyError as busy:
+                if wait_started is None:
+                    wait_started = monotonic()
+                waited_ms += busy.milliseconds
+                if busy.milliseconds > _SLOT_MS or waited_ms >= _MAX_SLOT_WAIT_MS:
+                    raise
+                pause = busy.milliseconds / 1000
+                if pause >= _remaining(deadline):
+                    raise SecDeadlineError("SEC admission exceeds request deadline") from None
+                if monotonic() - wait_started + pause >= _MAX_SLOT_WAIT_MS / 1000:
+                    raise
+                self._wait(pause)
+                continue
             except SecHttpError as error:
                 if error.status not in {408, 429, 500, 502, 503, 504}:
                     raise
@@ -232,13 +264,15 @@ class SecHttpClient(SecMetadataReader):
                 _pause(self._redis, delay)
                 if attempt == retries or delay >= _remaining(deadline):
                     raise
-            except SecRateLimitedError, _TransientTransportError:
+            except _TransientTransportError:
                 if attempt == retries or delay >= _remaining(deadline):
                     raise
             attempt += 1
+            wait_started = None
+            waited_ms = 0
             self._wait(delay)
 
-    def _wait(self, delay: int) -> None:
+    def _wait(self, delay: float) -> None:
         sleep(delay)
 
     def _attempt(self, host: str, path: str, deadline: float, accept: str) -> bytes:

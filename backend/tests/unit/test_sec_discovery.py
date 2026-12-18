@@ -124,7 +124,7 @@ def test_ticker_to_independent_selection(
     root = HISTORY_ROOT if historical else ROOT
     paths.extend([f"{root}{filing.accession_number}-index.htm"] * 2)
     assert [conn.request.call_args.args for conn in requests] == [("GET", path) for path in paths]
-    assert case.redis.set.call_count == case.factory.call_count == len(paths)
+    assert case.reserve.call_count == case.factory.call_count == len(paths)
     assert case.redis.setex.call_count == len(paths) - 2
 
 
@@ -146,8 +146,8 @@ def test_cache_hits_during_backoff_cannot_authorize_an_index_request(case: Scena
     with pytest.raises(SecHttpError) as error:
         service.list_filing_documents(page.items[1])
     assert error.value.status == 429
-    assert int(case.redis.eval.call_args.args[-1]) >= 600000
-    case.redis.set.return_value = None
+    assert int(case.extend.call_args.args[-1]) >= 600000
+    case.reserve.return_value = 600000
     assert service.list_filings(query) == page
     with pytest.raises(SecRateLimitedError):
         service.list_filing_documents(page.items[1])

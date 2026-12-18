@@ -9,6 +9,7 @@ from redis import Redis
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import TimeoutError as RedisTimeoutError
 
+from investment_research.infrastructure import sec
 from investment_research.infrastructure.sec import SecHttpClient
 from investment_research.modules.sec import SecAccessError, SecRateLimitedError
 from investment_research.settings_models import SecClientSettings
@@ -24,36 +25,37 @@ class SlotStore:
         self.expires: dict[str, int] = {}
         self.lock = Lock()
 
-    def reserve(self, key: str, value: str, *, nx: bool, px: int) -> bool | None:
-        assert nx and value == "1" and px == 201
+    def reserve(self, script: str, count: int, key: str, px: str) -> int:
+        assert (script, count, key, px) == (sec._RESERVE_SLOT, 1, sec._ADMISSION_KEY, "201")
         with self.lock:
             if self.expires.get(key, 0) > self.now_ms:
-                return None
-            self.expires[key] = self.now_ms + px
-            return True
+                return self.expires[key] - self.now_ms
+            self.expires[key] = self.now_ms + int(px)
+            return 0
 
-    def client(self) -> SecHttpClient:
+    def client(self) -> Redis:
         redis = Mock(spec=Redis)
-        redis.set.side_effect = self.reserve
-        return SecHttpClient(SETTINGS, redis=redis)
+        redis.eval.side_effect = self.reserve
+        return redis
 
 
 def test_shared_slots_survive_failed_attempts_and_cross_second_boundaries() -> None:
     store = SlotStore()
     first, second = store.client(), store.client()
-    with patch("investment_research.infrastructure.sec.HTTPSConnection") as factory:
+    with patch.object(sec, "HTTPSConnection") as factory:
         factory.return_value.connect.side_effect = TimeoutError()
         for start in (950, 1151, 1352, 1553, 1754):
             store.now_ms = start
             with pytest.raises(SecAccessError, match="transport"):
-                first.company_tickers()
+                SecHttpClient(SETTINGS, redis=first).company_tickers()
             store.now_ms = start + 200
-            with pytest.raises(SecRateLimitedError):
-                second.submissions("42")
+            with pytest.raises(sec._SlotBusyError) as busy:
+                sec._require_admission(second)
+            assert busy.value.milliseconds == 1
         assert factory.call_count == 5
         store.now_ms = 1955
         with pytest.raises(SecAccessError, match="transport"):
-            second.submissions("42")
+            SecHttpClient(SETTINGS, redis=second).submissions("42")
         assert factory.call_count == 6
         assert len(store.expires) == 1
 
@@ -66,31 +68,57 @@ def test_parallel_callers_share_one_slot() -> None:
         client = store.client()
         barrier.wait(timeout=5)
         try:
-            client.submissions(str(index + 1))
+            sec._require_admission(client)
         except SecRateLimitedError:
             return False
-        except SecAccessError as error:
-            assert "transport" in str(error)
-            return True
-        pytest.fail("unexpected SEC response")
+        return True
 
-    with patch("investment_research.infrastructure.sec.HTTPSConnection") as factory:
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        assert sum(pool.map(attempt, range(8))) == 1
+
+
+def test_short_wait_with_retries_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    store = SlotStore()
+    first, second = store.client(), store.client()
+    sec._require_admission(first)
+    store.now_ms = 80
+    waits: list[float] = []
+
+    def advance(delay: float) -> None:
+        waits.append(delay)
+        store.now_ms += round(delay * 1000)
+
+    monkeypatch.setattr(sec, "sleep", advance)
+    with patch.object(sec, "HTTPSConnection") as factory:
         factory.return_value.connect.side_effect = TimeoutError()
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            assert sum(pool.map(attempt, range(8))) == 1
+        with pytest.raises(SecAccessError, match="transport"):
+            SecHttpClient(SETTINGS, redis=second).submissions("42")
+        assert waits == [0.121]
+        assert store.now_ms == 201
         factory.assert_called_once()
 
 
 @pytest.mark.parametrize(
     "reply",
-    [RedisConnectionError("internal detail"), RedisTimeoutError(), OSError(), False, 1, b"OK"],
+    [
+        RedisConnectionError("internal detail"),
+        RedisTimeoutError(),
+        OSError(),
+        False,
+        True,
+        None,
+        -1,
+        -2,
+        0.0,
+        b"OK",
+    ],
 )
 def test_admission_failures_never_connect(reply: object) -> None:
     redis = Mock(spec=Redis)
     if isinstance(reply, Exception):
-        redis.set.side_effect = reply
+        redis.eval.side_effect = reply
     else:
-        redis.set.return_value = reply
+        redis.eval.return_value = reply
     client = SecHttpClient(SETTINGS, redis=redis)
     with patch("investment_research.infrastructure.sec.HTTPSConnection") as factory:
         with pytest.raises(SecAccessError, match="admission") as error:
@@ -98,11 +126,11 @@ def test_admission_failures_never_connect(reply: object) -> None:
         assert not isinstance(error.value, SecRateLimitedError)
         assert "internal detail" not in str(error.value)
         factory.assert_not_called()
-        redis.set.assert_called_once()
+        redis.eval.assert_called_once()
 
 
 def test_invalid_input_consumes_no_slot() -> None:
     redis = Mock(spec=Redis)
     with pytest.raises(ValueError, match="CIK"):
         SecHttpClient(SETTINGS, redis=redis).submissions("../")
-    redis.set.assert_not_called()
+    redis.eval.assert_not_called()

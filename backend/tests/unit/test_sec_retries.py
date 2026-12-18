@@ -26,13 +26,20 @@ class Scenario:
         self.waits: list[float] = []
         self.redis = Mock(spec=Redis)
         self.redis.getrange.return_value = b""
-        self.redis.set.return_value = True
-        self.redis.eval.return_value = b"OK"
+        self.reserve = Mock(return_value=0)
+        self.extend = Mock(return_value=b"OK")
+        self.redis.eval.side_effect = self.evaluate
         self.factory = Mock()
         self.client = sec.SecHttpClient(SecClientSettings(contact_email=CONTACT), redis=self.redis)
         monkeypatch.setattr(sec, "HTTPSConnection", self.factory)
         monkeypatch.setattr(sec, "monotonic", lambda: self.now)
         monkeypatch.setattr(sec, "sleep", self.sleep)
+
+    def evaluate(self, script: str, *args: object) -> object:
+        if script == sec._RESERVE_SLOT:
+            return self.reserve(script, *args)
+        assert script == sec._EXTEND_SLOT
+        return self.extend(script, *args)
 
     def sleep(self, delay: float) -> None:
         self.waits.append(delay)
@@ -61,8 +68,8 @@ def test_bounded_retries(case: Scenario, status: int) -> None:
         case.client.company_tickers()
     assert error.value.status == status
     assert case.waits == [1, 2]
-    assert case.redis.set.call_count == case.factory.call_count == 3
-    assert case.redis.eval.call_args_list == [
+    assert case.reserve.call_count == case.factory.call_count == 3
+    assert case.extend.call_args_list == [
         call(sec._EXTEND_SLOT, 1, sec._ADMISSION_KEY, delay) for delay in ("1000", "2000", "4000")
     ]
     for conn in connections:
@@ -76,7 +83,7 @@ def test_permanent_failure(case: Scenario, status: int) -> None:
         case.client.company_tickers()
     assert error.value.status == status
     assert not case.waits
-    case.redis.eval.assert_not_called()
+    case.extend.assert_not_called()
     case.factory.assert_called_once()
 
 
@@ -87,7 +94,7 @@ def test_throttle_persists_beyond_local_budget(case: Scenario, delay: int) -> No
         case.client.submissions("42")
     assert error.value.status == 429
     assert not case.waits
-    case.redis.eval.assert_called_once_with(
+    case.extend.assert_called_once_with(
         sec._EXTEND_SLOT, 1, sec._ADMISSION_KEY, str(max(600, delay) * 1000)
     )
     case.factory.assert_called_once()
@@ -104,7 +111,7 @@ def test_http_date_and_retry_after(case: Scenario, monkeypatch: pytest.MonkeyPat
     ]
     assert case.client.company_tickers() == DIRECTORY
     assert case.waits == [4, 6]
-    assert case.redis.set.call_count == 3
+    assert case.reserve.call_count == 3
 
 
 def test_bad_header_and_timeout_recover(case: Scenario) -> None:
@@ -122,17 +129,48 @@ def test_bad_header_and_timeout_recover(case: Scenario) -> None:
 
 
 def test_busy_slot_rechecked_without_opening_connection(case: Scenario) -> None:
-    case.redis.set.return_value = None
+    case.reserve.return_value = 201
     with pytest.raises(SecRateLimitedError):
         case.client.company_tickers()
-    assert case.waits == [1, 2]
-    assert case.redis.set.call_count == 3
+    assert case.waits == [0.201] * 4
+    assert case.reserve.call_count == 5
+    case.factory.assert_not_called()
+
+
+def test_contention_preserves_all_http_retries(case: Scenario) -> None:
+    case.reserve.side_effect = [121, 30, 0, 5, 0, 0]
+    case.factory.side_effect = [reply(503), reply(503), reply(200)]
+    assert case.client.company_tickers() == DIRECTORY
+    assert case.waits == [0.121, 0.03, 1, 0.005, 2]
+    assert case.factory.call_count == 3
+    assert case.extend.call_count == 2
+
+
+@pytest.mark.parametrize("ttl", [202, 1000, 600000])
+def test_shared_backoff_returns_immediately(case: Scenario, ttl: int) -> None:
+    case.reserve.return_value = ttl
+    with pytest.raises(SecRateLimitedError):
+        case.client.company_tickers()
+    assert not case.waits
+    case.reserve.assert_called_once()
+    case.factory.assert_not_called()
+
+
+def test_slot_wait_respects_remaining_deadline(case: Scenario) -> None:
+    def late(*args: object) -> int:
+        case.now = 44.95
+        return 121
+
+    case.reserve.side_effect = late
+    with pytest.raises(SecDeadlineError):
+        case.client.company_tickers()
+    assert not case.waits
     case.factory.assert_not_called()
 
 
 @pytest.mark.parametrize("result", [None, RedisError("internal detail")])
 def test_pause_failure_blocks_retry(case: Scenario, result: object) -> None:
-    case.redis.eval.side_effect = [result]
+    case.extend.side_effect = [result]
     case.factory.return_value = reply(503)
     with pytest.raises(SecAccessError, match="backoff"):
         case.client.company_tickers()
@@ -149,11 +187,11 @@ def test_deadline_caps_connection_and_read(case: Scenario) -> None:
 
 
 def test_late_admission_expires_before_connect(case: Scenario) -> None:
-    def delayed(*args: object, **kwargs: object) -> bool:
+    def delayed(*args: object, **kwargs: object) -> int:
         case.now = 45
-        return True
+        return 0
 
-    case.redis.set.side_effect = delayed
+    case.reserve.side_effect = delayed
     with pytest.raises(SecDeadlineError):
         case.client.company_tickers()
     case.factory.assert_not_called()
