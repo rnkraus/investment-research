@@ -1,6 +1,8 @@
 """Budgeted HTTPS adapter for public SEC metadata."""
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
@@ -10,7 +12,9 @@ from socket import socket
 from time import monotonic, sleep
 
 from redis import Redis
+from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
+from redis.retry import Retry
 
 from investment_research.infrastructure.sec_cache import SecMetadataCache, reject_nonfinite
 from investment_research.modules.sec import (
@@ -20,12 +24,27 @@ from investment_research.modules.sec import (
     SecMetadataReader,
     SecRateLimitedError,
 )
-from investment_research.settings_models import SecClientSettings
+from investment_research.settings_models import QueueSettings, SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
 _ADMISSION_KEY = "investment-research:sec:request-slot:v1"
 # Five admissions per second, with one extra millisecond for Redis clock granularity.
 _SLOT_MS = 201
+
+
+@contextmanager
+def open_sec_client(
+    queue: QueueSettings, settings: SecClientSettings
+) -> Iterator[SecMetadataReader]:
+    """Own a bounded Redis pool for the lifetime of the metadata reader."""
+    with Redis.from_url(
+        queue.require_redis_url(),
+        socket_connect_timeout=2,
+        socket_timeout=2,
+        retry=Retry(NoBackoff(), 0),
+        max_connections=8,
+    ) as redis:
+        yield SecHttpClient(settings, redis=redis)
 
 
 def _require_admission(redis: Redis | None) -> None:

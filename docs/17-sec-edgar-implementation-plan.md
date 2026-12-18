@@ -1,7 +1,7 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 2 in progress. The metadata client supports admission, retries and caching.
-The application has no live SEC wiring yet.
+**Status:** Step 2 implemented through block 2.5. Acceptance awaits the isolated
+Redis check. The application has no live SEC wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -162,10 +162,31 @@ Redis admission. Only successful, structurally valid responses are eligible for
 storage. Oversized cache candidates within the HTTP limit and failed writes
 leave the current result usable. See [cache tests](../backend/tests/unit/test_sec_cache.py).
 
-### Remaining block
+### Block 2.5 — Configuration and acceptance
 
-- **2.5** Verify integration and operational configuration before enabling any
-  opt-in live check. CI stays offline.
+Only an explicit call to [load_sec_client_settings](../backend/src/investment_research/settings.py)
+reads the process variable `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL`. It must contain
+a valid contact address for the identifying User-Agent. Use only a synthetic address
+in tests. No contact is required to start the API, worker or scheduler.
+
+Use `open_sec_client(queue, settings)` as a context manager with the existing
+validated queue configuration. It owns a pool of up to eight connections to the
+shared Redis database, with two-second connection and socket timeouts and no
+driver retries. Leaving the context closes the pool even when a request fails.
+Loading settings alone never starts a request.
+
+- [Offline composition tests](../backend/tests/unit/test_sec_runtime.py) cover
+  invalid configuration, a 503 followed by a successful retry, a cache hit and
+  cleanup after failure. The backend and frontend checks passed locally.
+- [Queue recovery verification](../backend/scripts/verify_queue_recovery.py)
+  runs in the existing isolated Compose CI job with synthetic HTTP responses.
+  Verify that a Redis outage blocks HTTPS, a shared cooldown permits only cache
+  hits and two independently opened clients reuse one issuer response. Require
+  the SEC confirmation line and successful completion of the full verifier.
+  Local execution is pending because the Docker socket was unavailable.
+- Keep live EDGAR checks separate and opt-in. Before any live test, confirm the
+  shared Redis check, review current SEC access rules and supply an authorized
+  contact. No live SEC probe or application endpoint is enabled by this block.
 
 ## Acceptance scenarios
 

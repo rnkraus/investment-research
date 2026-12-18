@@ -58,6 +58,7 @@ from investment_research.settings_models import (
     RuntimeLocation,
     RuntimeSettings,
     S3Settings,
+    SecClientSettings,
     WorkerSettings,
 )
 
@@ -111,6 +112,7 @@ __all__ = (
     "RuntimeLocation",
     "RuntimeSettings",
     "S3Settings",
+    "SecClientSettings",
     "WorkerSettings",
     "get_api_settings",
     "get_parser_settings",
@@ -121,6 +123,7 @@ __all__ = (
     "load_outbox_repair_settings",
     "load_parser_settings",
     "load_scheduler_settings",
+    "load_sec_client_settings",
     "load_worker_settings",
 )
 
@@ -421,6 +424,11 @@ def load_database_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> Database
     """Load only values required for a direct PostgreSQL maintenance process."""
 
     return DatabaseSettings.model_validate(_database_runtime_values(_read_local_values(env_file)))
+
+
+def load_sec_client_settings() -> SecClientSettings:
+    """Require an explicit process contact only when composing the EDGAR client."""
+    return SecClientSettings(contact_email=environ.get("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL", ""))
 
 
 def load_scheduler_settings() -> QueueSettings:

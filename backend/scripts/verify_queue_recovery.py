@@ -62,10 +62,13 @@ STATE_TIMEOUT_SECONDS = 45.0
 POLL_INTERVAL_SECONDS = 0.25
 
 CAPTURE_PROBE_CODE = """\
+import json
 import sys
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPResponse
+from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from pydantic import SecretStr
 from redis import Redis
@@ -99,7 +102,8 @@ from investment_research.modules.processing.application import M0_0_PROCESSING_P
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.persistence import ProcessingRunRow
-from investment_research.settings import load_api_settings
+from investment_research.modules.sec import SecAccessError
+from investment_research.settings import SecClientSettings, load_api_settings
 from investment_research.settings_models import QueueSettings
 
 
@@ -112,7 +116,17 @@ phase = sys.argv[1]
 container = build_api_container(load_api_settings(env_file=None))
 try:
     context = container.identity_context_provider.resolve()
+    sec_settings = SecClientSettings(contact_email="research@example.test", max_retries=0)
     if phase == "capture-outage":
+        with patch.object(sec, "HTTPSConnection") as https:
+            with sec.open_sec_client(container.settings, sec_settings) as reader:
+                try:
+                    reader.company_tickers()
+                except SecAccessError as error:
+                    assert "admission" in str(error)
+                else:
+                    raise AssertionError("SEC request allowed during Redis outage")
+            https.assert_not_called()
         capture_input = PdfCaptureInput(
             filename="northstar-grid-analytics-fy2025-earnings-brief.pdf",
             media_type="application/pdf",
@@ -212,6 +226,38 @@ try:
             assert SecMetadataCache(peer).read() == directory
             assert 0 < peer.ttl(cache.key) <= 86400
             assert peer.pttl(sec._ADMISSION_KEY) > 0
+
+        # Exercise the actual pool, HTTP parser and cache without any SEC traffic.
+        with patch.object(sec, "HTTPSConnection") as https:
+            with sec.open_sec_client(container.settings, sec_settings) as reader:
+                assert reader.company_tickers() == directory
+                try:
+                    reader.submissions("42")
+                except sec.SecRateLimitedError:
+                    pass
+                else:
+                    raise AssertionError("SEC cache miss bypassed shared backoff")
+            https.assert_not_called()
+            filings = {"cik": "0000000042", "filings": {"recent": {
+                "accessionNumber": [], "form": [], "filingDate": [], "primaryDocument": [],
+            }}}
+            sock = Mock()
+            sock.makefile.return_value = BytesIO(
+                b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n"
+                + json.dumps(filings).encode()
+            )
+            response = HTTPResponse(sock)
+            response.begin()
+            https.return_value.getresponse.return_value = response
+            # Keep the existing cooldown intact while testing a fresh admission key.
+            with patch.object(sec, "_ADMISSION_KEY", "probe:sec:request-slot"):
+                with sec.open_sec_client(container.settings, sec_settings) as reader:
+                    assert reader.submissions("42") == filings
+                with sec.open_sec_client(container.settings, sec_settings) as reader:
+                    assert reader.submissions("0000000042") == filings
+            https.assert_called_once()
+            assert 0 < broker.ttl(SecMetadataCache(broker, "0000000042").key) <= 900
+            print("SEC Redis admission, cooldown and cross-client cache verified.", flush=True)
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.
