@@ -349,6 +349,32 @@ class ObjectStorageSettings(QueueSettings):
         return self.s3
 
 
+class SecClientSettings(BaseModel):
+    """Explicit contact for EDGAR requests, independent of application startup."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True, strict=True)
+
+    contact_email: str = Field(min_length=5, max_length=254, repr=False)
+    connect_timeout_seconds: int = Field(default=5, ge=1, le=30)
+    read_timeout_seconds: int = Field(default=30, ge=1, le=60)
+
+    @field_validator("contact_email")
+    @classmethod
+    def validate_contact(cls, value: str) -> str:
+        local, _, domain = value.partition("@")
+        if (
+            len(local) > 64
+            or not fullmatch(r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*", local)
+            or "." not in domain
+            or any(
+                not fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                for label in domain.split(".")
+            )
+        ):
+            raise ValueError("A valid SEC contact address is required")
+        return value
+
+
 class EmbeddingProviderSettings(BaseModel):
     """Fixed M1 embedding configuration plus one role-specific secret."""
 

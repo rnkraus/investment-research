@@ -1,0 +1,23 @@
+"""Read-only EDGAR metadata boundary shared by future issuer and filing services."""
+
+from typing import Protocol
+
+
+class SecAccessError(Exception):
+    """SEC access is unavailable or the response cannot be used."""
+
+
+class SecHttpError(SecAccessError):
+    """Retain the HTTP status without exposing the response body."""
+
+    def __init__(self, status: int) -> None:
+        self.status = status
+        super().__init__(f"SEC returned HTTP {status}")
+
+
+class SecMetadataReader(Protocol):
+    """Read public SEC metadata without accepting arbitrary request targets."""
+
+    def company_tickers(self) -> dict[str, object]: ...
+
+    def submissions(self, cik: str) -> dict[str, object]: ...
