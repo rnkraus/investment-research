@@ -766,6 +766,33 @@ approval and bounded opt-in execution outside CI. Record a skipped live
 check as pending. Report deterministic results independently. No paid
 provider calls are part of the transfer or isolated capture checks.
 
+## Step 5 — Manual import
+
+### Blocks 5.1 and 5.2 — Confirmation contracts and PostgreSQL state
+
+[ADR-0022](./adr/0022-sec-import-execution.md) defines the ordered confirmation,
+limits and derived status. [Migration 0031](../backend/migrations/versions/0031_sec_imports.py)
+adds the [SEC mappings](../backend/src/investment_research/modules/sec/persistence.py)
+without modifying archived documents.
+
+- A job owns the scoped request UUID, fingerprint and cumulative byte budget.
+  One filing per job, issuer and accession carries a generation and lease.
+  Items retain their original positions, attempt counts, reservations and outcomes.
+- The [source key](./adr/0023-sec-document-identity.md) identifies either a
+  fenced claim owned by a filing or an exact scoped document version. Archive
+  CIK and index size describe the source. Actual size and digest stay on the
+  original artifact.
+- A successful item references a verified issuer link for that source and
+  version. Joint filers can share a version after independent verification.
+  Filing date, report date and acceptance time remain issuer-specific.
+
+The [PostgreSQL tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
+cover archive preservation, rollback protection, workspace boundaries, budget
+constraints and joint filers. Downgrade requires empty jobs and sources.
+The schema alone enables no imports. Confirmation transactions must enforce
+open-job limits and reconcile item reservations under the job lock. Delivery,
+capture and purge fencing remain required before activation.
+
 ## Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the table column as well as the row.

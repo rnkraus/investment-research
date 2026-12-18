@@ -1,0 +1,209 @@
+"""Verify manual SEC import boundaries on disposable PostgreSQL databases."""
+
+from uuid import UUID, uuid4
+
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Engine, inspect, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from investment_research.modules.documents.persistence import DocumentVersionRow
+from investment_research.modules.sec.persistence import (
+    SecDocumentSourceRow,
+    SecImportFilingRow,
+    SecImportItemRow,
+    SecImportJobRow,
+    SecSourceIssuerRow,
+)
+from tests.integration.factories import FIXTURE_TIME, make_research_source, persist_research_source
+from tests.integration.test_company_migration_postgresql import (
+    company_migration_database as company_migration_database,
+)
+
+PREVIOUS = "0030_support_warnings"
+ACCESSION = "0000000042-26-000001"
+CIK = "0000000042"
+JOINT = "0000000043"
+
+
+def job(workspace_id: UUID, request_id: UUID) -> SecImportJobRow:
+    return SecImportJobRow(
+        workspace_id=workspace_id,
+        id=uuid4(),
+        request_id=request_id,
+        fingerprint="a" * 64,
+        created_at=FIXTURE_TIME,
+    )
+
+
+def filing(workspace_id: UUID, job_id: UUID, cik: str) -> SecImportFilingRow:
+    return SecImportFilingRow(
+        workspace_id=workspace_id,
+        id=uuid4(),
+        job_id=job_id,
+        cik=cik,
+        accession_number=ACCESSION,
+        filing_date=FIXTURE_TIME.date(),
+    )
+
+
+def claim(
+    workspace_id: UUID, job_id: UUID, cik: str, filename: str = "Report.pdf"
+) -> SecDocumentSourceRow:
+    return SecDocumentSourceRow(
+        workspace_id=workspace_id,
+        accession_number=ACCESSION,
+        filename=filename,
+        archive_cik=CIK,
+        sequence=1,
+        document_type="EX-99.2",
+        owner_job_id=job_id,
+        owner_cik=cik,
+        claim_token=uuid4(),
+        claim_expires_at=FIXTURE_TIME,
+    )
+
+
+def issuer(workspace_id: UUID, version_id: UUID, cik: str) -> SecSourceIssuerRow:
+    return SecSourceIssuerRow(
+        workspace_id=workspace_id,
+        accession_number=ACCESSION,
+        filename="Report.pdf",
+        document_version_id=version_id,
+        cik=cik,
+        form="6-K",
+        filing_date=FIXTURE_TIME.date(),
+        verified_at=FIXTURE_TIME,
+    )
+
+
+def test_upgrade_preserves_archive_and_empty_rollback(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, PREVIOUS)
+    archive = make_research_source()
+    persist_research_source(engine, archive)
+    before = set(inspect(engine).get_table_names())
+    command.upgrade(config, "head")
+    command.check(config)
+    assert set(inspect(engine).get_table_names()) - before == {
+        "sec_import_jobs",
+        "sec_import_filings",
+        "sec_import_items",
+        "sec_document_sources",
+        "sec_source_issuers",
+    }
+    command.downgrade(config, PREVIOUS)
+    assert set(inspect(engine).get_table_names()) == before
+    with Session(engine) as session:
+        assert session.get(DocumentVersionRow, archive.version.id) is not None
+
+
+def test_replay_budget_and_scoped_filing_constraints(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "head")
+    first, second = make_research_source(), make_research_source()
+    for archive in (first, second):
+        persist_research_source(engine, archive)
+    a, b = first.workspace.id, second.workspace.id
+    request = uuid4()
+    with Session(engine) as session, session.begin():
+        original, other = job(a, request), job(b, request)
+        session.add_all([original, other])
+        session.flush()
+        session.add_all([filing(a, original.id, CIK), filing(b, other.id, CIK)])
+        session.flush()
+        for invalid in (
+            job(a, request),
+            filing(b, original.id, CIK),
+            filing(a, original.id, CIK),
+            claim(b, original.id, CIK),
+            claim(a, original.id, CIK, "../a.pdf"),
+        ):
+            with pytest.raises(IntegrityError), session.begin_nested():
+                session.add(invalid)
+                session.flush()
+        original.charged_bytes = 104857600
+        session.flush()
+        with pytest.raises(IntegrityError), session.begin_nested():
+            original.reserved_bytes = 1
+            session.flush()
+        session.add_all([claim(a, original.id, CIK), claim(b, other.id, CIK)])
+    with pytest.raises(RuntimeError, match="Cannot discard SEC"):
+        command.downgrade(config, PREVIOUS)
+    with Session(engine) as session:
+        assert len(session.scalars(select(SecImportJobRow)).all()) == 2
+
+
+def test_joint_filers_require_independent_verification_of_one_bound_version(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "head")
+    archive, foreign = make_research_source(), make_research_source()
+    persist_research_source(engine, archive)
+    persist_research_source(engine, foreign)
+    workspace = archive.workspace.id
+    version = archive.version.id
+    with Session(engine) as session, session.begin():
+        original = job(workspace, uuid4())
+        session.add(original)
+        session.flush()
+        for cik in (CIK, JOINT):
+            session.add(filing(workspace, original.id, cik))
+        session.flush()
+        source = claim(workspace, original.id, CIK)
+        session.add_all([source, claim(workspace, original.id, JOINT, "report.pdf")])
+        item = SecImportItemRow(
+            workspace_id=workspace,
+            job_id=original.id,
+            position=0,
+            cik=JOINT,
+            accession_number=ACCESSION,
+            filename="Report.pdf",
+            sequence=1,
+            document_type="EX-99.2",
+        )
+        session.add(item)
+        session.flush()
+        for invalid in (claim(workspace, original.id, JOINT), issuer(workspace, version, CIK)):
+            with pytest.raises(IntegrityError), session.begin_nested():
+                session.add(invalid)
+                session.flush()
+        with pytest.raises(IntegrityError), session.begin_nested():
+            item.status = "RETRY_WAIT"
+            item.retry_at = FIXTURE_TIME
+            item.error = "INVALID_ORIGINAL"
+            session.flush()
+        for document_id, version_id in (
+            (foreign.document.id, foreign.version.id),
+            (uuid4(), version),
+        ):
+            with pytest.raises(IntegrityError), session.begin_nested():
+                source.owner_job_id = source.owner_cik = source.claim_token = (
+                    source.claim_expires_at
+                ) = None
+                source.document_id = document_id
+                source.document_version_id = version_id
+                session.flush()
+        source.owner_job_id = source.owner_cik = source.claim_token = source.claim_expires_at = None
+        source.document_id = archive.document.id
+        source.document_version_id = version
+        session.flush()
+        session.add(issuer(workspace, version, CIK))
+        session.flush()
+        with pytest.raises(IntegrityError), session.begin_nested():
+            item.status = "ALREADY_PRESENT"
+            item.document_version_id = version
+            session.flush()
+        session.add(issuer(workspace, version, JOINT))
+        session.flush()
+        item.status = "ALREADY_PRESENT"
+        item.document_version_id = version
+        session.flush()
+        assert set(session.scalars(select(SecSourceIssuerRow.cik))) == {CIK, JOINT}
