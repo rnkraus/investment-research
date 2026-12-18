@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from hashlib import blake2b
 from uuid import UUID, uuid4
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.session import (
@@ -15,13 +15,21 @@ from investment_research.infrastructure.database.session import (
 )
 from investment_research.modules.delivery.domain import OutboxEvent
 from investment_research.modules.delivery.persistence import OutboxEventRow
+from investment_research.modules.documents.domain import DocumentLifecycleState
+from investment_research.modules.documents.persistence import DocumentRow
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.sec.confirmation import AdmissionFactory, SecImportAdmission
+from investment_research.modules.sec.confirmation import (
+    AdmissionFactory,
+    SecImportAdmission,
+    SecImportConflictError,
+)
 from investment_research.modules.sec.import_contracts import SecImportRequest
 from investment_research.modules.sec.persistence import (
+    SecDocumentSourceRow,
     SecImportFilingRow,
     SecImportItemRow,
     SecImportJobRow,
+    SecImportTombstoneRow,
 )
 
 
@@ -41,18 +49,43 @@ class _Admission:
         self._workspace_id = workspace_id
 
     def find_request(self, request_id: UUID) -> tuple[UUID, str] | None:
+        if self._session.get(SecImportTombstoneRow, (self._workspace_id, request_id)) is not None:
+            raise SecImportConflictError("SEC import request ID already used")
         job = self._session.scalar(
             select(SecImportJobRow).where(
                 SecImportJobRow.workspace_id == self._workspace_id,
                 SecImportJobRow.request_id == request_id,
             )
         )
-        return None if job is None else (job.id, job.fingerprint)
+        if job is None:
+            return None
+        if job.fingerprint is None:
+            raise SecImportConflictError("SEC import request ID already used")
+        return job.id, job.fingerprint
 
     def count_open_jobs(self) -> int:
         return count_open_imports(self._session, self._workspace_id)
 
     def add(self, import_id: UUID, request: SecImportRequest) -> None:
+        # A new key cannot queue a replacement while external cleanup is pending.
+        source = SecDocumentSourceRow
+        targets = [(entry.accession_number, entry.filename) for entry in request.selections]
+        pending = self._session.scalar(
+            select(source.document_id)
+            .join(
+                DocumentRow,
+                (DocumentRow.workspace_id == source.workspace_id)
+                & (DocumentRow.id == source.document_id),
+            )
+            .where(
+                source.workspace_id == self._workspace_id,
+                tuple_(source.accession_number, source.filename).in_(targets),
+                DocumentRow.lifecycle_state == DocumentLifecycleState.PURGE_PENDING,
+            )
+            .limit(1)
+        )
+        if pending is not None:
+            raise SecImportConflictError("SEC source pending deletion")
         created_at = datetime.now(UTC)
         self._session.add(
             SecImportJobRow(

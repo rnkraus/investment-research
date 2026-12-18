@@ -55,11 +55,12 @@ class SecImportStatusService:
         """A consumed manual allowance is its own replay guard, even after completion."""
         with self.store.recovery(context, import_id) as transaction:
             snapshot = transaction.snapshot()
+            items = {item.position: item for item in snapshot.items}
             pending = []
             for position in request.positions:
-                if position >= len(snapshot.items):
+                item = items.get(position)
+                if item is None:
                     raise SecImportRetryError
-                item = snapshot.items[position]
                 if item.manual_recoveries:
                     continue
                 if not item.can_retry:

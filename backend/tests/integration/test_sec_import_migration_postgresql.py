@@ -17,6 +17,7 @@ from investment_research.modules.sec.persistence import (
     SecImportFilingRow,
     SecImportItemRow,
     SecImportJobRow,
+    SecImportTombstoneRow,
     SecSourceIssuerRow,
 )
 from tests.integration.factories import FIXTURE_TIME, make_research_source, persist_research_source
@@ -93,6 +94,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
     command.check(config)
     assert set(inspect(engine).get_table_names()) - before == {
         "sec_import_jobs",
+        "sec_import_tombstones",
         "sec_import_filings",
         "sec_import_items",
         "sec_document_sources",
@@ -275,3 +277,33 @@ def test_outbox_upgrade_preserves_existing_filings_and_rejects_foreign_delivery(
         session.add(OutboxEventRow(**continuation.model_dump(), sec_filing_id=filing_id))
     with pytest.raises(DBAPIError, match="Cannot discard SEC execution state"):
         command.downgrade(config, "0032_sec_outbox")
+
+
+def test_upgrade_preserves_live_keys_and_downgrade_refuses_tombstones(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "0033_sec_execution")
+    archive = make_research_source()
+    persist_research_source(engine, archive)
+    scope = archive.workspace.id
+    request = uuid4()
+    live = job(scope, request)
+    key = (scope, live.id)
+    with Session(engine) as session, session.begin():
+        session.add(live)
+    command.upgrade(config, "head")
+    with Session(engine) as session, session.begin():
+        restored = session.get(SecImportJobRow, key)
+        assert restored and restored.request_id == request and restored.fingerprint == "a" * 64
+        with pytest.raises(IntegrityError), session.begin_nested():
+            restored.fingerprint = None
+            session.flush()
+        session.delete(restored)
+        session.add(
+            SecImportTombstoneRow(workspace_id=scope, request_id=request, purged_at=FIXTURE_TIME)
+        )
+    with pytest.raises(DBAPIError, match="Cannot discard SEC replay protection"):
+        command.downgrade(config, "0033_sec_execution")
+    with Session(engine) as session:
+        assert session.get(SecImportTombstoneRow, (scope, request)) is not None

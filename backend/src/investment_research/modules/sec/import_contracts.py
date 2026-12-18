@@ -234,6 +234,8 @@ class SecImportSnapshot(SecImportResult):
 
     @model_validator(mode="after")
     def validate_order(self) -> Self:
-        if any(position != item.position for position, item in enumerate(self.items)):
-            raise ValueError("Incomplete SEC import snapshot")
+        # Purge removes items without renumbering surviving client references.
+        positions = tuple(item.position for item in self.items)
+        if positions != tuple(sorted(set(positions))):
+            raise ValueError("Invalid SEC import position order")
         return self

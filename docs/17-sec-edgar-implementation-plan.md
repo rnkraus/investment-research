@@ -4,8 +4,8 @@
 selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
-delivery, transfer, reservation, PDF capture, worker execution, status reads
-selective recovery and opt-in HTTP routes through block 5.10. Product
+delivery, transfer, reservation, PDF capture, worker execution, status reads,
+selective recovery, opt-in HTTP routes and purge fencing through block 5.11. Product
 activation, live transfer, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -833,7 +833,7 @@ Exhaustion blocks delivery. Publication never increments item attempts.
 
 Block 5.8 pairs the optional delivery scan with the
 [task adapter](../backend/src/investment_research/infrastructure/queue/sec_tasks.py).
-Default deployments keep both disabled pending purge fencing and activation.
+Default deployments keep both disabled pending integration checks and activation.
 [PostgreSQL coverage](../backend/tests/integration/test_sec_confirmation_postgresql.py)
 uses simulated publication. Live SEC access is unnecessary.
 
@@ -923,7 +923,7 @@ times never populate unknown publication or availability timestamps.
 [Unit tests](../backend/tests/unit/test_sec_capture.py) use local immutable
 storage. [PostgreSQL tests](../backend/tests/integration/test_sec_capture_postgresql.py)
 cover atomic binding, joint issuer reuse, stale workers, rollback after binding
-and lost acknowledgements. Purge integration remains pending.
+and lost acknowledgements. Block 5.11 integrates purge.
 HTML remains disabled for capture under ADR-0024.
 
 ### Block 5.8 — Execute and resume confirmed filings
@@ -980,7 +980,7 @@ For captured and reused items, show the current processing state of the
 exact active version separately. Processing failure does not invalidate
 capture or enable another download. Suppress identifiers and return
 `SOURCE_UNAVAILABLE` for inactive bindings. This read guard does not replace
-the purge integration required before activation.
+the permanent cleanup in block 5.11.
 
 - Accept 1–100 distinct zero-based positions. Retry only `FAILED` items
   with `ATTEMPTS_EXHAUSTED` in an unleased filing with no open items.
@@ -1009,7 +1009,7 @@ The internal HTTP adapter follows below. Website controls remain pending.
 only when the M1 application factory receives explicit `sec` client settings.
 The normal application and OpenAPI schema omit the routes. No environment
 switch enables them. Register the corresponding worker before operational
-use. Purge fencing and format activation remain prerequisites.
+use. Purge verification and format activation remain prerequisites.
 
 All paths below use `/api/v1/sec`. The server resolves the workspace. Send
 POST inputs as `application/json` objects without query parameters. Responses
@@ -1043,6 +1043,40 @@ After an uncertain confirmation retry the same UUID and ordered selection.
 offline. The [PostgreSQL test](../backend/tests/integration/test_sec_routes_postgresql.py)
 uses application startup, real scoped admission, polling and recovery without
 contacting EDGAR or publishing to a broker.
+
+### Block 5.11 — Permanent deletion and SEC replay protection
+
+[Migration 0034](../backend/migrations/versions/0034_sec_purge.py) adds
+workspace-scoped used request keys under [ADR-0021](adr/0021-content-free-capture-replay-retention.md).
+The operation is identified by the table. Each marker stores only the workspace
+UUID, request UUID and UTC purge time. Downgrade refuses to erase these keys
+or detach surviving work from its protection.
+
+1. Serialize deletion admission with confirmation and recovery. Once the
+   document is pending, reject new confirmations for its exact accession and
+   filename across all issuers. The existing active-version guard also blocks
+   reuse. Leave the binding in place through external cleanup and retries.
+2. [Finalize deletion](../backend/src/investment_research/infrastructure/database/document_deletion.py)
+   under admission and source locks before locking the pending document and
+   its receipt. [Remove SEC dependencies](../backend/src/investment_research/infrastructure/database/sec_purge.py)
+   in the same transaction as the version and receipt. Include unresolved
+   selections of the same key. Cancel and detach delivery events for empty
+   filings. Preserve unrelated transfers and resume remaining work when a
+   removed position held the lease. Remove issuer links and source bindings.
+3. Retire every affected confirmation key and erase its fingerprint. Delete
+   empty jobs. A mixed job retains its import ID, byte accounting and remaining
+   items with their original positions. Counts cover only surviving positions.
+   Use the explicit position for retry, never the displayed array index.
+4. A retired request key returns HTTP 409 even with different selections.
+   An empty purged job returns 404. After completion a new request UUID can
+   intentionally import the same source through normal admission. Replaying
+   the old purge cannot affect a newly captured document.
+
+[PostgreSQL deletion tests](../backend/tests/integration/test_sec_purge_postgresql.py)
+cover joint issuers, delayed delivery, rollback, scoped replay, partial jobs
+and fresh capture. [Migration tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
+cover schema and downgrade protection. Block 5.12 exercises the full local
+runtime before any separate live diagnostic.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

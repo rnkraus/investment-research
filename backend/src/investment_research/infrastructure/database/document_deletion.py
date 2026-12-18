@@ -16,6 +16,9 @@ from investment_research.infrastructure.database.research_purge import (
     lock_conversations_of_requests,
     purge_research_requests,
 )
+from investment_research.infrastructure.database.sec_admission import lock_admission_workspace
+from investment_research.infrastructure.database.sec_purge import purge_sec_sources
+from investment_research.infrastructure.database.sec_sources import lock_source_workspace
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
@@ -79,6 +82,7 @@ class PostgresDocumentDeletionRepository:
     def request(
         self, context: WorkspaceContext, command: DeleteDocumentsCommand, requested_at: datetime
     ) -> tuple[DocumentDeletionReceipt, ...]:
+        lock_admission_workspace(self._session, context.workspace_id)
         documents = {
             row.id: row
             for row in self._session.scalars(
@@ -265,7 +269,9 @@ class PostgresDocumentDeletionRepository:
     def complete(
         self, context: WorkspaceContext, document_id: UUID, completed_at: datetime
     ) -> DocumentDeletionReceipt:
-        # Lock order is identical to admission, including duplicate delivery.
+        # SEC reuse takes the source lock before checking the document's active state.
+        lock_admission_workspace(self._session, context.workspace_id)
+        lock_source_workspace(self._session, context.workspace_id)
         document = self._session.scalar(
             select(DocumentRow)
             .where(DocumentRow.workspace_id == context.workspace_id, DocumentRow.id == document_id)
@@ -304,6 +310,7 @@ class PostgresDocumentDeletionRepository:
                 )
             )
         )
+        purge_sec_sources(self._session, context.workspace_id, document_id, completed_at)
         self._remove_affected_research(context, document_id, version_ids)
         self._outbox.cancel_processing_events(context, run_ids)
         self._session.execute(

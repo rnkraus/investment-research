@@ -90,7 +90,9 @@ def _translate_errors() -> Iterator[None]:
         ) from None
     except SecImportConflictError:
         raise ApiError(
-            status_code=409, code=ErrorCode.CONFLICT, message="SEC import request ID already used"
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="SEC import request conflicts with an existing request or pending deletion",
         ) from None
     except SecImportRetryError:
         raise ApiError(

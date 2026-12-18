@@ -42,10 +42,20 @@ def _selection_checks() -> tuple[CheckConstraint, ...]:
     )
 
 
+class SecImportTombstoneRow(Base):
+    """Used confirmation keys only. The table identifies the SEC import operation."""
+
+    __tablename__ = "sec_import_tombstones"
+    workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    purged_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SecImportJobRow(Base):
     __tablename__ = "sec_import_jobs"
     __table_args__ = (
         UniqueConstraint("workspace_id", "request_id"),
+        CheckConstraint("(request_id IS NULL) = (fingerprint IS NULL)", name="replay_pair"),
         CheckConstraint("fingerprint ~ '^[0-9a-f]{64}$'", name="fingerprint"),
         CheckConstraint(
             "charged_bytes >= 0 AND reserved_bytes >= 0 AND "
@@ -56,8 +66,8 @@ class SecImportJobRow(Base):
 
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    request_id: Mapped[UUID]
-    fingerprint: Mapped[str] = mapped_column(String(64))
+    request_id: Mapped[UUID | None]
+    fingerprint: Mapped[str | None] = mapped_column(String(64))
     charged_bytes: Mapped[int] = mapped_column(default=0)
     reserved_bytes: Mapped[int] = mapped_column(default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

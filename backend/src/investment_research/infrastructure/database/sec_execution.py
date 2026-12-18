@@ -122,6 +122,14 @@ def _finish(session: Session, filing: SecImportFilingRow, now: datetime, delay: 
     schedule_filing(session, filing, now, due)
 
 
+def resume_after_purge(session: Session, filing: SecImportFilingRow) -> None:
+    """Fence a removed position without interrupting an unrelated active transfer."""
+    if filing.lease_token is None:
+        return
+    if not any(item.status == "RUNNING" for item in _items(session, filing)):
+        _finish(session, filing, _now(session), 0)
+
+
 def schedule_filing(
     session: Session, filing: SecImportFilingRow, now: datetime, due: datetime
 ) -> None:

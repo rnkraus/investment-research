@@ -137,3 +137,18 @@ def test_reopen_only_when_capacity_allows() -> None:
     tx.count_open_jobs.return_value = 1
     service.retry(make_context(), snapshot.import_id, retry)
     tx.schedule.assert_called_once_with((0,))
+
+
+def test_retry_preserves_original_positions_after_partial_purge() -> None:
+    original = read_status()
+    survivor = original.items[0].model_copy(update={"position": 2})
+    snapshot = SecImportSnapshot(import_id=original.import_id, items=(survivor,))
+    tx, service = recovery(snapshot)
+    with pytest.raises(SecImportRetryError):
+        service.retry(make_context(), snapshot.import_id, SecImportRetry(positions=(0,)))
+    tx.schedule.assert_not_called()
+    service.retry(make_context(), snapshot.import_id, SecImportRetry(positions=(2,)))
+    tx.schedule.assert_called_once_with((2,))
+    for items in ((survivor, survivor), (survivor, original.items[1])):
+        with pytest.raises(ValidationError):
+            SecImportSnapshot(import_id=original.import_id, items=items)

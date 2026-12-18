@@ -30,6 +30,7 @@ EXPECTED_TABLE_NAMES = {
     "sec_import_filings",
     "sec_import_items",
     "sec_import_jobs",
+    "sec_import_tombstones",
     "sec_source_issuers",
     "statement_evidence",
     "structure_blocks",
@@ -42,3 +43,10 @@ def test_model_metadata_registers_all_m0_0_tables() -> None:
 
     assert set(metadata.tables) == EXPECTED_TABLE_NAMES
     assert all(table.metadata is metadata for table in metadata.tables.values())
+
+
+def test_sec_replay_marker_is_content_free() -> None:
+    table = get_model_metadata().tables["sec_import_tombstones"]
+    assert set(table.columns.keys()) == {"workspace_id", "request_id", "purged_at"}
+    assert tuple(table.primary_key.columns.keys()) == ("workspace_id", "request_id")
+    assert all(not column.nullable for column in table.columns)
