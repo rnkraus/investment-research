@@ -7,7 +7,6 @@ from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
 from math import ceil
-from re import fullmatch
 from socket import socket
 from time import monotonic, sleep
 
@@ -24,6 +23,7 @@ from investment_research.modules.sec import (
     SecMetadataReader,
     SecRateLimitedError,
 )
+from investment_research.modules.sec.contracts import normalize_cik
 from investment_research.settings_models import QueueSettings, SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -150,9 +150,7 @@ class SecHttpClient(SecMetadataReader):
         return self._get("www.sec.gov", "/files/company_tickers_exchange.json")
 
     def submissions(self, cik: str) -> dict[str, object]:
-        if not fullmatch(r"[0-9]{1,10}", cik) or int(cik) == 0:
-            raise ValueError("Invalid SEC CIK")
-        padded = cik.zfill(10)
+        padded = normalize_cik(cik)
         return self._get("data.sec.gov", f"/submissions/CIK{padded}.json", cik=padded)
 
     def _get(self, host: str, path: str, *, cik: str | None = None) -> dict[str, object]:

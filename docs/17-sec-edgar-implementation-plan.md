@@ -1,7 +1,8 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 2 implemented through block 2.5. Acceptance awaits the isolated
-Redis check. The application has no live SEC wiring yet.
+**Status:** Step 3 in progress. The local Step 2 recovery log reached the final
+HTTP recovery check after the required Redis probes. The excerpt omitted the
+SEC confirmation line and exit code. The application has no live SEC wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -183,10 +184,35 @@ Loading settings alone never starts a request.
   Verify that a Redis outage blocks HTTPS, a shared cooldown permits only cache
   hits and two independently opened clients reuse one issuer response. Require
   the SEC confirmation line and successful completion of the full verifier.
-  Local execution is pending because the Docker socket was unavailable.
+  Retain the full verification output in CI for direct confirmation.
 - Keep live EDGAR checks separate and opt-in. Before any live test, confirm the
   shared Redis check, review current SEC access rules and supply an authorized
   contact. No live SEC probe or application endpoint is enabled by this block.
+
+## Step 3 — Company lookup
+
+### Block 3.1 — Issuer and listing validation
+
+The [SEC contracts](../backend/src/investment_research/modules/sec/contracts.py)
+separate the issuer (CIK and name) from its listing (ticker and nullable exchange).
+These immutable public records carry no local company ID. A CIK is a positive
+integer or one to ten ASCII decimal digits, normalized to ten digits for directory
+entries and submissions requests. Names and symbols use the existing company
+normalization rules.
+
+The [directory parser](../backend/src/investment_research/modules/sec/directory.py)
+matches columns by name and preserves every association, including multiple
+listings for one CIK. Additional named columns are allowed. Reject the entire
+snapshot on invalid structure or row data so that a dropped row cannot make an
+ambiguous match appear unique. Invalid cached snapshots count as misses. Invalid
+fresh responses fail without a cache write. See [directory tests](../backend/tests/unit/test_sec_directory.py).
+
+### Remaining blocks
+
+- **3.2** Group listings by CIK and handle duplicates and conflicting issuer names.
+- **3.3** Rank and bound search results.
+- **3.4** Distinguish exact, ambiguous and unknown issuer matches.
+- **3.5** Verify the shared lookup service without creating workspace companies.
 
 ## Acceptance scenarios
 
