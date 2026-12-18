@@ -851,8 +851,9 @@ policy. The download has its own 30-second monotonic limit, shortened by the
 worker deadline. The blocking I/O limitations in block 2.3 still apply.
 The [reservation](../backend/src/investment_research/modules/sec/downloads.py)
 must fit both configured size limits and the job's remaining allowance.
-Settle cumulative body bytes across attempts even on failure. Database
-reservation and settlement belong to the subsequent worker integration.
+Settle cumulative body bytes across attempts even on failure. Block 5.6 reserves the
+allowance and settles failed or abandoned transfers. Successful capture
+must settle the reservation in the archive transaction in block 5.7.
 
 - Reject redirects, ambiguous framing, unexpected media or encoding, and
   empty, incomplete or inconsistent originals. Check declared and index sizes
@@ -868,6 +869,36 @@ reservation and settlement belong to the subsequent worker integration.
 
 [Offline tests](../backend/tests/unit/test_sec_download.py) simulate HTTP,
 Redis and elapsed time. The opt-in diagnostic remains scheduled for block 5.13.
+
+### Block 5.6 — Source reservation and reuse
+
+The [reservation service](../backend/src/investment_research/infrastructure/database/sec_sources.py)
+requires a trusted workspace, live filing lease, running item and fresh
+resolver result matching the confirmed selection. A short transaction-scoped
+advisory lock serializes source changes within one workspace, including
+creation of missing keys and takeovers across jobs. No download or provider
+call runs under the lock. The key remains the exact workspace, accession
+and filename from [ADR-0023](./adr/0023-sec-document-identity.md).
+
+- Reserve a new source and its byte allowance together. The claim expires
+  with the filing lease. Recheck both the filing fence and the source token
+  and generation in the final transaction. A competing live claim reports
+  busy. Scheduling a later attempt belongs to worker execution.
+- On a failed transfer charge cumulative bytes once and release unused capacity.
+  Charge the whole reservation for unknown consumption. After expiry, the
+  next owner can take over with a new token and generation. A renewed filing
+  can also settle its abandoned reservation without starting another transfer.
+- Reuse an active, current original before allocating bytes. Require compatible
+  metadata and a processing record. Atomically link the verified issuer and
+  mark its item `ALREADY_PRESENT`. Return the latest processing state separately.
+  Never replace a conflicting or pending-deletion source. A metadata-only
+  comparison cannot detect changed bytes of equal length.
+
+[Policy tests](../backend/tests/unit/test_sec_sources.py) cover limits,
+metadata conflicts, lease checks and settlement. [PostgreSQL tests](../backend/tests/integration/test_sec_sources_postgresql.py)
+cover concurrent ownership, workspace isolation, expiry, joint issuers,
+deletion and reuse without available download capacity. New document capture,
+worker activation and permanent purge integration remain separate gates.
 
 ## Acceptance scenarios
 
