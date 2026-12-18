@@ -3,22 +3,48 @@
 import re
 from html.parser import HTMLParser
 
+from pydantic import ValidationError
+
 from investment_research.modules.sec import SecAccessError
-from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, normalize_cik
+from investment_research.modules.sec.contracts import (
+    SecFiling,
+    SecFilingDocument,
+    SecResolvedDocument,
+    normalize_cik,
+)
 
 MAX_INDEX_BYTES = 2 * 1024 * 1024
 _HEADER = ["Seq", "Description", "Document", "Type", "Size"]
 
 
-def _directory(filing: SecFiling) -> str:
-    accession = filing.accession_number.replace("-", "")
-    return f"/Archives/edgar/data/{int(filing.cik)}/{accession}/"
+def _directory(cik: str, accession_number: str) -> str:
+    accession = accession_number.replace("-", "")
+    return f"/Archives/edgar/data/{int(cik)}/{accession}/"
+
+
+def original_path(resolved: SecResolvedDocument) -> str:
+    """Recheck a resolver result and use the verified archive CIK for joint filers."""
+    try:
+        checked = SecResolvedDocument.model_validate(resolved.model_dump())
+    except ValidationError:
+        raise SecAccessError("Invalid SEC original target") from None
+    filing, document = checked.filing, checked.document
+    if (
+        not filing.is_selectable
+        or not document.is_selectable
+        or document.cik != filing.cik
+        or document.accession_number != filing.accession_number
+        or document.is_primary != (document.filename == filing.primary_document)
+        or (document.is_primary and document.document_type != filing.form)
+    ):
+        raise SecAccessError("Inconsistent SEC original target")
+    return _directory(document.archive_cik, document.accession_number) + document.filename
 
 
 def filing_index_path(filing: SecFiling) -> str:
     if not filing.is_selectable:
         raise SecAccessError("Cannot verify SEC index without a primary document")
-    return f"{_directory(filing)}{filing.accession_number}-index.htm"
+    return f"{_directory(filing.cik, filing.accession_number)}{filing.accession_number}-index.htm"
 
 
 def _number(text: str) -> int:

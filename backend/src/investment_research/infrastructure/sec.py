@@ -1,4 +1,4 @@
-"""Budgeted HTTPS adapter for public SEC metadata."""
+"""Budgeted HTTPS transport for SEC metadata and verified originals."""
 
 import json
 from collections.abc import Callable, Iterator
@@ -215,12 +215,120 @@ class SecOperationBudget:
             raise SecOperationDeadlineError("SEC operation deadline exceeded")
 
 
-class SecHttpClient(SecMetadataReader):
+class _SecTransport:
+    """Shared admission, bounded retries and one HTTPS exchange per attempt."""
+
     def __init__(self, settings: SecClientSettings, *, redis: Redis | None = None) -> None:
         self._settings = settings
         self._redis = redis
-        self._issuers = RedisIssuerCache(redis)
         self._budget: SecOperationBudget | None = None
+
+    def _retry_until[T](self, fetch: Callable[[float], T], deadline: float) -> T:
+        retries = self._settings.max_retries
+        attempt = 0
+        wait_started: float | None = None
+        waited_ms = 0
+        while True:
+            _remaining(deadline)
+            if wait_started is not None and monotonic() - wait_started >= _MAX_SLOT_WAIT_MS / 1000:
+                raise SecRateLimitedError("SEC request slot wait exhausted")
+            delay = 2**attempt
+            try:
+                result = fetch(deadline)
+                _remaining(deadline)
+                return result
+            except _SlotBusyError as busy:
+                if wait_started is None:
+                    wait_started = monotonic()
+                waited_ms += busy.milliseconds
+                if busy.milliseconds > _SLOT_MS or waited_ms >= _MAX_SLOT_WAIT_MS:
+                    raise
+                pause = busy.milliseconds / 1000
+                if pause >= _remaining(deadline):
+                    raise SecDeadlineError("SEC admission exceeds request deadline") from None
+                if monotonic() - wait_started + pause >= _MAX_SLOT_WAIT_MS / 1000:
+                    raise
+                self._wait(pause)
+                continue
+            except (SecHttpError, _TransientTransportError) as error:
+                if isinstance(error, SecHttpError):
+                    if error.status not in {408, 429, 500, 502, 503, 504}:
+                        raise
+                    delay = max(delay, error.retry_after_seconds or 0)
+                    if error.status == 429:
+                        delay = max(delay, 600)
+                    _pause(self._redis, delay)
+                # Preserve the actual failure when there is no time for another attempt.
+                if attempt == retries or self._out_of_requests() or monotonic() + delay >= deadline:
+                    raise
+                self._wait(delay)
+                if monotonic() >= deadline:
+                    raise
+            attempt += 1
+            wait_started = None
+            waited_ms = 0
+
+    def _out_of_requests(self) -> bool:
+        return self._budget is not None and self._budget.remaining_requests <= 0
+
+    def _wait(self, delay: float) -> None:
+        sleep(delay)
+
+    def _admit(self, deadline: float) -> None:
+        if self._out_of_requests():
+            raise SecRequestLimitError("SEC operation request limit reached")
+        _require_admission(self._redis)
+        _remaining(deadline)
+        if self._budget is not None:
+            self._budget.remaining_requests -= 1
+
+    def _exchange[T](
+        self,
+        host: str,
+        path: str,
+        deadline: float,
+        accept: str,
+        consume: Callable[[HTTPResponse, socket, float, int, str], T],
+    ) -> T:
+        settings = self._settings
+        connection = HTTPSConnection(
+            host, timeout=min(settings.connect_timeout_seconds, _remaining(deadline))
+        )
+        try:
+            connection.connect()
+            if connection.sock is None:
+                raise SecAccessError("SEC connection unavailable")
+            sock = connection.sock
+            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
+            connection.request(
+                "GET",
+                path,
+                headers={
+                    "User-Agent": f"Investment Research {settings.contact_email}",
+                    "Accept": accept,
+                    "Accept-Encoding": "identity",
+                },
+            )
+            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise SecHttpError(
+                        response.status,
+                        retry_after_seconds=_retry_after(response.headers.get("Retry-After")),
+                    )
+                return consume(response, sock, deadline, settings.read_timeout_seconds, accept)
+        except TimeoutError, ConnectionError, IncompleteRead:
+            raise _TransientTransportError("SEC transport failed") from None
+        except HTTPException, OSError:
+            raise SecTransportError("SEC transport failed") from None
+        finally:
+            connection.close()
+
+
+class SecHttpClient(_SecTransport, SecMetadataReader):
+    def __init__(self, settings: SecClientSettings, *, redis: Redis | None = None) -> None:
+        super().__init__(settings, redis=redis)
+        self._issuers = RedisIssuerCache(redis)
 
     @contextmanager
     def operation(self) -> Iterator[SecMetadataReader]:
@@ -310,97 +418,9 @@ class SecHttpClient(SecMetadataReader):
         except SecDeadlineError:
             raise SecOperationDeadlineError("SEC operation deadline exceeded") from None
 
-    def _retry_until[T](self, fetch: Callable[[float], T], deadline: float) -> T:
-        retries = self._settings.max_retries
-        attempt = 0
-        wait_started: float | None = None
-        waited_ms = 0
-        while True:
-            _remaining(deadline)
-            if wait_started is not None and monotonic() - wait_started >= _MAX_SLOT_WAIT_MS / 1000:
-                raise SecRateLimitedError("SEC request slot wait exhausted")
-            delay = 2**attempt
-            try:
-                result = fetch(deadline)
-                _remaining(deadline)
-                return result
-            except _SlotBusyError as busy:
-                if wait_started is None:
-                    wait_started = monotonic()
-                waited_ms += busy.milliseconds
-                if busy.milliseconds > _SLOT_MS or waited_ms >= _MAX_SLOT_WAIT_MS:
-                    raise
-                pause = busy.milliseconds / 1000
-                if pause >= _remaining(deadline):
-                    raise SecDeadlineError("SEC admission exceeds request deadline") from None
-                if monotonic() - wait_started + pause >= _MAX_SLOT_WAIT_MS / 1000:
-                    raise
-                self._wait(pause)
-                continue
-            except (SecHttpError, _TransientTransportError) as error:
-                if isinstance(error, SecHttpError):
-                    if error.status not in {408, 429, 500, 502, 503, 504}:
-                        raise
-                    delay = max(delay, error.retry_after_seconds or 0)
-                    if error.status == 429:
-                        delay = max(delay, 600)
-                    _pause(self._redis, delay)
-                # Preserve the actual failure when there is no time for another attempt.
-                if attempt == retries or self._out_of_requests() or monotonic() + delay >= deadline:
-                    raise
-                self._wait(delay)
-                if monotonic() >= deadline:
-                    raise
-            attempt += 1
-            wait_started = None
-            waited_ms = 0
-
-    def _out_of_requests(self) -> bool:
-        return self._budget is not None and self._budget.remaining_requests <= 0
-
-    def _wait(self, delay: float) -> None:
-        sleep(delay)
-
     def _attempt(self, host: str, path: str, deadline: float, accept: str) -> bytes:
-        if self._out_of_requests():
-            raise SecRequestLimitError("SEC operation request limit reached")
-        _require_admission(self._redis)
-        _remaining(deadline)
-        if self._budget is not None:
-            self._budget.remaining_requests -= 1
+        self._admit(deadline)
         return self._request(host, path, deadline, accept)
 
     def _request(self, host: str, path: str, deadline: float, accept: str) -> bytes:
-        settings = self._settings
-        connection = HTTPSConnection(
-            host, timeout=min(settings.connect_timeout_seconds, _remaining(deadline))
-        )
-        try:
-            connection.connect()
-            if connection.sock is None:
-                raise SecAccessError("SEC connection unavailable")
-            sock = connection.sock
-            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
-            connection.request(
-                "GET",
-                path,
-                headers={
-                    "User-Agent": f"Investment Research {settings.contact_email}",
-                    "Accept": accept,
-                    "Accept-Encoding": "identity",
-                },
-            )
-            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
-            with connection.getresponse() as response:
-                if response.status != 200:
-                    raise SecHttpError(
-                        response.status,
-                        retry_after_seconds=_retry_after(response.headers.get("Retry-After")),
-                    )
-                return _read_body(response, sock, deadline, settings.read_timeout_seconds, accept)
-        except TimeoutError, ConnectionError, IncompleteRead:
-            raise _TransientTransportError("SEC transport failed") from None
-        except HTTPException, OSError:
-            raise SecTransportError("SEC transport failed") from None
-        finally:
-            connection.close()
+        return self._exchange(host, path, deadline, accept, _read_body)
