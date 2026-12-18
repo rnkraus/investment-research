@@ -1,5 +1,6 @@
 """Immutable public EDGAR identities, independent of workspace company records."""
 
+from dataclasses import dataclass, field
 from datetime import date
 from hashlib import sha256
 from typing import Annotated, Literal, Self
@@ -238,6 +239,29 @@ class SecHistoryFile(_SecRecord):
     @property
     def filename(self) -> str:
         return f"CIK{self.cik}-submissions-{self.number:03d}.json"
+
+
+@dataclass(frozen=True, slots=True)
+class SecIssuerSubmissions:
+    cik: str
+    recent: tuple[SecFiling, ...]
+    history_files: tuple[SecHistoryFile, ...]
+    generation: str | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def snapshot_digest(self) -> str:
+        """Preserve the v1 checkpoint projection independently of the storage format."""
+        snapshot = sha256()
+        for record in (*self.recent, *self.history_files):
+            snapshot.update(record.model_dump_json().encode())
+            snapshot.update(b"\n")
+        return snapshot.hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class SecHistoryBatch:
+    file: SecHistoryFile
+    filings: tuple[SecFiling, ...]
 
 
 class SecFilingCheckpoint(_SecRecord):
