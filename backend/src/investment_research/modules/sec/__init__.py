@@ -1,5 +1,6 @@
 """Read-only EDGAR metadata boundary shared by future issuer and filing services."""
 
+from contextlib import AbstractContextManager
 from typing import Protocol
 
 from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, SecHistoryFile
@@ -17,6 +18,10 @@ class SecDeadlineError(SecAccessError):
     """The time budget for the complete metadata request has expired."""
 
 
+class SecRequestLimitError(SecAccessError):
+    """The operation has no remaining HTTP attempts."""
+
+
 class SecHttpError(SecAccessError):
     """Retain the HTTP status without exposing the response body."""
 
@@ -28,6 +33,10 @@ class SecHttpError(SecAccessError):
 
 class SecMetadataReader(Protocol):
     """Read public SEC metadata without accepting arbitrary request targets."""
+
+    def operation(self) -> AbstractContextManager[SecMetadataReader]:
+        """Bind all reads in one service call to a shared budget."""
+        ...
 
     def company_tickers(self) -> dict[str, object]: ...
 

@@ -25,14 +25,17 @@ class SecCompanyService:
     def __init__(self, reader: SecMetadataReader) -> None:
         self._reader = reader
 
-    def _companies(self) -> tuple[SecCompany, ...]:
-        return group_listings(parse_company_directory(self._reader.company_tickers()))
+    @staticmethod
+    def _companies(reader: SecMetadataReader) -> tuple[SecCompany, ...]:
+        return group_listings(parse_company_directory(reader.company_tickers()))
 
     def search_companies(self, query: SecCompanyQuery) -> SecCompanyPage:
-        return search_companies(self._companies(), query)
+        with self._reader.operation() as reader:
+            return search_companies(self._companies(reader), query)
 
     def resolve_company(self, query: SecCompanyQuery) -> SecResolution:
-        return resolve_company(self._companies(), query)
+        with self._reader.operation() as reader:
+            return resolve_company(self._companies(reader), query)
 
 
 class SecSelectionError(Exception):
@@ -46,10 +49,12 @@ class SecFilingService:
         self._reader = reader
 
     def list_filings(self, query: SecFilingQuery) -> SecFilingPage:
-        return list_filings(self._reader, query)
+        with self._reader.operation() as reader:
+            return list_filings(reader, query)
 
+    @staticmethod
     def _index(
-        self, reference: SecFilingReference
+        reader: SecMetadataReader, reference: SecFilingReference
     ) -> tuple[SecFiling, tuple[SecFilingDocument, ...]]:
         query = SecFilingQuery(
             cik=reference.cik,
@@ -58,7 +63,7 @@ class SecFilingService:
         )
         # Exhaust overlapping files so conflicting rows fail before index access.
         filing = None
-        for batch in iter_filing_batches(self._reader, query):
+        for batch in iter_filing_batches(reader, query):
             for row in batch:
                 if (
                     row.accession_number == reference.accession_number
@@ -70,7 +75,7 @@ class SecFilingService:
         if not filing.is_selectable:
             raise SecSelectionError("SEC filing has no primary document")
 
-        documents = self._reader.filing_documents(filing)
+        documents = reader.filing_documents(filing)
         if any(
             doc.cik != filing.cik or doc.accession_number != filing.accession_number
             for doc in documents
@@ -79,21 +84,23 @@ class SecFilingService:
         return filing, documents
 
     def list_filing_documents(self, reference: SecFilingReference) -> tuple[SecFilingDocument, ...]:
-        return self._index(reference)[1]
+        with self._reader.operation() as reader:
+            return self._index(reader, reference)[1]
 
     def resolve_document(self, selection: SecDocumentSelection) -> SecResolvedDocument:
-        reference = SecFilingReference(
-            cik=selection.cik,
-            accession_number=selection.accession_number,
-            filing_date=selection.filing_date,
-        )
-        filing, documents = self._index(reference)
-        for document in documents:
-            if (
-                document.sequence == selection.sequence
-                and document.filename == selection.filename
-                and document.document_type == selection.document_type
-                and document.is_selectable
-            ):
-                return SecResolvedDocument(filing=filing, document=document)
-        raise SecSelectionError("SEC document unavailable or unsupported")
+        with self._reader.operation() as reader:
+            reference = SecFilingReference(
+                cik=selection.cik,
+                accession_number=selection.accession_number,
+                filing_date=selection.filing_date,
+            )
+            filing, documents = self._index(reader, reference)
+            for document in documents:
+                if (
+                    document.sequence == selection.sequence
+                    and document.filename == selection.filename
+                    and document.document_type == selection.document_type
+                    and document.is_selectable
+                ):
+                    return SecResolvedDocument(filing=filing, document=document)
+            raise SecSelectionError("SEC document unavailable or unsupported")

@@ -1,6 +1,7 @@
 """Public company discovery through the real SEC adapter with synthetic I/O."""
 
 import json
+from contextlib import nullcontext
 from unittest.mock import Mock, patch
 
 import pytest
@@ -52,6 +53,7 @@ def test_search_then_resolve_from_shared_directory_without_submissions() -> None
 
 def test_service_preserves_provider_failures() -> None:
     reader = Mock(spec=SecMetadataReader)
+    reader.operation.side_effect = lambda: nullcontext(reader)
     reader.company_tickers.side_effect = [SecHttpError(503), {"fields": [], "data": []}]
     service = SecCompanyService(reader)
     query = SecCompanyQuery(term="Example")

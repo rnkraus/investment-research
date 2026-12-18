@@ -158,7 +158,7 @@ def test_shared_backoff_returns_immediately(case: Scenario, ttl: int) -> None:
 
 def test_slot_wait_respects_remaining_deadline(case: Scenario) -> None:
     def late(*args: object) -> int:
-        case.now = 44.95
+        case.now = 14.95
         return 121
 
     case.reserve.side_effect = late
@@ -179,7 +179,7 @@ def test_pause_failure_blocks_retry(case: Scenario, result: object) -> None:
 
 
 def test_deadline_caps_connection_and_read(case: Scenario) -> None:
-    first, second = reply(503, b"Retry-After: 43\r\n"), reply(200)
+    first, second = reply(503, b"Retry-After: 13\r\n"), reply(200)
     case.factory.side_effect = [first, second]
     assert case.client.company_tickers() == DIRECTORY
     case.factory.assert_called_with("www.sec.gov", timeout=2)
@@ -188,7 +188,7 @@ def test_deadline_caps_connection_and_read(case: Scenario) -> None:
 
 def test_late_admission_expires_before_connect(case: Scenario) -> None:
     def delayed(*args: object, **kwargs: object) -> int:
-        case.now = 45
+        case.now = 15
         return 0
 
     case.reserve.side_effect = delayed
@@ -203,7 +203,7 @@ def test_late_response_rejected(case: Scenario) -> None:
     response = conn.getresponse.return_value
 
     def late() -> object:
-        case.now = 46
+        case.now = 16
         return response
 
     conn.getresponse.side_effect = late

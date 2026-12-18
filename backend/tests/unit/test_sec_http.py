@@ -102,7 +102,7 @@ def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
         assert result == expected
         factory.assert_called_once_with(host, timeout=5)
         assert conn.sock.settimeout.call_count >= 3
-        assert all(args.args == (30,) for args in conn.sock.settimeout.call_args_list)
+        assert all(args.args == (10,) for args in conn.sock.settimeout.call_args_list)
         conn.request.assert_called_once_with(
             "GET",
             path,

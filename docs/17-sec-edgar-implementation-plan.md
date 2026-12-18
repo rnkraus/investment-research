@@ -98,7 +98,7 @@ These JSON endpoints expect an object of at most 16 MiB. The directory and recen
 filing parsers validate the corresponding records before caching.
 
 `SecClientSettings` requires a contact email for the identifying User-Agent.
-Connect and read timeouts default to 5 and 30 seconds. No application startup
+Connect and read timeouts default to 5 and 10 seconds. No application startup
 configuration or new credentials are required. [Synthetic tests](../backend/tests/unit/test_sec_http.py)
 exercise the transport without contacting EDGAR.
 
@@ -134,8 +134,9 @@ as seconds or an HTTP date, with a one-day ceiling. A 429 triggers at least
 ten minutes of shared backoff following the [SEC access policy](https://www.sec.gov/about/privacy-information).
 Return the HTTP error immediately when the wait would exhaust the budget.
 
-The monotonic budget (`total_timeout_seconds`, default 45, range 1–120) covers all
-attempts and waits. Cap socket timeouts by the remaining budget and check between
+The monotonic budget (`total_timeout_seconds`, default 15, range 1–120) covers all
+attempts and waits for one resource. Block 4.9.2 also bounds the service operation.
+Cap socket timeouts by the remaining budget and check between
 body reads. Reject late results. Blocking DNS, Redis and in-progress socket operations
 can delay return beyond the deadline. The budget does not cancel those operations.
 See [offline retry tests](../backend/tests/unit/test_sec_retries.py).
@@ -288,8 +289,9 @@ The [SEC submissions API](https://www.sec.gov/search-filings/edgar-application-p
 advertises historical files by date range. Accept only issuer-matched names of
 the form `CIK##########-submissions-NNN.json` (001–999). Rebuild the fixed
 `data.sec.gov/submissions/` target and reuse the existing admission and retry
-budget per file. Check column alignment, total row count and filing dates
-against the manifest. Cache historical columns with their full file descriptor
+budget per file within the shared service budget. Check column alignment, total
+row count and filing dates against the manifest. Cache historical columns with
+their full file descriptor
 because they lack the recent response's issuer envelope.
 
 Within one traversal, collapse identical supported filings by issuer and accession.
@@ -462,6 +464,30 @@ to one second per HTTP attempt, including repeated losses to other callers.
 Report longer shared pauses immediately as `SecRateLimitedError`. A slot wait
 that would exhaust the request deadline raises `SecDeadlineError`. Existing
 HTTP retry delays and shared backoff extensions still apply.
+
+### Block 4.9.2 — Shared service operation budgets
+
+Each public company or filing service call opens a reader scope with a monotonic
+deadline and an HTTP attempt counter. Configure these on `SecClientSettings` via
+`operation_timeout_seconds` (default 10, range 1–120) and `max_operation_requests`
+(default 20, range 1–100). Independent calls share the Redis pool and admission
+key but have separate budgets. Nested scopes on the bound reader reuse its budget.
+Direct diagnostic reads retain their individual resource limits and the live
+probe's separate run limits.
+
+Submissions, historical files and index verification within a call inherit the
+earlier of the operation deadline and each resource deadline. Cache access,
+admission, retry delays, transport and local processing count toward elapsed
+time. Reject late results, including service-side processing after the final
+read. Blocking operations can still delay return.
+
+Charge each admitted HTTP attempt before connecting, including failed connections
+and retries. Cache hits remain available within the deadline even after the last
+attempt. Fail before reserving another slot on a cache miss. Preserve the final
+provider or transport failure and shared backoff without sleeping for an
+unavailable retry. Exhaustion currently raises `SecRequestLimitError` or
+`SecDeadlineError`. No partial page or unverified selection is returned.
+See the [offline budget tests](../backend/tests/unit/test_sec_operation_budget.py).
 
 ## Acceptance scenarios
 

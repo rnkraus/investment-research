@@ -3,6 +3,8 @@
 import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from copy import copy
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
@@ -22,6 +24,7 @@ from investment_research.modules.sec import (
     SecHttpError,
     SecMetadataReader,
     SecRateLimitedError,
+    SecRequestLimitError,
 )
 from investment_research.modules.sec.contracts import (
     SecFiling,
@@ -183,10 +186,34 @@ def _json_metadata(data: bytes) -> dict[str, object]:
     return payload
 
 
+@dataclass(slots=True)
+class SecOperationBudget:
+    deadline: float
+    remaining_requests: int
+
+
 class SecHttpClient(SecMetadataReader):
     def __init__(self, settings: SecClientSettings, *, redis: Redis | None = None) -> None:
         self._settings = settings
         self._redis = redis
+        self._budget: SecOperationBudget | None = None
+
+    @contextmanager
+    def operation(self) -> Iterator[SecMetadataReader]:
+        # Share the Redis pool, never the counter of an independent service call.
+        reader = self
+        budget = self._budget
+        if budget is None:
+            reader = copy(self)
+            budget = SecOperationBudget(
+                deadline=monotonic() + self._settings.operation_timeout_seconds,
+                remaining_requests=self._settings.max_operation_requests,
+            )
+            reader._budget = budget
+        _remaining(budget.deadline)
+        yield reader
+        # Include service-side parsing, sorting and validation in elapsed time.
+        _remaining(budget.deadline)
 
     def company_tickers(self) -> dict[str, object]:
         return self._get("www.sec.gov", "/files/company_tickers_exchange.json")
@@ -229,6 +256,8 @@ class SecHttpClient(SecMetadataReader):
 
     def _retry[T](self, fetch: Callable[[float], T]) -> T:
         deadline = monotonic() + self._settings.total_timeout_seconds
+        if self._budget is not None:
+            deadline = min(deadline, self._budget.deadline)
         retries = self._settings.max_retries
         attempt = 0
         wait_started: float | None = None
@@ -262,21 +291,29 @@ class SecHttpClient(SecMetadataReader):
                 if error.status == 429:
                     delay = max(delay, 600)
                 _pause(self._redis, delay)
-                if attempt == retries or delay >= _remaining(deadline):
+                if attempt == retries or delay >= _remaining(deadline) or self._out_of_requests():
                     raise
             except _TransientTransportError:
-                if attempt == retries or delay >= _remaining(deadline):
+                if attempt == retries or delay >= _remaining(deadline) or self._out_of_requests():
                     raise
             attempt += 1
             wait_started = None
             waited_ms = 0
             self._wait(delay)
 
+    def _out_of_requests(self) -> bool:
+        return self._budget is not None and self._budget.remaining_requests <= 0
+
     def _wait(self, delay: float) -> None:
         sleep(delay)
 
     def _attempt(self, host: str, path: str, deadline: float, accept: str) -> bytes:
+        if self._out_of_requests():
+            raise SecRequestLimitError("SEC operation request limit reached")
         _require_admission(self._redis)
+        _remaining(deadline)
+        if self._budget is not None:
+            self._budget.remaining_requests -= 1
         return self._request(host, path, deadline, accept)
 
     def _request(self, host: str, path: str, deadline: float, accept: str) -> bytes:

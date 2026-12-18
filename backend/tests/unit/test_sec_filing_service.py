@@ -1,5 +1,6 @@
 """Verify caller selections against issuer submissions and the current filing index."""
 
+from contextlib import nullcontext
 from datetime import date
 from unittest.mock import Mock
 
@@ -35,6 +36,7 @@ SELECTION = SecDocumentSelection(
 @pytest.fixture
 def reader() -> Mock:
     source = Mock(spec=SecMetadataReader)
+    source.operation.side_effect = lambda: nullcontext(source)
     recent = {**columns(1, 2026), "accessionNumber": [FILING.accession_number]}
     source.submissions.return_value = {"cik": CIK, "filings": {"recent": recent, "files": [ENTRY]}}
     source.filing_documents.return_value = DOCS
@@ -53,6 +55,7 @@ def test_browse_and_recheck_selected_exhibit(reader: Mock) -> None:
     assert resolved.filing == FILING
     assert resolved.document == DOCS[2]
     assert resolved.document.description == "Q1 & outlook"
+    assert reader.operation.call_count == 3
     assert reader.filing_documents.call_count == 2
     reader.filing_documents.assert_called_with(FILING)
     reader.historical_submissions.assert_not_called()
