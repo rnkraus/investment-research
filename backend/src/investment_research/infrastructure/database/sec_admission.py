@@ -1,0 +1,100 @@
+"""One short PostgreSQL transaction per manual SEC confirmation."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from hashlib import blake2b
+from uuid import UUID, uuid4
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from investment_research.infrastructure.database.session import (
+    SessionFactory,
+    transactional_session,
+)
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.sec.confirmation import AdmissionFactory, SecImportAdmission
+from investment_research.modules.sec.import_contracts import SecImportRequest
+from investment_research.modules.sec.persistence import (
+    SecImportFilingRow,
+    SecImportItemRow,
+    SecImportJobRow,
+)
+
+
+def create_sec_admission_factory(session_factory: SessionFactory) -> AdmissionFactory:
+    @contextmanager
+    def admit(context: WorkspaceContext) -> Iterator[SecImportAdmission]:
+        with transactional_session(session_factory) as session:
+            # At READ COMMITTED the next statement sees the previous lock holder's commit.
+            digest = blake2b(
+                context.workspace_id.bytes, digest_size=8, person=b"sec-admission"
+            ).digest()
+            key = int.from_bytes(digest, byteorder="big", signed=True)
+            session.execute(select(func.pg_advisory_xact_lock(key)))
+            yield _Admission(session, context.workspace_id)
+
+    return admit
+
+
+class _Admission:
+    def __init__(self, session: Session, workspace_id: UUID) -> None:
+        self._session = session
+        self._workspace_id = workspace_id
+
+    def find_request(self, request_id: UUID) -> tuple[UUID, str] | None:
+        job = self._session.scalar(
+            select(SecImportJobRow).where(
+                SecImportJobRow.workspace_id == self._workspace_id,
+                SecImportJobRow.request_id == request_id,
+            )
+        )
+        return None if job is None else (job.id, job.fingerprint)
+
+    def count_open_jobs(self) -> int:
+        item = SecImportItemRow
+        return self._session.execute(
+            select(func.count(item.job_id.distinct())).where(
+                item.workspace_id == self._workspace_id,
+                item.status.in_(("PENDING", "RUNNING", "RETRY_WAIT")),
+            )
+        ).scalar_one()
+
+    def add(self, import_id: UUID, request: SecImportRequest) -> None:
+        self._session.add(
+            SecImportJobRow(
+                workspace_id=self._workspace_id,
+                id=import_id,
+                request_id=request.request_id,
+                fingerprint=request.fingerprint,
+                created_at=datetime.now(UTC),
+            )
+        )
+        self._session.flush()
+        for filing in request.filings:
+            reference = filing.reference
+            self._session.add(
+                SecImportFilingRow(
+                    workspace_id=self._workspace_id,
+                    id=uuid4(),
+                    job_id=import_id,
+                    cik=reference.cik,
+                    accession_number=reference.accession_number,
+                    filing_date=reference.filing_date,
+                )
+            )
+        self._session.flush()
+        for position, selection in enumerate(request.selections):
+            self._session.add(
+                SecImportItemRow(
+                    workspace_id=self._workspace_id,
+                    job_id=import_id,
+                    position=position,
+                    cik=selection.cik,
+                    accession_number=selection.accession_number,
+                    filename=selection.filename,
+                    sequence=selection.sequence,
+                    document_type=selection.document_type,
+                )
+            )

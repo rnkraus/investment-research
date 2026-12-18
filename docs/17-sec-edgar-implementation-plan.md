@@ -789,9 +789,30 @@ without modifying archived documents.
 The [PostgreSQL tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
 cover archive preservation, rollback protection, workspace boundaries, budget
 constraints and joint filers. Downgrade requires empty jobs and sources.
-The schema alone enables no imports. Confirmation transactions must enforce
-open-job limits and reconcile item reservations under the job lock. Delivery,
-capture and purge fencing remain required before activation.
+
+### Block 5.3 — Atomic confirmation and replay
+
+The internal [confirmation service](../backend/src/investment_research/modules/sec/confirmation.py)
+takes a trusted workspace context and a validated request. Import sequences
+must fit a signed 64-bit integer. The [PostgreSQL adapter](../backend/src/investment_research/infrastructure/database/sec_admission.py)
+serializes admission per workspace with a transaction-scoped advisory lock.
+Under READ COMMITTED, a separate lookup after lock acquisition observes the
+preceding admission. Future recovery must use the same lock.
+
+1. Look up the request UUID in the workspace. Return the original import ID
+   for an identical fingerprint even at capacity. Reject changed selections.
+2. Count distinct jobs with pending, running or deferred items. Reject a third
+   open job without consuming the request UUID.
+3. Insert the job, one filing per issuer and accession, and all pending items
+   in request order. Return the ID only after commit. Retry an uncertain
+   confirmation with the same UUID and ordered selection.
+
+[Unit tests](../backend/tests/unit/test_sec_confirmation.py) cover decision order,
+commit failure and sequence limits. [Integration tests](../backend/tests/integration/test_sec_confirmation_postgresql.py)
+cover concurrency, isolation, grouping, capacity and rollback.
+No product endpoint or worker invokes confirmation yet. Block 5.4 must add
+filing delivery intents inside this transaction for new jobs only. Byte
+settlement, capture and purge fencing remain required before activation.
 
 ## Acceptance scenarios
 

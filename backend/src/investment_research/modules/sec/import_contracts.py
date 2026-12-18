@@ -47,6 +47,9 @@ class SecImportRequest(_ImportRecord):
 
     @model_validator(mode="after")
     def validate_selection(self) -> Self:
+        # Confirmation persists the EDGAR sequence in a signed PostgreSQL BIGINT.
+        if any(selection.sequence > 2**63 - 1 for selection in self.selections):
+            raise ValueError("SEC sequence exceeds the import limit")
         group_selections(self.selections)
         return self
 
