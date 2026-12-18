@@ -1,6 +1,7 @@
 # ADR-0022 — Execute confirmed SEC imports per filing
 
-**Status:** Proposed for P3.1 Step 5. No runtime changes in block 4.13.
+**Status:** Proposed execution architecture for P3.1 Step 5. Block 5.1
+implements offline contracts only. Import endpoints and jobs remain disabled.
 
 **Scope:** Manual SEC imports across filings. The synchronous discovery service
 and the [M2 multipart PDF contract](../15-m2-contracts.md) remain unchanged.
@@ -24,12 +25,48 @@ empty, malformed, duplicate or contradictory selections and enforce server
 limits. Reuse the grouping rules from [block 4.11](../17-sec-edgar-implementation-plan.md#block-411--verify-selected-documents-once-per-filing).
 Accept identifiers only. Derive URLs, archive CIK and metadata server-side.
 
-Start with a proposed limit of 100 selected documents per import.
-One count bounds both filing groups and result cardinality
-while allowing a 30-filing selection. Expose the effective limit to the UI
-and test its boundary before activation. Keep the existing per-original size
-limit and bound actual streamed bytes. Fix the aggregate byte allowance,
-queue capacity and download deadlines in Step 5 before enabling downloads.
+### Block 5.1 — Contracts and initial local limits
+
+The [import contracts](../../backend/src/investment_research/modules/sec/import_contracts.py)
+accept a UUID `request_id` and 1–100 ordered `selections`. Parse the bounded
+JSON through `SecImportRequest.from_body`. The future HTTP adapter must also
+cap streamed input before buffering. Reject client-supplied scope, download
+targets, computed fields and unknown properties. Normalize CIKs and validate
+the same groups as synchronous discovery. Preserve zero-based positions,
+including interleaved selections and independent issuer checks for joint
+filers. The SHA-256 fingerprint covers the version prefix and normalized
+ordered selections. Reordering changes the fingerprint. The request UUID
+and trusted workspace belong to the replay key.
+
+The [limits](../../backend/src/investment_research/modules/sec/import_limits.py)
+are conservative local defaults. Validate them under load before activation.
+
+| Resource | Initial policy and enforcement |
+| --- | --- |
+| Manifest | 128 KiB and 100 documents. This bounds group and result count while allowing 30 distinct filings. Expose the effective count to the website. |
+| Open jobs | Two per workspace across pending, running and retry-wait states. Check replay first, then enforce capacity atomically on admission and recovery. This bounds outstanding selection work to 200 items. |
+| Originals | Use the smaller of the configured upload and parser limits (both default to 25 MiB) and remaining job allowance. A 100 MiB aggregate budget permits four default maximum-size originals or many smaller ones. |
+| Download | 30 seconds per original including transport retries and admission waits, shortened by remaining execution time. Keep existing connect and read limits. This is separate from filing resolution. |
+| Execution | Three automatic attempts per unresolved item, then at most one explicit recovery for eligible failures. Persist charges across filing redelivery. Bound no-progress deferrals within this allowance. Successful siblings stay complete. Broker delivery counters remain separate. |
+
+Reserve bytes under a short job lock before transfer. Count actual streamed
+original bytes including failed attempts. Settle each reservation once, releasing
+unused capacity. On uncertain consumption charge the outstanding reservation
+conservatively. Never restart the allowance on retry. Zero remaining bytes
+blocks new downloads, while an existing capture can still be reused. No
+network call runs under the lock. Block 5.1 provides the allowance calculation.
+PostgreSQL and worker enforcement follow in the persistence and execution blocks.
+
+Keep the internal scoped job separate from the public result. Require one
+outcome per ordered selection. Only captured and already-present items carry
+document and version IDs. Failed and deferred items carry safe error categories.
+Derive counts and status on read. All pending means `PENDING`, remaining
+runnable work means `RUNNING`, and only deferred work left means `RETRY_WAIT`.
+Terminal outcomes follow the rules below. The [contract tests](../../backend/tests/unit/test_sec_import_contracts.py)
+exercise these invariants offline. Format activation follows
+[ADR-0024](./0024-sec-html-isolation.md), including the separate transfer diagnostic.
+
+### Persist confirmation
 
 Persist the ordered items, one work record per (issuer CIK, accession) and
 their delivery intents in one workspace-scoped PostgreSQL transaction.

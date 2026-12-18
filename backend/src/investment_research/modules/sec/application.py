@@ -23,6 +23,7 @@ from investment_research.modules.sec.contracts import (
 from investment_research.modules.sec.directory import group_listings, parse_company_directory
 from investment_research.modules.sec.filings import FilingScan, iter_filing_batches, scan_page
 from investment_research.modules.sec.lookup import resolve_company, search_companies
+from investment_research.modules.sec.selections import group_selections
 
 
 class SecCompanyService:
@@ -121,30 +122,10 @@ class SecFilingService:
         self, selections: tuple[SecDocumentSelection, ...]
     ) -> tuple[SecResolvedDocument, ...]:
         """Revalidate each filing once and return only a completely verified selection."""
-        if not selections:
-            raise SecSelectionError("Select at least one SEC document")
-
-        # Reject ambiguous requests before spending any of the shared operation budget.
-        groups: dict[SecFilingReference, list[SecDocumentSelection]] = {}
-        references: dict[tuple[str, str], SecFilingReference] = {}
-        sequences: set[tuple[SecFilingReference, int]] = set()
-        filenames: set[tuple[SecFilingReference, str]] = set()
-        for selection in selections:
-            reference = SecFilingReference(
-                cik=selection.cik,
-                accession_number=selection.accession_number,
-                filing_date=selection.filing_date,
-            )
-            key = (reference.cik, reference.accession_number)
-            if references.setdefault(key, reference) != reference:
-                raise SecSelectionError("Conflicting SEC filing dates")
-            sequence = (reference, selection.sequence)
-            filename = (reference, selection.filename)
-            if sequence in sequences or filename in filenames:
-                raise SecSelectionError("Duplicate SEC document selection")
-            sequences.add(sequence)
-            filenames.add(filename)
-            groups.setdefault(reference, []).append(selection)
+        try:
+            groups = group_selections(selections)
+        except ValueError as error:
+            raise SecSelectionError(str(error)) from error
 
         resolved: dict[SecDocumentSelection, SecResolvedDocument] = {}
         with self._reader.operation() as reader:
@@ -153,7 +134,8 @@ class SecFilingService:
                 by_sequence = {doc.sequence: doc for doc in documents}
                 if len(by_sequence) != len(documents):
                     raise SecAccessError("Ambiguous SEC document sequence")
-                for selection in group:
+                for position in group:
+                    selection = selections[position]
                     document = by_sequence.get(selection.sequence)
                     if (
                         document is None
