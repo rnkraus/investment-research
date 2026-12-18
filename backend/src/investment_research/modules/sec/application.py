@@ -115,19 +115,52 @@ class SecFilingService:
             return self._index(reader, reference)[1]
 
     def resolve_document(self, selection: SecDocumentSelection) -> SecResolvedDocument:
-        with self._reader.operation() as reader:
+        return self.resolve_documents((selection,))[0]
+
+    def resolve_documents(
+        self, selections: tuple[SecDocumentSelection, ...]
+    ) -> tuple[SecResolvedDocument, ...]:
+        """Revalidate each filing once and return only a completely verified selection."""
+        if not selections:
+            raise SecSelectionError("Select at least one SEC document")
+
+        # Reject ambiguous requests before spending any of the shared operation budget.
+        groups: dict[SecFilingReference, list[SecDocumentSelection]] = {}
+        references: dict[tuple[str, str], SecFilingReference] = {}
+        sequences: set[tuple[SecFilingReference, int]] = set()
+        filenames: set[tuple[SecFilingReference, str]] = set()
+        for selection in selections:
             reference = SecFilingReference(
                 cik=selection.cik,
                 accession_number=selection.accession_number,
                 filing_date=selection.filing_date,
             )
-            filing, documents = self._index(reader, reference)
-            for document in documents:
-                if (
-                    document.sequence == selection.sequence
-                    and document.filename == selection.filename
-                    and document.document_type == selection.document_type
-                    and document.is_selectable
-                ):
-                    return SecResolvedDocument(filing=filing, document=document)
-            raise SecSelectionError("SEC document unavailable or unsupported")
+            key = (reference.cik, reference.accession_number)
+            if references.setdefault(key, reference) != reference:
+                raise SecSelectionError("Conflicting SEC filing dates")
+            sequence = (reference, selection.sequence)
+            filename = (reference, selection.filename)
+            if sequence in sequences or filename in filenames:
+                raise SecSelectionError("Duplicate SEC document selection")
+            sequences.add(sequence)
+            filenames.add(filename)
+            groups.setdefault(reference, []).append(selection)
+
+        resolved: dict[SecDocumentSelection, SecResolvedDocument] = {}
+        with self._reader.operation() as reader:
+            for reference, group in groups.items():
+                filing, documents = self._index(reader, reference)
+                by_sequence = {doc.sequence: doc for doc in documents}
+                if len(by_sequence) != len(documents):
+                    raise SecAccessError("Ambiguous SEC document sequence")
+                for selection in group:
+                    document = by_sequence.get(selection.sequence)
+                    if (
+                        document is None
+                        or document.filename != selection.filename
+                        or document.document_type != selection.document_type
+                        or not document.is_selectable
+                    ):
+                        raise SecSelectionError("SEC document unavailable or unsupported")
+                    resolved[selection] = SecResolvedDocument(filing=filing, document=document)
+            return tuple(resolved[selection] for selection in selections)

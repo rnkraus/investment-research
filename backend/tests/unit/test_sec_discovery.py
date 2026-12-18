@@ -8,7 +8,12 @@ import pytest
 from investment_research.infrastructure.generation.openai import OpenAIAnswerGenerator
 from investment_research.infrastructure.search.openai import OpenAIEmbeddingProvider
 from investment_research.modules.documents.application import CaptureDocumentService
-from investment_research.modules.sec import SecAccessError, SecHttpError, SecRateLimitedError
+from investment_research.modules.sec import (
+    SecAccessError,
+    SecHttpError,
+    SecRateLimitedError,
+    SecRequestLimitError,
+)
 from investment_research.modules.sec.application import (
     SecCompanyService,
     SecFilingService,
@@ -22,6 +27,7 @@ from investment_research.modules.sec.contracts import (
 from tests.unit.test_sec_filing_index import FIRST, PRIMARY, ROOT, SECOND, index, row
 from tests.unit.test_sec_history import CIK, ENTRY, columns, connection
 from tests.unit.test_sec_http import DIRECTORY, respond
+from tests.unit.test_sec_operation_budget import limited
 from tests.unit.test_sec_retries import Scenario, reply
 
 RECENT = {
@@ -126,6 +132,57 @@ def test_ticker_to_independent_selection(
     assert [conn.request.call_args.args for conn in requests] == [("GET", path) for path in paths]
     assert case.reserve.call_count == case.factory.call_count == len(paths)
     assert case.redis.setex.call_count + len(case.fields) == len(paths) - 2
+
+
+@pytest.mark.parametrize("budget", [3, 4])
+def test_interleaved_selection_shares_budget_and_reads_one_index_per_filing(
+    case: Scenario, budget: int
+) -> None:
+    history = {
+        "cik": CIK,
+        "accession_number": "0000000077-24-000001",
+        "filing_date": date(2024, 3, 1),
+    }
+    selections = (
+        SecDocumentSelection.model_validate(
+            {**history, "sequence": 3, "filename": "letter.pdf", "document_type": "EX-99.2"}
+        ),
+        SecDocumentSelection(
+            cik=CIK,
+            accession_number="0000000077-26-000001",
+            filing_date=date(2026, 3, 3),
+            sequence=1,
+            filename="report.htm",
+            document_type="10-Q",
+        ),
+        SecDocumentSelection.model_validate(
+            {**history, "sequence": 2, "filename": "release.htm", "document_type": "EX-99.1"}
+        ),
+    )
+    requests = [connection(RECENT), connection(columns(1)), html(HISTORICAL_INDEX)]
+    if budget == 4:
+        requests.append(html(QUARTER))
+    case.factory.side_effect = requests
+    service = SecFilingService(limited(case, budget))
+    if budget == 3:
+        with pytest.raises(SecRequestLimitError):
+            service.resolve_documents(selections)
+    else:
+        result = service.resolve_documents(selections)
+        assert [item.document.document_type for item in result] == ["EX-99.2", "10-Q", "EX-99.1"]
+        assert [item.filing.accession_number for item in result] == [
+            item.accession_number for item in selections
+        ]
+    paths = [
+        f"/submissions/CIK{CIK}.json",
+        f"/submissions/CIK{CIK}-submissions-001.json",
+        f"{HISTORY_ROOT}0000000077-24-000001-index.htm",
+        f"{ROOT}0000000077-26-000001-index.htm",
+    ]
+    assert case.reserve.call_count == case.factory.call_count == budget
+    assert [conn.request.call_args.args for conn in requests] == [
+        ("GET", path) for path in paths[:budget]
+    ]
 
 
 def test_all_forms_then_cancel_without_an_original_request(case: Scenario) -> None:

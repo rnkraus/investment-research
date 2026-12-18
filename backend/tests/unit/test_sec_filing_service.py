@@ -75,6 +75,57 @@ def test_browse_and_recheck_selected_exhibit(reader: Mock) -> None:
     reader.company_tickers.assert_not_called()
 
 
+def test_batch_preserves_order_and_rechecks_the_whole_selection(reader: Mock) -> None:
+    service = SecFilingService(reader)
+    selections = tuple(
+        SecDocumentSelection(
+            **REFERENCE.model_dump(),
+            sequence=doc.sequence,
+            filename=doc.filename,
+            document_type=doc.document_type,
+        )
+        for doc in reversed(DOCS)
+    )
+    result = service.resolve_documents(selections)
+    assert tuple(item.document for item in result) == DOCS[::-1]
+    assert all(item.filing == FILING for item in result)
+    reader.operation.assert_called_once_with()
+    reader.submissions.assert_called_once_with(CIK)
+    reader.filing_documents.assert_called_once_with(FILING)
+
+    # The last selection disappears between confirmations. No partial result is valid.
+    reader.filing_documents.return_value = DOCS[:2]
+    with pytest.raises(SecSelectionError):
+        service.resolve_documents(selections[::-1])
+    assert reader.filing_documents.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "selections",
+    [
+        (),
+        (SELECTION, SELECTION),
+        (SELECTION, SELECTION.model_copy(update={"filename": "other.htm"})),
+        (SELECTION, SELECTION.model_copy(update={"sequence": 4})),
+        (SELECTION, SELECTION.model_copy(update={"filing_date": DAY})),
+    ],
+)
+def test_invalid_batch_rejected_before_io(
+    reader: Mock, selections: tuple[SecDocumentSelection, ...]
+) -> None:
+    with pytest.raises(SecSelectionError):
+        SecFilingService(reader).resolve_documents(selections)
+    reader.operation.assert_not_called()
+    reader.submissions.assert_not_called()
+    reader.filing_documents.assert_not_called()
+
+
+def test_ambiguous_index_cannot_overwrite_a_document(reader: Mock) -> None:
+    reader.filing_documents.return_value = (*DOCS, DOCS[-1])
+    with pytest.raises(SecAccessError, match="Ambiguous"):
+        SecFilingService(reader).resolve_documents((SELECTION,))
+
+
 @pytest.mark.parametrize("doc", DOCS)
 def test_primary_and_each_exhibit_resolve_independently(
     reader: Mock, doc: SecFilingDocument

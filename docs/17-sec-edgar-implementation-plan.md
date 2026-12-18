@@ -1,8 +1,8 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4 covers read-only discovery, document selection and resumable
-filing searches. The block 4.9.6 parallel Redis probe requires the isolated
-Docker check. The initial opt-in EDGAR sample informed the historical filename
+**Status:** Step 4 covers read-only discovery, resumable filing searches and
+selection of multiple documents across filings. The initial opt-in EDGAR sample
+informed the historical filename
 and joint filing fixes. A fresh live comparison remains pending. The application
 has no live SEC website wiring yet.
 
@@ -51,6 +51,11 @@ sequenceDiagram
     API-->>UI: Results and selectable documents
     UI->>API: Import selected document identifiers
     API->>SEC: Check selection in the trusted workspace
+    loop Each distinct issuer and filing in the selection
+        SEC->>EDGAR: Recheck filing metadata on cache miss and read a fresh index
+        EDGAR-->>SEC: Current filing index
+        SEC->>SEC: Verify selected rows against this index
+    end
     loop Each confirmed document
         alt Already imported
             SEC-->>API: Existing document and processing status
@@ -337,14 +342,15 @@ The [offline tests](../backend/tests/unit/test_sec_filing_index.py) use syntheti
 ### Block 4.6 — Shared filing service
 
 [SecFilingService](../backend/src/investment_research/modules/sec/application.py)
-exposes three read operations for future API and MCP adapters.
+exposes read operations for future API and MCP adapters.
 
 - `list_filings` returns the filtered page without requesting a filing index.
 - `list_filing_documents` checks the issuer, accession and filing date against
   recent submissions and every historical file covering that day. It uses
   the confirmed filing to read the index and includes unsupported candidates
   with their selection status.
-- `resolve_document` repeats those checks and reads the index again. It requires
+- `resolve_document` delegates to `resolve_documents` (block 4.11) for a single
+  selection. It repeats those checks and reads the index again. It requires
   a selectable entry matching the sequence, filename and document type together.
   The result contains the filing and document metadata supplied by the reader.
 
@@ -634,6 +640,30 @@ and can occupy additional memory until their original 15-minute expiry.
   The isolated queue verifier exercises real Redis field expiry, concurrent
   merges, stale writers, descriptor changes, aggregate overflow and eviction.
   Run both checks from block 4.9.6. Live diagnostics remain opt-in.
+
+### Block 4.11 — Verify selected documents once per filing
+
+`SecFilingService.resolve_documents` accepts a nonempty tuple of document
+selections. Group by issuer CIK and accession, requiring a single filing date
+per group. Reject duplicate sequences or filenames within a group before any
+provider access. Keep joint filers separate even when their archive paths match.
+
+Use one operation budget for the entire confirmation. Recheck each filing
+against submissions and overlapping history, then read one fresh index for
+that group. Match each selectable row by sequence, filename and type. Return
+verified metadata in caller order, including for interleaved selections.
+Never reuse the browsing index or retain an index across calls. Transport
+retries remain subject to the existing budget.
+
+Reject the entire selection on a missing or unsupported document. Propagate
+provider, integrity and budget errors without returning partial results or
+issuing a continuation. This read-only check neither downloads originals
+nor authorizes import. Step 5 owns workspace and capture decisions.
+
+The [service tests](../backend/tests/unit/test_sec_filing_service.py) cover
+duplicates, ordering and changes between confirmations. The [adapter
+tests](../backend/tests/unit/test_sec_discovery.py) verify the exact requests
+for two historical 6-K exhibits and a recent 10-Q under one shared budget.
 
 ## Acceptance scenarios
 
