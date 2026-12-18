@@ -1,6 +1,12 @@
 """Read-only issuer and filing discovery for future API and MCP adapters."""
 
-from investment_research.modules.sec import SecAccessError, SecMetadataReader
+from investment_research.modules.sec import (
+    SecAccessError,
+    SecContinuationError,
+    SecContinuationStore,
+    SecMetadataReader,
+    SecOperationBudgetError,
+)
 from investment_research.modules.sec.contracts import (
     SecCompany,
     SecCompanyPage,
@@ -15,7 +21,7 @@ from investment_research.modules.sec.contracts import (
     SecResolvedDocument,
 )
 from investment_research.modules.sec.directory import group_listings, parse_company_directory
-from investment_research.modules.sec.filings import iter_filing_batches, list_filings
+from investment_research.modules.sec.filings import FilingScan, iter_filing_batches, scan_page
 from investment_research.modules.sec.lookup import resolve_company, search_companies
 
 
@@ -45,12 +51,33 @@ class SecSelectionError(Exception):
 class SecFilingService:
     """Resolve untrusted identifiers using public metadata only."""
 
-    def __init__(self, reader: SecMetadataReader) -> None:
+    def __init__(
+        self, reader: SecMetadataReader, *, continuations: SecContinuationStore | None = None
+    ) -> None:
         self._reader = reader
+        self._continuations = continuations
 
     def list_filings(self, query: SecFilingQuery) -> SecFilingPage:
-        with self._reader.operation() as reader:
-            return list_filings(reader, query)
+        store = self._continuations
+        scan = None
+        try:
+            with self._reader.operation() as reader:
+                checkpoint = None
+                if query.continuation_cursor is not None:
+                    if store is None:
+                        raise SecContinuationError("SEC search continuation unavailable")
+                    checkpoint = store.load(query.continuation_cursor)
+                scan = FilingScan(query, checkpoint)
+                return scan_page(reader, scan)
+        except SecOperationBudgetError as error:
+            if store is None or scan is None or scan.interrupted is None:
+                raise
+            return SecFilingPage(
+                items=(),
+                status="incomplete",
+                continuation_cursor=store.save(scan.interrupted),
+                incomplete_reason=error.reason,
+            )
 
     @staticmethod
     def _index(

@@ -160,9 +160,29 @@ class SecFilingCursor(SecFilingIdentity):
     filter_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
+SecContinuationToken = Annotated[str, Field(pattern=r"^[0-7][a-f0-9]{64}$")]
+SecBudgetReason = Literal["time_budget", "request_budget"]
+
+
 class SecFilingPage(_SecRecord):
     items: tuple[SecFiling, ...] = Field(max_length=100)
+    status: Literal["complete", "more_available", "incomplete"] = "complete"
     next_cursor: SecFilingCursor | None = None
+    continuation_cursor: SecContinuationToken | None = Field(default=None, repr=False)
+    incomplete_reason: SecBudgetReason | None = None
+
+    @model_validator(mode="after")
+    def validate_status(self) -> Self:
+        if (self.status == "more_available") != (self.next_cursor is not None):
+            raise ValueError("Invalid SEC page cursor")
+        if self.next_cursor is not None and not self.items:
+            raise ValueError("Missing SEC page position")
+        incomplete = self.status == "incomplete"
+        if incomplete != (self.continuation_cursor is not None) or incomplete != (
+            self.incomplete_reason is not None
+        ):
+            raise ValueError("Invalid SEC continuation")
+        return self
 
 
 class SecFilingQuery(_SecRecord):
@@ -174,6 +194,7 @@ class SecFilingQuery(_SecRecord):
     filed_to: date | None = None
     limit: int = Field(default=25, ge=1, le=100)
     after: SecFilingCursor | None = None
+    continuation_cursor: SecContinuationToken | None = Field(default=None, repr=False)
 
     @property
     def filter_fingerprint(self) -> str:
@@ -183,6 +204,8 @@ class SecFilingQuery(_SecRecord):
 
     @model_validator(mode="after")
     def validate_filters(self) -> Self:
+        if self.after is not None and self.continuation_cursor is not None:
+            raise ValueError("Choose one SEC cursor")
         if self.filed_from and self.filed_to and self.filed_from > self.filed_to:
             raise ValueError("Invalid filing date range")
         if len(set(self.forms)) != len(self.forms):
@@ -215,3 +238,28 @@ class SecHistoryFile(_SecRecord):
     @property
     def filename(self) -> str:
         return f"CIK{self.cik}-submissions-{self.number:03d}.json"
+
+
+class SecFilingCheckpoint(_SecRecord):
+    """Internal scan state. Never accept this record as a client request."""
+
+    version: Literal["sec-scan-v1"]
+    query: SecFilingQuery
+    snapshot_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    next_file: int = Field(ge=0, lt=999)
+    candidates: tuple[SecFiling, ...] = Field(max_length=101)
+    seen: dict[
+        Annotated[str, Field(pattern=r"^[0-9]{10}-[0-9]{2}-[0-9]{6}$")],
+        Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")],
+    ]
+
+    @model_validator(mode="after")
+    def validate_checkpoint(self) -> Self:
+        if (
+            self.query.continuation_cursor is not None
+            or len(self.candidates) > self.query.limit + 1
+        ):
+            raise ValueError("Invalid SEC checkpoint")
+        if any(row.cik != self.query.cik for row in self.candidates):
+            raise ValueError("Unexpected SEC checkpoint issuer")
+        return self

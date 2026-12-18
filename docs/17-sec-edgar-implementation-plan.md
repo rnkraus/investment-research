@@ -152,7 +152,8 @@ backoff needs no HTTP request and does not refresh the expiry.
 | Resource | Lifetime | Payload limit |
 | --- | --- | --- |
 | Ticker and exchange directory | 24 hours | One 2 MiB entry |
-| Recent and historical submissions combined | 15 minutes | 16 slots of 1 MiB each |
+| Recent and historical submissions combined | 15 minutes | 16 slots of 896 KiB each |
+| Filing search checkpoints (block 4.9.4) | 15 minutes | 8 slots of 256 KiB each |
 
 The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
 Redis instance. Redis overhead is additional. Add the history file number (zero
@@ -310,7 +311,8 @@ Sparse filters can require all relevant files. No total count is computed.
 
 Pass `next_cursor` as `after` to resume strictly after the last returned item.
 The cursor binds the issuer, unordered form selection and date bounds. Page
-size may change. The fingerprint detects filter mismatches and grants no
+size may change between ordinary pages. An interrupted scan uses the separate
+continuation in block 4.9.4. The fingerprint detects filter mismatches and grants no
 authority. Each request reads available metadata independently. Refresh from
 the first page to see newer filings or corrections. See the [pagination
 tests](../backend/tests/unit/test_sec_filing_pages.py).
@@ -491,8 +493,7 @@ See the [offline budget tests](../backend/tests/unit/test_sec_operation_budget.p
 ### Block 4.9.3 — Distinguish operation limits from failures
 
 Only `SecOperationBudgetError` identifies local operation exhaustion. Filing
-discovery can use its reason when continuation support is available. All
-operations currently propagate errors without returning partial results.
+discovery uses its reason for interruptions covered by block 4.9.4.
 Index verification and document resolution must always finish successfully.
 
 | Condition | Error | Operation limit reason |
@@ -511,6 +512,44 @@ when the remaining time cannot accommodate a retry or the retry sleep overruns.
 Apply required shared backoff even on the last attempt. A failed Redis gate
 still blocks access. Never infer exhaustion from exception text or from the
 clock after a provider failure.
+
+### Block 4.9.4 — Replayable filing search continuations
+
+Use `open_sec_filing_service` to share a bounded Redis pool between metadata
+reads and the [checkpoint store](../backend/src/investment_research/infrastructure/sec_continuations.py).
+Services constructed without a store propagate budget errors. The service has
+no website or MCP route yet.
+
+| Page status | Meaning | Next request |
+| --- | --- | --- |
+| `complete` | All relevant files exhausted | None |
+| `more_available` | At least one further match is known | Pass `next_cursor` as `after` |
+| `incomplete` | A history read hit the operation budget | Pass only `continuation_cursor` with the same filters and page size |
+
+An incomplete page identifies `time_budget` or `request_budget` and currently
+holds all candidates back. Never interpret empty items alone as completion.
+The [scan](../backend/src/investment_research/modules/sec/filings.py) preserves
+the original page boundary, first unread file position, up to limit plus one
+candidates, and per-accession row digests for conflict detection. On resume,
+read submissions under a fresh budget and compare the normalized supported
+recent rows and full history manifest with the saved digest. Rebuild paths from
+validated metadata. Previously read history bodies are not fetched again.
+Changes invisible to the cached manifest cannot be detected until a fresh scan.
+
+The Redis store rotates through eight slots using one fixed counter. Each
+checkpoint has a 900-second TTL. The opaque token binds a slot to the digest
+of a random nonce and the serialized state. Reads neither consume a token nor
+extend its TTL. Overwrite, expiry, invalid tokens or a changed snapshot require
+a restart. A changed filter or page size cannot resume the saved search.
+Checkpoints grant no document access or import authority. Store no raw provider
+responses, workspace records or credentials. Keep tokens out of logs.
+
+Only an interrupted history read can create a checkpoint. Propagate the budget
+error if a resumed operation makes no progress. Report storage failure or
+oversized state explicitly and never issue a token for an unsuccessful write.
+Checkpoint persistence follows the interrupted operation and can add Redis
+latency. See the [offline tests](../backend/tests/unit/test_sec_continuations.py)
+and the cross-connection expiry check in the isolated queue verifier.
 
 ## Acceptance scenarios
 

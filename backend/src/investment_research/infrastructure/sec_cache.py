@@ -18,6 +18,9 @@ _PREFIX = "investment-research:sec:public:v1"
 # Redis also hosts the broker. Bound payloads even when many issuers are requested.
 _SUBMISSION_SLOTS = 16
 _MIB = 1024 * 1024
+CONTINUATION_SLOTS = 8
+CONTINUATION_BYTES = 256 * 1024
+_SUBMISSION_BYTES = (16 * _MIB - CONTINUATION_SLOTS * CONTINUATION_BYTES) // _SUBMISSION_SLOTS
 
 
 def reject_nonfinite(value: str) -> object:
@@ -45,7 +48,7 @@ class SecMetadataCache:
 
     @property
     def limit(self) -> int:
-        return 2 * _MIB if self.cik is None else _MIB
+        return 2 * _MIB if self.cik is None else _SUBMISSION_BYTES
 
     def validate(self, payload: dict[str, object]) -> None:
         if self.cik is None:

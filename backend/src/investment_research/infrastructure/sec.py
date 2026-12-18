@@ -18,6 +18,7 @@ from redis.exceptions import RedisError
 from redis.retry import Retry
 
 from investment_research.infrastructure.sec_cache import SecMetadataCache, reject_nonfinite
+from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.modules.sec import (
     SecAccessError,
     SecDeadlineError,
@@ -28,6 +29,7 @@ from investment_research.modules.sec import (
     SecRequestLimitError,
     SecTransportError,
 )
+from investment_research.modules.sec.application import SecFilingService
 from investment_research.modules.sec.contracts import (
     SecFiling,
     SecFilingDocument,
@@ -54,6 +56,17 @@ local ttl = redis.call('PTTL', KEYS[1])
 if ttl == 0 then return 1 end
 return ttl
 """
+
+
+@contextmanager
+def open_sec_filing_service(
+    queue: QueueSettings, settings: SecClientSettings
+) -> Iterator[SecFilingService]:
+    """Share one bounded Redis pool for discovery and short-lived search checkpoints."""
+    with open_sec_redis(queue) as redis:
+        yield SecFilingService(
+            SecHttpClient(settings, redis=redis), continuations=RedisSecContinuations(redis)
+        )
 
 
 @contextmanager

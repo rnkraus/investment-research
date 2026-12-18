@@ -1,9 +1,15 @@
 """Read-only EDGAR metadata boundary shared by future issuer and filing services."""
 
 from contextlib import AbstractContextManager
-from typing import ClassVar, Literal, Protocol
+from typing import ClassVar, Protocol
 
-from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, SecHistoryFile
+from investment_research.modules.sec.contracts import (
+    SecBudgetReason,
+    SecFiling,
+    SecFilingCheckpoint,
+    SecFilingDocument,
+    SecHistoryFile,
+)
 
 
 class SecAccessError(Exception):
@@ -21,7 +27,7 @@ class SecDeadlineError(SecAccessError):
 class SecOperationBudgetError(SecAccessError):
     """Only these local limits can interrupt a resumable filing search."""
 
-    reason: ClassVar[Literal["time_budget", "request_budget"]]
+    reason: ClassVar[SecBudgetReason]
 
 
 class SecOperationDeadlineError(SecOperationBudgetError, SecDeadlineError):
@@ -47,6 +53,18 @@ class SecHttpError(SecAccessError):
         self.status = status
         self.retry_after_seconds = retry_after_seconds
         super().__init__(f"SEC returned HTTP {status}")
+
+
+class SecContinuationError(SecAccessError):
+    """A missing, invalid or stale checkpoint requires a fresh filing search."""
+
+
+class SecContinuationStore(Protocol):
+    """Temporary state for read-only public filing searches."""
+
+    def save(self, checkpoint: SecFilingCheckpoint) -> str: ...
+
+    def load(self, token: str) -> SecFilingCheckpoint: ...
 
 
 class SecMetadataReader(Protocol):

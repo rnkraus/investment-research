@@ -78,6 +78,7 @@ from sqlalchemy import select
 from investment_research.bootstrap import build_api_container
 from investment_research.infrastructure import sec
 from investment_research.infrastructure.sec_cache import SecMetadataCache
+from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -103,7 +104,8 @@ from investment_research.modules.processing.application import M0_0_PROCESSING_P
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.persistence import ProcessingRunRow
-from investment_research.modules.sec import SecAccessError
+from investment_research.modules.sec import SecAccessError, SecContinuationError
+from investment_research.modules.sec.contracts import SecFilingCheckpoint, SecFilingQuery
 from investment_research.settings import SecClientSettings, load_api_settings
 from investment_research.settings_models import QueueSettings
 
@@ -227,6 +229,23 @@ try:
             assert SecMetadataCache(peer).read() == directory
             assert 0 < peer.ttl(cache.key) <= 86400
             assert peer.pttl(sec._ADMISSION_KEY) > 0
+            checkpoint = SecFilingCheckpoint(
+                version="sec-scan-v1", query=SecFilingQuery(cik="42"),
+                snapshot_digest="a" * 64, next_file=1, candidates=(), seen={},
+            )
+            token = RedisSecContinuations(broker).save(checkpoint)
+            checkpoints = RedisSecContinuations(peer)
+            assert checkpoints.load(token) == checkpoint
+            key = f"investment-research:sec:continuations:v1:{token[0]}"
+            assert 0 < peer.ttl(key) <= 900
+            assert broker.expire(key, 0)
+            try:
+                checkpoints.load(token)
+            except SecContinuationError:
+                pass
+            else:
+                raise AssertionError("Expired SEC continuation remained usable")
+            print("SEC continuation replay and expiry verified.", flush=True)
 
         with broker.client() as peer, patch.object(sec, "_ADMISSION_KEY", "probe:sec:short"):
             started = time.monotonic()
