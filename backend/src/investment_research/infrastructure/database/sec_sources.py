@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from hashlib import blake2b
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import DateTime, func, select
 from sqlalchemy.orm import Session
@@ -64,13 +64,17 @@ class _WorkRows:
         return expiry
 
 
-def _lock(session: Session, context: WorkspaceContext, work: SecSourceWork) -> _WorkRows:
-    work.validate_target()
-    workspace = context.workspace_id
+def lock_source_workspace(session: Session, workspace: UUID) -> None:
     # Serialize absent-key creation and two-job takeovers in the same lock order.
     # This lock is never held across download, staging or provider access.
     key = blake2b(workspace.bytes, digest_size=8, person=b"sec-sources").digest()
     session.execute(select(func.pg_advisory_xact_lock(int.from_bytes(key, "big", signed=True))))
+
+
+def _lock(session: Session, context: WorkspaceContext, work: SecSourceWork) -> _WorkRows:
+    work.validate_target()
+    workspace = context.workspace_id
+    lock_source_workspace(session, workspace)
     filing = session.get(SecImportFilingRow, (workspace, work.filing_id), with_for_update=True)
     if filing is None:
         raise SecSourceUnavailableError
@@ -180,6 +184,20 @@ def _reuse(
     )
     if not runs:
         raise SecSourceUnavailableError
+    _record_issuer(session, context, rows, source, work, version_id)
+    rows.item.document_version_id = version_id
+    rows.item.status = "ALREADY_PRESENT"
+    return SecSourceReuse(document_id, version_id, runs[0].state)
+
+
+def _record_issuer(
+    session: Session,
+    context: WorkspaceContext,
+    rows: _WorkRows,
+    source: SecDocumentSourceRow,
+    work: SecSourceWork,
+    version_id: UUID,
+) -> None:
     filing = work.resolved.filing
     issuer = session.get(
         SecSourceIssuerRow,
@@ -218,9 +236,42 @@ def _reuse(
         )
     ):
         raise SecSourceConflictError("SEC issuer metadata conflict")
+
+
+def bind_captured_source(
+    session: Session,
+    context: WorkspaceContext,
+    claim: SecSourceClaim,
+    *,
+    document_id: UUID,
+    version_id: UUID,
+    byte_size: int,
+) -> None:
+    """Finish an owned transfer inside the existing document capture transaction."""
+    rows, source = lock_owned_source(session, context, claim)
+    _verify_metadata(source, claim.work, byte_size)
+    if not 0 < byte_size <= claim.budget.charged_bytes:
+        raise SecSourceConflictError("SEC download accounting mismatch")
+    source.document_id = document_id
+    source.document_version_id = version_id
+    source.owner_job_id = None
+    source.owner_cik = None
+    source.claim_token = None
+    source.claim_expires_at = None
+    session.flush()
+    _record_issuer(session, context, rows, source, claim.work, version_id)
+    _settle(rows.job, rows.item, claim.budget.charged_bytes)
     rows.item.document_version_id = version_id
-    rows.item.status = "ALREADY_PRESENT"
-    return SecSourceReuse(document_id, version_id, runs[0].state)
+    rows.item.status = "CAPTURED"
+    session.flush()
+    # Both locked leases must still cover the final writes.
+    now = _now(session)
+    if (
+        claim.expires_at <= now
+        or rows.filing.lease_expires_at is None
+        or rows.filing.lease_expires_at <= now
+    ):
+        raise SecSourceUnavailableError
 
 
 class SecSourceReservations:

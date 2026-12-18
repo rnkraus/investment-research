@@ -3,9 +3,9 @@
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
 selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
-HTML isolation and staged live acceptance. Step 5 implements internal confirmation,
-delivery and bounded transfer through block 5.5. Worker execution, archive
-integration, live transfer, HTML processing and the website remain pending.
+HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
+delivery, transfer, reservation and PDF archive capture through block 5.7.
+Worker execution, live transfer, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -852,8 +852,8 @@ worker deadline. The blocking I/O limitations in block 2.3 still apply.
 The [reservation](../backend/src/investment_research/modules/sec/downloads.py)
 must fit both configured size limits and the job's remaining allowance.
 Settle cumulative body bytes across attempts even on failure. Block 5.6 reserves the
-allowance and settles failed or abandoned transfers. Successful capture
-must settle the reservation in the archive transaction in block 5.7.
+allowance and settles failed or abandoned transfers. Block 5.7 settles successful
+transfers in the archive transaction.
 
 - Reject redirects, ambiguous framing, unexpected media or encoding, and
   empty, incomplete or inconsistent originals. Check declared and index sizes
@@ -897,8 +897,59 @@ and filename from [ADR-0023](./adr/0023-sec-document-identity.md).
 [Policy tests](../backend/tests/unit/test_sec_sources.py) cover limits,
 metadata conflicts, lease checks and settlement. [PostgreSQL tests](../backend/tests/integration/test_sec_sources_postgresql.py)
 cover concurrent ownership, workspace isolation, expiry, joint issuers,
-deletion and reuse without available download capacity. New document capture,
-worker activation and permanent purge integration remain separate gates.
+deletion and reuse without available download capacity.
+
+### Block 5.7 — Capture one verified PDF in the archive
+
+[SecArchiveCapture](../backend/src/investment_research/infrastructure/database/sec_capture.py)
+checks the source claim before network access and caps transfer time by the
+remaining lease. The internal caller must supply an existing archive category.
+The SEC form and exhibit type remain separate provenance. Filing and acceptance
+times never populate unknown publication or availability timestamps.
+
+1. Pass the rewound original to the existing PDF capture service outside the
+   database transaction. Compare its validated byte count and SHA-256 with
+   the download. Store the immutable original using the archive storage adapter.
+2. Within the same PostgreSQL transaction as the document, version, original
+   metadata, processing run and processing outbox event, recheck both fences,
+   bind the exact version, record the issuer, settle all transferred bytes
+   and mark the item `CAPTURED`. Check expiry after flushing. Only dispatch
+   after a confirmed commit. Manual captures keep their existing transaction.
+3. On an uncertain commit, wait for the source lock in a fresh transaction.
+   Match the scoped artifact, active version and source binding before returning
+   success. Only compensate an absent object record with a still-owned claim.
+   Preserve the object if the outcome remains uncertain. The worker must
+   reconcile before retry, and settle failed transfers separately.
+
+[Unit tests](../backend/tests/unit/test_sec_capture.py) use local immutable
+storage. [PostgreSQL tests](../backend/tests/integration/test_sec_capture_postgresql.py)
+cover atomic binding, joint issuer reuse, stale workers, rollback after binding
+and lost acknowledgements. Worker and purge integration remain pending.
+HTML remains disabled for capture under ADR-0024.
+
+## Step 6 — Additional HTML regression case: IREN Q2 FY26
+
+Use the [IREN 8-K index](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/0001878848-26-000014-index.htm)
+filed on 2026-02-05 and its [EX-99.1 earnings release](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/a991irenreportsq2fy26res.htm)
+as a third case alongside the 10-Q and 6-K examples. Accession
+`0001878848-26-000014`, sequence 2. The release pairs twelve JPG references
+with text. Complete equivalence of the images and text is unverified.
+
+- Use synthetic counterparts in CI. In a separately approved isolated review,
+  compare all twelve images against the corresponding text. Record omissions,
+  duplicated text, ambiguous reading order and visual-only information per page.
+  Never let the parser fetch images or treat hidden text as verified by default.
+- Check the ARR target and its assumptions on pages 1 and 5, including the
+  distinction between a target and contracted revenue. Preserve footnote
+  references separately from years, amounts and units.
+- On pages 9–12 verify table headers, periods, signs and row associations.
+  Page 10 must distinguish total revenue of USD 184.7 million for the quarter
+  ended December 31, 2025 from USD 240.3 million for September 30, 2025.
+  If flattening destroys the mapping, report the limitation and withhold the
+  ambiguous attribution. Never reconstruct missing facts from expected values.
+- Check evidence replay against immutable HTML blocks under ADR-0024. Printed
+  page numbers identify review cases only. An image-only fact must remain
+  unavailable without a separately approved extraction path.
 
 ## Acceptance scenarios
 

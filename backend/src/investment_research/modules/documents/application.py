@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -28,6 +28,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.documents.ports import (
     BinaryReadable,
     CaptureCommitUncertainError,
+    CaptureUnitOfWork,
     CaptureUnitOfWorkFactory,
     DocumentReadUnitOfWorkFactory,
     ObjectNotFoundError,
@@ -54,6 +55,9 @@ LOGGER = getLogger("investment_research.documents.capture")
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
+type CaptureTransaction = Callable[
+    [CaptureDocumentResult, OriginalArtifact], AbstractContextManager[CaptureUnitOfWork]
+]
 
 
 class DocumentCaptureError(Exception):
@@ -273,6 +277,8 @@ class CaptureDocumentService:
         context: WorkspaceContext,
         capture_input: PdfCaptureInput,
         content: BinaryReadable,
+        *,
+        transaction: CaptureTransaction | None = None,
     ) -> CaptureDocumentResult:
         """Validate, preserve, and record one PDF plus its processing intent."""
 
@@ -293,6 +299,7 @@ class CaptureDocumentService:
                     checksum_sha256=checksum,
                     content=validated_content,
                 ),
+                transaction=transaction,
             )
 
     def capture_text(
@@ -339,6 +346,8 @@ class CaptureDocumentService:
         context: WorkspaceContext,
         capture_input: DocumentCaptureMetadata,
         prepared: PreparedOriginal,
+        *,
+        transaction: CaptureTransaction | None = None,
     ) -> CaptureDocumentResult:
         """Store and commit one already validated canonical original."""
 
@@ -376,6 +385,7 @@ class CaptureDocumentService:
                 media_type=prepared.media_type,
                 byte_size=prepared.byte_size,
                 checksum=prepared.checksum_sha256,
+                transaction=transaction,
             )
         except CaptureCommitUncertainError:
             # A successful server commit can lose its acknowledgement. Never remove its original.
@@ -428,6 +438,7 @@ class CaptureDocumentService:
         media_type: OriginalMediaType,
         byte_size: int,
         checksum: str,
+        transaction: CaptureTransaction | None,
     ) -> CaptureDocumentResult:
         """Build and atomically commit canonical metadata for a stored object."""
 
@@ -471,7 +482,19 @@ class CaptureDocumentService:
             profile=self._processing_profile,
         )
 
-        with self._unit_of_work_factory() as unit_of_work:
+        result = CaptureDocumentResult(
+            document_id=document_id,
+            document_version_id=document_version_id,
+            original_artifact_id=original_artifact_id,
+            processing_run_id=processing_run_id,
+            state=processing_run.state,
+        )
+
+        # Importers may join their own canonical records to this same transaction.
+        scope = (
+            self._unit_of_work_factory() if transaction is None else transaction(result, original)
+        )
+        with scope as unit_of_work:
             unit_of_work.documents.add_capture(context, document, version, original)
             unit_of_work.processing.add_run(context, processing_run)
             unit_of_work.outbox.add_processing_event(
@@ -483,13 +506,7 @@ class CaptureDocumentService:
                 ),
             )
 
-        return CaptureDocumentResult(
-            document_id=document_id,
-            document_version_id=document_version_id,
-            original_artifact_id=original_artifact_id,
-            processing_run_id=processing_run_id,
-            state=processing_run.state,
-        )
+        return result
 
     @staticmethod
     def _validate_declared_type(capture_input: PdfCaptureInput) -> None:
