@@ -2,9 +2,9 @@
 
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
 selection of multiple documents across filings. Block 4.12 verified the live
-metadata sample. Blocks 4.13 and 4.14 propose the Step 5 import architecture
-and document identity rules. Website
-integration, original downloads and import jobs remain pending.
+metadata sample. Blocks 4.13–4.15 propose import execution, document identity
+and HTML isolation. Website integration, original downloads, import jobs
+and HTML processing remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -62,7 +62,8 @@ sequenceDiagram
         SEC->>EDGAR: Check metadata on miss and read a fresh index
         SEC-->>Worker: Verified documents or filing error
         opt Filing verified
-            loop Each pending document
+            Worker->>DB: Record unavailable formats without fetching originals
+            loop Each pending document with an enabled format
                 Worker->>DB: Reserve scoped source or check existing binding
                 alt Compatible retained source
                     Worker->>DB: Link verified issuer and record existing capture
@@ -93,7 +94,7 @@ against the filing server-side. Never accept arbitrary download URLs.
 | Issuer lookup | The SEC service resolves the public CIK. [Companies](../backend/src/investment_research/modules/companies/README.md) owns local company identities. Decide how to link them in step 3. Browsing never creates a local company. |
 | Filing discovery | Share read-only issuer, filing and document lookups with the future MCP adapter. Keep import outside its tool set. |
 | Capture | Reuse [document capture](../backend/src/investment_research/modules/documents/README.md) and its durable processing intent. Define provenance and concurrent retry handling in step 5. |
-| Processing and evidence | Existing capture supports PDF and pasted text. Define safe HTML handling and exact source locations in steps 6–7. Only eligible, searchable documents enter research. |
+| Processing and evidence | Existing capture supports PDF and pasted text. Apply the block 4.15 isolation and evidence gates before enabling SEC HTML. Only eligible, searchable documents enter research. |
 
 ### Walkthroughs to verify during implementation
 
@@ -713,7 +714,32 @@ own originals. Existing captures keep their actual processing state.
 Both stored live samples yielded 29 matching index entries under the two
 issuer CIKs for the joint Eversource filing. This verifies index agreement
 only. Test capture and reuse with synthetic originals in Step 5. Amendments
-remain excluded. Decide HTML isolation in block 4.15 before Step 5.
+remain excluded. Block 4.15 covers HTML isolation.
+
+### Block 4.15 — Proposed isolation and citation boundary for SEC HTML
+
+[ADR-0024](adr/0024-sec-html-isolation.md) defines the proposed staged
+extension. Discovery can identify HTML candidates while import is disabled.
+Show availability separately and enforce it server-side. Step 5 verifies
+capture with PDFs. Report unavailable formats per item before downloading
+originals. Steps 6 and 7 must pass the isolation and citation checks before
+HTML activation. The existing PDF and pasted-text security policy remains
+in force until the extension is approved and verified.
+
+```mermaid
+flowchart TD
+    A[Verified SEC selection] --> B{Format enabled?}
+    B -->|No| C[Report unavailable for this item]
+    B -->|Yes| D[Worker downloads bounded original]
+    D -->|PDF| E[Existing PDF pipeline]
+    D -->|SEC HTML| F[Isolated parser validates staged bytes]
+    F -->|Rejected| G[Discard staging and report safe error]
+    F -->|Valid| H[Capture immutable bytes and provenance]
+    H --> I[Worker sends verified bytes to isolated parser]
+    I --> J[Worker validates text, tables and source mappings]
+    J --> K[Persist versioned blocks and evidence locations]
+    K --> L[Authorized API and inert citation viewer]
+```
 
 ## Acceptance scenarios
 
@@ -725,8 +751,8 @@ remain excluded. Decide HTML isolation in block 4.15 before Step 5.
 
 Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
 the [security requirements](04-security-and-operations.md) and existing
-[source anchors](adr/0009-stable-source-anchors.md). Decide how HTML is isolated
-and cited before implementing that format.
+[source anchors](adr/0009-stable-source-anchors.md). Verify SEC HTML against
+the additional block 4.15 gates.
 
 ## Later work
 
