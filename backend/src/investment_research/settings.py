@@ -426,9 +426,13 @@ def load_database_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> Database
     return DatabaseSettings.model_validate(_database_runtime_values(_read_local_values(env_file)))
 
 
-def load_sec_client_settings() -> SecClientSettings:
-    """Require an explicit process contact only when composing the EDGAR client."""
-    return SecClientSettings(contact_email=environ.get("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL", ""))
+def load_sec_client_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> SecClientSettings:
+    """Prefer the process contact and fall back to the local project file."""
+    key = "INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL"
+    contact = environ.get(key)
+    if contact is None:
+        contact = _read_local_values(env_file).get(key)
+    return SecClientSettings(contact_email=contact or "")
 
 
 def load_scheduler_settings() -> QueueSettings:

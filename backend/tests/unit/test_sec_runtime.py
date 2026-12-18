@@ -9,7 +9,7 @@ from redis.exceptions import ConnectionError as RedisConnectionError
 
 from investment_research.infrastructure import sec
 from investment_research.modules.sec import SecAccessError
-from investment_research.settings import QueueSettings, load_sec_client_settings
+from investment_research.settings import ROOT_ENV_FILE, QueueSettings, load_sec_client_settings
 from tests.unit.test_sec_http import CONTACT, DIRECTORY
 from tests.unit.test_sec_retries import reply
 
@@ -26,7 +26,7 @@ def test_contact_required_only_for_sec(
     else:
         monkeypatch.setenv(CONTACT_KEY, contact)
     with pytest.raises(ValidationError) as error:
-        load_sec_client_settings()
+        load_sec_client_settings(env_file=None)
     if contact:
         assert contact not in str(error.value)
 
@@ -36,7 +36,7 @@ def test_missing_broker_prevents_client_creation(monkeypatch: pytest.MonkeyPatch
     with (
         patch.object(Redis, "from_url") as factory,
         pytest.raises(RuntimeError, match="Redis"),
-        sec.open_sec_client(QueueSettings(), load_sec_client_settings()),
+        sec.open_sec_client(QueueSettings(), load_sec_client_settings(env_file=None)),
     ):
         pytest.fail("unexpected SEC client")
     factory.assert_not_called()
@@ -44,7 +44,7 @@ def test_missing_broker_prevents_client_creation(monkeypatch: pytest.MonkeyPatch
 
 def test_runtime_retry_cache_and_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(CONTACT_KEY, CONTACT)
-    settings = load_sec_client_settings()
+    settings = load_sec_client_settings(env_file=None)
     assert CONTACT not in repr(settings)
     unavailable, success = reply(503), reply(200)
     with (
@@ -83,8 +83,22 @@ def test_broker_failure_closes_pool_without_https(monkeypatch: pytest.MonkeyPatc
         redis.set.side_effect = RedisConnectionError("synthetic broker failure")
         with (
             pytest.raises(SecAccessError, match="admission"),
-            sec.open_sec_client(QUEUE, load_sec_client_settings()) as reader,
+            sec.open_sec_client(QUEUE, load_sec_client_settings(env_file=None)) as reader,
         ):
             reader.submissions("42")
         https.assert_not_called()
         factory.return_value.__exit__.assert_called_once()
+
+
+def test_local_contact_and_process_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(CONTACT_KEY, raising=False)
+    with patch(
+        "investment_research.settings._read_local_values",
+        return_value={CONTACT_KEY: "local@example.test"},
+    ) as read:
+        settings = load_sec_client_settings()
+        read.assert_called_once_with(ROOT_ENV_FILE)
+        assert settings.contact_email == "local@example.test"
+        monkeypatch.setenv(CONTACT_KEY, CONTACT)
+        assert load_sec_client_settings().contact_email == CONTACT
+        read.assert_called_once()

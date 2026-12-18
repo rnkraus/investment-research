@@ -107,7 +107,7 @@ def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
             "GET",
             path,
             headers={
-                "User-Agent": f"Investment Research Archive {CONTACT}",
+                "User-Agent": f"Investment Research {CONTACT}",
                 "Accept": "application/json",
                 "Accept-Encoding": "identity",
             },

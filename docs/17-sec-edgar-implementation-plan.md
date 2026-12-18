@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Block 4.6 connects filing discovery and selection verification in a read-only service.
+**Status:** Step 4 verified offline through read-only document selection.
 The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
@@ -167,8 +167,9 @@ leave the current result usable. See [cache tests](../backend/tests/unit/test_se
 ### Block 2.5 — Configuration and acceptance
 
 Only an explicit call to [load_sec_client_settings](../backend/src/investment_research/settings.py)
-reads the process variable `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL`. It must contain
-a valid contact address for the identifying User-Agent. Use only a synthetic address
+reads `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` from the process or, when unset,
+from the local repository-root `.env`. The client sends `Investment Research`
+followed by the configured address as its User-Agent. Use only a synthetic address
 in tests. No contact is required to start the API, worker or scheduler.
 
 Use `open_sec_client(queue, settings)` as a context manager with the existing
@@ -347,6 +348,21 @@ An unconfirmed or unsupported selection raises `SecSelectionError`. Provider
 errors and inconsistent metadata remain `SecAccessError` failures. The result
 does not authorize an import. Step 5 owns workspace checks, explicit confirmation
 and original download. See [service tests](../backend/tests/unit/test_sec_filing_service.py).
+
+### Block 4.7 — Offline discovery acceptance
+
+The [discovery tests](../backend/tests/unit/test_sec_discovery.py) exercise the
+company and filing services with the production HTTP adapter, synthetic HTTP
+responses and simulated Redis. The existing backend CI verifier runs them with
+the unit suite. The scenarios cover all five forms, pagination into history,
+selection of a recent 10-Q primary document and independent selection of each
+historical 6-K exhibit (EX-99.1 and EX-99.2).
+
+The tests check metadata-only requests, repeated index validation, unsupported
+formats, a substituted filing and cache hits during shared backoff. They guard
+against capture, embedding and answer generation during discovery. Stopping
+after browsing models cancellation at the service boundary. Live EDGAR
+compatibility, website cancellation and original import remain unverified.
 
 ## Acceptance scenarios
 

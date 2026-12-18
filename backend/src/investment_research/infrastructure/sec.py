@@ -241,7 +241,7 @@ class SecHttpClient(SecMetadataReader):
                 "GET",
                 path,
                 headers={
-                    "User-Agent": f"Investment Research Archive {settings.contact_email}",
+                    "User-Agent": f"Investment Research {settings.contact_email}",
                     "Accept": accept,
                     "Accept-Encoding": "identity",
                 },
