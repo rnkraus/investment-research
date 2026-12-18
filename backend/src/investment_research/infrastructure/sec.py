@@ -23,8 +23,10 @@ from investment_research.modules.sec import (
     SecDeadlineError,
     SecHttpError,
     SecMetadataReader,
+    SecOperationDeadlineError,
     SecRateLimitedError,
     SecRequestLimitError,
+    SecTransportError,
 )
 from investment_research.modules.sec.contracts import (
     SecFiling,
@@ -144,7 +146,7 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
-class _TransientTransportError(SecAccessError):
+class _TransientTransportError(SecTransportError):
     """Retryable failure of a read-only request."""
 
 
@@ -168,11 +170,11 @@ def _read_body(
         if not block:
             break
         data.extend(block)
-    _remaining(deadline)
     if len(data) > limit:
         raise SecAccessError("SEC metadata exceeds size limit")
     if expected is not None and len(data) != expected:
-        raise SecAccessError("Incomplete SEC metadata")
+        raise SecTransportError("Incomplete SEC metadata")
+    _remaining(deadline)
     return bytes(data)
 
 
@@ -190,6 +192,10 @@ def _json_metadata(data: bytes) -> dict[str, object]:
 class SecOperationBudget:
     deadline: float
     remaining_requests: int
+
+    def check_time(self) -> None:
+        if monotonic() >= self.deadline:
+            raise SecOperationDeadlineError("SEC operation deadline exceeded")
 
 
 class SecHttpClient(SecMetadataReader):
@@ -210,10 +216,10 @@ class SecHttpClient(SecMetadataReader):
                 remaining_requests=self._settings.max_operation_requests,
             )
             reader._budget = budget
-        _remaining(budget.deadline)
+        budget.check_time()
         yield reader
         # Include service-side parsing, sorting and validation in elapsed time.
-        _remaining(budget.deadline)
+        budget.check_time()
 
     def company_tickers(self) -> dict[str, object]:
         return self._get("www.sec.gov", "/files/company_tickers_exchange.json")
@@ -256,8 +262,15 @@ class SecHttpClient(SecMetadataReader):
 
     def _retry[T](self, fetch: Callable[[float], T]) -> T:
         deadline = monotonic() + self._settings.total_timeout_seconds
-        if self._budget is not None:
-            deadline = min(deadline, self._budget.deadline)
+        # Decide before blocking I/O. Both clocks may have expired by the time we return.
+        if self._budget is None or deadline <= self._budget.deadline:
+            return self._retry_until(fetch, deadline)
+        try:
+            return self._retry_until(fetch, self._budget.deadline)
+        except SecDeadlineError:
+            raise SecOperationDeadlineError("SEC operation deadline exceeded") from None
+
+    def _retry_until[T](self, fetch: Callable[[float], T], deadline: float) -> T:
         retries = self._settings.max_retries
         attempt = 0
         wait_started: float | None = None
@@ -284,22 +297,23 @@ class SecHttpClient(SecMetadataReader):
                     raise
                 self._wait(pause)
                 continue
-            except SecHttpError as error:
-                if error.status not in {408, 429, 500, 502, 503, 504}:
+            except (SecHttpError, _TransientTransportError) as error:
+                if isinstance(error, SecHttpError):
+                    if error.status not in {408, 429, 500, 502, 503, 504}:
+                        raise
+                    delay = max(delay, error.retry_after_seconds or 0)
+                    if error.status == 429:
+                        delay = max(delay, 600)
+                    _pause(self._redis, delay)
+                # Preserve the actual failure when there is no time for another attempt.
+                if attempt == retries or self._out_of_requests() or monotonic() + delay >= deadline:
                     raise
-                delay = max(delay, error.retry_after_seconds or 0)
-                if error.status == 429:
-                    delay = max(delay, 600)
-                _pause(self._redis, delay)
-                if attempt == retries or delay >= _remaining(deadline) or self._out_of_requests():
-                    raise
-            except _TransientTransportError:
-                if attempt == retries or delay >= _remaining(deadline) or self._out_of_requests():
+                self._wait(delay)
+                if monotonic() >= deadline:
                     raise
             attempt += 1
             wait_started = None
             waited_ms = 0
-            self._wait(delay)
 
     def _out_of_requests(self) -> bool:
         return self._budget is not None and self._budget.remaining_requests <= 0
@@ -347,6 +361,6 @@ class SecHttpClient(SecMetadataReader):
         except TimeoutError, ConnectionError, IncompleteRead:
             raise _TransientTransportError("SEC transport failed") from None
         except HTTPException, OSError:
-            raise SecAccessError("SEC transport failed") from None
+            raise SecTransportError("SEC transport failed") from None
         finally:
             connection.close()

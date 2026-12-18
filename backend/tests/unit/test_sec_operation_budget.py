@@ -6,8 +6,17 @@ from unittest.mock import Mock, patch
 import pytest
 from pydantic import ValidationError
 
-from investment_research.infrastructure.sec import SecHttpClient
-from investment_research.modules.sec import SecDeadlineError, SecHttpError, SecRequestLimitError
+from investment_research.infrastructure.sec import SecAdmissionError, SecHttpClient
+from investment_research.modules.sec import (
+    SecAccessError,
+    SecDeadlineError,
+    SecHttpError,
+    SecOperationBudgetError,
+    SecOperationDeadlineError,
+    SecRateLimitedError,
+    SecRequestLimitError,
+    SecTransportError,
+)
 from investment_research.modules.sec.application import SecCompanyService, SecFilingService
 from investment_research.modules.sec.contracts import SecCompanyQuery, SecFilingQuery
 from investment_research.settings_models import SecClientSettings
@@ -35,8 +44,10 @@ def test_large_manifest_stops_before_admission_21(case: Scenario) -> None:
         connection(columns(i)) for i in range(2, 21)
     ]
     service = SecFilingService(case.client)
-    with pytest.raises(SecRequestLimitError):
+    with pytest.raises(SecRequestLimitError) as error:
         service.list_filings(SecFilingQuery(cik=CIK, forms=("10-K",)))
+    assert isinstance(error.value, SecOperationBudgetError)
+    assert error.value.reason == "request_budget"
     assert case.reserve.call_count == case.factory.call_count == 20
     assert not case.waits
 
@@ -119,7 +130,7 @@ def test_history_inherits_remaining_seconds_and_rejects_late_result(case: Scenar
         return response
 
     second.getresponse.side_effect = late
-    with pytest.raises(SecDeadlineError):
+    with pytest.raises(SecOperationDeadlineError):
         SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
     case.factory.assert_called_with("data.sec.gov", timeout=2)
     second.sock.settimeout.assert_called_with(2)
@@ -129,7 +140,7 @@ def test_history_inherits_remaining_seconds_and_rejects_late_result(case: Scenar
 def test_retry_delay_and_slot_wait_share_deadline(case: Scenario) -> None:
     case.factory.side_effect = [reply(503, b"Retry-After: 9\r\n"), connection(snapshot(ENTRY))]
     case.reserve.side_effect = [201, 0, 201, 0, 201, 201, 201]
-    with pytest.raises(SecDeadlineError):
+    with pytest.raises(SecOperationDeadlineError):
         SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
     assert case.waits == [0.201, 9, 0.201, 0.201, 0.201]
     assert case.factory.call_count == 2
@@ -139,7 +150,7 @@ def test_late_service_result_rejected_even_on_cache_hit(case: Scenario) -> None:
     case.redis.getrange.return_value = json.dumps(DIRECTORY).encode()
     with patch("investment_research.modules.sec.application.search_companies") as search:
         search.side_effect = lambda *_: setattr(case, "now", 10)
-        with pytest.raises(SecDeadlineError):
+        with pytest.raises(SecOperationDeadlineError):
             SecCompanyService(case.client).search_companies(SecCompanyQuery(term="Example"))
     search.assert_called_once()
     case.reserve.assert_not_called()
@@ -161,3 +172,130 @@ def test_invalid_operation_limits(seconds: int, requests: int) -> None:
             operation_timeout_seconds=seconds,
             max_operation_requests=requests,
         )
+
+
+@pytest.mark.parametrize("resource_seconds", [2, 10, 15])
+def test_first_deadline_controls_classification_even_after_both_expire(
+    case: Scenario, resource_seconds: int
+) -> None:
+    settings = SecClientSettings(contact_email=CONTACT, total_timeout_seconds=resource_seconds)
+    service = SecFilingService(SecHttpClient(settings, redis=case.redis))
+
+    def slow_cache(*args: object) -> bytes:
+        case.now = 20
+        return b""
+
+    case.redis.getrange.side_effect = slow_cache
+    with pytest.raises(SecDeadlineError) as error:
+        service.list_filings(SecFilingQuery(cik=CIK))
+    if resource_seconds > settings.operation_timeout_seconds:
+        assert isinstance(error.value, SecOperationBudgetError)
+        assert error.value.reason == "time_budget"
+    else:
+        assert not isinstance(error.value, SecOperationBudgetError)
+    case.reserve.assert_not_called()
+
+
+@pytest.mark.parametrize("status", [403, 404, 429, 500, 503])
+def test_http_failure_at_deadline_retains_status(case: Scenario, status: int) -> None:
+    conn = reply(status)
+    response = conn.getresponse.return_value
+
+    def late_error() -> object:
+        case.now = 10
+        return response
+
+    conn.getresponse.side_effect = late_error
+    case.factory.return_value = conn
+    with pytest.raises(SecHttpError) as error:
+        SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
+    assert error.value.status == status
+    assert not case.waits
+    if status == 429:
+        assert case.extend.call_args.args[-1] == "600000"
+
+
+def test_backoff_write_crossing_deadline_preserves_http_error(case: Scenario) -> None:
+    def slow_backoff(*args: object) -> bytes:
+        case.now = 11
+        return b"OK"
+
+    case.extend.side_effect = slow_backoff
+    case.factory.return_value = reply(429)
+    with pytest.raises(SecHttpError) as error:
+        SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
+    assert error.value.status == 429
+    case.extend.assert_called_once()
+    assert not case.waits
+
+
+def test_transport_timeout_at_deadline_is_not_a_search_limit(case: Scenario) -> None:
+    def timeout() -> None:
+        case.now = 10
+        raise TimeoutError
+
+    case.factory.return_value.connect.side_effect = timeout
+    with pytest.raises(SecTransportError):
+        SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
+    case.factory.assert_called_once()
+    assert not case.waits
+
+
+def test_retry_sleep_overrun_keeps_original_failure(case: Scenario) -> None:
+    case.factory.return_value = reply(503)
+    with (
+        patch(
+            "investment_research.infrastructure.sec.sleep",
+            side_effect=lambda _: setattr(case, "now", 11),
+        ),
+        pytest.raises(SecHttpError) as error,
+    ):
+        SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
+    assert error.value.status == 503
+    case.factory.assert_called_once()
+
+
+@pytest.mark.parametrize("ttl,expected", [(-1, SecAdmissionError), (600000, SecRateLimitedError)])
+def test_gate_failures_are_not_budget_exhaustion(
+    case: Scenario, ttl: int, expected: type[SecAccessError]
+) -> None:
+    case.reserve.return_value = ttl
+    with pytest.raises(expected) as error:
+        SecFilingService(case.client).list_filings(SecFilingQuery(cik=CIK))
+    assert not isinstance(error.value, SecOperationBudgetError)
+    case.factory.assert_not_called()
+
+
+def test_invalid_history_on_last_attempt_fails_entire_search(case: Scenario) -> None:
+    case.factory.side_effect = [connection(snapshot(ENTRY)), connection({"form": []})]
+    with pytest.raises(SecAccessError, match="structure") as error:
+        SecFilingService(limited(case, 2)).list_filings(SecFilingQuery(cik=CIK))
+    assert not isinstance(error.value, SecOperationBudgetError)
+    assert case.factory.call_count == 2
+
+
+def test_truncated_body_at_deadline_is_a_transport_failure(case: Scenario) -> None:
+    conn = reply(200, b"Content-Length: 1024\r\n")
+    response = conn.getresponse.return_value
+    read = response.read1
+
+    def truncated(size: int) -> bytes:
+        block = read(size)
+        if not block:
+            case.now = 10
+        return bytes(block)
+
+    response.read1 = truncated
+    case.factory.return_value = conn
+    with pytest.raises(SecTransportError, match="Incomplete"):
+        SecCompanyService(case.client).search_companies(SecCompanyQuery(term="Example"))
+    assert case.now == 10
+    case.factory.assert_called_once()
+
+
+def test_conflicting_last_row_cannot_yield_an_incomplete_page(case: Scenario) -> None:
+    changed = {**columns(1), "primaryDocument": ["different.htm"]}
+    case.factory.side_effect = [connection(snapshot(ENTRY)), connection(changed)]
+    with pytest.raises(SecAccessError, match="Conflicting") as error:
+        SecFilingService(limited(case, 2)).list_filings(SecFilingQuery(cik=CIK))
+    assert not isinstance(error.value, SecOperationBudgetError)

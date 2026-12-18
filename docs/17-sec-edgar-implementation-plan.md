@@ -485,9 +485,32 @@ Charge each admitted HTTP attempt before connecting, including failed connection
 and retries. Cache hits remain available within the deadline even after the last
 attempt. Fail before reserving another slot on a cache miss. Preserve the final
 provider or transport failure and shared backoff without sleeping for an
-unavailable retry. Exhaustion currently raises `SecRequestLimitError` or
-`SecDeadlineError`. No partial page or unverified selection is returned.
+unavailable retry. See block 4.9.3 for exhaustion and failure handling.
 See the [offline budget tests](../backend/tests/unit/test_sec_operation_budget.py).
+
+### Block 4.9.3 — Distinguish operation limits from failures
+
+Only `SecOperationBudgetError` identifies local operation exhaustion. Filing
+discovery can use its reason when continuation support is available. All
+operations currently propagate errors without returning partial results.
+Index verification and document resolution must always finish successfully.
+
+| Condition | Error | Operation limit reason |
+| --- | --- | --- |
+| Shared deadline limits a read or expires during local processing | `SecOperationDeadlineError` | `time_budget` |
+| Cache miss requires another HTTP attempt after the last allowed attempt | `SecRequestLimitError` | `request_budget` |
+| Individual resource deadline is earlier or tied | `SecDeadlineError` | None |
+| HTTP failure, including 403, 404 and 429 | `SecHttpError` with status | None |
+| Transport failure, including socket timeout and truncated body | `SecTransportError` | None |
+| Shared admission unavailable or blocked | `SecAdmissionError` or `SecRateLimitedError` | None |
+| Invalid or conflicting provider metadata | `SecAccessError` | None |
+
+Choose the limiting deadline before starting I/O, even if a blocking call
+returns after both deadlines. A known HTTP or transport failure stays visible
+when the remaining time cannot accommodate a retry or the retry sleep overruns.
+Apply required shared backoff even on the last attempt. A failed Redis gate
+still blocks access. Never infer exhaustion from exception text or from the
+clock after a provider failure.
 
 ## Acceptance scenarios
 
