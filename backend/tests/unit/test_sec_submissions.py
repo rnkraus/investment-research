@@ -2,14 +2,16 @@
 
 import json
 from datetime import UTC, date, datetime
+from hashlib import sha256
 from unittest.mock import Mock
 
 import pytest
 from redis import Redis
 
-from investment_research.infrastructure.sec_cache import SecMetadataCache
+from investment_research.infrastructure.sec_codec import decode_metadata, encode_metadata
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
 from investment_research.modules.sec import SecAccessError
-from investment_research.modules.sec.submissions import parse_recent_filings
+from investment_research.modules.sec.submissions import parse_recent_filings, parse_submissions
 
 CIK = "0000000042"
 
@@ -108,30 +110,29 @@ def test_bad_row_or_column_rejects_snapshot(invalid: dict[str, object]) -> None:
 
 def test_invalid_filing_is_neither_cached_nor_reused() -> None:
     redis = Mock(spec=Redis)
-    cache = SecMetadataCache(redis, CIK)
+    cache = RedisIssuerCache(redis)
     bad = snapshot("6-K", primaryDocument=["../invalid.htm"])
-    redis.getrange.return_value = json.dumps(bad).encode()
-    assert cache.read() is None
     with pytest.raises(SecAccessError) as error:
-        cache.write(bad)
+        cache.publish(parse_submissions(bad, CIK), None)
     assert "invalid.htm" not in str(error.value)
-    redis.setex.assert_not_called()
-    valid = snapshot("6-K")
-    cache.write(valid)
-    redis.getrange.return_value = redis.setex.call_args.args[2]
-    assert cache.read() == valid
+    redis.eval.assert_not_called()
+    valid = parse_submissions(snapshot("6-K"), CIK)
+    raw = encode_metadata(valid)
+    body = raw[64:].replace(b"report1.htm", b"../invalid.htm")
+    for corrupt in (raw[:-1], sha256(body).hexdigest().encode() + body, raw.replace(b"v2", b"v1")):
+        redis.eval.return_value = [b"a" * 32, corrupt]
+        assert cache.read(CIK)[1] is None
+    redis.eval.return_value = [b"a" * 32, raw]
+    assert cache.read(CIK)[1] == valid
+    assert cache.read("0000000043")[1] is None
 
 
 @pytest.mark.parametrize("value", ["0000320193", "320193", 320193])
 def test_equivalent_issuer_formats_survive_cache_round_trip(value: object) -> None:
     data = {**snapshot("10-Q"), "cik": value}
-    redis = Mock(spec=Redis)
-    cache = SecMetadataCache(redis, "0000320193")
-    (filing,) = parse_recent_filings(data, "320193")
-    assert filing.cik == "0000320193"
-    cache.write(data)
-    redis.getrange.return_value = redis.setex.call_args.args[2]
-    assert cache.read() == data
+    issuer = parse_submissions(data, "320193")
+    assert issuer.recent[0].cik == "0000320193"
+    assert decode_metadata(encode_metadata(issuer), issuer.cik, None) == issuer
 
 
 @pytest.mark.parametrize(
@@ -141,11 +142,18 @@ def test_equivalent_issuer_formats_survive_cache_round_trip(value: object) -> No
 def test_invalid_or_foreign_issuer_is_not_cached(issuer: dict[str, object]) -> None:
     data = {"filings": snapshot("10-Q")["filings"], **issuer}
     redis = Mock(spec=Redis)
-    cache = SecMetadataCache(redis, "0000320193")
+    cache = RedisIssuerCache(redis)
     with pytest.raises(SecAccessError):
-        parse_recent_filings(data, "320193")
-    with pytest.raises(SecAccessError):
-        cache.write(data)
-    redis.setex.assert_not_called()
-    redis.getrange.return_value = json.dumps(data).encode()
-    assert cache.read() is None
+        cache.publish(parse_submissions(data, "320193"), None)
+    redis.eval.assert_not_called()
+    redis.eval.return_value = [b"a" * 32, json.dumps(data).encode()]
+    assert cache.read("0000320193")[1] is None
+
+
+def test_snapshot_ignores_irrelevant_rows_and_cache_generation() -> None:
+    from dataclasses import replace
+
+    first = parse_submissions(snapshot("10-K"), CIK)
+    second = parse_submissions(snapshot("10-K", "424B2"), CIK)
+    assert first.snapshot_digest == replace(second, generation="new").snapshot_digest
+    assert encode_metadata(first) == encode_metadata(second)

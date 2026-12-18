@@ -80,6 +80,10 @@ from sqlalchemy import select
 from investment_research.bootstrap import build_api_container
 from investment_research.infrastructure import sec
 from investment_research.infrastructure.sec_cache import SecMetadataCache
+from investment_research.infrastructure.sec_codec import history_field, encode_metadata
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
+from investment_research.modules.sec.submissions import parse_submissions
+from investment_research.modules.sec.contracts import SecHistoryBatch, SecIssuerSubmissions
 from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
@@ -330,12 +334,64 @@ try:
             # Keep the existing cooldown intact while testing a fresh admission key.
             with patch.object(sec, "_ADMISSION_KEY", "probe:sec:request-slot"):
                 with sec.open_sec_client(container.settings, sec_settings) as reader:
-                    assert reader.submissions("42") == filings
+                    assert reader.submissions("42") == parse_submissions(filings, "42")
                 with sec.open_sec_client(container.settings, sec_settings) as reader:
-                    assert reader.submissions("0000000042") == filings
+                    assert reader.submissions("0000000042") == parse_submissions(filings, "42")
             https.assert_called_once()
-            assert 0 < broker.ttl(SecMetadataCache(broker, "0000000042").key) <= 900
+            assert RedisIssuerCache(broker).read("0000000042")[1] is not None
             print("SEC Redis admission, cooldown and cross-client cache verified.", flush=True)
+
+        # No provider traffic. Exercise the same Lua against real Redis, including
+        # empty history, independent expiration, concurrent writes and slot pressure.
+        cache = RedisIssuerCache(broker, "probe:sec:issuer")
+        cik = issuers[0]
+        base = parse_submissions(json.loads(responses[f"/submissions/CIK{cik}.json"]), cik)
+        files = tuple(base.history_files[0].model_copy(update={"number": n})
+                      for n in range(73, 0, -1))
+        issuer = SecIssuerSubmissions(cik, base.recent, files)
+        gen = cache.publish(issuer, None)
+        assert gen and cache.publish(issuer, None) is None
+        slot = cache.keys[0]
+        def ttl(field):
+            return broker.execute_command("HTTL", slot, "FIELDS", 1, field)[0]
+        assert 0 < ttl("recent") <= 900
+        batches = [SecHistoryBatch(file, ()) for file in files]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(lambda b: cache.publish(b, gen), batches)) == [gen] * 73
+        assert all(cache.read(cik, b.file, gen)[1] == b for b in batches)
+        keep = history_field(files[-1])
+        assert 900 < ttl(keep) <= 86400
+        assert broker.execute_command("HEXPIRE", slot, 1234, "FIELDS", 1, keep) == [1]
+        assert broker.execute_command("HEXPIRE", slot, 0, "FIELDS", 1, "recent") == [2]
+        assert cache.read(cik) == (gen, None)
+        assert cache.read(cik, files[-1], gen)[1] is None
+        assert cache.publish(batches[-1], gen) is None
+        new_file = files[0].model_copy(update={"filing_count": 2})
+        refreshed = SecIssuerSubmissions(cik, base.recent, (new_file, *files[2:]))
+        current = cache.publish(refreshed, gen)
+        assert current and current != gen
+        assert cache.publish(issuer, gen) is None
+        assert cache.publish(batches[0], gen) is None
+        assert cache.publish(batches[0], current) is None
+        assert not broker.hexists(slot, history_field(files[0]))
+        assert not broker.hexists(slot, history_field(files[1]))
+        assert cache.read(cik, files[-1], current)[1] == batches[-1]
+        assert 0 < ttl(keep) <= 1234
+        # Force an aggregate overflow even though the new field fits alone.
+        with patch("investment_research.infrastructure.sec_issuer_cache.ISSUER_BYTES",
+                   len(encode_metadata(refreshed)) + len(broker.hget(slot, "manifest")) +
+                   sum(len(encode_metadata(b)) for b in batches[2:])):
+            assert cache.publish(SecHistoryBatch(new_file, ()), current) is None
+            assert cache.read(cik)[1] == refreshed
+            assert cache.read(cik, files[-1], current)[1] == batches[-1]
+        for n in range(100, 115):
+            assert cache.publish(SecIssuerSubmissions(str(n).zfill(10), (), ()), None)
+        assert cache.read(cik)[1] == refreshed
+        assert cache.publish(SecIssuerSubmissions("0000000115", (), ()), None)
+        assert cache.read("0000000100")[1] is None
+        assert cache.read(cik)[1] == refreshed
+        assert cache.read("0000000115")[1] is not None
+        print("SEC issuer cache, atomic refresh, history TTL and LRU verified.", flush=True)
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.

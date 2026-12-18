@@ -144,7 +144,7 @@ See [offline retry tests](../backend/tests/unit/test_sec_retries.py).
 ### Block 2.4 — Bounded public metadata cache
 
 The [Redis cache](../backend/src/investment_research/infrastructure/sec_cache.py)
-holds only public SEC responses. It uses a versioned namespace separate from
+holds public SEC metadata and transient discovery checkpoints. It uses a versioned namespace separate from
 workspace records, processing jobs and the admission key. Each attempt checks
 the cache before admission, within the original time budget. A hit during shared
 backoff needs no HTTP request and does not refresh the expiry.
@@ -152,15 +152,14 @@ backoff needs no HTTP request and does not refresh the expiry.
 | Resource | Lifetime | Payload limit |
 | --- | --- | --- |
 | Ticker and exchange directory | 24 hours | One 2 MiB entry |
-| Recent and historical submissions combined | 15 minutes | 16 slots of 896 KiB each |
+| Recent filings and manifest | 15 minutes | 16 issuer slots of 896 KiB, shared with history |
+| Validated history projections | 24 hours per file | Within the same issuer slot |
 | Filing search checkpoints (block 4.9.4) | 15 minutes | 8 slots of 256 KiB each |
 
 The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
-Redis instance. Redis overhead is additional. Add the history file number (zero
-for recent submissions) to the numeric CIK and take modulo 16 to select a slot.
-Collisions can evict a still-fresh entry. Reads check the
-full padded CIK, required columns and aligned lengths before returning data.
-Directory rows must match the field count. See steps 3 and 4 for field validation.
+Redis instance. Redis overhead is additional. Block 4.10 supersedes per-file
+modulo placement. Validate directory rows against the field count and issuer
+projections against the requested CIK and descriptor.
 
 Invalid entries and read failures count as misses. Fresh access still requires
 Redis admission. Only successful, structurally valid responses are eligible for
@@ -291,9 +290,8 @@ advertises historical files by date range. Accept only issuer-matched names of
 the form `CIK##########-submissions-NNN.json` (001–999). Rebuild the fixed
 `data.sec.gov/submissions/` target and reuse the existing admission and retry
 budget per file within the shared service budget. Check column alignment, total
-row count and filing dates against the manifest. Cache historical columns with
-their full file descriptor
-because they lack the recent response's issuer envelope.
+row count and filing dates against the manifest. Cache the supported rows with their full file descriptor because
+history responses lack the recent response's issuer envelope.
 
 Within one traversal, collapse identical supported filings by issuer and accession.
 Reject conflicting metadata. [Offline tests](../backend/tests/unit/test_sec_history.py)
@@ -405,16 +403,17 @@ to continue.
 - Use recent NVIDIA, IREN and ASML form rows plus fixed public 6-K controls for
   Nebius and ASML and one joint 10-K under two CIKs. Fixed controls test index
   parsing independently and cannot authorize imports. No original is requested.
-- For each JSON case, start with an empty run-specific cache slot and immediately
+- Start each run with an isolated namespace. For each JSON case, load once and immediately
   measure a second cache-only read. A miss is a warning. Index HTML stays uncached.
   Remove only this run's keys on exit. Existing TTLs bound abandoned keys.
 - Each run directory contains bounded, untrusted HTTP 200 bodies as `.bin` files
   and a `report.json`. Keep raw files local. Do not execute or render them.
   Cold times include transport, waits, recording and adapter validation.
   HTTP times include connection setup. Wait times cover slot waits and retry sleeps.
-  Parse times measure a separate domain replay and checks. Warm times include
-  cache validation. Cache bytes measure stored payloads, with zero for misses
-  when the slot is empty.
+  Parse times measure post-fetch checks, including independent index replay.
+  Submissions parsing is included in cold time. Warm times include cache
+  validation. Issuer byte counts measure the encoded field alone, excluding
+  hash metadata and the manifest lookup string. A missing field reports zero.
 
 Exit codes are 0 for completion with no failures (warnings allowed), 1 for
 case failures and 2 for a controlled stop or configuration error. The
@@ -581,8 +580,10 @@ with in-memory HTTP responses, a simulated Redis gate and a virtual clock.
 The existing backend unit job runs them through `scripts.verify_backend`.
 
 - Search 73 history files of 2,000 rows each with sparse and absent 10-K
-  matches. An oversized recent response forces a fresh read per operation.
-  Expect four recent reads, 73 distinct history reads and three continuations.
+  matches. The 4.6 MB synthetic response fits after projection. Expect one
+  recent read, 73 distinct history reads and three continuations across
+  operations of 20, 20, 20 and 14 HTTP attempts. A warm filter change needs
+  zero requests. After 15 minutes only recent metadata needs refreshing.
   Check all HTTP targets, per-operation limits, rolling admission spacing and
   ordered results. These are deterministic checks, not network latency estimates.
 - Exhaust the time budget during a slot wait. Resume from the first unread file
@@ -595,6 +596,44 @@ The existing backend unit job runs them through `scripts.verify_backend`.
   queue-recovery job exercises this path. Run `uv run --locked python -m
   scripts.verify_queue_recovery` from `backend/` with Docker available.
   Require a zero exit status for the entire check.
+
+### Block 4.10 — Compact issuer cache
+
+The [HTTP adapter](../backend/src/investment_research/infrastructure/sec.py)
+validates each provider response once. The reader returns typed recent filings
+and an ordered manifest, or a batch bound to one exact history descriptor.
+The [codec](../backend/src/investment_research/infrastructure/sec_codec.py)
+stores versioned UTF-8 JSON with a SHA-256 corruption check. Revalidate cached
+records and identity on read. Omit unsupported forms, unused columns, repeated
+issuer identifiers and absent optional values. A validated empty batch counts
+as a hit. Fetch history lazily and preserve the original order of supported rows.
+
+The [issuer cache](../backend/src/investment_research/infrastructure/sec_issuer_cache.py)
+uses 16 Redis hashes and an access counter. Allocate a free slot first, then
+replace the least recently used issuer. The payload budget includes the encoded
+recent field, the manifest lookup string and all encoded history fields.
+A history write that would overflow the budget leaves existing fields intact.
+Recent metadata takes priority on refresh. Old v1 submission slots are ignored
+and can occupy additional memory until their original 15-minute expiry.
+
+- Each successful recent publication assigns a new generation. Atomic Lua
+  checks the generation observed before HTTP and merges history fields without
+  replacing unrelated entries. A lost race cannot invalidate the caller's
+  already validated response. No network request holds a cache lock.
+- Redis field expiry keeps each lifetime independent. A hit never renews it.
+  Require a fresh recent field and matching generation to use history. Retain
+  unexpired fields across refresh only for identical CIK, file number, start,
+  end and count. Drop removed or changed descriptors. This comparison cannot
+  detect corrections within an unchanged descriptor until field expiry.
+- The continuation digest covers normalized 10-K, 10-Q, 8-K, 20-F and 6-K
+  rows followed by the full sorted manifest. Hash each typed JSON record with
+  a trailing newline. Exclude generation, provider padding and unsupported
+  forms. A new 424B2 alone does not invalidate a checkpoint. The independent
+  15-minute checkpoint lifetime still applies.
+- The offline load suite crosses recent expiry during a continuation.
+  The isolated queue verifier exercises real Redis field expiry, concurrent
+  merges, stale writers, descriptor changes, aggregate overflow and eviction.
+  Run both checks from block 4.9.6. Live diagnostics remain opt-in.
 
 ## Acceptance scenarios
 

@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 
 from investment_research.infrastructure import sec, sec_cache
 from investment_research.modules.sec import SecAccessError, SecDeadlineError, SecHttpError
+from investment_research.modules.sec.submissions import parse_submissions
 from investment_research.settings_models import SecClientSettings
 from tests.unit.test_sec_http import DIRECTORY, respond, submissions
 from tests.unit.test_sec_retries import Scenario, reply
@@ -41,41 +42,42 @@ def test_shared_hit_no_http_or_admission_and_no_ttl_refresh(
     case.factory.side_effect = [reply(200, cik=cik), reply(200, cik=cik)]
     if cik is None:
         first = case.client.company_tickers()
-        fetch = other.company_tickers
-        expected = DIRECTORY
+        first.clear()
+        assert other.company_tickers() == DIRECTORY
     else:
-        first = case.client.submissions(cik)
+        assert case.client.submissions(cik).generation
 
-        def fetch() -> dict[str, object]:
-            return other.submissions("0000000042")
+    def check_hit() -> None:
+        if cik is None:
+            assert other.company_tickers() == DIRECTORY
+        else:
+            assert other.submissions("0000000042") == parse_submissions(submissions(cik), cik)
 
-        expected = submissions(cik)
-    first.clear()
     case.now = ttl - 1
-    assert fetch() == expected
-    assert case.reserve.call_count == case.factory.call_count == case.redis.setex.call_count == 1
+    check_hit()
+    assert case.reserve.call_count == case.factory.call_count == 1
     case.now = ttl
-    assert fetch() == expected
-    assert case.reserve.call_count == case.factory.call_count == case.redis.setex.call_count == 2
+    check_hit()
+    assert case.reserve.call_count == case.factory.call_count == 2
 
 
 def test_collision_and_directory_isolation(case: Scenario) -> None:
     identifiers = ["42", "58", "42"]
-    case.factory.side_effect = [reply(200), *(reply(200, cik=cik) for cik in identifiers)]
+    case.factory.side_effect = [reply(200), reply(200, cik="42"), reply(200, cik="58")]
     case.client.company_tickers()
     for cik in identifiers:
-        assert case.client.submissions(cik) == submissions(cik)
+        assert case.client.submissions(cik) == parse_submissions(submissions(cik), cik)
     assert case.client.company_tickers() == DIRECTORY
-    assert case.factory.call_count == 4
-    keys = [args.args[0] for args in case.redis.setex.call_args_list]
-    assert keys[0] != keys[1] == keys[2] == keys[3]
+    assert case.factory.call_count == 3
+    assert len(case.fields) == 2
+    case.redis.setex.assert_called_once()
 
 
 @pytest.mark.parametrize(
     "raw", [b"{", b"[]", b"{}", b"\xff", b"x" * (1024 * 1024 + 1), RedisError()]
 )
 def test_cache_miss_still_requires_admission(case: Scenario, raw: object) -> None:
-    case.redis.getrange.side_effect = [raw]
+    case.issuer.side_effect = [raw if isinstance(raw, RedisError) else [b"a" * 32, raw]]
     case.reserve.side_effect = RedisError()
     with pytest.raises(SecAccessError, match="admission"):
         case.client.submissions("42")
@@ -131,7 +133,7 @@ def test_bad_filing_metadata_never_cached(case: Scenario, body: object) -> None:
     case.factory.return_value = conn
     with pytest.raises(SecAccessError, match="structure"):
         case.client.submissions("42")
-    case.redis.setex.assert_not_called()
+    assert not case.fields
     case.factory.assert_called_once()
 
 
@@ -160,3 +162,18 @@ def test_corrupt_json_is_replaced_only_after_admission(case: Scenario) -> None:
     assert case.client.company_tickers() == DIRECTORY
     case.reserve.assert_called_once()
     case.redis.setex.assert_called_once()
+
+
+def test_redis_publish_failure_and_oversize_keep_valid_result(
+    case: Scenario, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from investment_research.infrastructure import sec_issuer_cache
+
+    case.factory.side_effect = [reply(200, cik="42"), reply(200, cik="42")]
+    case.issuer.side_effect = [[b"", b""], RedisError(), [b"", b""]]
+    expected = parse_submissions(submissions("42"), "42")
+    assert case.client.submissions("42") == expected
+    monkeypatch.setattr(sec_issuer_cache, "ISSUER_BYTES", 8)
+    assert case.client.submissions("42") == expected
+    assert case.issuer.call_count == 3
+    assert case.reserve.call_count == 2

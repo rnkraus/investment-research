@@ -19,6 +19,7 @@ from investment_research.modules.sec import (
 )
 from investment_research.modules.sec.application import SecCompanyService, SecFilingService
 from investment_research.modules.sec.contracts import SecCompanyQuery, SecFilingQuery
+from investment_research.modules.sec.submissions import parse_submissions
 from investment_research.settings_models import SecClientSettings
 from tests.unit.test_sec_filing_service import REFERENCE, SELECTION
 from tests.unit.test_sec_history import CIK, ENTRY, columns, connection, snapshot
@@ -85,11 +86,10 @@ def test_cached_reads_allowed_after_last_attempt_and_nested_scope_cannot_reset(
     case: Scenario,
 ) -> None:
     case.factory.return_value = connection(snapshot())
-    case.redis.getrange.side_effect = [b"", json.dumps(snapshot()).encode(), b""]
     with limited(case, 1).operation() as reader:
-        assert reader.submissions(CIK) == snapshot()
+        assert reader.submissions(CIK) == parse_submissions(snapshot(), CIK)
         with reader.operation() as nested:
-            assert nested.submissions(CIK) == snapshot()
+            assert nested.submissions(CIK) == parse_submissions(snapshot(), CIK)
             with pytest.raises(SecRequestLimitError):
                 nested.company_tickers()
     case.reserve.assert_called_once()
@@ -100,7 +100,9 @@ def test_independent_scopes_have_separate_counters(case: Scenario) -> None:
     client = limited(case, 1)
     case.factory.side_effect = [connection(snapshot()), connection(snapshot())]
     with client.operation() as first, client.operation() as second:
-        assert first.submissions(CIK) == second.submissions(CIK) == snapshot()
+        assert first.submissions(CIK) == parse_submissions(snapshot(), CIK)
+        case.fields.clear()
+        assert second.submissions(CIK) == parse_submissions(snapshot(), CIK)
         for reader in (first, second):
             with pytest.raises(SecRequestLimitError):
                 reader.company_tickers()
@@ -114,6 +116,7 @@ def test_index_revalidation_shares_budget_with_submissions(case: Scenario) -> No
     service = SecFilingService(limited(case, 1))
     with pytest.raises(SecRequestLimitError):
         service.list_filing_documents(REFERENCE)
+    case.now += 901  # Require another cold revalidation for the independent operation.
     with pytest.raises(SecRequestLimitError):
         service.resolve_document(SELECTION)
     assert case.reserve.call_count == case.factory.call_count == 2
@@ -185,7 +188,7 @@ def test_first_deadline_controls_classification_even_after_both_expire(
         case.now = 20
         return b""
 
-    case.redis.getrange.side_effect = slow_cache
+    case.issuer.side_effect = slow_cache
     with pytest.raises(SecDeadlineError) as error:
         service.list_filings(SecFilingQuery(cik=CIK))
     if resource_seconds > settings.operation_timeout_seconds:

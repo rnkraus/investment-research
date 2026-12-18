@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
@@ -19,6 +19,7 @@ from redis.retry import Retry
 
 from investment_research.infrastructure.sec_cache import SecMetadataCache, reject_nonfinite
 from investment_research.infrastructure.sec_continuations import RedisSecContinuations
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
 from investment_research.modules.sec import (
     SecAccessError,
     SecDeadlineError,
@@ -33,7 +34,9 @@ from investment_research.modules.sec.application import SecFilingService
 from investment_research.modules.sec.contracts import (
     SecFiling,
     SecFilingDocument,
+    SecHistoryBatch,
     SecHistoryFile,
+    SecIssuerSubmissions,
     normalize_cik,
 )
 from investment_research.modules.sec.filing_index import (
@@ -41,6 +44,7 @@ from investment_research.modules.sec.filing_index import (
     filing_index_path,
     parse_filing_index,
 )
+from investment_research.modules.sec.submissions import parse_historical_filings, parse_submissions
 from investment_research.settings_models import QueueSettings, SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -215,6 +219,7 @@ class SecHttpClient(SecMetadataReader):
     def __init__(self, settings: SecClientSettings, *, redis: Redis | None = None) -> None:
         self._settings = settings
         self._redis = redis
+        self._issuers = RedisIssuerCache(redis)
         self._budget: SecOperationBudget | None = None
 
     @contextmanager
@@ -234,25 +239,47 @@ class SecHttpClient(SecMetadataReader):
         # Include service-side parsing, sorting and validation in elapsed time.
         budget.check_time()
 
-    def company_tickers(self) -> dict[str, object]:
-        return self._get("www.sec.gov", "/files/company_tickers_exchange.json")
-
-    def submissions(self, cik: str) -> dict[str, object]:
+    def submissions(self, cik: str) -> SecIssuerSubmissions:
         padded = normalize_cik(cik)
-        return self._get("data.sec.gov", f"/submissions/CIK{padded}.json", cik=padded)
 
-    def historical_submissions(self, file: SecHistoryFile) -> dict[str, object]:
-        return self._get(
-            "data.sec.gov", f"/submissions/{file.filename}", cik=file.cik, history=file
-        )
+        def fetch(deadline: float) -> SecIssuerSubmissions:
+            observed, cached = self._issuers.read(padded)
+            _remaining(deadline)
+            if isinstance(cached, SecIssuerSubmissions):
+                return replace(cached, generation=observed)
+            data = self._attempt(
+                "data.sec.gov", f"/submissions/CIK{padded}.json", deadline, "application/json"
+            )
+            issuer = parse_submissions(_json_metadata(data), padded)
+            _remaining(deadline)
+            return replace(issuer, generation=self._issuers.publish(issuer, observed))
 
-    def _cache(self, cik: str | None, history: SecHistoryFile | None) -> SecMetadataCache:
-        return SecMetadataCache(self._redis, cik, history)
+        return self._retry(fetch)
 
-    def _get(
-        self, host: str, path: str, *, cik: str | None = None, history: SecHistoryFile | None = None
-    ) -> dict[str, object]:
-        cache = self._cache(cik, history)
+    def historical_submissions(
+        self, file: SecHistoryFile, *, generation: str | None = None
+    ) -> SecHistoryBatch:
+        def fetch(deadline: float) -> SecHistoryBatch:
+            _, cached = self._issuers.read(file.cik, file, generation)
+            _remaining(deadline)
+            if isinstance(cached, SecHistoryBatch):
+                return cached
+            data = self._attempt(
+                "data.sec.gov", f"/submissions/{file.filename}", deadline, "application/json"
+            )
+            batch = SecHistoryBatch(file, parse_historical_filings(_json_metadata(data), file))
+            _remaining(deadline)
+            self._issuers.publish(batch, generation)
+            return batch
+
+        return self._retry(fetch)
+
+    def _cache(self) -> SecMetadataCache:
+        return SecMetadataCache(self._redis)
+
+    def company_tickers(self) -> dict[str, object]:
+        cache = self._cache()
+        host, path = "www.sec.gov", "/files/company_tickers_exchange.json"
 
         def fetch(deadline: float) -> dict[str, object]:
             cached = cache.read()

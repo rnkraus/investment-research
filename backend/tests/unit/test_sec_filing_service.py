@@ -16,8 +16,19 @@ from investment_research.modules.sec.contracts import (
     SecFilingReference,
 )
 from investment_research.modules.sec.filing_index import parse_filing_index
+from investment_research.modules.sec.submissions import parse_submissions
 from tests.unit.test_sec_filing_index import FILING, FIRST, PRIMARY, SECOND, index, row
-from tests.unit.test_sec_history import CIK, DAY, ENTRY, FILE, columns, legacy_columns, snapshot
+from tests.unit.test_sec_history import (
+    CIK,
+    DAY,
+    ENTRY,
+    FILE,
+    LEGACY_FILE,
+    batch,
+    columns,
+    legacy_columns,
+    snapshot,
+)
 
 REFERENCE = SecFilingReference(
     cik=CIK, accession_number=FILING.accession_number, filing_date=FILING.filing_date
@@ -38,7 +49,9 @@ def reader() -> Mock:
     source = Mock(spec=SecMetadataReader)
     source.operation.side_effect = lambda: nullcontext(source)
     recent = {**columns(1, 2026), "accessionNumber": [FILING.accession_number]}
-    source.submissions.return_value = {"cik": CIK, "filings": {"recent": recent, "files": [ENTRY]}}
+    source.submissions.return_value = parse_submissions(
+        {"cik": CIK, "filings": {"recent": recent, "files": [ENTRY]}}, CIK
+    )
     source.filing_documents.return_value = DOCS
     return source
 
@@ -76,10 +89,11 @@ def test_primary_and_each_exhibit_resolve_independently(
 
 
 def test_missing_primary_keeps_filing_visible_but_blocks_index_and_selection(reader: Mock) -> None:
-    reader.submissions.return_value = snapshot(
-        {**ENTRY, "filingFrom": "1999-03-01", "filingTo": "2000-03-01", "filingCount": 2}
+    reader.submissions.return_value = parse_submissions(
+        snapshot({**ENTRY, "filingFrom": "1999-03-01", "filingTo": "2000-03-01", "filingCount": 2}),
+        CIK,
     )
-    reader.historical_submissions.return_value = legacy_columns("")
+    reader.historical_submissions.return_value = batch(legacy_columns(""), LEGACY_FILE)
     service = SecFilingService(reader)
     page = service.list_filings(SecFilingQuery(cik=CIK, forms=("10-K",)))
     available, missing = page.items
@@ -96,8 +110,8 @@ def test_missing_primary_keeps_filing_visible_but_blocks_index_and_selection(rea
 
 
 def test_historical_filing_uses_verified_row(reader: Mock) -> None:
-    reader.submissions.return_value = snapshot(ENTRY)
-    reader.historical_submissions.return_value = columns(2)
+    reader.submissions.return_value = parse_submissions(snapshot(ENTRY), CIK)
+    reader.historical_submissions.return_value = batch(columns(2))
     accession = "0000000077-24-000002"
     historical = FILING.model_copy(update={"accession_number": accession, "filing_date": DAY})
     reader.filing_documents.return_value = tuple(
@@ -108,7 +122,7 @@ def test_historical_filing_uses_verified_row(reader: Mock) -> None:
     )
     result = SecFilingService(reader).resolve_document(selection)
     assert result.filing == historical
-    reader.historical_submissions.assert_called_once_with(FILE)
+    reader.historical_submissions.assert_called_once_with(FILE, generation=None)
     reader.filing_documents.assert_called_once_with(historical)
 
 
@@ -130,8 +144,10 @@ def test_wrong_issuer_in_submissions(reader: Mock) -> None:
 
 
 def test_conflicting_overlap_blocks_even_recent_match(reader: Mock) -> None:
-    reader.submissions.return_value = snapshot(ENTRY)
-    reader.historical_submissions.return_value = {**columns(1), "primaryDocument": ["other.htm"]}
+    reader.submissions.return_value = parse_submissions(snapshot(ENTRY), CIK)
+    reader.historical_submissions.return_value = batch(
+        {**columns(1), "primaryDocument": ["other.htm"]}
+    )
     ref = SecFilingReference(cik=CIK, accession_number="0000000077-24-000001", filing_date=DAY)
     with pytest.raises(SecAccessError, match="Conflicting"):
         SecFilingService(reader).list_filing_documents(ref)

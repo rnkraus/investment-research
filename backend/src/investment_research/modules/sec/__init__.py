@@ -8,7 +8,9 @@ from investment_research.modules.sec.contracts import (
     SecFiling,
     SecFilingCheckpoint,
     SecFilingDocument,
+    SecHistoryBatch,
     SecHistoryFile,
+    SecIssuerSubmissions,
 )
 
 
@@ -76,8 +78,10 @@ class SecMetadataReader(Protocol):
 
     def company_tickers(self) -> dict[str, object]: ...
 
-    def submissions(self, cik: str) -> dict[str, object]: ...
+    def submissions(self, cik: str) -> SecIssuerSubmissions: ...
 
-    def historical_submissions(self, file: SecHistoryFile) -> dict[str, object]: ...
+    def historical_submissions(
+        self, file: SecHistoryFile, *, generation: str | None = None
+    ) -> SecHistoryBatch: ...
 
     def filing_documents(self, filing: SecFiling) -> tuple[SecFilingDocument, ...]: ...

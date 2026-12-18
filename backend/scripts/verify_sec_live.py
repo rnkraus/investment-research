@@ -15,11 +15,18 @@ from redis.exceptions import RedisError
 
 from investment_research.infrastructure.sec import SecAdmissionError, SecHttpClient, open_sec_redis
 from investment_research.infrastructure.sec_cache import SecMetadataCache
+from investment_research.infrastructure.sec_codec import encode_metadata
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
 from investment_research.modules.sec import SecAccessError, SecHttpError, SecRateLimitedError
-from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, SecHistoryFile
+from investment_research.modules.sec.contracts import (
+    SecFiling,
+    SecFilingDocument,
+    SecHistoryBatch,
+    SecHistoryFile,
+    SecIssuerSubmissions,
+)
 from investment_research.modules.sec.directory import group_listings, parse_company_directory
 from investment_research.modules.sec.filing_index import parse_filing_index
-from investment_research.modules.sec.submissions import parse_historical_filings, parse_submissions
 from investment_research.settings import load_scheduler_settings, load_sec_client_settings
 from investment_research.settings_models import SecClientSettings
 
@@ -102,17 +109,15 @@ class Probe(SecHttpClient):
         self.output.mkdir(mode=0o700, parents=True)
         self.deadline = monotonic() + MAX_SECONDS
         self.requests = 0
-        self.keys: set[str] = set()
+        self._issuers = RedisIssuerCache(redis, f"sec-probe:{self.run_id}:issuer")
+        self.keys = set(self._issuers.keys)
         self.current: Measurement
         self.slot: ProbeCache | None = None
         self.results: list[Measurement] = []
         self.index_body = b""
 
-    def _cache(self, cik: str | None, history: SecHistoryFile | None) -> ProbeCache:
-        self.slot = ProbeCache(self.broker, cik, history, run_id=self.run_id)
-        # Reused slots may still contain another issuer's payload.
-        if self.slot.key in self.keys:
-            self.broker.unlink(self.slot.key)
+    def _cache(self) -> ProbeCache:
+        self.slot = ProbeCache(self.broker, run_id=self.run_id)
         self.keys.add(self.slot.key)
         return self.slot
 
@@ -155,7 +160,7 @@ class Probe(SecHttpClient):
             parse_start = monotonic()
             result.items = parse(raw)
             result.parse_ms = elapsed(parse_start)
-            self._warm()
+            self._warm(raw)
         except (SecAdmissionError, SecRateLimitedError, StopProbeError, RedisError, OSError) as exc:
             result.status = "stopped"
             result.detail = str(exc) if isinstance(exc, StopProbeError) else type(exc).__name__
@@ -175,14 +180,23 @@ class Probe(SecHttpClient):
             self.results.append(result)
             print(json.dumps(asdict(result)), flush=True)
 
-    def _warm(self) -> None:
-        slot = self.slot
-        if slot is None:
-            return
+    def _warm(self, value: object) -> None:
         start = monotonic()
-        hit = slot.read() is not None
-        self.current.warm_ms = elapsed(start)
-        size = self.broker.strlen(slot.key)
+        size: object
+        if isinstance(value, SecIssuerSubmissions | SecHistoryBatch):
+            if isinstance(value, SecIssuerSubmissions):
+                _, cached = self._issuers.read(value.cik)
+            else:
+                _, cached = self._issuers.read(value.file.cik, value.file, self.generation)
+            hit = cached == value
+            self.current.warm_ms = elapsed(start)
+            size = len(encode_metadata(cached)) if cached else 0
+        elif self.slot:
+            hit = self.slot.read() is not None
+            self.current.warm_ms = elapsed(start)
+            size = self.broker.strlen(self.slot.key)
+        else:
+            return
         if not isinstance(size, int):
             raise StopProbeError("cache inspection failed")
         self.current.cache_bytes = size
@@ -194,12 +208,12 @@ class Probe(SecHttpClient):
         rows: list[SecFiling] = []
         files: list[SecHistoryFile] = []
 
-        def parse(data: dict[str, object]) -> int:
-            recent, history = parse_submissions(data, cik)
-            rows.extend(recent)
-            files.extend(history)
-            self.current.detail = f"history_files={len(history)}"
-            return len(recent)
+        def parse(data: SecIssuerSubmissions) -> int:
+            self.generation = data.generation
+            rows.extend(data.recent)
+            files.extend(data.history_files)
+            self.current.detail = f"history_files={len(files)}"
+            return len(rows)
 
         self._measure(symbol + "-recent", lambda: self.submissions(cik), parse)
         for file in files[: 2 if symbol == "JPM" else 1]:
@@ -230,8 +244,8 @@ class Probe(SecHttpClient):
     def _history(self, symbol: str, file: SecHistoryFile) -> None:
         self._measure(
             f"{symbol}-history-{file.number}",
-            lambda: self.historical_submissions(file),
-            lambda data: len(parse_historical_filings(data, file)),
+            lambda: self.historical_submissions(file, generation=self.generation),
+            lambda data: len(data.filings),
         )
 
     def _index(self, symbol: str, filing: SecFiling) -> None:

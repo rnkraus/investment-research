@@ -10,6 +10,7 @@ from pydantic import ValidationError
 
 from investment_research.infrastructure import sec
 from investment_research.modules.sec import SecAccessError, SecHttpError
+from investment_research.modules.sec.submissions import parse_submissions
 from investment_research.settings_models import SecClientSettings
 
 CONTACT = "research@example.test"
@@ -94,12 +95,11 @@ def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
             b"Content-Type: application/json; charset=utf-8\r\n",
         )
         if cik is None:
-            result = client.company_tickers()
+            assert client.company_tickers() == expected
             host, path = "www.sec.gov", "/files/company_tickers_exchange.json"
         else:
-            result = client.submissions(cik)
+            assert client.submissions(cik) == parse_submissions(expected, cik)
             host, path = "data.sec.gov", "/submissions/CIK0000000123.json"
-        assert result == expected
         factory.assert_called_once_with(host, timeout=5)
         assert conn.sock.settimeout.call_count >= 3
         assert all(args.args == (10,) for args in conn.sock.settimeout.call_args_list)

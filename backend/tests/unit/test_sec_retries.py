@@ -10,12 +10,14 @@ from redis import Redis
 from redis.exceptions import RedisError
 
 from investment_research.infrastructure import sec
+from investment_research.infrastructure.sec_issuer_cache import _ISSUER
 from investment_research.modules.sec import (
     SecAccessError,
     SecDeadlineError,
     SecHttpError,
     SecRateLimitedError,
 )
+from investment_research.modules.sec.submissions import parse_submissions
 from investment_research.settings_models import SecClientSettings
 from tests.unit.test_sec_http import CONTACT, DIRECTORY, respond, submissions
 
@@ -28,6 +30,9 @@ class Scenario:
         self.redis.getrange.return_value = b""
         self.reserve = Mock(return_value=0)
         self.extend = Mock(return_value=b"OK")
+        self.fields: dict[tuple[str, str], tuple[float, bytes]] = {}
+        self.tokens: dict[str, bytes] = {}
+        self.issuer = Mock(side_effect=self.issuer_call)
         self.redis.eval.side_effect = self.evaluate
         self.factory = Mock()
         self.client = sec.SecHttpClient(SecClientSettings(contact_email=CONTACT), redis=self.redis)
@@ -35,7 +40,29 @@ class Scenario:
         monkeypatch.setattr(sec, "monotonic", lambda: self.now)
         monkeypatch.setattr(sec, "sleep", self.sleep)
 
+    def issuer_call(
+        self, op: str, cik: str, expected: str, field: str, limit: str, *args: str
+    ) -> list[bytes]:
+        # Minimal transport double. Real Lua, eviction and races run in verify_queue_recovery.
+        token = self.tokens.get(cik, b"")
+        if op == "write":
+            raw, new, _ = args
+            assert len(raw.encode()) <= int(limit)
+            if field == "recent":
+                token = self.tokens[cik] = new.encode()
+            self.fields[cik, field] = (
+                self.now + (900 if field == "recent" else 86400),
+                raw.encode(),
+            )
+            return [token, b""]
+        expiry, data = self.fields.get((cik, field), (0, b""))
+        return [token, data if expiry > self.now else b""]
+
     def evaluate(self, script: str, *args: object) -> object:
+        if script == _ISSUER:
+            count = args[0]
+            assert isinstance(count, int)
+            return self.issuer(*args[count + 1 :])
         if script == sec._RESERVE_SLOT:
             return self.reserve(script, *args)
         assert script == sec._EXTEND_SLOT
@@ -122,7 +149,7 @@ def test_bad_header_and_timeout_recover(case: Scenario) -> None:
         reply(503, b"Retry-After: invalid\r\n"),
         reply(200, cik="42"),
     ]
-    assert case.client.submissions("42") == submissions("42")
+    assert case.client.submissions("42") == parse_submissions(submissions("42"), "42")
     assert case.waits == [1, 2]
     timeout.close.assert_called_once()
     assert sec._retry_after("9" * 5000) == 86400

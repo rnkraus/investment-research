@@ -125,7 +125,7 @@ def test_ticker_to_independent_selection(
     paths.extend([f"{root}{filing.accession_number}-index.htm"] * 2)
     assert [conn.request.call_args.args for conn in requests] == [("GET", path) for path in paths]
     assert case.reserve.call_count == case.factory.call_count == len(paths)
-    assert case.redis.setex.call_count == len(paths) - 2
+    assert case.redis.setex.call_count + len(case.fields) == len(paths) - 2
 
 
 def test_all_forms_then_cancel_without_an_original_request(case: Scenario) -> None:

@@ -9,6 +9,7 @@ from investment_research.modules.sec.contracts import (
     SecFiling,
     SecForm,
     SecHistoryFile,
+    SecIssuerSubmissions,
     normalize_cik,
 )
 
@@ -38,12 +39,10 @@ def _accepted(value: object) -> datetime | None:
 
 def parse_recent_filings(payload: dict[str, object], cik: str) -> tuple[SecFiling, ...]:
     """Validate the requested issuer before interpreting any filing rows."""
-    return parse_submissions(payload, cik)[0]
+    return parse_submissions(payload, cik).recent
 
 
-def parse_submissions(
-    payload: dict[str, object], cik: str
-) -> tuple[tuple[SecFiling, ...], tuple[SecHistoryFile, ...]]:
+def parse_submissions(payload: dict[str, object], cik: str) -> SecIssuerSubmissions:
     expected = normalize_cik(cik)
     try:
         actual = normalize_cik(payload.get("cik"))
@@ -80,9 +79,10 @@ def parse_submissions(
             raise SecAccessError("Invalid SEC history metadata") from None
         if history.setdefault(file.number, file) != file:
             raise SecAccessError("Conflicting SEC history entries")
-    return recent, tuple(
+    files_by_date = tuple(
         sorted(history.values(), key=lambda item: (item.filing_to, item.number), reverse=True)
     )
+    return SecIssuerSubmissions(expected, recent, files_by_date)
 
 
 def parse_historical_filings(

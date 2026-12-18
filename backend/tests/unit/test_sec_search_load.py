@@ -68,16 +68,16 @@ def test_large_issuer_through_transport_cache_and_budget(
         }
         for i in range(1, 74)
     ]
-    # Oversized recent metadata forces a real adapter read on every continuation.
+    # Only the compact projection fits the issuer slot.
     recent = {**snapshot(*files), "padding": "x" * 4_600_000}
 
     def open_connection(host: str, *, timeout: float) -> Mock:
         assert host == "data.sec.gov" and 0 < timeout <= 5
         index = len(search.paths)
-        if index % 20 == 0:
+        if index in (0, 74):
             expected, conn = RECENT, connection(recent)
         else:
-            number = index - index // 20
+            number = index
             expected = history_path(number)
             conn = connection(
                 {
@@ -97,6 +97,7 @@ def test_large_issuer_through_transport_cache_and_budget(
 
     search.case.factory.side_effect = open_connection
     query = SecFilingQuery(cik=CIK, forms=("10-K",))
+    original = query
     found: list[int] = []
     for attempt in range(4):
         before = len(search.starts)
@@ -105,14 +106,22 @@ def test_large_issuer_through_transport_cache_and_budget(
         if attempt < 3:
             assert page.status == "incomplete" and page.incomplete_reason == "request_budget"
             assert page.continuation_cursor and len(search.starts) - before == 20
-            assert found == [n for n in matches if n <= 19 * (attempt + 1)]
+            assert found == [n for n in matches if n <= 20 * (attempt + 1) - 1]
             query = query.model_copy(update={"continuation_cursor": page.continuation_cursor})
         else:
-            assert page.status == "complete" and len(search.starts) - before == 17
+            assert page.status == "complete" and len(search.starts) - before == 14
     assert found == list(matches)
     assert [p for p in search.paths if p != RECENT] == [history_path(i) for i in range(1, 74)]
-    assert search.starts == [201 * i for i in range(77)]
+    assert search.starts == [201 * i for i in range(74)]
     assert all(b - a >= 1000 for a, b in zip(search.starts, search.starts[5:], strict=False))
+
+    assert numbers(search.service().list_filings(original)) == list(matches)
+    other = SecFilingQuery(cik=CIK, forms=("20-F",))
+    assert search.service().list_filings(other).status == "complete"
+    assert len(search.paths) == 74
+    search.case.now += 901
+    assert numbers(search.service().list_filings(original)) == list(matches)
+    assert len(search.paths) == 75 and search.paths[-1] == RECENT
 
 
 def test_deadline_during_slot_wait_resumes_before_first_unread_file(
@@ -169,3 +178,36 @@ def test_replay_survives_redis_outage_and_provider_cooldown(
         result = search.service().list_filings(resumed)
         assert result.status == "complete" and numbers(result) == [2, 1]
     assert search.case.factory.call_count == 3
+
+
+def test_continuation_across_recent_expiry_ignores_new_prospectus(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    search = Search(monkeypatch, SecClientSettings(contact_email=CONTACT, max_operation_requests=2))
+    files = [{**ENTRY, "name": history_path(i).split("/")[-1]} for i in range(1, 4)]
+    initial = snapshot(*files)
+    recent = {
+        "form": ["6-K", "424B2"],
+        "filingDate": ["2024-03-01"] * 2,
+        "accessionNumber": ["0000000077-24-000001", ""],
+        "primaryDocument": ["report.htm", ""],
+    }
+    refreshed = {"cik": CIK, "filings": {"recent": recent, "files": files}}
+    search.case.factory.side_effect = [
+        connection(initial),
+        connection(columns(2)),
+        connection(columns(3)),
+        connection(refreshed),
+        connection(columns(4)),
+    ]
+    first = search.case.client.submissions(CIK)
+    search.case.now = 899
+    page = search.service().list_filings(SecFilingQuery(cik=CIK))
+    assert page.status == "incomplete" and page.continuation_cursor
+    search.case.now = 901
+    last = search.service().list_filings(
+        SecFilingQuery(cik=CIK, continuation_cursor=page.continuation_cursor)
+    )
+    assert last.status == "complete" and numbers(last) == [4, 3, 2, 1]
+    assert search.case.client.submissions(CIK).generation != first.generation
+    assert search.case.factory.call_count == 5

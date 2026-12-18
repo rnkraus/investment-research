@@ -17,7 +17,6 @@ from investment_research.modules.sec.contracts import (
     SecFilingPage,
     SecFilingQuery,
 )
-from investment_research.modules.sec.submissions import parse_historical_filings, parse_submissions
 
 
 def iter_filing_batches(
@@ -97,38 +96,37 @@ class FilingScan:
         self, reader: SecMetadataReader
     ) -> Iterator[tuple[tuple[SecFiling, ...], date | None]]:
         query = self.query
-        recent, files = parse_submissions(reader.submissions(query.cik), query.cik)
+        issuer = reader.submissions(query.cik)
+        if issuer.cik != query.cik:
+            raise SecAccessError("Unexpected SEC issuer")
         upper = query.after.filing_date if query.after else query.filed_to
         pending = [
             file
-            for file in files
+            for file in issuer.history_files
             if (query.filed_from is None or file.filing_to >= query.filed_from)
             and (upper is None or file.filing_from <= upper)
         ]
-        snapshot = sha256()
-        for record in (*recent, *files):
-            snapshot.update(record.model_dump_json().encode())
-            snapshot.update(b"\n")
-
         start = 0
         if self._checkpoint is not None:
             start = self._checkpoint.next_file
-            if self._checkpoint.snapshot_digest != snapshot.hexdigest() or start >= len(pending):
+            if self._checkpoint.snapshot_digest != issuer.snapshot_digest or start >= len(pending):
                 raise SecContinuationError("SEC submissions changed. Restart the search.")
             batch: tuple[SecFiling, ...] = ()
         else:
-            batch = self._unique(recent)
+            batch = self._unique(issuer.recent)
         for offset in range(start, len(pending)):
             file = pending[offset]
             yield batch, file.filing_to
             try:
-                payload = reader.historical_submissions(file)
+                history = reader.historical_submissions(file, generation=issuer.generation)
             except SecOperationBudgetError:
                 # A second interruption at the same offset must not mint endless tokens.
                 if self._checkpoint is None or offset > start:
-                    self._pause(offset, file.filing_to, snapshot.hexdigest())
+                    self._pause(offset, file.filing_to, issuer.snapshot_digest)
                 raise
-            batch = self._unique(parse_historical_filings(payload, file))
+            if history.file != file:
+                raise SecAccessError("Unexpected SEC history descriptor")
+            batch = self._unique(history.filings)
         yield batch, None
 
 

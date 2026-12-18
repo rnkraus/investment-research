@@ -11,6 +11,7 @@ from redis.exceptions import TimeoutError as RedisTimeoutError
 
 from investment_research.infrastructure import sec
 from investment_research.infrastructure.sec import SecHttpClient
+from investment_research.infrastructure.sec_issuer_cache import _ISSUER
 from investment_research.modules.sec import SecAccessError, SecRateLimitedError
 from investment_research.settings_models import SecClientSettings
 
@@ -35,7 +36,9 @@ class SlotStore:
 
     def client(self) -> Redis:
         redis = Mock(spec=Redis)
-        redis.eval.side_effect = self.reserve
+        redis.eval.side_effect = lambda script, *args: (
+            [b"", b""] if script == _ISSUER else self.reserve(script, *args)
+        )
         return redis
 
 

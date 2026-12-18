@@ -1,6 +1,7 @@
 """Offline checkpoint replay against the actual filing service and Redis adapter."""
 
 from contextlib import nullcontext
+from dataclasses import replace
 from datetime import date
 from unittest.mock import Mock, patch
 
@@ -13,7 +14,8 @@ from investment_research.infrastructure.sec import open_sec_filing_service
 from investment_research.infrastructure.sec_cache import (
     CONTINUATION_BYTES,
     CONTINUATION_SLOTS,
-    SecMetadataCache,
+    ISSUER_BYTES,
+    ISSUER_SLOTS,
 )
 from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.modules.sec import (
@@ -67,7 +69,7 @@ def interrupted(store: Store) -> tuple[Mock, str]:
     reader = reader_for([(1, 5, "6-K")], [(2, 4, "10-K")], [(2, 4, "10-K"), (3, 3, "6-K")])
     read = reader.historical_submissions.side_effect
 
-    def stop(file: object) -> object:
+    def stop(file: object, **_: object) -> object:
         if reader.historical_submissions.call_count == 2:
             raise SecRequestLimitError()
         return read(file)
@@ -129,11 +131,16 @@ def test_query_mismatch_before_provider_access(store: Store, changes: dict[str, 
 @pytest.mark.parametrize("recent", [True, False])
 def test_changed_snapshot_requires_restart(store: Store, recent: bool) -> None:
     reader, token = interrupted(store)
-    filings = reader.submissions.return_value["filings"]
+    issuer = reader.submissions.return_value
     if recent:
-        filings["recent"]["primaryDocument"][0] = "changed.htm"
+        row = issuer.recent[0].model_copy(update={"primary_document": "changed.htm"})
+        reader.submissions.return_value = replace(issuer, recent=(row, *issuer.recent[1:]))
     else:
-        filings["files"][0]["filingCount"] += 1
+        file = issuer.history_files[0]
+        changed = file.model_copy(update={"filing_count": file.filing_count + 1})
+        reader.submissions.return_value = replace(
+            issuer, history_files=(changed, *issuer.history_files[1:])
+        )
     with pytest.raises(SecContinuationError):
         service(reader, store).list_filings(QUERY.model_copy(update={"continuation_cursor": token}))
     reader.historical_submissions.assert_not_called()
@@ -188,10 +195,7 @@ def test_ring_overwrite_invalidates_old_token(store: Store) -> None:
     assert new != token and store.adapter.load(new) == state
     with pytest.raises(SecContinuationError):
         store.adapter.load(token)
-    assert (
-        16 * SecMetadataCache(None, CIK).limit + CONTINUATION_BYTES * CONTINUATION_SLOTS
-        == 16 * 1024**2
-    )
+    assert ISSUER_SLOTS * ISSUER_BYTES + CONTINUATION_BYTES * CONTINUATION_SLOTS == 16 * 1024**2
 
 
 def test_redis_faults_and_capacity_never_issue_unusable_tokens(store: Store) -> None:
@@ -256,7 +260,7 @@ def test_sparse_search_crosses_three_continuations_without_skips(store: Store) -
     fetch = reader.historical_submissions.side_effect
     visited: list[int] = []
 
-    def bounded(file: SecHistoryFile) -> object:
+    def bounded(file: SecHistoryFile, **_: object) -> object:
         # Reserve one of twenty HTTP attempts per operation for fresh submissions.
         if len(visited) - start >= 19:
             raise SecRequestLimitError()
@@ -321,7 +325,7 @@ def test_interrupted_and_uninterrupted_scans_return_identical_sequences(
     assert expected == [1, 5, 8, 2, 6, 10, 3, 11, 9, 12, 4]
     read = reader.historical_submissions.side_effect
 
-    def bounded(file: SecHistoryFile) -> object:
+    def bounded(file: SecHistoryFile, **_: object) -> object:
         if reader.historical_submissions.call_count > allowance:
             raise SecRequestLimitError()
         return read(file)

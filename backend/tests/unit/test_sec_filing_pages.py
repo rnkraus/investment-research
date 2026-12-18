@@ -9,7 +9,8 @@ from pydantic import ValidationError
 from investment_research.modules.sec import SecHttpError, SecMetadataReader
 from investment_research.modules.sec.contracts import SecFilingPage, SecFilingQuery
 from investment_research.modules.sec.filings import list_filings
-from tests.unit.test_sec_history import CIK
+from investment_research.modules.sec.submissions import parse_submissions
+from tests.unit.test_sec_history import CIK, batch
 
 Row = tuple[int, int, str]
 
@@ -36,11 +37,16 @@ def reader_for(recent: list[Row], *history: list[Row]) -> Mock:
             }
         )
     reader = Mock(spec=SecMetadataReader)
-    reader.submissions.return_value = {
-        "cik": CIK,
-        "filings": {"recent": columns(recent), "files": files},
-    }
-    reader.historical_submissions.side_effect = lambda file: columns(history[file.number - 1])
+    reader.submissions.return_value = parse_submissions(
+        {
+            "cik": CIK,
+            "filings": {"recent": columns(recent), "files": files},
+        },
+        CIK,
+    )
+    reader.historical_submissions.side_effect = lambda file, **_: batch(
+        columns(history[file.number - 1]), file
+    )
     return reader
 
 
