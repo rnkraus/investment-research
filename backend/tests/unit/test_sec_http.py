@@ -16,7 +16,7 @@ CONTACT = "research@example.test"
 
 @pytest.fixture
 def client() -> sec.SecHttpClient:
-    return sec.SecHttpClient(SecClientSettings(contact_email=CONTACT))
+    return sec.SecHttpClient(SecClientSettings(contact_email=CONTACT, max_retries=0))
 
 
 @pytest.fixture
@@ -81,7 +81,8 @@ def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
             host, path = "data.sec.gov", "/submissions/CIK0000000123.json"
         assert result == {"ok": True}
         factory.assert_called_once_with(host, timeout=5)
-        conn.sock.settimeout.assert_called_once_with(30)
+        assert conn.sock.settimeout.call_count >= 3
+        assert all(args.args == (30,) for args in conn.sock.settimeout.call_args_list)
         conn.request.assert_called_once_with(
             "GET",
             path,
@@ -97,7 +98,11 @@ def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
 @pytest.mark.parametrize("status", [301, 302, 403, 404, 429, 503])
 def test_no_redirect_or_retry(client: sec.SecHttpClient, connection: Mock, status: int) -> None:
     respond(connection, b"private body", b"Location: https://example.test/\r\n", status)
-    with patch.object(sec, "_require_admission"), pytest.raises(SecHttpError) as error:
+    with (
+        patch.object(sec, "_require_admission"),
+        patch.object(sec, "_pause"),
+        pytest.raises(SecHttpError) as error,
+    ):
         client.company_tickers()
     assert error.value.status == status
     assert "private body" not in str(error.value)

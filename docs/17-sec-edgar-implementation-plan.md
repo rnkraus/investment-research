@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 2 in progress. The metadata client supports shared Redis admission.
+**Status:** Step 2 in progress. The metadata client supports shared admission and bounded retries.
 The application has no live SEC wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -117,9 +117,28 @@ times at the SEC.
 time boundaries and outages. The [isolated queue check](../backend/scripts/verify_queue_recovery.py)
 also verifies contention and expiry configuration with two real Redis connections.
 
+### Block 2.3 — Retries and shared backoff
+
+The client allows two retries by default (`max_retries` from 0 to 2). Every attempt
+needs fresh admission. Busy slots, timeouts, connection failures such as resets and
+incomplete HTTP reads consume attempts. Wait one second before the first retry and
+two before the second. Redis failures, invalid metadata, redirects and permanent
+HTTP errors such as 403 and 404 stop the call.
+
+HTTP 408, 429, 500, 502, 503 and 504 extend the same Redis slot atomically, even
+on the final attempt. The longer pause wins. Accept [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+as seconds or an HTTP date, with a one-day ceiling. A 429 triggers at least
+ten minutes of shared backoff following the [SEC access policy](https://www.sec.gov/about/privacy-information).
+Return the HTTP error immediately when the wait would exhaust the budget.
+
+The monotonic budget (`total_timeout_seconds`, default 45, range 1–120) covers all
+attempts and waits. Cap socket timeouts by the remaining budget and check between
+body reads. Reject late results. Blocking DNS, Redis and in-progress socket operations
+can delay return beyond the deadline. The budget does not cancel those operations.
+See [offline retry tests](../backend/tests/unit/test_sec_retries.py).
+
 ### Remaining blocks
 
-- **2.3** Add bounded retries, shared backoff and an overall time budget.
 - **2.4** Cache validated public metadata separately from workspace records.
 - **2.5** Verify integration and operational configuration before enabling any
   opt-in live check. CI stays offline.

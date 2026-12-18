@@ -1,14 +1,20 @@
-"""Single-attempt HTTPS adapter for public SEC metadata."""
+"""Budgeted HTTPS adapter for public SEC metadata."""
 
 import json
-from http.client import HTTPException, HTTPResponse, HTTPSConnection
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from http.client import HTTPException, HTTPResponse, HTTPSConnection, IncompleteRead
+from math import ceil
 from re import fullmatch
+from socket import socket
+from time import monotonic, sleep
 
 from redis import Redis
 from redis.exceptions import RedisError
 
 from investment_research.modules.sec import (
     SecAccessError,
+    SecDeadlineError,
     SecHttpError,
     SecMetadataReader,
     SecRateLimitedError,
@@ -35,13 +41,62 @@ def _require_admission(redis: Redis | None) -> None:
         raise SecAccessError("Invalid SEC admission response")
 
 
+# Compare and extend atomically so concurrent failures cannot shorten a pause.
+_EXTEND_SLOT = """
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl == -1 then return -1 end
+if ttl < tonumber(ARGV[1]) then
+    redis.call('SET', KEYS[1], '1', 'PX', ARGV[1])
+end
+return "OK"
+"""
+
+
+def _pause(redis: Redis | None, seconds: int) -> None:
+    if redis is None:
+        raise SecAccessError("SEC backoff is unavailable")
+    try:
+        result = redis.eval(_EXTEND_SLOT, 1, _ADMISSION_KEY, str(seconds * 1000))
+    except RedisError, OSError:
+        raise SecAccessError("SEC backoff is unavailable") from None
+    if result not in ("OK", b"OK"):
+        raise SecAccessError("Invalid SEC backoff response")
+
+
+def _retry_after(value: str | None) -> int | None:
+    if not value:
+        return None
+    value = value.strip()
+    if value.isascii() and value.isdigit():
+        # Bound untrusted delays to one day, including oversized decimal inputs.
+        return min(int((value.lstrip("0") or "0")[:6]), 86400)
+    try:
+        target = parsedate_to_datetime(value)
+        if target.tzinfo is None:
+            target = target.replace(tzinfo=UTC)
+        return min(86400, max(0, ceil((target - datetime.now(UTC)).total_seconds())))
+    except ValueError, OverflowError, TypeError:
+        return None
+
+
+def _remaining(deadline: float) -> float:
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise SecDeadlineError("SEC request deadline exceeded")
+    return remaining
+
+
+class _TransientTransportError(SecAccessError):
+    """Retryable failure of a read-only request."""
+
+
 def _reject_constant(value: str) -> object:
     raise ValueError("Non-finite JSON number")
 
 
-def _read_metadata(response: HTTPResponse) -> dict[str, object]:
-    if response.status != 200:
-        raise SecHttpError(response.status)
+def _read_metadata(
+    response: HTTPResponse, sock: socket, deadline: float, read_timeout: int
+) -> dict[str, object]:
     if response.headers.get_content_type() != "application/json":
         raise SecAccessError("Expected SEC JSON metadata")
     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
@@ -49,7 +104,14 @@ def _read_metadata(response: HTTPResponse) -> dict[str, object]:
     if response.length is not None and response.length > MAX_METADATA_BYTES:
         raise SecAccessError("SEC metadata exceeds size limit")
     expected = response.length
-    data = response.read(MAX_METADATA_BYTES + 1)
+    data = bytearray()
+    while len(data) <= MAX_METADATA_BYTES and not response.isclosed():
+        sock.settimeout(min(read_timeout, _remaining(deadline)))
+        block = response.read1(min(65536, MAX_METADATA_BYTES + 1 - len(data)))
+        if not block:
+            break
+        data.extend(block)
+    _remaining(deadline)
     if len(data) > MAX_METADATA_BYTES:
         raise SecAccessError("SEC metadata exceeds size limit")
     if expected is not None and len(data) != expected:
@@ -77,14 +139,43 @@ class SecHttpClient(SecMetadataReader):
         return self._get("data.sec.gov", f"/submissions/CIK{cik.zfill(10)}.json")
 
     def _get(self, host: str, path: str) -> dict[str, object]:
+        deadline = monotonic() + self._settings.total_timeout_seconds
+        retries = self._settings.max_retries
+        attempt = 0
+        while True:
+            _remaining(deadline)
+            delay = 2**attempt
+            try:
+                result = self._attempt(host, path, deadline)
+                _remaining(deadline)
+                return result
+            except SecHttpError as error:
+                if error.status not in {408, 429, 500, 502, 503, 504}:
+                    raise
+                delay = max(delay, error.retry_after_seconds or 0)
+                if error.status == 429:
+                    delay = max(delay, 600)
+                _pause(self._redis, delay)
+                if attempt == retries or delay >= _remaining(deadline):
+                    raise
+            except SecRateLimitedError, _TransientTransportError:
+                if attempt == retries or delay >= _remaining(deadline):
+                    raise
+            attempt += 1
+            sleep(delay)
+
+    def _attempt(self, host: str, path: str, deadline: float) -> dict[str, object]:
         _require_admission(self._redis)
         settings = self._settings
-        connection = HTTPSConnection(host, timeout=settings.connect_timeout_seconds)
+        connection = HTTPSConnection(
+            host, timeout=min(settings.connect_timeout_seconds, _remaining(deadline))
+        )
         try:
             connection.connect()
             if connection.sock is None:
                 raise SecAccessError("SEC connection unavailable")
-            connection.sock.settimeout(settings.read_timeout_seconds)
+            sock = connection.sock
+            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
             connection.request(
                 "GET",
                 path,
@@ -94,8 +185,16 @@ class SecHttpClient(SecMetadataReader):
                     "Accept-Encoding": "identity",
                 },
             )
+            sock.settimeout(min(settings.read_timeout_seconds, _remaining(deadline)))
             with connection.getresponse() as response:
-                return _read_metadata(response)
+                if response.status != 200:
+                    raise SecHttpError(
+                        response.status,
+                        retry_after_seconds=_retry_after(response.headers.get("Retry-After")),
+                    )
+                return _read_metadata(response, sock, deadline, settings.read_timeout_seconds)
+        except TimeoutError, ConnectionError, IncompleteRead:
+            raise _TransientTransportError("SEC transport failed") from None
         except HTTPException, OSError:
             raise SecAccessError("SEC transport failed") from None
         finally:

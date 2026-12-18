@@ -357,6 +357,8 @@ class SecClientSettings(BaseModel):
     contact_email: str = Field(min_length=5, max_length=254, repr=False)
     connect_timeout_seconds: int = Field(default=5, ge=1, le=30)
     read_timeout_seconds: int = Field(default=30, ge=1, le=60)
+    total_timeout_seconds: int = Field(default=45, ge=1, le=120)
+    max_retries: int = Field(default=2, ge=0, le=2)
 
     @field_validator("contact_email")
     @classmethod

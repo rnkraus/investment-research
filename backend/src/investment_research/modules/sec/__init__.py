@@ -11,11 +11,16 @@ class SecRateLimitedError(SecAccessError):
     """Another caller has consumed the current shared request slot."""
 
 
+class SecDeadlineError(SecAccessError):
+    """The time budget for the complete metadata request has expired."""
+
+
 class SecHttpError(SecAccessError):
     """Retain the HTTP status without exposing the response body."""
 
-    def __init__(self, status: int) -> None:
+    def __init__(self, status: int, *, retry_after_seconds: int | None = None) -> None:
         self.status = status
+        self.retry_after_seconds = retry_after_seconds
         super().__init__(f"SEC returned HTTP {status}")
 
 

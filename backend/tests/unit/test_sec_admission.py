@@ -13,7 +13,7 @@ from investment_research.infrastructure.sec import SecHttpClient
 from investment_research.modules.sec import SecAccessError, SecRateLimitedError
 from investment_research.settings_models import SecClientSettings
 
-SETTINGS = SecClientSettings(contact_email="research@example.test")
+SETTINGS = SecClientSettings(contact_email="research@example.test", max_retries=0)
 
 
 class SlotStore:

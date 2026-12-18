@@ -199,6 +199,9 @@ try:
                 assert 0 < broker.pttl(sec._ADMISSION_KEY) <= 10000
             else:
                 raise AssertionError("independent Redis clients admitted the same SEC slot")
+            sec._pause(broker, 60)
+            sec._pause(peer, 1)
+            assert 10000 < peer.pttl(sec._ADMISSION_KEY) <= 60000
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.
