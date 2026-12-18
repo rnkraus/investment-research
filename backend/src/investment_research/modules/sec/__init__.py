@@ -2,6 +2,8 @@
 
 from typing import Protocol
 
+from investment_research.modules.sec.contracts import SecHistoryFile
+
 
 class SecAccessError(Exception):
     """SEC access is unavailable or the response cannot be used."""
@@ -30,3 +32,5 @@ class SecMetadataReader(Protocol):
     def company_tickers(self) -> dict[str, object]: ...
 
     def submissions(self, cik: str) -> dict[str, object]: ...
+
+    def historical_submissions(self, file: SecHistoryFile) -> dict[str, object]: ...

@@ -1,6 +1,7 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Block 4.2 implements offline parsing of recent filings. The local Step 2 recovery log reached the final
+**Status:** Block 4.3 covers incremental historical submissions with offline tests.
+The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
 
@@ -149,11 +150,12 @@ backoff needs no HTTP request and does not refresh the expiry.
 | Resource | Lifetime | Payload limit |
 | --- | --- | --- |
 | Ticker and exchange directory | 24 hours | One 2 MiB entry |
-| Submissions | 15 minutes | 16 slots of 1 MiB each |
+| Recent and historical submissions combined | 15 minutes | 16 slots of 1 MiB each |
 
 The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
-Redis instance. Redis overhead is additional. The numeric CIK modulo 16 selects
-a submission slot. Collisions can evict a still-fresh entry. Reads check the
+Redis instance. Redis overhead is additional. Add the history file number (zero
+for recent submissions) to the numeric CIK and take modulo 16 to select a slot.
+Collisions can evict a still-fresh entry. Reads check the
 full padded CIK, required columns and aligned lengths before returning data.
 Directory rows must match the field count. See steps 3 and 4 for field validation.
 
@@ -269,8 +271,29 @@ Dates use YYYY-MM-DD and acceptance timestamps require an explicit offset or Z.
 
 A malformed supported filing invalidates the response. The cache treats an invalid
 entry as a miss and rejects invalid fresh responses before storage. An empty list
-of supported filings is valid. Historical files, sorting and pagination remain
-separate work. See [synthetic tests](../backend/tests/unit/test_sec_submissions.py).
+of supported filings is valid. See [synthetic tests](../backend/tests/unit/test_sec_submissions.py).
+
+### Block 4.3 — Historical submissions
+
+The [batch iterator](../backend/src/investment_research/modules/sec/filings.py)
+returns recent filings first. Each subsequent advance reads at most one file from
+`filings.files`, newest end date first, skipping ranges outside the inclusive
+query window. An empty batch can precede more data. Only normal exhaustion means
+completion. Propagate errors to the caller. Row filtering, global sorting and
+pagination belong to block 4.4.
+
+The [SEC submissions API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+advertises historical files by date range. Accept only issuer-matched names of
+the form `CIK##########-submissions-NNN.json` (001–999). Rebuild the fixed
+`data.sec.gov/submissions/` target and reuse the existing admission and retry
+budget per file. Check column alignment, total row count and filing dates
+against the manifest. Cache historical columns with their full file descriptor
+because they lack the recent response's issuer envelope.
+
+Within one traversal, collapse identical supported filings by issuer and accession.
+Reject conflicting metadata. [Offline tests](../backend/tests/unit/test_sec_history.py)
+cover overlap, cache collisions, path validation and failed reads. Live file
+naming and historical payload compatibility remain unverified.
 
 ## Acceptance scenarios
 

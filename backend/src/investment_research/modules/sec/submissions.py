@@ -1,11 +1,16 @@
-"""Decode recent EDGAR submissions without losing column alignment."""
+"""Decode EDGAR submissions without losing column alignment."""
 
 import re
 from datetime import date, datetime
 from typing import get_args
 
 from investment_research.modules.sec import SecAccessError
-from investment_research.modules.sec.contracts import SecFiling, SecForm, normalize_cik
+from investment_research.modules.sec.contracts import (
+    SecFiling,
+    SecForm,
+    SecHistoryFile,
+    normalize_cik,
+)
 
 _FORMS = get_args(SecForm)
 _REQUIRED = {"accessionNumber", "form", "filingDate", "primaryDocument"}
@@ -33,11 +38,65 @@ def _accepted(value: object) -> datetime | None:
 
 def parse_recent_filings(payload: dict[str, object], cik: str) -> tuple[SecFiling, ...]:
     """Validate the requested issuer before interpreting any filing rows."""
+    return parse_submissions(payload, cik)[0]
+
+
+def parse_submissions(
+    payload: dict[str, object], cik: str
+) -> tuple[tuple[SecFiling, ...], tuple[SecHistoryFile, ...]]:
     expected = normalize_cik(cik)
     filings = payload.get("filings")
     if payload.get("cik") != expected or not isinstance(filings, dict):
         raise SecAccessError("Unexpected SEC metadata structure or issuer")
-    return _parse_columns(filings.get("recent"), expected)
+    recent = _parse_columns(filings.get("recent"), expected)
+    files = filings.get("files", [])
+    if not isinstance(files, list) or len(files) > 999:
+        raise SecAccessError("Invalid SEC history manifest")
+    history: dict[int, SecHistoryFile] = {}
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise SecAccessError("Invalid SEC history entry")
+        name = entry.get("name")
+        match = (
+            re.fullmatch(rf"CIK{expected}-submissions-([0-9]{{3}})\.json", name)
+            if isinstance(name, str)
+            else None
+        )
+        if not match:
+            raise SecAccessError("Invalid SEC history filename")
+        try:
+            file = SecHistoryFile(
+                cik=expected,
+                number=int(match[1]),
+                filing_from=_date(entry.get("filingFrom")),
+                filing_to=_date(entry.get("filingTo")),
+                filing_count=entry["filingCount"],
+            )
+        except KeyError, ValueError:
+            raise SecAccessError("Invalid SEC history metadata") from None
+        if history.setdefault(file.number, file) != file:
+            raise SecAccessError("Conflicting SEC history entries")
+    return recent, tuple(
+        sorted(history.values(), key=lambda item: (item.filing_to, item.number), reverse=True)
+    )
+
+
+def parse_historical_filings(
+    payload: dict[str, object], file: SecHistoryFile
+) -> tuple[SecFiling, ...]:
+    """History files contain the column arrays directly, without an issuer envelope."""
+    rows = _parse_columns(payload, file.cik)
+    dates = payload["filingDate"]
+    try:
+        if (
+            not isinstance(dates, list)
+            or len(dates) != file.filing_count
+            or any(not file.filing_from <= _date(value) <= file.filing_to for value in dates)
+        ):
+            raise ValueError
+    except ValueError:
+        raise SecAccessError("SEC history does not match manifest") from None
+    return rows
 
 
 def _parse_columns(columns: object, cik: str) -> tuple[SecFiling, ...]:

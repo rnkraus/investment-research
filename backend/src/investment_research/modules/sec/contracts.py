@@ -140,3 +140,23 @@ class SecFilingQuery(_SecRecord):
         if len(set(self.forms)) != len(self.forms):
             raise ValueError("Duplicate SEC form")
         return self
+
+
+class SecHistoryFile(_SecRecord):
+    """Issuer-bound metadata from filings.files. Never use a provider URL as a target."""
+
+    cik: SecCik
+    number: int = Field(ge=1, le=999)
+    filing_from: date
+    filing_to: date
+    filing_count: int = Field(gt=0)
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Self:
+        if self.filing_from > self.filing_to:
+            raise ValueError("Invalid SEC history range")
+        return self
+
+    @property
+    def filename(self) -> str:
+        return f"CIK{self.cik}-submissions-{self.number:03d}.json"

@@ -23,7 +23,7 @@ from investment_research.modules.sec import (
     SecMetadataReader,
     SecRateLimitedError,
 )
-from investment_research.modules.sec.contracts import normalize_cik
+from investment_research.modules.sec.contracts import SecHistoryFile, normalize_cik
 from investment_research.settings_models import QueueSettings, SecClientSettings
 
 MAX_METADATA_BYTES = 16 * 1024 * 1024
@@ -153,9 +153,16 @@ class SecHttpClient(SecMetadataReader):
         padded = normalize_cik(cik)
         return self._get("data.sec.gov", f"/submissions/CIK{padded}.json", cik=padded)
 
-    def _get(self, host: str, path: str, *, cik: str | None = None) -> dict[str, object]:
+    def historical_submissions(self, file: SecHistoryFile) -> dict[str, object]:
+        return self._get(
+            "data.sec.gov", f"/submissions/{file.filename}", cik=file.cik, history=file
+        )
+
+    def _get(
+        self, host: str, path: str, *, cik: str | None = None, history: SecHistoryFile | None = None
+    ) -> dict[str, object]:
         deadline = monotonic() + self._settings.total_timeout_seconds
-        cache = SecMetadataCache(self._redis, cik)
+        cache = SecMetadataCache(self._redis, cik, history)
         retries = self._settings.max_retries
         attempt = 0
         while True:

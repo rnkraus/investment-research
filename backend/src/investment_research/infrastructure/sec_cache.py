@@ -7,8 +7,12 @@ from redis import Redis
 from redis.exceptions import RedisError
 
 from investment_research.modules.sec import SecAccessError
+from investment_research.modules.sec.contracts import SecHistoryFile
 from investment_research.modules.sec.directory import parse_company_directory
-from investment_research.modules.sec.submissions import parse_recent_filings
+from investment_research.modules.sec.submissions import (
+    parse_historical_filings,
+    parse_recent_filings,
+)
 
 _PREFIX = "investment-research:sec:public:v1"
 # Redis also hosts the broker. Bound payloads even when many issuers are requested.
@@ -26,12 +30,18 @@ class SecMetadataCache:
 
     redis: Redis | None
     cik: str | None = None
+    history: SecHistoryFile | None = None
+
+    def __post_init__(self) -> None:
+        if self.history is not None and self.history.cik != self.cik:
+            raise SecAccessError("SEC history issuer mismatch")
 
     @property
     def key(self) -> str:
         if self.cik is None:
             return f"{_PREFIX}:directory"
-        return f"{_PREFIX}:submissions:{int(self.cik) % _SUBMISSION_SLOTS}"
+        offset = self.history.number if self.history else 0
+        return f"{_PREFIX}:submissions:{(int(self.cik) + offset) % _SUBMISSION_SLOTS}"
 
     @property
     def limit(self) -> int:
@@ -40,6 +50,8 @@ class SecMetadataCache:
     def validate(self, payload: dict[str, object]) -> None:
         if self.cik is None:
             parse_company_directory(payload)
+        elif self.history is not None:
+            parse_historical_filings(payload, self.history)
         else:
             parse_recent_filings(payload, self.cik)
 
@@ -55,6 +67,12 @@ class SecMetadataCache:
             payload = json.loads(text, parse_constant=reject_nonfinite)
             if not isinstance(payload, dict):
                 return None
+            if self.history is not None:
+                if payload.get("history") != self.history.model_dump(mode="json"):
+                    return None
+                payload = payload.get("columns")
+                if not isinstance(payload, dict):
+                    return None
             self.validate(payload)
             return payload
         except RedisError, OSError, ValueError, RecursionError, SecAccessError:
@@ -66,6 +84,8 @@ class SecMetadataCache:
         if self.redis is None:
             return
         try:
+            if self.history is not None:
+                payload = {"history": self.history.model_dump(mode="json"), "columns": payload}
             raw = json.dumps(payload, allow_nan=False, separators=(",", ":")).encode()
             if len(raw) <= self.limit:
                 ttl = 86400 if self.cik is None else 900
