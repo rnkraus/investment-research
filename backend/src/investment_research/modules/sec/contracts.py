@@ -95,23 +95,37 @@ class SecFilingIdentity(_SecRecord):
     accession_number: str = Field(pattern=r"^[0-9]{10}-[0-9]{2}-[0-9]{6}$")
 
 
-class SecFiling(SecFilingIdentity):
-    form: SecForm
+class SecFilingReference(SecFilingIdentity):
+    """Use the date to bound history reads and verify it against the matching row."""
+
     filing_date: date
+
+
+class SecFiling(SecFilingReference):
+    form: SecForm
     report_date: date | None = None
     acceptance_datetime: AwareDatetime | None = None
     primary_document: SecFilename
     primary_document_description: SecDescription | None = None
 
 
-class SecFilingDocument(SecFilingIdentity):
-    """A primary report or exhibit candidate, pending verification against its filing."""
-
+class SecDocumentIdentity(SecFilingIdentity):
     sequence: int = Field(gt=0)
     filename: SecFilename
     document_type: (
         SecForm | Annotated[str, Field(max_length=64, pattern=r"^EX-[0-9]+(?:[.-][A-Za-z0-9]+)*$")]
     )
+
+
+class SecDocumentSelection(SecDocumentIdentity):
+    """Untrusted selection from a previously displayed index."""
+
+    filing_date: date
+
+
+class SecFilingDocument(SecDocumentIdentity):
+    """A primary report or exhibit candidate from the filing index."""
+
     description: SecDescription | None = None
     size_bytes: int | None = Field(default=None, ge=0)
 
@@ -123,6 +137,13 @@ class SecFilingDocument(SecFilingIdentity):
     def is_selectable(self) -> bool:
         """Discovery hint only. Import must independently verify identity and content."""
         return self.size_bytes != 0 and self.filename.lower().endswith((".htm", ".html", ".pdf"))
+
+
+class SecResolvedDocument(_SecRecord):
+    """Provider metadata for the selected document and its parent filing."""
+
+    filing: SecFiling
+    document: SecFilingDocument
 
 
 class SecFilingCursor(SecFilingIdentity):

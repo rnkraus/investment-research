@@ -1,13 +1,21 @@
-"""Read-only issuer discovery for future API and MCP adapters."""
+"""Read-only issuer and filing discovery for future API and MCP adapters."""
 
-from investment_research.modules.sec import SecMetadataReader
+from investment_research.modules.sec import SecAccessError, SecMetadataReader
 from investment_research.modules.sec.contracts import (
     SecCompany,
     SecCompanyPage,
     SecCompanyQuery,
+    SecDocumentSelection,
+    SecFiling,
+    SecFilingDocument,
+    SecFilingPage,
+    SecFilingQuery,
+    SecFilingReference,
     SecResolution,
+    SecResolvedDocument,
 )
 from investment_research.modules.sec.directory import group_listings, parse_company_directory
+from investment_research.modules.sec.filings import iter_filing_batches, list_filings
 from investment_research.modules.sec.lookup import resolve_company, search_companies
 
 
@@ -25,3 +33,65 @@ class SecCompanyService:
 
     def resolve_company(self, query: SecCompanyQuery) -> SecResolution:
         return resolve_company(self._companies(), query)
+
+
+class SecSelectionError(Exception):
+    """The requested filing or selectable document could not be confirmed."""
+
+
+class SecFilingService:
+    """Resolve untrusted identifiers using public metadata only."""
+
+    def __init__(self, reader: SecMetadataReader) -> None:
+        self._reader = reader
+
+    def list_filings(self, query: SecFilingQuery) -> SecFilingPage:
+        return list_filings(self._reader, query)
+
+    def _index(
+        self, reference: SecFilingReference
+    ) -> tuple[SecFiling, tuple[SecFilingDocument, ...]]:
+        query = SecFilingQuery(
+            cik=reference.cik,
+            filed_from=reference.filing_date,
+            filed_to=reference.filing_date,
+        )
+        # Exhaust overlapping files so conflicting rows fail before index access.
+        filing = None
+        for batch in iter_filing_batches(self._reader, query):
+            for row in batch:
+                if (
+                    row.accession_number == reference.accession_number
+                    and row.filing_date == reference.filing_date
+                ):
+                    filing = row
+        if filing is None:
+            raise SecSelectionError("SEC filing not found")
+
+        documents = self._reader.filing_documents(filing)
+        if any(
+            doc.cik != filing.cik or doc.accession_number != filing.accession_number
+            for doc in documents
+        ):
+            raise SecAccessError("SEC index does not belong to filing")
+        return filing, documents
+
+    def list_filing_documents(self, reference: SecFilingReference) -> tuple[SecFilingDocument, ...]:
+        return self._index(reference)[1]
+
+    def resolve_document(self, selection: SecDocumentSelection) -> SecResolvedDocument:
+        reference = SecFilingReference(
+            cik=selection.cik,
+            accession_number=selection.accession_number,
+            filing_date=selection.filing_date,
+        )
+        filing, documents = self._index(reference)
+        for document in documents:
+            if (
+                document.sequence == selection.sequence
+                and document.filename == selection.filename
+                and document.document_type == selection.document_type
+                and document.is_selectable
+            ):
+                return SecResolvedDocument(filing=filing, document=document)
+        raise SecSelectionError("SEC document unavailable or unsupported")

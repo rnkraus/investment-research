@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Block 4.5 covers filing index discovery with offline tests.
+**Status:** Block 4.6 connects filing discovery and selection verification in a read-only service.
 The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
@@ -327,9 +327,26 @@ Return candidates in sequence order, preserving distinct exhibits of the same
 type. Exclude graphics, the full submission text and the separate Data Files table.
 
 The [offline tests](../backend/tests/unit/test_sec_filing_index.py) use synthetic
-6-K and 10-Q examples. Live HTML compatibility remains unverified. Block 4.6
-must resolve the filing from issuer submissions before using the index. Only
-step 5 may fetch a selected original after confirmation.
+6-K and 10-Q examples. Live HTML compatibility remains unverified.
+
+### Block 4.6 — Shared filing service
+
+[SecFilingService](../backend/src/investment_research/modules/sec/application.py)
+exposes three read operations for future API and MCP adapters.
+
+- `list_filings` returns the filtered page without requesting a filing index.
+- `list_filing_documents` checks the issuer, accession and filing date against
+  recent submissions and every historical file covering that day. It uses
+  the confirmed filing to read the index and includes unsupported candidates
+  with their selection status.
+- `resolve_document` repeats those checks and reads the index again. It requires
+  a selectable entry matching the sequence, filename and document type together.
+  The result contains the filing and document metadata supplied by the reader.
+
+An unconfirmed or unsupported selection raises `SecSelectionError`. Provider
+errors and inconsistent metadata remain `SecAccessError` failures. The result
+does not authorize an import. Step 5 owns workspace checks, explicit confirmation
+and original download. See [service tests](../backend/tests/unit/test_sec_filing_service.py).
 
 ## Acceptance scenarios
 
