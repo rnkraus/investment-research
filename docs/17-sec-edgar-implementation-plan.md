@@ -5,8 +5,9 @@ selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
 delivery, transfer, reservation, PDF capture, worker execution, status reads,
-selective recovery, opt-in HTTP routes and purge fencing through block 5.11. Product
-activation, live transfer, HTML processing and the website remain pending.
+selective recovery, opt-in HTTP routes, purge fencing and the offline checks
+through block 5.12. Product activation, live transfer, HTML processing and
+the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -1077,6 +1078,37 @@ cover joint issuers, delayed delivery, rollback, scoped replay, partial jobs
 and fresh capture. [Migration tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
 cover schema and downgrade protection. Block 5.12 exercises the full local
 runtime before any separate live diagnostic.
+
+### Block 5.12 — Offline SEC runtime verification
+
+Run the existing CI commands from `backend/` with Docker available.
+
+1. `uv run --locked python -m scripts.verify_postgres` includes the
+   [30-filing scenario](../backend/tests/integration/test_sec_execution_postgresql.py).
+   Submit 60 interleaved exhibits, deliver every job twice, and expect a single
+   submissions fetch and one index fetch per filing. A simulated missing index
+   affects two positions only. The other exhibits are disabled HTML. No original
+   should be requested. This case uses a simulated broker and Redis admission.
+2. `uv run --locked python -m scripts.verify_queue_recovery` runs the
+   [SEC probe](../backend/scripts/sec_import_probe.py) after the M1 HTTP outage
+   check. Stop the disposable scheduler and default consumer first. A one-off
+   worker container runs a loopback FastAPI server and an embedded solo Celery
+   worker on the real Redis broker. The SEC HTTPS connection accepts only
+   synthetic metadata and the repository PDF. Use an isolated Redis admission
+   key to avoid the earlier cooldown test. Keep PostgreSQL, SeaweedFS, parser,
+   outbox delivery and credential-free M1 indexing in the path.
+3. Require a partial result for a 6-K HTML primary and PDF exhibit. Verify zero
+   HTML transfer, one PDF retry following HTTP 503, exact original bytes, issuer
+   provenance, a single searchable processing run, reuse without redownload,
+   removal from storage, and rejected replay of both retired keys. Require
+   `SEC offline import, retry, deduplication and purge verified.` and a successful
+   command exit including Compose cleanup.
+
+The [separate diagnostic tests](../backend/tests/unit/test_sec_import_probe.py)
+use synthetic HTTP and simulated admission without storage or archive access.
+Check metrics, invalid media and length, redirect rejection, response closure
+and absence of staged HTML. The live diagnostic remains a separate opt-in
+step. Keep both production SEC entry points disabled.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

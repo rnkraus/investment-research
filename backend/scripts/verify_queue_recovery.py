@@ -54,6 +54,7 @@ COMPOSE_M1_FILE = REPOSITORY_ROOT / "compose.m1-acceptance.yaml"
 FIXTURE_PDF = (
     REPOSITORY_ROOT / "fixtures/m0_0/documents/northstar-grid-analytics-fy2025-earnings-brief.pdf"
 )
+SEC_IMPORT_PROBE = BACKEND_ROOT / "scripts/sec_import_probe.py"
 EXPIRED_EXECUTION_PROBE = BACKEND_ROOT / "scripts/queue_expired_execution_probe.py"
 POSTGRES_DATABASE = "investment_research"
 POSTGRES_USER = "investment_research"
@@ -863,7 +864,10 @@ def verify_queue_recovery() -> int:
     if find_docker_executable() is None:
         print("Docker is required for queue recovery verification.", file=sys.stderr)
         return 127
-    if not all(path.is_file() for path in (FIXTURE_PDF, EXPIRED_EXECUTION_PROBE, COMPOSE_M1_FILE)):
+    if not all(
+        path.is_file()
+        for path in (FIXTURE_PDF, EXPIRED_EXECUTION_PROBE, COMPOSE_M1_FILE, SEC_IMPORT_PROBE)
+    ):
         print(
             "A required fixture, probe, or M1 acceptance override is unavailable.", file=sys.stderr
         )
@@ -1189,6 +1193,36 @@ def verify_queue_recovery() -> int:
                 engine=engine,
                 api_port=api_port,
                 fixture_pdf=FIXTURE_PDF,
+            )
+            # Only the disposable SEC-enabled consumer may receive these tasks.
+            run_command(
+                "Stop isolated default consumers before SEC verification",
+                [*http_compose_command, "stop", "scheduler", "worker"],
+                environment=compose_environment,
+            )
+            run_command(
+                "Verify offline SEC import and permanent deletion",
+                [
+                    *http_compose_command,
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "--entrypoint",
+                    "/app/.venv/bin/python",
+                    "--volume",
+                    f"{SEC_IMPORT_PROBE}:/verification-sec-import.py:ro",
+                    "--volume",
+                    f"{FIXTURE_PDF}:/verification-fixture.pdf:ro",
+                    "--volume",
+                    f"{REPOSITORY_ROOT / 'config' / 'rag.toml'}:/config/rag.toml:ro",
+                    "--env",
+                    "INVESTMENT_RESEARCH_API_HOST=0.0.0.0",
+                    "--env",
+                    "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1",
+                    "worker",
+                    "/verification-sec-import.py",
+                ],
+                environment=compose_environment,
             )
         except (
             ComposeHealthVerificationError,

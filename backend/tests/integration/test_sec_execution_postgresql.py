@@ -1,6 +1,7 @@
 """Canonical SEC execution and repair with a simulated broker and synthetic originals."""
 
-from datetime import UTC, datetime, timedelta
+import json
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -9,12 +10,14 @@ import pytest
 from sqlalchemy import Engine, select
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure import sec
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
+from investment_research.infrastructure.database.sec_status import PostgresSecImportMonitor
 from investment_research.infrastructure.database.session import create_session_factory
 from investment_research.infrastructure.database.unit_of_work import (
     create_capture_unit_of_work_factory,
@@ -25,7 +28,9 @@ from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.application import CaptureDocumentService
 from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.sec import SecOperationBudgetError
+from investment_research.modules.sec.application import SecFilingService
 from investment_research.modules.sec.confirmation import ConfirmSecImportService
+from investment_research.modules.sec.contracts import SecDocumentSelection
 from investment_research.modules.sec.execution import ExecuteSecFilingService, FilingLeaseLostError
 from investment_research.modules.sec.import_contracts import SecImportRequest
 from investment_research.modules.sec.persistence import (
@@ -35,12 +40,14 @@ from investment_research.modules.sec.persistence import (
     SecImportJobRow,
 )
 from investment_research.modules.sec.sources import SecSourceClaim, SecSourceWork
+from scripts.sec_import_probe import CIK, SUBMISSIONS, OfflineEdgar
 from tests.fakes import RecordingProcessingDispatcher
 from tests.integration.test_sec_capture_postgresql import BODY
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_sources_postgresql import service
 from tests.unit.test_sec_download import target
 from tests.unit.test_sec_filing_service import SELECTION
+from tests.unit.test_sec_retries import Scenario
 
 
 @pytest.mark.parametrize("scenario", ["capture", "abandon", "retry", "exhaust"])
@@ -182,3 +189,96 @@ def test_only_pending_items_are_resolved_again(integration_database_engine: Engi
             ("FAILED", "INVALID_ORIGINAL", 1),
             ("FAILED", "SELECTION_INVALID", 1),
         ]
+
+
+def test_thirty_filing_budgets_and_one_failed_index(
+    integration_database_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = integration_database_engine
+    context = workspace(engine)
+    sessions = create_session_factory(engine)
+    numbers = [f"0000098765-26-{i:06d}" for i in range(1, 31)]
+    day = date(2026, 3, 1)
+    replies: dict[str, tuple[int, str, bytes]] = {}
+    for accession in numbers:
+        root = f"/Archives/edgar/data/{int(CIK)}/{accession.replace('-', '')}/"
+        url = root + accession + "-index.htm"
+        html = (
+            "<table class='tableFile' summary='Document Format Files'>"
+            "<tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>"
+        )
+        for seq, kind in enumerate(("6-K", "EX-99.1", "EX-99.2"), 1):
+            html += (
+                f"<tr><td>{seq}</td><td>Test</td><td><a href='{root}doc{seq}.htm'>"
+                f"doc{seq}.htm</a></td><td>{kind}</td><td>17</td></tr>"
+            )
+        replies[url] = (
+            (404, "text/plain", b"Missing")
+            if accession == numbers[7]
+            else (200, "text/html", (html + "</table>").encode())
+        )
+    recent = {
+        "form": ["6-K"] * 30,
+        "accessionNumber": numbers,
+        "filingDate": [day.isoformat()] * 30,
+        "primaryDocument": ["doc1.htm"] * 30,
+    }
+    replies[SUBMISSIONS] = (
+        200,
+        "application/json",
+        json.dumps({"cik": CIK, "filings": {"recent": recent}}).encode(),
+    )
+
+    class Batch(OfflineEdgar):
+        def _reply(self, path: str) -> tuple[int, str, bytes]:
+            return replies[path]
+
+    scenario = Scenario(monkeypatch)
+    transport = Batch(b"unused")
+    monkeypatch.setattr(sec, "HTTPSConnection", transport.connection)
+    manifest = SecImportRequest(
+        request_id=uuid4(),
+        selections=tuple(
+            SecDocumentSelection(
+                cik=CIK,
+                accession_number=number,
+                filing_date=day,
+                filename=f"doc{seq}.htm",
+                sequence=seq,
+                document_type=f"EX-99.{seq - 1}",
+            )
+            for seq in (2, 3)
+            for number in numbers
+        ),
+    )
+    job = ConfirmSecImportService(create_sec_admission_factory(sessions)).confirm(context, manifest)
+    publisher = Mock(publish_sec_filing=Mock())
+    publisher.is_ready.return_value = True
+    drain = DrainOutboxService(
+        create_outbox_delivery_unit_of_work_factory(sessions, enable_sec_delivery=True), publisher
+    )
+    for _ in range(2):
+        drain.drain(context)
+    assert publisher.publish_sec_filing.call_count == 30
+    reserve, capture = Mock(), Mock()
+    worker = ExecuteSecFilingService(
+        PostgresFilingExecution(sessions),
+        SecFilingService(scenario.client),
+        reserve,
+        capture,
+        DocumentCategory.EARNINGS_BRIEF,
+    )
+    for delivery in publisher.publish_sec_filing.call_args_list:
+        worker.execute(context, delivery.args[0])
+        worker.execute(context, delivery.args[0])
+    snapshot = PostgresSecImportMonitor(sessions).read(context, job)
+    assert snapshot.progress.failed == 60
+    assert [entry.error for entry in snapshot.items] == [
+        "SOURCE_UNAVAILABLE" if i in (7, 37) else "UNSUPPORTED_FORMAT" for i in range(60)
+    ]
+    assert all(entry.attempts == 1 for entry in snapshot.items)
+    assert transport.calls == {path: 1 for path in replies}
+    assert scenario.reserve.call_count == 31
+    transport.verify_closed()
+    reserve.reserve.assert_not_called()
+    capture.capture.assert_not_called()
