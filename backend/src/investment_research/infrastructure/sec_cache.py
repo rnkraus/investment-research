@@ -8,6 +8,7 @@ from redis.exceptions import RedisError
 
 from investment_research.modules.sec import SecAccessError
 from investment_research.modules.sec.directory import parse_company_directory
+from investment_research.modules.sec.submissions import parse_recent_filings
 
 _PREFIX = "investment-research:sec:public:v1"
 # Redis also hosts the broker. Bound payloads even when many issuers are requested.
@@ -17,21 +18,6 @@ _MIB = 1024 * 1024
 
 def reject_nonfinite(value: str) -> object:
     raise ValueError("Non-finite JSON number")
-
-
-def _valid_submissions(payload: dict[str, object], cik: str) -> bool:
-    filings = payload.get("filings")
-    if payload.get("cik") != cik or not isinstance(filings, dict):
-        return False
-    recent = filings.get("recent")
-    if not isinstance(recent, dict):
-        return False
-    accessions = recent.get("accessionNumber")
-    return (
-        isinstance(accessions, list)
-        and {"form", "filingDate", "primaryDocument"}.issubset(recent)
-        and all(isinstance(col, list) and len(col) == len(accessions) for col in recent.values())
-    )
 
 
 @dataclass(frozen=True)
@@ -54,8 +40,8 @@ class SecMetadataCache:
     def validate(self, payload: dict[str, object]) -> None:
         if self.cik is None:
             parse_company_directory(payload)
-        elif not _valid_submissions(payload, self.cik):
-            raise SecAccessError("Unexpected SEC metadata structure or issuer")
+        else:
+            parse_recent_filings(payload, self.cik)
 
     def read(self) -> dict[str, object] | None:
         if self.redis is None:

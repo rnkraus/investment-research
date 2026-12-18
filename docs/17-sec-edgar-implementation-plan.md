@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4.1 complete for offline filing contracts. The local Step 2 recovery log reached the final
+**Status:** Block 4.2 implements offline parsing of recent filings. The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
 
@@ -92,8 +92,8 @@ supports the SEC [ticker and exchange directory](https://www.sec.gov/search-fili
 and [submissions by CIK](https://www.sec.gov/search-filings/edgar-application-programming-interfaces).
 The [HTTPS adapter](../backend/src/investment_research/infrastructure/sec.py) builds
 fixed GET targets, pads positive CIKs to ten digits and rejects redirects.
-Each attempt expects a JSON object of at most 16 MiB. Steps 3 and 4 will validate
-the issuer and filing fields before use.
+Each attempt expects a JSON object of at most 16 MiB. The directory and recent
+filing parsers validate the corresponding records before caching.
 
 `SecClientSettings` requires a contact email for the identifying User-Agent.
 Connect and read timeouts default to 5 and 30 seconds. No application startup
@@ -155,8 +155,7 @@ The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
 Redis instance. Redis overhead is additional. The numeric CIK modulo 16 selects
 a submission slot. Collisions can evict a still-fresh entry. Reads check the
 full padded CIK, required columns and aligned lengths before returning data.
-Directory rows must match the field count. Field-level interpretation follows
-in steps 3 and 4.
+Directory rows must match the field count. See steps 3 and 4 for field validation.
 
 Invalid entries and read failures count as misses. Fresh access still requires
 Redis admission. Only successful, structurally valid responses are eligible for
@@ -258,6 +257,20 @@ unknown or positive size are marked selectable. This hint cannot authorize impor
 The index reader must still verify membership and the primary filename against
 the filing. Import must verify the original content separately.
 See [offline contract tests](../backend/tests/unit/test_sec_filing_contracts.py).
+
+### Block 4.2 — Recent submissions
+
+The [submissions parser](../backend/src/investment_research/modules/sec/submissions.py)
+checks the requested CIK and requires aligned arrays throughout `filings.recent`,
+including additional columns. It preserves provider order and skips out-of-scope
+forms without shifting row indices. Missing, null or empty optional report dates,
+acceptance timestamps and primary document descriptions become absent values.
+Dates use YYYY-MM-DD and acceptance timestamps require an explicit offset or Z.
+
+A malformed supported filing invalidates the response. The cache treats an invalid
+entry as a miss and rejects invalid fresh responses before storage. An empty list
+of supported filings is valid. Historical files, sorting and pagination remain
+separate work. See [synthetic tests](../backend/tests/unit/test_sec_submissions.py).
 
 ## Acceptance scenarios
 
