@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 3 complete for offline backend lookup. The local Step 2 recovery log reached the final
+**Status:** Step 4.1 complete for offline filing contracts. The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
 
@@ -240,6 +240,24 @@ the HTTP adapter with synthetic responses and simulated Redis, including reuse
 across clients. Backend and frontend checks passed. Live directory compatibility
 and interactive search performance remain unverified. Website integration belongs
 to step 8 and the read-only MCP adapter to P3.5.
+
+## Step 4 — Filing discovery
+
+### Block 4.1 — Filing, document and filter contracts
+
+The [immutable records](../backend/src/investment_research/modules/sec/contracts.py)
+pair the issuer CIK with the dashed accession number. Its prefix may belong to a
+filing agent. Keep the filing date separate from the optional reporting date and
+timezone-aware acceptance time. The five supported forms exclude amendments.
+An empty form filter includes all five. Date bounds are inclusive and the page
+limit defaults to 25 (range 1–100).
+
+Document candidates carry their own sequence and single-component filename.
+The form or exhibit type determines the role. Only HTML and PDF candidates with
+unknown or positive size are marked selectable. This hint cannot authorize import.
+The index reader must still verify membership and the primary filename against
+the filing. Import must verify the original content separately.
+See [offline contract tests](../backend/tests/unit/test_sec_filing_contracts.py).
 
 ## Acceptance scenarios
 

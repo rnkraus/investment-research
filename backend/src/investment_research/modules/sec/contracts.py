@@ -1,8 +1,9 @@
 """Immutable public EDGAR identities, independent of workspace company records."""
 
-from typing import Annotated, Literal
+from datetime import date
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from investment_research.modules.companies.domain import CompanyName, CompanyTicker
 
@@ -77,3 +78,65 @@ class UnknownIssuer(_SecRecord):
 
 
 SecResolution = ResolvedIssuer | AmbiguousIssuer | UnknownIssuer
+
+
+SecForm = Literal["10-K", "10-Q", "8-K", "20-F", "6-K"]
+SecFilename = Annotated[
+    str, Field(max_length=255, pattern=r"^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$")
+]
+SecDescription = Annotated[str, Field(min_length=1, max_length=1024)]
+
+
+class SecFilingIdentity(_SecRecord):
+    """The accession prefix can identify a filing agent rather than the issuer."""
+
+    cik: SecCik
+    accession_number: str = Field(pattern=r"^[0-9]{10}-[0-9]{2}-[0-9]{6}$")
+
+
+class SecFiling(SecFilingIdentity):
+    form: SecForm
+    filing_date: date
+    report_date: date | None = None
+    acceptance_datetime: AwareDatetime | None = None
+    primary_document: SecFilename
+    primary_document_description: SecDescription | None = None
+
+
+class SecFilingDocument(SecFilingIdentity):
+    """A primary report or exhibit candidate, pending verification against its filing."""
+
+    sequence: int = Field(gt=0)
+    filename: SecFilename
+    document_type: (
+        SecForm | Annotated[str, Field(max_length=64, pattern=r"^EX-[0-9]+(?:[.-][A-Za-z0-9]+)*$")]
+    )
+    description: SecDescription | None = None
+    size_bytes: int | None = Field(default=None, ge=0)
+
+    @property
+    def is_primary(self) -> bool:
+        return not self.document_type.startswith("EX-")
+
+    @property
+    def is_selectable(self) -> bool:
+        """Discovery hint only. Import must independently verify identity and content."""
+        return self.size_bytes != 0 and self.filename.lower().endswith((".htm", ".html", ".pdf"))
+
+
+class SecFilingQuery(_SecRecord):
+    """Empty forms include all supported forms. Both filing date bounds are inclusive."""
+
+    cik: SecCik
+    forms: tuple[SecForm, ...] = ()
+    filed_from: date | None = None
+    filed_to: date | None = None
+    limit: int = Field(default=25, ge=1, le=100)
+
+    @model_validator(mode="after")
+    def validate_filters(self) -> Self:
+        if self.filed_from and self.filed_to and self.filed_from > self.filed_to:
+            raise ValueError("Invalid filing date range")
+        if len(set(self.forms)) != len(self.forms):
+            raise ValueError("Duplicate SEC form")
+        return self
