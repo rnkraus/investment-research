@@ -4,8 +4,8 @@
 selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
-delivery, transfer, reservation, PDF capture and internal worker execution
-through block 5.8. Product activation, live transfer, HTML processing and the
+delivery, transfer, reservation, PDF capture, worker execution, status reads
+and selective recovery through block 5.9. Product activation, live transfer, HTML processing and the
 website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -799,7 +799,7 @@ takes a trusted workspace context and a validated request. Import sequences
 must fit a signed 64-bit integer. The [PostgreSQL adapter](../backend/src/investment_research/infrastructure/database/sec_admission.py)
 serializes admission per workspace with a transaction-scoped advisory lock.
 Under READ COMMITTED, a separate lookup after lock acquisition observes the
-preceding admission. Future recovery must use the same lock.
+preceding admission. Manual recovery takes the same lock.
 
 1. Look up the request UUID in the workspace. Return the original import ID
    for an identical fingerprint even at capacity. Reject changed selections.
@@ -959,13 +959,49 @@ deletion safety and the later acceptance gates are verified.
 the start of each delivery sequence. Each execution allows three publication
 generations. Only SEC permits up to 1,200 generations per filing (100 positions,
 three automatic attempts plus one reserved for manual recovery, three deliveries
-each). Manual recovery and status access are separate work. Rollback refuses
+each). Rollback refuses
 active leases or incompatible continuation state.
 
 [Unit coverage](../backend/tests/unit/test_sec_execution.py) and
 [PostgreSQL scenarios](../backend/tests/integration/test_sec_execution_postgresql.py)
 use synthetic data, including duplicate delivery, cooldown, exhaustion,
 abandoned reservations and independent checkpoints.
+
+### Block 5.9 — Read import progress and retry selected failures
+
+The internal [status service](../backend/src/investment_research/modules/sec/import_status.py)
+takes a trusted workspace and import UUID. Missing and foreign jobs have the
+same outcome. The [PostgreSQL adapter](../backend/src/investment_research/infrastructure/database/sec_status.py)
+uses one read statement to return positions in confirmation order, attempt
+counts, safe errors, automatic retry times and manual eligibility. Derive
+totals and overall state from those items. Polling does not enqueue work.
+
+For captured and reused items, show the current processing state of the
+exact active version separately. Processing failure does not invalidate
+capture or enable another download. Suppress identifiers and return
+`SOURCE_UNAVAILABLE` for inactive bindings. This read guard does not replace
+the purge integration required before activation.
+
+- Accept 1–100 distinct zero-based positions. Retry only `FAILED` items
+  with `ATTEMPTS_EXHAUSTED` in an unleased filing with no open items.
+  Successful, permanently failed and automatically deferred positions
+  cannot be restarted. Reject invalid selections atomically.
+- Serialize with confirmation, lock the job's filings in stable order,
+  recheck eligibility and enforce the two-job limit when reopening a job.
+  A job already open through another filing retains its place. The status
+  flag describes item eligibility. Workspace capacity is checked on submission.
+- Consume one manual allowance per selected item and stage one successor per
+  affected filing in the same transaction. Keep the original confirmation,
+  attempts and cumulative byte charges. Replayed positions with a consumed
+  allowance do nothing. Even if broker delivery failed before any worker
+  attempt, manual recovery authorizes just one execution.
+
+[Unit tests](../backend/tests/unit/test_sec_import_status.py) cover selection
+validation, snapshots and replay. [PostgreSQL tests](../backend/tests/integration/test_sec_import_status_postgresql.py)
+cover concurrency, isolation, recovery and rollback. The
+[capture tests](../backend/tests/integration/test_sec_capture_postgresql.py)
+check processing status for both new and reused originals.
+HTTP routes and website controls remain pending.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

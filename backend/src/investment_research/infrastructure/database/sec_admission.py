@@ -29,12 +29,7 @@ def create_sec_admission_factory(session_factory: SessionFactory) -> AdmissionFa
     @contextmanager
     def admit(context: WorkspaceContext) -> Iterator[SecImportAdmission]:
         with transactional_session(session_factory) as session:
-            # At READ COMMITTED the next statement sees the previous lock holder's commit.
-            digest = blake2b(
-                context.workspace_id.bytes, digest_size=8, person=b"sec-admission"
-            ).digest()
-            key = int.from_bytes(digest, byteorder="big", signed=True)
-            session.execute(select(func.pg_advisory_xact_lock(key)))
+            lock_admission_workspace(session, context.workspace_id)
             yield _Admission(session, context.workspace_id)
 
     return admit
@@ -55,13 +50,7 @@ class _Admission:
         return None if job is None else (job.id, job.fingerprint)
 
     def count_open_jobs(self) -> int:
-        item = SecImportItemRow
-        return self._session.execute(
-            select(func.count(item.job_id.distinct())).where(
-                item.workspace_id == self._workspace_id,
-                item.status.in_(("PENDING", "RUNNING", "RETRY_WAIT")),
-            )
-        ).scalar_one()
+        return count_open_imports(self._session, self._workspace_id)
 
     def add(self, import_id: UUID, request: SecImportRequest) -> None:
         created_at = datetime.now(UTC)
@@ -108,3 +97,20 @@ class _Admission:
                     document_type=selection.document_type,
                 )
             )
+
+
+def lock_admission_workspace(session: Session, workspace_id: UUID) -> None:
+    # At READ COMMITTED the next statement sees the previous lock holder's commit.
+    digest = blake2b(workspace_id.bytes, digest_size=8, person=b"sec-admission").digest()
+    key = int.from_bytes(digest, byteorder="big", signed=True)
+    session.execute(select(func.pg_advisory_xact_lock(key)))
+
+
+def count_open_imports(session: Session, workspace_id: UUID) -> int:
+    item = SecImportItemRow
+    return session.execute(
+        select(func.count(item.job_id.distinct())).where(
+            item.workspace_id == workspace_id,
+            item.status.in_(("PENDING", "RUNNING", "RETRY_WAIT")),
+        )
+    ).scalar_one()

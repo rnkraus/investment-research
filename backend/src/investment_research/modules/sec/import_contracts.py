@@ -5,10 +5,16 @@ from hashlib import sha256
 from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.sec.contracts import SecDocumentSelection, SecFilingReference
-from investment_research.modules.sec.import_limits import MAX_IMPORT_ITEMS, MAX_MANIFEST_BYTES
+from investment_research.modules.sec.import_limits import (
+    MAX_AUTOMATIC_ATTEMPTS,
+    MAX_IMPORT_ITEMS,
+    MAX_MANIFEST_BYTES,
+    MAX_MANUAL_RECOVERIES,
+)
 from investment_research.modules.sec.selections import group_selections
 
 
@@ -185,4 +191,49 @@ class SecImportJob(_ImportRecord):
     def validate_item_count(self) -> Self:
         if len(self.request.selections) != len(self.result.items):
             raise ValueError("SEC import outcomes must cover every selection")
+        return self
+
+
+class SecImportRetry(_ImportRecord):
+    """Explicit selection of original zero-based positions, never replacement metadata."""
+
+    positions: tuple[int, ...] = Field(min_length=1, max_length=MAX_IMPORT_ITEMS)
+
+    @model_validator(mode="after")
+    def validate_positions(self) -> Self:
+        if len(set(self.positions)) != len(self.positions) or any(
+            not 0 <= position < MAX_IMPORT_ITEMS for position in self.positions
+        ):
+            raise ValueError("Invalid SEC recovery positions")
+        return self
+
+
+class SecImportStatusItem(SecImportItem):
+    """Read model only. Archive capture and downstream processing are independent."""
+
+    position: int = Field(ge=0, lt=MAX_IMPORT_ITEMS)
+    attempts: int = Field(ge=0, le=MAX_AUTOMATIC_ATTEMPTS + MAX_MANUAL_RECOVERIES)
+    manual_recoveries: int = Field(ge=0, le=MAX_MANUAL_RECOVERIES)
+    retry_at: AwareDatetime | None
+    processing_state: ProcessingState | None
+    can_retry: bool
+
+    @model_validator(mode="after")
+    def validate_snapshot(self) -> Self:
+        if (self.status == "RETRY_WAIT") != (self.retry_at is not None):
+            raise ValueError("Invalid SEC retry time")
+        if self.processing_state is not None and self.document_version_id is None:
+            raise ValueError("Processing requires a captured version")
+        if self.attempts > MAX_AUTOMATIC_ATTEMPTS + self.manual_recoveries:
+            raise ValueError("Invalid SEC attempt count")
+        return self
+
+
+class SecImportSnapshot(SecImportResult):
+    items: tuple[SecImportStatusItem, ...] = Field(min_length=1, max_length=MAX_IMPORT_ITEMS)
+
+    @model_validator(mode="after")
+    def validate_order(self) -> Self:
+        if any(position != item.position for position, item in enumerate(self.items)):
+            raise ValueError("Incomplete SEC import snapshot")
         return self

@@ -98,7 +98,9 @@ def _begin(item: SecImportItemRow, now: datetime) -> None:
 def _failure(item: SecImportItemRow, error: SecImportError, delay: int, now: datetime) -> None:
     if item.status != "RUNNING" or item.reserved_bytes:
         raise FilingLeaseLostError
-    if delay and item.attempts < MAX_AUTOMATIC_ATTEMPTS + item.manual_recoveries:
+    # A lost publication can exhaust delivery before the first worker attempt.
+    # Explicit recovery still authorizes only one execution.
+    if delay and not item.manual_recoveries and item.attempts < MAX_AUTOMATIC_ATTEMPTS:
         item.status = "RETRY_WAIT"
         item.error = error
         item.retry_at = now + timedelta(seconds=delay)
@@ -117,6 +119,15 @@ def _finish(session: Session, filing: SecImportFilingRow, now: datetime, delay: 
     if not remaining:
         return
     due = max(now + timedelta(seconds=delay), min(item.retry_at or now for item in remaining))
+    schedule_filing(session, filing, now, due)
+
+
+def schedule_filing(
+    session: Session, filing: SecImportFilingRow, now: datetime, due: datetime
+) -> None:
+    """Stage a fresh bounded delivery sequence under the filing lock."""
+    if filing.lease_token is not None:
+        raise FilingLeaseLostError
     successor = OutboxEvent.for_sec_filing(
         workspace_id=filing.workspace_id,
         filing_id=filing.id,

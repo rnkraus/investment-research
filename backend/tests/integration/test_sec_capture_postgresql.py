@@ -15,6 +15,7 @@ from investment_research.infrastructure.database.sec_capture import (
     SecArchiveCapture,
     SecCaptureRolledBackError,
 )
+from investment_research.infrastructure.database.sec_status import PostgresSecImportMonitor
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     create_session_factory,
@@ -38,6 +39,7 @@ from investment_research.modules.documents.ports import (
     CaptureUnitOfWork,
 )
 from investment_research.modules.processing.persistence import ProcessingRunRow
+from investment_research.modules.sec.import_status import SecImportStatusService
 from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
     SecImportFilingRow,
@@ -185,6 +187,7 @@ def test_sec_capture_transaction(
         job = session.scalars(
             select(SecImportJobRow).where(SecImportJobRow.workspace_id == scope)
         ).one()
+        captured_id = job.id
         assert (job.reserved_bytes, job.charged_bytes) == (0, len(BODY) + 32)
         captured_item = session.get(SecImportItemRow, (scope, job.id, 0))
         assert captured_item is not None
@@ -219,3 +222,19 @@ def test_sec_capture_transaction(
                 OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
             )
         ).all() == [result.processing_run_id]
+
+        reused_id = session.scalars(
+            select(SecImportJobRow.id).where(
+                SecImportJobRow.workspace_id == scope, SecImportJobRow.id != captured_id
+            )
+        ).one()
+    monitor = SecImportStatusService(PostgresSecImportMonitor(sessions))
+    for job_id, expected in ((captured_id, "CAPTURED"), (reused_id, "ALREADY_PRESENT")):
+        snapshot = monitor.status(context, job_id)
+        assert snapshot.progress.status == "COMPLETED"
+        entry = snapshot.items[0]
+        assert entry.status == expected and not entry.can_retry
+        assert entry.document_id == result.document_id
+        assert entry.document_version_id == result.document_version_id
+        assert entry.processing_state == result.state
+    assert download.calls == 1
