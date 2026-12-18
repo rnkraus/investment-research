@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Block 4.3 covers incremental historical submissions with offline tests.
+**Status:** Block 4.4 covers filtered filing pages with offline tests.
 The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
@@ -294,6 +294,22 @@ Within one traversal, collapse identical supported filings by issuer and accessi
 Reject conflicting metadata. [Offline tests](../backend/tests/unit/test_sec_history.py)
 cover overlap, cache collisions, path validation and failed reads. Live file
 naming and historical payload compatibility remain unverified.
+
+### Block 4.4 — Filtered filing pages
+
+[`list_filings`](../backend/src/investment_research/modules/sec/filings.py)
+matches any selected form within the inclusive filing date range. Order by
+filing date and then accession number, both descending. Read overlapping
+history files through the last page item's date, including ties. Stop early
+once the page order is settled and at least one further match is known.
+Sparse filters can require all relevant files. No total count is computed.
+
+Pass `next_cursor` as `after` to resume strictly after the last returned item.
+The cursor binds the issuer, unordered form selection and date bounds. Page
+size may change. The fingerprint detects filter mismatches and grants no
+authority. Each request reads available metadata independently. Refresh from
+the first page to see newer filings or corrections. See the [pagination
+tests](../backend/tests/unit/test_sec_filing_pages.py).
 
 ## Acceptance scenarios
 

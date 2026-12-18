@@ -1,6 +1,7 @@
 """Immutable public EDGAR identities, independent of workspace company records."""
 
 from datetime import date
+from hashlib import sha256
 from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
@@ -124,6 +125,19 @@ class SecFilingDocument(SecFilingIdentity):
         return self.size_bytes != 0 and self.filename.lower().endswith((".htm", ".html", ".pdf"))
 
 
+class SecFilingCursor(SecFilingIdentity):
+    """Exclusive position in descending filing date and accession order."""
+
+    version: Literal["sec-filings-v1"] = "sec-filings-v1"
+    filing_date: date
+    filter_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class SecFilingPage(_SecRecord):
+    items: tuple[SecFiling, ...] = Field(max_length=100)
+    next_cursor: SecFilingCursor | None = None
+
+
 class SecFilingQuery(_SecRecord):
     """Empty forms include all supported forms. Both filing date bounds are inclusive."""
 
@@ -132,6 +146,13 @@ class SecFilingQuery(_SecRecord):
     filed_from: date | None = None
     filed_to: date | None = None
     limit: int = Field(default=25, ge=1, le=100)
+    after: SecFilingCursor | None = None
+
+    @property
+    def filter_fingerprint(self) -> str:
+        forms = ",".join(sorted(self.forms))
+        filters = f"{self.cik}|{forms}|{self.filed_from}|{self.filed_to}"
+        return sha256(filters.encode("ascii")).hexdigest()
 
     @model_validator(mode="after")
     def validate_filters(self) -> Self:
@@ -139,6 +160,13 @@ class SecFilingQuery(_SecRecord):
             raise ValueError("Invalid filing date range")
         if len(set(self.forms)) != len(self.forms):
             raise ValueError("Duplicate SEC form")
+        if self.after is not None and (
+            self.after.cik != self.cik
+            or self.after.filter_fingerprint != self.filter_fingerprint
+            or (self.filed_from and self.after.filing_date < self.filed_from)
+            or (self.filed_to and self.after.filing_date > self.filed_to)
+        ):
+            raise ValueError("SEC cursor does not match filing filters")
         return self
 
 
