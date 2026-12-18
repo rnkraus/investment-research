@@ -3,8 +3,9 @@
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
 selection of multiple documents across filings. Block 4.12 verified the live
 metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
-HTML isolation and staged live acceptance. Website integration, original downloads, import jobs
-and HTML processing remain pending.
+HTML isolation and staged live acceptance. Step 5 implements internal confirmation,
+delivery and bounded transfer through block 5.5. Worker execution, archive
+integration, live transfer, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -810,9 +811,63 @@ preceding admission. Future recovery must use the same lock.
 [Unit tests](../backend/tests/unit/test_sec_confirmation.py) cover decision order,
 commit failure and sequence limits. [Integration tests](../backend/tests/integration/test_sec_confirmation_postgresql.py)
 cover concurrency, isolation, grouping, capacity and rollback.
-No product endpoint or worker invokes confirmation yet. Block 5.4 must add
-filing delivery intents inside this transaction for new jobs only. Byte
-settlement, capture and purge fencing remain required before activation.
+No product endpoint invokes confirmation yet.
+
+### Block 5.4 — Filing outbox and Celery transport
+
+[Migration 0032](../backend/migrations/versions/0032_sec_outbox.py) extends the
+[existing outbox](./adr/0010-transactional-outbox-and-reconciliation.md).
+New confirmations atomically stage one `SEC_FILING` event per issuer and
+accession. Replay stages nothing. The migration never queues earlier filings
+and refuses rollback while SEC delivery history exists.
+
+The optional SEC scan runs after purge and processing in the shared bounded
+drain. It locks the latest due event and matching unleased filing with pending
+items. Publication uses the existing broker deadline outside the transaction.
+The [message](../backend/src/investment_research/modules/delivery/contracts.py)
+carries only `sec-filing.v1`, workspace ID, filing ID and one-based generation.
+The first outbox generation is zero. After the unstarted grace period, a lost
+publication can advance the filing fence and create a successor atomically.
+Exhaustion blocks delivery. Publication never increments item attempts.
+
+Keep `enable_sec_delivery` off in production and the
+[task adapter](../backend/src/investment_research/infrastructure/queue/sec_tasks.py)
+unregistered until the filing executor can recheck ownership, generation,
+item state and deletion eligibility. Register the executor before enabling
+the scan. Byte settlement, capture and purge fencing remain activation gates.
+[PostgreSQL coverage](../backend/tests/integration/test_sec_confirmation_postgresql.py)
+uses simulated publication. Live SEC access is unnecessary.
+
+### Block 5.5 — Bounded original transfers
+
+The [downloader](../backend/src/investment_research/infrastructure/sec_download.py)
+takes a freshly resolved document from the filing service. It checks consistency
+and builds a fixed HTTPS archive path from the verified archive CIK, undashed
+accession and exact filename. These checks cannot replace fresh issuer and
+index verification. Never construct resolver results from an API or broker payload.
+
+Each attempt shares the metadata client's Redis admission, cooldown and retry
+policy. The download has its own 30-second monotonic limit, shortened by the
+worker deadline. The blocking I/O limitations in block 2.3 still apply.
+The [reservation](../backend/src/investment_research/modules/sec/downloads.py)
+must fit both configured size limits and the job's remaining allowance.
+Settle cumulative body bytes across attempts even on failure. Database
+reservation and settlement belong to the subsequent worker integration.
+
+- Reject redirects, ambiguous framing, unexpected media or encoding, and
+  empty, incomplete or inconsistent originals. Check declared and index sizes
+  when present. Never read beyond the reservation. If the last allowed byte
+  arrives without a confirmed end of body, reject the ambiguous transfer.
+- Stage PDF bytes in a private temporary file. Rewind after checking the
+  archive signature and expose the digest and byte count inside the context.
+  Closing the context discards the file. The isolated parser remains responsible
+  for document structure.
+- Product HTML fails before admission. Only the separate diagnostic can
+  consume verified HTML. Discard each block and return transport metrics
+  without parsing or retaining content. No live command is enabled here.
+
+[Offline tests](../backend/tests/unit/test_sec_download.py) simulate HTTP,
+Redis and elapsed time. The opt-in diagnostic remains scheduled for block 5.13.
 
 ## Acceptance scenarios
 

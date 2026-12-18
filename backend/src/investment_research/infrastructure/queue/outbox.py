@@ -17,6 +17,7 @@ from investment_research.infrastructure.queue.outbox_transport import (
     TRANSPORT_UNAVAILABLE,
 )
 from investment_research.modules.delivery.application import OUTBOX_BROKER_OPERATION_SECONDS
+from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
@@ -55,10 +56,19 @@ class BoundedCeleryOutboxPublisher:
             raise OutboxPublicationInvalidError("purge publication contract is invalid") from None
         self._operate("publish", job, timeout_seconds=timeout_seconds)
 
+    def publish_sec_filing(self, job: SecFilingJobV1, *, timeout_seconds: float) -> None:
+        try:
+            job = SecFilingJobV1.model_validate(job.model_dump())
+        except ValidationError:
+            raise OutboxPublicationInvalidError(
+                "SEC filing publication contract is invalid"
+            ) from None
+        self._operate("publish", job, timeout_seconds=timeout_seconds)
+
     def _operate(
         self,
         operation: Literal["probe", "publish", "repair_tick"],
-        job: ProcessingJobV1 | DocumentPurgeJobV1 | None,
+        job: ProcessingJobV1 | DocumentPurgeJobV1 | SecFilingJobV1 | None,
         *,
         timeout_seconds: float,
     ) -> None:

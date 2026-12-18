@@ -13,6 +13,8 @@ from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
 )
+from investment_research.modules.delivery.domain import OutboxEvent
+from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.sec.confirmation import AdmissionFactory, SecImportAdmission
 from investment_research.modules.sec.import_contracts import SecImportRequest
@@ -62,22 +64,29 @@ class _Admission:
         ).scalar_one()
 
     def add(self, import_id: UUID, request: SecImportRequest) -> None:
+        created_at = datetime.now(UTC)
         self._session.add(
             SecImportJobRow(
                 workspace_id=self._workspace_id,
                 id=import_id,
                 request_id=request.request_id,
                 fingerprint=request.fingerprint,
-                created_at=datetime.now(UTC),
+                created_at=created_at,
             )
         )
         self._session.flush()
+        events: list[OutboxEventRow] = []
         for filing in request.filings:
+            filing_id = uuid4()
+            event = OutboxEvent.for_sec_filing(
+                workspace_id=self._workspace_id, filing_id=filing_id, created_at=created_at
+            )
+            events.append(OutboxEventRow(**event.model_dump(), sec_filing_id=filing_id))
             reference = filing.reference
             self._session.add(
                 SecImportFilingRow(
                     workspace_id=self._workspace_id,
-                    id=uuid4(),
+                    id=filing_id,
                     job_id=import_id,
                     cik=reference.cik,
                     accession_number=reference.accession_number,
@@ -85,6 +94,7 @@ class _Admission:
                 )
             )
         self._session.flush()
+        self._session.add_all(events)
         for position, selection in enumerate(request.selections):
             self._session.add(
                 SecImportItemRow(

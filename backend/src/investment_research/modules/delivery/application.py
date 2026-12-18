@@ -13,6 +13,7 @@ from investment_research.modules.delivery.budget import (
     OutboxSweepBudget,
     validate_target_limit,
 )
+from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.delivery.domain import (
     OUTBOX_MAX_RETRY_DELAY_SECONDS,
     DeliveryErrorCategory,
@@ -26,6 +27,7 @@ from investment_research.modules.delivery.ports import (
     OutboxPublicationUnavailableError,
     OutboxPublisher,
     PurgePublisher,
+    SecFilingPublisher,
 )
 from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -140,7 +142,19 @@ class DrainOutboxService:
             try:
                 timeout = min(OUTBOX_BROKER_OPERATION_SECONDS, remaining)
                 publication_deadline = budget.monotonic_now() + timeout
-                if event.kind is OutboxKind.PURGE_DOCUMENT:
+                if event.kind is OutboxKind.SEC_FILING:
+                    if not isinstance(self.publisher, SecFilingPublisher):
+                        raise OutboxPublicationInvalidError("SEC filing publisher unavailable")
+                    self.publisher.publish_sec_filing(
+                        SecFilingJobV1(
+                            schema_version="sec-filing.v1",
+                            workspace_id=context.workspace_id,
+                            filing_id=event.target_id,
+                            generation=event.generation + 1,
+                        ),
+                        timeout_seconds=timeout,
+                    )
+                elif event.kind is OutboxKind.PURGE_DOCUMENT:
                     if not isinstance(self.publisher, PurgePublisher):
                         raise OutboxPublicationInvalidError("purge publisher unavailable")
                     self.publisher.publish_purge(

@@ -8,6 +8,7 @@ from typing import Protocol, runtime_checkable
 from uuid import UUID
 
 from investment_research.modules.delivery.budget import OUTBOX_SWEEP_MAX_TARGETS
+from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.delivery.domain import DeliveryErrorCategory, OutboxEvent
 from investment_research.modules.documents.deletion_contracts import DocumentPurgeJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -48,6 +49,12 @@ class OutboxPublisher(Protocol):
 class PurgePublisher(Protocol):
     def publish_purge(self, job: DocumentPurgeJobV1, *, timeout_seconds: float) -> None:
         """Publish one pending deletion identity under the shared broker deadline."""
+
+
+@runtime_checkable
+class SecFilingPublisher(Protocol):
+    def publish_sec_filing(self, job: SecFilingJobV1, *, timeout_seconds: float) -> None:
+        """Publish a filing reference within the shared transport budget."""
 
 
 class OutboxRepairJobExecutor(Protocol):

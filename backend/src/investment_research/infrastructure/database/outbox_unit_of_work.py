@@ -29,6 +29,7 @@ def sqlalchemy_outbox_delivery_unit_of_work(
     *,
     maximum_processing_attempts: int | None = None,
     enable_purge_repair: bool = False,
+    enable_sec_delivery: bool = False,
 ) -> Iterator[OutboxDeliveryUnitOfWork]:
     with transactional_session(session_factory) as session:
         yield SqlAlchemyOutboxDeliveryRepositories(
@@ -36,6 +37,7 @@ def sqlalchemy_outbox_delivery_unit_of_work(
                 session,
                 maximum_processing_attempts=maximum_processing_attempts,
                 enable_purge_repair=enable_purge_repair,
+                enable_sec_delivery=enable_sec_delivery,
             )
         )
 
@@ -45,6 +47,7 @@ def create_outbox_delivery_unit_of_work_factory(
     *,
     maximum_processing_attempts: int | None = None,
     enable_purge_repair: bool = False,
+    enable_sec_delivery: bool = False,
 ) -> OutboxDeliveryUnitOfWorkFactory:
     """Commit/close claims before the future publisher uses their detached values."""
 
@@ -56,6 +59,7 @@ def create_outbox_delivery_unit_of_work_factory(
             session_factory,
             maximum_processing_attempts=maximum_processing_attempts,
             enable_purge_repair=enable_purge_repair,
+            enable_sec_delivery=enable_sec_delivery,
         )
 
     return create_unit_of_work

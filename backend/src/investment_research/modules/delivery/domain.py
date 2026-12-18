@@ -23,6 +23,7 @@ class OutboxTransitionError(ValueError):
 class OutboxKind(StrEnum):
     PROCESS_DOCUMENT = "PROCESS_DOCUMENT"
     PURGE_DOCUMENT = "PURGE_DOCUMENT"
+    SEC_FILING = "SEC_FILING"
 
 
 class OutboxState(StrEnum):
@@ -160,6 +161,18 @@ class OutboxEvent(BaseModel):
             workspace_id=workspace_id,
             kind=OutboxKind.PURGE_DOCUMENT,
             target_id=document_id,
+            created_at=created_at,
+            next_attempt_at=created_at,
+        )
+
+    @classmethod
+    def for_sec_filing(cls, *, workspace_id: UUID, filing_id: UUID, created_at: datetime) -> Self:
+        """Stage generation zero for one confirmed filing."""
+        return cls(
+            event_id=outbox_event_id(workspace_id, OutboxKind.SEC_FILING, filing_id, 0),
+            workspace_id=workspace_id,
+            kind=OutboxKind.SEC_FILING,
+            target_id=filing_id,
             created_at=created_at,
             next_attempt_at=created_at,
         )

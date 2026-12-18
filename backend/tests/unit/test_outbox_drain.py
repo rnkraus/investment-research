@@ -266,3 +266,30 @@ def test_claimed_event_without_a_complete_lease_fails_before_publication() -> No
     harness.publisher.publish.assert_not_called()
     harness.repository.record_published.assert_not_called()
     harness.repository.record_failure.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_sec_publication_requires_a_dedicated_publisher(enabled: bool) -> None:
+    harness = Harness()
+    event = OutboxEvent.for_sec_filing(
+        workspace_id=harness.context.workspace_id, filing_id=uuid4(), created_at=NOW
+    ).claim(lease_id=uuid4(), claimed_at=NOW)
+    harness.repository.claim_next_due.side_effect = [event, None]
+    if enabled:
+        harness.publisher.publish_sec_filing = Mock(side_effect=harness.publish)
+    result = harness.service.drain(harness.context)
+    harness.publisher.publish.assert_not_called()
+    if enabled:
+        assert result.published == 1
+        message = harness.publisher.publish_sec_filing.call_args.args[0]
+        assert message.model_dump() == {
+            "schema_version": "sec-filing.v1",
+            "workspace_id": event.workspace_id,
+            "filing_id": event.target_id,
+            "generation": 1,
+        }
+        harness.repository.record_published.assert_called_once()
+    else:
+        assert result.stop_reason is DrainStopReason.INVALID_PUBLICATION
+        harness.repository.record_published.assert_not_called()
+        harness.repository.record_failure.assert_called_once()

@@ -6,9 +6,11 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, inspect, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
+from investment_research.modules.delivery.domain import OutboxEvent
+from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.persistence import DocumentVersionRow
 from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
@@ -207,3 +209,41 @@ def test_joint_filers_require_independent_verification_of_one_bound_version(
         item.document_version_id = version
         session.flush()
         assert set(session.scalars(select(SecSourceIssuerRow.cik))) == {CIK, JOINT}
+
+
+def test_outbox_upgrade_preserves_existing_filings_and_rejects_foreign_delivery(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "0031_sec_imports")
+    first, second = make_research_source(), make_research_source()
+    for archive in (first, second):
+        persist_research_source(engine, archive)
+    workspace = first.workspace.id
+    original = job(workspace, uuid4())
+    group = filing(workspace, original.id, CIK)
+    filing_id = group.id
+    with Session(engine) as session, session.begin():
+        session.add(original)
+        session.flush()
+        session.add(group)
+    command.upgrade(config, "head")
+    with Session(engine) as session, session.begin():
+        assert (
+            session.scalar(select(OutboxEventRow).where(OutboxEventRow.sec_filing_id == filing_id))
+            is None
+        )
+        foreign = OutboxEvent.for_sec_filing(
+            workspace_id=second.workspace.id, filing_id=filing_id, created_at=FIXTURE_TIME
+        )
+        with pytest.raises(IntegrityError), session.begin_nested():
+            session.add(OutboxEventRow(**foreign.model_dump(), sec_filing_id=filing_id))
+            session.flush()
+        local = OutboxEvent.for_sec_filing(
+            workspace_id=workspace, filing_id=filing_id, created_at=FIXTURE_TIME
+        )
+        session.add(OutboxEventRow(**local.model_dump(), sec_filing_id=filing_id))
+    with pytest.raises(DBAPIError, match="Cannot discard SEC filing delivery history"):
+        command.downgrade(config, "0031_sec_imports")
+    with Session(engine) as session:
+        assert session.get(OutboxEventRow, local.event_id) is not None

@@ -1,15 +1,27 @@
 """Atomic SEC confirmation and workspace admission on isolated PostgreSQL."""
 
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from threading import Barrier
+from unittest.mock import Mock
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, event, select, update
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.outbox_unit_of_work import (
+    create_outbox_delivery_unit_of_work_factory,
+)
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.session import create_session_factory
+from investment_research.modules.delivery.application import DrainOutboxService
+from investment_research.modules.delivery.domain import (
+    OUTBOX_UNSTARTED_GRACE_SECONDS,
+    OutboxKind,
+    OutboxState,
+)
+from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.sec.confirmation import (
     ConfirmSecImportService,
@@ -67,7 +79,15 @@ def test_confirmation_preserves_interleaved_positions_and_workspace_replay(
                 SecImportFilingRow.job_id == job,
             )
         ).all()
-        assert len(filings) == 30
+        events = session.scalars(
+            select(OutboxEventRow).where(
+                OutboxEventRow.workspace_id == first.workspace_id,
+                OutboxEventRow.kind == OutboxKind.SEC_FILING,
+            )
+        ).all()
+        assert len(events) == len(filings) == 30
+        assert {e.sec_filing_id for e in events} == {f.id for f in filings}
+        assert all(e.state == OutboxState.PENDING and e.generation == 0 for e in events)
         assert {f.cik for f in filings} == {s.cik for s in selections}
         items = session.scalars(
             select(SecImportItemRow)
@@ -163,7 +183,7 @@ def test_failed_item_write_rolls_back_job_and_filings(integration_database_engin
     finally:
         event.remove(sessions, "before_flush", interrupt)
     with Session(engine) as session:
-        for model in (SecImportJobRow, SecImportFilingRow, SecImportItemRow):
+        for model in (SecImportJobRow, SecImportFilingRow, SecImportItemRow, OutboxEventRow):
             assert (
                 session.scalar(
                     select(model.workspace_id).where(model.workspace_id == scope.workspace_id)
@@ -171,3 +191,85 @@ def test_failed_item_write_rolls_back_job_and_filings(integration_database_engin
                 is None
             )
     assert service.confirm(scope, manifest) == service.confirm(scope, manifest)
+
+
+def test_sec_publication_is_opt_in_scoped_and_recovers_lost_messages(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    scope = workspace(engine)
+    sessions = create_session_factory(engine)
+    ConfirmSecImportService(create_sec_admission_factory(sessions)).confirm(scope, request())
+    now = datetime.now(UTC)
+    publisher = Mock(publish_sec_filing=Mock())
+    publisher.is_ready.return_value = True
+    default = DrainOutboxService(create_outbox_delivery_unit_of_work_factory(sessions), publisher)
+    assert default.drain(scope).scanned == 0
+    factory = create_outbox_delivery_unit_of_work_factory(sessions, enable_sec_delivery=True)
+    service = DrainOutboxService(factory, publisher, clock=lambda: now)
+    assert service.drain(workspace(engine)).scanned == 0
+    for generation in range(1, 4):
+        assert service.drain(scope).published == 1
+        job = publisher.publish_sec_filing.call_args.args[0]
+        assert job.workspace_id == scope.workspace_id
+        assert job.generation == generation
+        with Session(engine) as session:
+            filing = session.get(SecImportFilingRow, (scope.workspace_id, job.filing_id))
+            assert filing is not None and filing.generation == generation
+        now += timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS - 1)
+        assert service.drain(scope).scanned == 0
+        now += timedelta(seconds=1)
+    assert service.drain(scope).published == 0
+    assert publisher.publish_sec_filing.call_count == 3
+    publisher.publish.assert_not_called()
+    with Session(engine) as session:
+        assert (
+            session.scalar(
+                select(OutboxEventRow.state).where(
+                    OutboxEventRow.workspace_id == scope.workspace_id,
+                    OutboxEventRow.generation == 2,
+                )
+            )
+            == OutboxState.BLOCKED
+        )
+        assert (
+            session.scalar(
+                select(SecImportItemRow.attempts).where(
+                    SecImportItemRow.workspace_id == scope.workspace_id,
+                )
+            )
+            == 0
+        )
+
+
+def test_delivery_skips_owned_stale_and_terminal_filings(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    service = ConfirmSecImportService(create_sec_admission_factory(sessions))
+    factory = create_outbox_delivery_unit_of_work_factory(sessions, enable_sec_delivery=True)
+    for reason in ("owned", "stale", "terminal"):
+        scope = workspace(engine)
+        service.confirm(scope, request())
+        with engine.begin() as conn:
+            if reason == "terminal":
+                conn.execute(
+                    update(SecImportItemRow)
+                    .where(SecImportItemRow.workspace_id == scope.workspace_id)
+                    .values(status="FAILED", error="INVALID_ORIGINAL")
+                )
+            else:
+                statement = update(SecImportFilingRow).where(
+                    SecImportFilingRow.workspace_id == scope.workspace_id
+                )
+                conn.execute(
+                    statement.values(generation=2)
+                    if reason == "stale"
+                    else statement.values(
+                        lease_token=uuid4(),
+                        lease_expires_at=datetime.now(UTC) + timedelta(minutes=1),
+                    )
+                )
+        with factory() as uow:
+            assert uow.delivery.claim_next_due(scope, now=datetime.now(UTC)) is None
