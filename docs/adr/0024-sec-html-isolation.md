@@ -1,6 +1,6 @@
 # ADR-0024 — Isolate SEC HTML and cite an inert source view
 
-**Status:** Proposed for P3.1 Steps 5–7. Block 4.15 changes no runtime permissions.
+**Status:** Proposed for P3.1 Steps 5–7. Blocks 4.15–4.16 change no runtime permissions.
 
 ## Context
 
@@ -9,6 +9,11 @@ currently admits PDF and pasted text. The [private parser protocol](../../backen
 supports PDF in v1 and PDF and plain text in v2. EDGAR discovery parses a
 bounded index to verify filenames. That operation does not authorize an HTML
 original, extract evidence or establish that a document is safe to display.
+
+The [recorded filing sample](../17-sec-edgar-implementation-plan.md#block-416--format-strategy-and-live-acceptance)
+supports HTML as the primary SEC target. Keep PDF as an additional supported
+format. A synthetic PDF can exercise the capture pipeline but cannot prove
+that a real HTML filing can be imported.
 
 SEC filings can contain markup, external references, inline XBRL and complex
 tables. Rendering original or sanitized filing HTML in the application would
@@ -87,15 +92,24 @@ without raw input, parser exceptions or source text in logs and traces.
 
 ## Rollout and verification
 
-1. **Step 5** exercises the shared import path with supported PDFs. Reject
-   HTML as unavailable before original download while disabled. Never relabel
-   it as text, queue an unsupported capture or report success. Keep supported
-   siblings eligible. This is a staged gate within P3.1.
+1. **Step 5** proves the shared import path with synthetic PDFs. In the
+   product path reject disabled HTML per item before original download.
+   Never relabel it as text, queue an unsupported capture or report success.
+   Keep supported siblings eligible. A separate, explicitly authorized
+   diagnostic may exercise the same bounded download transport on verified
+   HTML selections. Give it no archive or capture credentials. Stream to a
+   disposable sink, discard all bytes on every exit and report only safe
+   transport metrics. No parsing, rendering, persistence of originals, jobs,
+   AI calls or product override. A successful transfer proves transport only.
 2. **Step 6** implements the isolated format and versioned representation
    behind the gate. Use synthetic originals. Test malformed input, active
    markup, network and file references, hidden facts, expansion limits, timeouts,
    forged responses and cleanup. Prove confinement with the real parser
-   container and preserve the existing PDF and text suites.
+   container and preserve the existing PDF and text suites. Only then run
+   a separately approved live import in a disposable, isolated test stack.
+   Verify immutable capture, scoped provenance and reproducible extraction
+   through the real import path with external AI and indexing disabled.
+   Clean up test state and keep product HTML access closed.
 3. **Step 7** proves exact citation replay, repeated text, supplementary Unicode,
    entities, merged cells, periods, units, reprocessing, workspace isolation
    and deletion. Browser tests must show no source-driven navigation, requests

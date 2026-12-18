@@ -2,8 +2,8 @@
 
 **Status:** Step 4 covers read-only discovery, resumable filing searches and
 selection of multiple documents across filings. Block 4.12 verified the live
-metadata sample. Blocks 4.13–4.15 propose import execution, document identity
-and HTML isolation. Website integration, original downloads, import jobs
+metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
+HTML isolation and staged live acceptance. Website integration, original downloads, import jobs
 and HTML processing remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -23,8 +23,8 @@ before moving on.
 | 2. SEC access | Establish reliable access to approved SEC endpoints. Verify current [SEC fair-access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) before live use. | Synthetic tests cover an identifying user agent, shared rate limits, caching, bounded retries and failure handling. |
 | 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
 | 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
-| 5. Manual import | Preserve the selected original and its provenance through the existing archive pipeline. | Keep the CIK, accession number, form, document identity, filing date and reported period when available. Distinguish publication from import time. Retrying an import avoids duplicate processing and respects workspace boundaries. |
-| 6. HTML and tables | Safely extract readable text from HTML, including inline XBRL documents, while preserving section and table context. | Trace sample passages and table values back to the original. Prevent active content execution and surface unsupported content explicitly. |
+| 5. Manual import | Prove capture and provenance with synthetic PDFs and exercise bounded HTML transport separately. | Preserve CIK, accession, form, document identity, filing date and available period. Distinguish publication from import. Verify scoped retries without duplicate processing. Record live transport results separately under block 4.16. |
+| 6. HTML and tables | Safely extract HTML and inline XBRL with section and table context. | Prove isolation and trace passages and table values to the original. Verify the first real HTML imports in an isolated stack under block 4.16. |
 | 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
 | 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
 | 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
@@ -721,7 +721,7 @@ remain excluded. Block 4.15 covers HTML isolation.
 [ADR-0024](adr/0024-sec-html-isolation.md) defines the proposed staged
 extension. Discovery can identify HTML candidates while import is disabled.
 Show availability separately and enforce it server-side. Step 5 verifies
-capture with PDFs. Report unavailable formats per item before downloading
+capture with synthetic PDFs. Report unavailable formats per item before downloading
 originals. Steps 6 and 7 must pass the isolation and citation checks before
 HTML activation. The existing PDF and pasted-text security policy remains
 in force until the extension is approved and verified.
@@ -741,6 +741,31 @@ flowchart TD
     K --> L[Authorized API and inert citation viewer]
 ```
 
+### Block 4.16 — Format strategy and live acceptance
+
+The nine index pages from block 4.12 contained 97 primary and exhibit rows
+linking to HTML and zero PDF links. The 29 entries of the joint ES/CLP 10-K
+appear twice. This is a sample of index entries, not a count of distinct
+originals or a claim about all EDGAR filings. Both planned walkthroughs
+require HTML. Prioritize HTML for SEC acceptance and retain PDF support.
+No live PDF candidate is required.
+
+| Stage | Planned verification | Pass condition |
+| --- | --- | --- |
+| 5.5 | Shared bounded transport for verified PDF and HTML targets | Apply the same target validation, admission, byte limits, deadlines, retry accounting and cleanup. Separate transfer from format approval. |
+| 5.12 | Offline integration with synthetic originals and real local infrastructure | Exercise PDF capture, provenance, retries, deduplication and deletion. In a mixed selection verify that disabled HTML causes zero original requests and no capture for that item. Test diagnostic HTML transfer, failures and cleanup with simulated HTTP. |
+| 5.13 | Separate opt-in HTML download diagnostic | Revalidate a 10-Q primary and a 6-K EX-99.2 through current submissions and indexes. Record status, byte counts, declared media type and elapsed time. Discard bodies under ADR-0024. Never count this as an import. |
+| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify stored bytes against the download digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
+| 7 | Research, citations and release decision | Verify exact passages, period and row/column context, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
+
+Use the NVIDIA 10-Q and Nebius 6-K as initial candidates. Resolve actual
+identifiers from verified metadata. If unavailable, record the reason and
+select an equivalent filing for the same scenario. Keep the existing
+metadata-only probe unchanged. Each live stage requires separate explicit
+approval and bounded opt-in execution outside CI. Record a skipped live
+check as pending. Report deterministic results independently. No paid
+provider calls are part of the transfer or isolated capture checks.
+
 ## Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the table column as well as the row.
@@ -752,7 +777,7 @@ flowchart TD
 Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
 the [security requirements](04-security-and-operations.md) and existing
 [source anchors](adr/0009-stable-source-anchors.md). Verify SEC HTML against
-the additional block 4.15 gates.
+the isolation and staged acceptance gates in blocks 4.15 and 4.16.
 
 ## Later work
 
