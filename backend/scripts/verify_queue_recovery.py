@@ -73,6 +73,7 @@ from sqlalchemy import select
 
 from investment_research.bootstrap import build_api_container
 from investment_research.infrastructure import sec
+from investment_research.infrastructure.sec_cache import SecMetadataCache
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -202,6 +203,15 @@ try:
             sec._pause(broker, 60)
             sec._pause(peer, 1)
             assert 10000 < peer.pttl(sec._ADMISSION_KEY) <= 60000
+            directory = {
+                "fields": ["cik", "name", "ticker", "exchange"],
+                "data": [[42, "Example Inc.", "TEST", "Test Exchange"]],
+            }
+            cache = SecMetadataCache(broker)
+            cache.write(directory)
+            assert SecMetadataCache(peer).read() == directory
+            assert 0 < peer.ttl(cache.key) <= 86400
+            assert peer.pttl(sec._ADMISSION_KEY) > 0
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.

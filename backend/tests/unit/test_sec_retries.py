@@ -1,5 +1,6 @@
 """Simulate EDGAR responses, Redis and elapsed time without sockets or real sleeps."""
 
+import json
 from datetime import UTC, datetime
 from unittest.mock import Mock, call
 
@@ -16,7 +17,7 @@ from investment_research.modules.sec import (
     SecRateLimitedError,
 )
 from investment_research.settings_models import SecClientSettings
-from tests.unit.test_sec_http import CONTACT, respond
+from tests.unit.test_sec_http import CONTACT, DIRECTORY, respond, submissions
 
 
 class Scenario:
@@ -24,6 +25,7 @@ class Scenario:
         self.now = 0.0
         self.waits: list[float] = []
         self.redis = Mock(spec=Redis)
+        self.redis.getrange.return_value = b""
         self.redis.set.return_value = True
         self.redis.eval.return_value = b"OK"
         self.factory = Mock()
@@ -42,9 +44,12 @@ def case(monkeypatch: pytest.MonkeyPatch) -> Scenario:
     return Scenario(monkeypatch)
 
 
-def reply(status: int, headers: bytes = b"") -> Mock:
+def reply(status: int, headers: bytes = b"", *, cik: str | None = None) -> Mock:
     conn = Mock()
-    respond(conn, b'{"ok":true}', b"Content-Type: application/json\r\n" + headers, status)
+    payload = DIRECTORY if cik is None else submissions(cik)
+    respond(
+        conn, json.dumps(payload).encode(), b"Content-Type: application/json\r\n" + headers, status
+    )
     return conn
 
 
@@ -97,7 +102,7 @@ def test_http_date_and_retry_after(case: Scenario, monkeypatch: pytest.MonkeyPat
         reply(503, b"Retry-After: 6\r\n"),
         reply(200),
     ]
-    assert case.client.company_tickers() == {"ok": True}
+    assert case.client.company_tickers() == DIRECTORY
     assert case.waits == [4, 6]
     assert case.redis.set.call_count == 3
 
@@ -105,8 +110,12 @@ def test_http_date_and_retry_after(case: Scenario, monkeypatch: pytest.MonkeyPat
 def test_bad_header_and_timeout_recover(case: Scenario) -> None:
     timeout = Mock()
     timeout.connect.side_effect = TimeoutError()
-    case.factory.side_effect = [timeout, reply(503, b"Retry-After: invalid\r\n"), reply(200)]
-    assert case.client.submissions("42") == {"ok": True}
+    case.factory.side_effect = [
+        timeout,
+        reply(503, b"Retry-After: invalid\r\n"),
+        reply(200, cik="42"),
+    ]
+    assert case.client.submissions("42") == submissions("42")
     assert case.waits == [1, 2]
     timeout.close.assert_called_once()
     assert sec._retry_after("9" * 5000) == 86400
@@ -134,7 +143,7 @@ def test_pause_failure_blocks_retry(case: Scenario, result: object) -> None:
 def test_deadline_caps_connection_and_read(case: Scenario) -> None:
     first, second = reply(503, b"Retry-After: 43\r\n"), reply(200)
     case.factory.side_effect = [first, second]
-    assert case.client.company_tickers() == {"ok": True}
+    assert case.client.company_tickers() == DIRECTORY
     case.factory.assert_called_with("www.sec.gov", timeout=2)
     second.sock.settimeout.assert_called_with(2)
 

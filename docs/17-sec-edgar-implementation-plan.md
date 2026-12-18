@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 2 in progress. The metadata client supports shared admission and bounded retries.
+**Status:** Step 2 in progress. The metadata client supports admission, retries and caching.
 The application has no live SEC wiring yet.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -137,9 +137,33 @@ body reads. Reject late results. Blocking DNS, Redis and in-progress socket oper
 can delay return beyond the deadline. The budget does not cancel those operations.
 See [offline retry tests](../backend/tests/unit/test_sec_retries.py).
 
-### Remaining blocks
+### Block 2.4 — Bounded public metadata cache
 
-- **2.4** Cache validated public metadata separately from workspace records.
+The [Redis cache](../backend/src/investment_research/infrastructure/sec_cache.py)
+holds only public SEC responses. It uses a versioned namespace separate from
+workspace records, processing jobs and the admission key. Each attempt checks
+the cache before admission, within the original time budget. A hit during shared
+backoff needs no HTTP request and does not refresh the expiry.
+
+| Resource | Lifetime | Payload limit |
+| --- | --- | --- |
+| Ticker and exchange directory | 24 hours | One 2 MiB entry |
+| Submissions | 15 minutes | 16 slots of 1 MiB each |
+
+The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
+Redis instance. Redis overhead is additional. The numeric CIK modulo 16 selects
+a submission slot. Collisions can evict a still-fresh entry. Reads check the
+full padded CIK, required columns and aligned lengths before returning data.
+Directory rows must match the field count. Field-level interpretation follows
+in steps 3 and 4.
+
+Invalid entries and read failures count as misses. Fresh access still requires
+Redis admission. Only successful, structurally valid responses are eligible for
+storage. Oversized cache candidates within the HTTP limit and failed writes
+leave the current result usable. See [cache tests](../backend/tests/unit/test_sec_cache.py).
+
+### Remaining block
+
 - **2.5** Verify integration and operational configuration before enabling any
   opt-in live check. CI stays offline.
 

@@ -1,5 +1,6 @@
 """Exercise SEC request policy with in-memory HTTP responses only."""
 
+import json
 from http.client import HTTPResponse
 from io import BytesIO
 from unittest.mock import Mock, patch
@@ -12,6 +13,20 @@ from investment_research.modules.sec import SecAccessError, SecHttpError
 from investment_research.settings_models import SecClientSettings
 
 CONTACT = "research@example.test"
+DIRECTORY = {
+    "fields": ["cik", "name", "ticker", "exchange"],
+    "data": [[42, "Example Inc.", "TEST", "Test Exchange"]],
+}
+
+
+def submissions(cik: str) -> dict[str, object]:
+    recent: dict[str, list[str]] = {
+        "accessionNumber": [],
+        "form": [],
+        "filingDate": [],
+        "primaryDocument": [],
+    }
+    return {"cik": cik.zfill(10), "filings": {"recent": recent}}
 
 
 @pytest.fixture
@@ -72,14 +87,19 @@ def test_invalid_cik(client: sec.SecHttpClient, cik: str, connection: Mock) -> N
 def test_fixed_requests(client: sec.SecHttpClient, cik: str | None) -> None:
     with patch.object(sec, "HTTPSConnection") as factory, patch.object(sec, "_require_admission"):
         conn = factory.return_value
-        respond(conn, b'{"ok":true}', b"Content-Type: application/json; charset=utf-8\r\n")
+        expected = DIRECTORY if cik is None else submissions(cik)
+        respond(
+            conn,
+            json.dumps(expected).encode(),
+            b"Content-Type: application/json; charset=utf-8\r\n",
+        )
         if cik is None:
             result = client.company_tickers()
             host, path = "www.sec.gov", "/files/company_tickers_exchange.json"
         else:
             result = client.submissions(cik)
             host, path = "data.sec.gov", "/submissions/CIK0000000123.json"
-        assert result == {"ok": True}
+        assert result == expected
         factory.assert_called_once_with(host, timeout=5)
         assert conn.sock.settimeout.call_count >= 3
         assert all(args.args == (30,) for args in conn.sock.settimeout.call_args_list)

@@ -12,6 +12,7 @@ from time import monotonic, sleep
 from redis import Redis
 from redis.exceptions import RedisError
 
+from investment_research.infrastructure.sec_cache import SecMetadataCache, reject_nonfinite
 from investment_research.modules.sec import (
     SecAccessError,
     SecDeadlineError,
@@ -90,10 +91,6 @@ class _TransientTransportError(SecAccessError):
     """Retryable failure of a read-only request."""
 
 
-def _reject_constant(value: str) -> object:
-    raise ValueError("Non-finite JSON number")
-
-
 def _read_metadata(
     response: HTTPResponse, sock: socket, deadline: float, read_timeout: int
 ) -> dict[str, object]:
@@ -117,7 +114,7 @@ def _read_metadata(
     if expected is not None and len(data) != expected:
         raise SecAccessError("Incomplete SEC metadata")
     try:
-        payload = json.loads(data.decode("utf-8"), parse_constant=_reject_constant)
+        payload = json.loads(data.decode("utf-8"), parse_constant=reject_nonfinite)
     except ValueError, RecursionError:
         raise SecAccessError("Invalid SEC JSON metadata") from None
     if not isinstance(payload, dict):
@@ -136,17 +133,25 @@ class SecHttpClient(SecMetadataReader):
     def submissions(self, cik: str) -> dict[str, object]:
         if not fullmatch(r"[0-9]{1,10}", cik) or int(cik) == 0:
             raise ValueError("Invalid SEC CIK")
-        return self._get("data.sec.gov", f"/submissions/CIK{cik.zfill(10)}.json")
+        padded = cik.zfill(10)
+        return self._get("data.sec.gov", f"/submissions/CIK{padded}.json", cik=padded)
 
-    def _get(self, host: str, path: str) -> dict[str, object]:
+    def _get(self, host: str, path: str, *, cik: str | None = None) -> dict[str, object]:
         deadline = monotonic() + self._settings.total_timeout_seconds
+        cache = SecMetadataCache(self._redis, cik)
         retries = self._settings.max_retries
         attempt = 0
         while True:
             _remaining(deadline)
+            cached = cache.read()
+            _remaining(deadline)
+            if cached is not None:
+                return cached
             delay = 2**attempt
             try:
                 result = self._attempt(host, path, deadline)
+                _remaining(deadline)
+                cache.write(result)
                 _remaining(deadline)
                 return result
             except SecHttpError as error:
