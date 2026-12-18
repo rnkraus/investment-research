@@ -323,13 +323,14 @@ the index directly (UTF-8 HTML, at most 2 MiB). No HTML is cached.
 The [index parser](../backend/src/investment_research/modules/sec/filing_index.py)
 reads the Document Format Files table without executing scripts or following
 links. It requires the expected primary form and filename. Document links must
-match the exact filing directory and displayed filename, including when wrapped
-in a recognized inline XBRL viewer path. Reject duplicate sequences or filenames.
+match one archive directory, the requested accession and the displayed filename,
+including when wrapped in a recognized inline XBRL viewer path. See block 4.8.4
+for joint filings. Reject duplicate sequences or filenames.
 Return candidates in sequence order, preserving distinct exhibits of the same
 type. Exclude graphics, the full submission text and the separate Data Files table.
 
 The [offline tests](../backend/tests/unit/test_sec_filing_index.py) use synthetic
-6-K and 10-Q examples. Live HTML compatibility remains unverified.
+6-K, 10-Q and joint 10-K examples.
 
 ### Block 4.6 — Shared filing service
 
@@ -362,8 +363,8 @@ historical 6-K exhibit (EX-99.1 and EX-99.2).
 The tests check metadata-only requests, repeated index validation, unsupported
 formats, a substituted filing and cache hits during shared backoff. They guard
 against capture, embedding and answer generation during discovery. Stopping
-after browsing models cancellation at the service boundary. Live EDGAR
-compatibility, website cancellation and original import remain unverified.
+after browsing models cancellation at the service boundary. Website cancellation
+and original import remain unverified.
 
 ### Block 4.7.1 — Submissions issuer normalization
 
@@ -430,6 +431,22 @@ The HTTP adapter also refuses to build an index path for such filings.
 Individual document eligibility still requires separate index validation.
 See the [history tests](../backend/tests/unit/test_sec_history.py) and
 [service tests](../backend/tests/unit/test_sec_filing_service.py).
+
+### Block 4.8.4 — Joint filings and archive directories
+
+Request the index under the issuer CIK verified through submissions. Require all
+linked rows of the Document Format Files table, including excluded graphics, to
+agree on one canonical archive directory and accession. If its CIK differs from
+the issuer, verify both against explicit `(Filer)` company headers on the same
+page. The displayed CIK must match the EDGAR company link. Other roles and
+unrelated links cannot establish membership. Fail before returning any documents
+if verification fails.
+
+Keep the requested issuer in `SecFilingDocument.cik`. The normalized
+`archive_cik` is server-derived path metadata, excluded from caller selections
+and document identity. Never follow index links. Revalidate the index when
+resolving a selection. Step 5 must construct the original path from verified
+metadata. The discovery tests do not establish original download availability.
 
 ## Acceptance scenarios
 

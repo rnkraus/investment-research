@@ -181,7 +181,10 @@ def test_index_failure_is_not_an_invalid_selection(reader: Mock) -> None:
         SecFilingService(reader).resolve_document(SELECTION)
 
 
-@pytest.mark.parametrize("field", ["url", "workspace_id", "is_selectable", "primary_document"])
+@pytest.mark.parametrize(
+    "field", ["url", "workspace_id", "is_selectable", "primary_document", "archive_cik"]
+)
 def test_caller_cannot_supply_extra_metadata(field: str) -> None:
     with pytest.raises(ValidationError):
-        SecDocumentSelection.model_validate({**SELECTION.model_dump(), field: "untrusted"})
+        value = "0000000043" if field == "archive_cik" else "untrusted"
+        SecDocumentSelection.model_validate({**SELECTION.model_dump(), field: value})

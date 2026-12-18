@@ -52,6 +52,87 @@ def index(*rows: str) -> bytes:
     return (HEADER + "".join(rows) + "</table>").encode()
 
 
+def joint_index(*filers: int, exhibit_cik: int = 43) -> bytes:
+    """Synthetic ES/CLP-style joint filing with a shared archive directory."""
+    companies = "".join(
+        f'<div class="companyInfo"><span class="companyName">Company {cik} (Filer) '
+        '<acronym title="Central Index Key">CIK</acronym>: '
+        f'<a href="/cgi-bin/browse-edgar?CIK={cik:010d}&amp;action=getcompany">'
+        f"{cik:010d} (see all company filings)</a></span></div>"
+        for cik in filers
+    )
+    title = f"<title>EDGAR Filing Documents for {FILING.accession_number}</title>"
+    primary = row(1, "report.htm", "10-K").replace("/42/", "/43/")
+    exhibit = FIRST.replace("/42/", f"/{exhibit_cik}/")
+    return title.encode() + index(primary, exhibit) + companies.encode()
+
+
+JOINT = FILING.model_copy(update={"form": "10-K"})
+
+
+def test_joint_filing_preserves_requested_issuer_for_shared_archive() -> None:
+    primary, exhibit = parse_filing_index(JOINT, joint_index(43, 42))
+    assert primary.is_primary and primary.filename == "report.htm"
+    assert not exhibit.is_primary and exhibit.filename == "release.htm"
+    assert primary.cik == exhibit.cik == JOINT.cik
+    assert primary.archive_cik == exhibit.archive_cik == "0000000043"
+    assert primary.accession_number == exhibit.accession_number == JOINT.accession_number
+
+
+def test_joint_index_uses_issuer_request_path_and_does_not_follow_links(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = Scenario(monkeypatch)
+    conn = Mock()
+    body = joint_index(43, 42).replace(b'href="/Archives/', b'href="/ix?doc=/Archives/')
+    respond(conn, body, b"Content-Type: text/html\r\n")
+    case.factory.return_value = conn
+    primary, exhibit = case.client.filing_documents(JOINT)
+    assert primary.archive_cik == exhibit.archive_cik == "0000000043"
+    assert conn.request.call_count == case.factory.call_count == 1
+    assert conn.request.call_args.args == ("GET", ROOT + JOINT.accession_number + "-index.htm")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        joint_index(42),
+        joint_index(43),
+        joint_index(43, 42, exhibit_cik=42),
+        joint_index(43, 42).replace(b"000000007726000001/", b"000000007726000002/"),
+        joint_index(43, 42).replace(b"Company 43 (Filer)", b"Company 43 (Reporting Owner)"),
+        joint_index(43, 42).replace(b"0000000043 (see", b"0000000044 (see"),
+        joint_index(43, 42).replace(b"CIK=0000000042", b"CIK=0000000044"),
+        joint_index(43, 42).replace(b"companyInfo", b"unrelated"),
+        joint_index(43, 42).replace(b"companyName", b"unrelated"),
+        joint_index(43, 42).replace(b"action=getcompany", b"action=getcompany&amp;extra=1"),
+        joint_index(43, 42).replace(b'href="/cgi-bin/', b'href="x" href="/cgi-bin/'),
+        joint_index(43, 42).replace(
+            b"</table>", row(3, "chart.jpg", "GRAPHIC").encode() + b"</table>"
+        ),
+        joint_index(43, 42).replace(b"/data/43/", b"/data/043/"),
+    ],
+    ids=[
+        "unknown-archive",
+        "unknown-issuer",
+        "mixed-paths",
+        "wrong-accession",
+        "non-filer",
+        "wrong-label",
+        "wrong-link",
+        "outside-company",
+        "outside-name",
+        "extra-parameter",
+        "duplicate-href",
+        "mixed-graphic",
+        "noncanonical-directory",
+    ],
+)
+def test_joint_filing_rejects_unverified_archive_links(body: bytes) -> None:
+    with pytest.raises(SecAccessError):
+        parse_filing_index(JOINT, body)
+
+
 def test_exhibits_are_distinct_and_technical_files_excluded() -> None:
     body = index(
         PRIMARY, SECOND, FIRST, row(4, "chart.jpg", "GRAPHIC"), row(5, "all.txt", "&nbsp;")
@@ -65,6 +146,7 @@ def test_exhibits_are_distinct_and_technical_files_excluded() -> None:
         for doc in documents
     )
     assert all(doc.is_selectable for doc in documents)
+    assert all(doc.archive_cik == FILING.cik for doc in documents)
     assert documents[0].is_primary and not documents[1].is_primary
     assert documents[2].description == "Q1 & outlook"
     assert documents[2].size_bytes == 123

@@ -1,9 +1,10 @@
 """Read the EDGAR document table as inert metadata. Never follow provider links."""
 
+import re
 from html.parser import HTMLParser
 
 from investment_research.modules.sec import SecAccessError
-from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument
+from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, normalize_cik
 
 MAX_INDEX_BYTES = 2 * 1024 * 1024
 _HEADER = ["Seq", "Description", "Document", "Type", "Size"]
@@ -26,10 +27,76 @@ def _number(text: str) -> int:
     return int(text)
 
 
+class _FilerParser(HTMLParser):
+    """Read only companyInfo headers with an explicit Filer role and matching CIK link."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.filers: set[str] = set()
+        self.company = False
+        self.name = False
+        self.text: list[str] = []
+        self.link: str | None = None
+        self.label: list[str] = []
+        self.in_link = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self.name:
+            if tag == "acronym" and self.link is None:
+                return
+            if tag != "a" or self.link is not None:
+                raise SecAccessError("Ambiguous SEC company header")
+            links = [value for key, value in attrs if key == "href"]
+            if len(links) != 1 or not links[0]:
+                raise SecAccessError("Invalid SEC company link")
+            self.link = links[0]
+            self.in_link = True
+            return
+        classes = [value for key, value in attrs if key == "class"]
+        self.name = self.company and tag == "span" and classes == ["companyName"]
+        self.company = tag == "div" and classes == ["companyInfo"]
+        if self.name:
+            self.text = []
+            self.label = []
+            self.link = None
+
+    def handle_data(self, data: str) -> None:
+        if self.name:
+            if self.in_link:
+                self.label.append(data)
+            elif self.link is None:
+                self.text.append(data)
+            elif data.strip():
+                raise SecAccessError("Unexpected SEC company label")
+        elif data.strip():
+            self.company = False
+
+    def handle_endtag(self, tag: str) -> None:
+        self.company = False
+        if not self.name or tag == "acronym":
+            return
+        if tag == "a" and self.in_link:
+            self.in_link = False
+            return
+        if tag != "span" or self.in_link:
+            raise SecAccessError("Incomplete SEC company header")
+        self.name = False
+        if not " ".join("".join(self.text).split()).endswith("(Filer) CIK:"):
+            return
+        match = re.fullmatch(
+            r"/cgi-bin/browse-edgar\?CIK=([0-9]{10})&action=getcompany", self.link or ""
+        )
+        label = " ".join("".join(self.label).split())
+        if not match or label != f"{match[1]} (see all company filings)":
+            raise SecAccessError("Unverified SEC filer CIK")
+        self.filers.add(normalize_cik(match[1]))
+
+
 class _IndexParser(HTMLParser):
     def __init__(self, filing: SecFiling) -> None:
         super().__init__()
         self.filing = filing
+        self.archive_cik: str | None = None
         self.title: list[str] | None = None
         self.active = False
         self.complete = False
@@ -108,11 +175,30 @@ class _IndexParser(HTMLParser):
 
     def _document(self, row: list[str]) -> None:
         sequence, description, label, kind, size = row
+        filename = label.removesuffix(" iXBRL")
+        if self.href:
+            match = re.fullmatch(
+                r"(?:/ix(?:viewer/doc/action)?\?doc=)?/Archives/edgar/data/"
+                r"([1-9][0-9]{0,9})/([0-9]{18})/([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)",
+                self.href,
+            )
+            if (
+                not match
+                or match[2] != self.filing.accession_number.replace("-", "")
+                or match[3] != filename
+            ):
+                raise SecAccessError("SEC document link does not match filing")
+            archive_cik = normalize_cik(match[1])
+            if self.archive_cik is not None and self.archive_cik != archive_cik:
+                raise SecAccessError("Mixed SEC archive directories")
+            self.archive_cik = archive_cik
         if kind != self.filing.form and not kind.startswith("EX-"):
             return
-        filename = label.removesuffix(" iXBRL")
+        if not self.href or self.archive_cik is None:
+            raise SecAccessError("Missing SEC document link")
         document = SecFilingDocument(
             cik=self.filing.cik,
+            archive_cik=self.archive_cik,
             accession_number=self.filing.accession_number,
             sequence=_number(sequence),
             description=description or None,
@@ -120,9 +206,6 @@ class _IndexParser(HTMLParser):
             document_type=kind,
             size_bytes=_number(size) if size else None,
         )
-        path = _directory(self.filing) + filename
-        if self.href not in (path, "/ix?doc=" + path, "/ixviewer/doc/action?doc=" + path):
-            raise SecAccessError("SEC document link does not match filing")
         if document.is_primary and filename != self.filing.primary_document:
             raise SecAccessError("Unexpected SEC primary document")
         if document.sequence in self.documents or filename in self.filenames:
@@ -136,8 +219,16 @@ def parse_filing_index(filing: SecFiling, body: bytes) -> tuple[SecFilingDocumen
         raise SecAccessError("SEC filing index exceeds size limit")
     parser = _IndexParser(filing)
     try:
-        parser.feed(body.decode("utf-8"))
+        html = body.decode("utf-8")
+        parser.feed(html)
         parser.close()
+        # Filer headers can follow the table. Verify both parties before returning any row.
+        if parser.archive_cik is not None and parser.archive_cik != filing.cik:
+            companies = _FilerParser()
+            companies.feed(html)
+            companies.close()
+            if companies.name or not {filing.cik, parser.archive_cik} <= companies.filers:
+                raise SecAccessError("Unconfirmed SEC co-registrants")
     except ValueError, AssertionError:
         raise SecAccessError("Invalid SEC filing index") from None
     if not parser.complete or not any(doc.is_primary for doc in parser.documents.values()):

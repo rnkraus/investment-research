@@ -15,7 +15,13 @@ from investment_research.modules.sec.contracts import (
 IDENTITY = {"cik": "42", "accession_number": "0000000077-26-000001"}
 DAY = date(2026, 5, 13)
 FILING = {**IDENTITY, "form": "6-K", "filing_date": DAY, "primary_document": "report.htm"}
-DOCUMENT = {**IDENTITY, "sequence": 2, "filename": "ex99-1.htm", "document_type": "EX-99.1"}
+DOCUMENT = {
+    **IDENTITY,
+    "archive_cik": "43",
+    "sequence": 2,
+    "filename": "ex99-1.htm",
+    "document_type": "EX-99.1",
+}
 
 
 @pytest.mark.parametrize("form", ["10-K", "10-Q", "8-K", "20-F", "6-K"])
@@ -29,6 +35,8 @@ def test_filing_with_agent_accession_and_optional_metadata(form: SecForm) -> Non
         {**DOCUMENT, "sequence": 1, "filename": filing.primary_document, "document_type": form}
     )
     assert primary.is_primary and primary.is_selectable
+    assert primary.cik == filing.cik
+    assert primary.archive_cik == "0000000043"
     with pytest.raises(ValidationError):
         filing.form = "8-K"
 
@@ -107,6 +115,8 @@ def test_independent_exhibits_and_format_hints() -> None:
         {"sequence": 0},
         {"sequence": True},
         {"size_bytes": -1},
+        {"archive_cik": "0"},
+        {"archive_cik": "43/../42"},
         {"document_type": "GRAPHIC"},
         {"document_type": "EX-"},
         {"is_primary": True},

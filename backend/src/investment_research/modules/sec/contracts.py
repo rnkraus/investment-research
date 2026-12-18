@@ -131,6 +131,7 @@ class SecDocumentSelection(SecDocumentIdentity):
 class SecFilingDocument(SecDocumentIdentity):
     """A primary report or exhibit candidate from the filing index."""
 
+    archive_cik: SecCik
     description: SecDescription | None = None
     size_bytes: int | None = Field(default=None, ge=0)
 
