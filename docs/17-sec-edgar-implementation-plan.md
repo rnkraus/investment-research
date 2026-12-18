@@ -1,6 +1,6 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 3 in progress. The local Step 2 recovery log reached the final
+**Status:** Step 3 complete for offline backend lookup. The local Step 2 recovery log reached the final
 HTTP recovery check after the required Redis probes. The excerpt omitted the
 SEC confirmation line and exit code. The application has no live SEC wiring yet.
 
@@ -207,12 +207,39 @@ snapshot on invalid structure or row data so that a dropped row cannot make an
 ambiguous match appear unique. Invalid cached snapshots count as misses. Invalid
 fresh responses fail without a cache write. See [directory tests](../backend/tests/unit/test_sec_directory.py).
 
-### Remaining blocks
+### Block 3.2 — Grouping
 
-- **3.2** Group listings by CIK and handle duplicates and conflicting issuer names.
-- **3.3** Rank and bound search results.
-- **3.4** Distinguish exact, ambiguous and unknown issuer matches.
-- **3.5** Verify the shared lookup service without creating workspace companies.
+Group by CIK alone. Collapse identical ticker/exchange pairs and retain distinct
+listings. Equal names or tickers across CIKs do not merge issuers. For one CIK,
+reject conflicting normalized names before caching. Choose the lexicographically
+first spelling among case variants for provider-order independence.
+See [grouping tests](../backend/tests/unit/test_sec_grouping.py).
+
+### Blocks 3.3 and 3.4 — Search and resolution
+
+The [lookup rules](../backend/src/investment_research/modules/sec/lookup.py) rank
+exact CIK, ticker and issuer name ahead of ticker prefix, name prefix and literal
+name substring. Break ties by case-folded name and CIK. Ticker comparisons require
+ASCII. Each issuer appears once. Return up to 20 issuers by default (limit 1–100)
+and report the full count.
+
+Resolution considers all exact matches before limiting display results. One distinct
+CIK yields `RESOLVED`. Multiple CIKs yield `AMBIGUOUS`, even across match types.
+Partial matches alone yield `NOT_FOUND`. Provider failures remain errors.
+See [lookup tests](../backend/tests/unit/test_sec_lookup.py).
+
+### Block 3.5 — Shared service and verification
+
+The [company service](../backend/src/investment_research/modules/sec/application.py)
+accepts a `SecMetadataReader` and exposes `search_companies` and `resolve_company`
+with a `SecCompanyQuery`. It reads the public directory only. It never writes
+workspace companies or fetches individual filings. The reader owns cache freshness.
+
+[Offline service tests](../backend/tests/unit/test_sec_company_service.py) exercise
+the HTTP adapter with synthetic responses and simulated Redis, including reuse
+across clients. Backend and frontend checks passed. Live directory compatibility
+and interactive search performance remain unverified. Website integration belongs
+to step 8 and the read-only MCP adapter to P3.5.
 
 ## Acceptance scenarios
 

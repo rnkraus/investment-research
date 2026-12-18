@@ -1,8 +1,8 @@
 """Immutable public EDGAR identities, independent of workspace company records."""
 
-from typing import Annotated
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from investment_research.modules.companies.domain import CompanyName, CompanyTicker
 
@@ -44,3 +44,36 @@ class SecDirectoryEntry(_SecRecord):
 
     issuer: SecIssuer
     listing: SecListing
+
+
+class SecCompany(SecIssuer):
+    """Public issuer with all distinct listings in one directory snapshot."""
+
+    listings: tuple[SecListing, ...] = Field(min_length=1)
+
+
+class SecCompanyQuery(_SecRecord):
+    term: CompanyName
+    limit: int = Field(default=20, ge=1, le=100)
+
+
+class SecCompanyPage(_SecRecord):
+    items: tuple[SecCompany, ...]
+    total: int = Field(ge=0)
+
+
+class ResolvedIssuer(_SecRecord):
+    status: Literal["RESOLVED"] = "RESOLVED"
+    company: SecCompany
+
+
+class AmbiguousIssuer(_SecRecord):
+    status: Literal["AMBIGUOUS"] = "AMBIGUOUS"
+    candidates: SecCompanyPage
+
+
+class UnknownIssuer(_SecRecord):
+    status: Literal["NOT_FOUND"] = "NOT_FOUND"
+
+
+SecResolution = ResolvedIssuer | AmbiguousIssuer | UnknownIssuer
