@@ -108,8 +108,10 @@ def test_compose_live_defaults_to_citable_units_and_keeps_profile_api_only(
             assert PROFILE_VARIABLE not in environment
         for role in PROVIDER_ROLES:
             assert f"INVESTMENT_RESEARCH_{role}_API_KEY" not in environment
-    for name in ("api", "web"):
-        assert all(port["host_ip"] == "127.0.0.1" for port in services[name]["ports"])
+    assert {name for name, service in services.items() if service.get("ports")} == {"web"}
+    (web_port,) = services["web"]["ports"]
+    assert web_port["host_ip"] == "127.0.0.1"
+    assert int(web_port["published"]) == web_port["target"] == 3000
     rag_mounts = [
         mount for mount in services["api"]["volumes"] if mount["target"] == "/config/rag.toml"
     ]
@@ -144,7 +146,6 @@ def test_compose_mount_policy_handles_omitted_false_and_rejects_host_path_creati
     services = {
         "api": {
             "environment": {},
-            "ports": [{"host_ip": "127.0.0.1"}],
             "volumes": [
                 {
                     "source": str(REPOSITORY_ROOT / "config" / "rag.toml"),
@@ -154,7 +155,7 @@ def test_compose_mount_policy_handles_omitted_false_and_rejects_host_path_creati
                 }
             ],
         },
-        "web": {"ports": [{"host_ip": "127.0.0.1"}]},
+        "web": {"ports": [{"host_ip": "127.0.0.1", "published": "3000", "target": 3000}]},
     }
     monkeypatch.setattr(
         "tests.integration.test_live_compose_configuration.render_configuration",
