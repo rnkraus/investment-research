@@ -30,6 +30,7 @@ services:
       - no-new-privileges:true
     environment:
       INVESTMENT_RESEARCH_M0_RUNTIME_ACCEPTANCE: "1"
+      INVESTMENT_RESEARCH_WEB_PORT: ${INVESTMENT_RESEARCH_WEB_PORT:-3000}
     networks:
       - frontend
     volumes:

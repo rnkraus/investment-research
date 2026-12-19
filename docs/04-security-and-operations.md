@@ -152,8 +152,21 @@ publish FastAPI. Only the explicit `compose.api-local.yaml` override maps
 that port on 127.0.0.1 and passes it to the API as
 `INVESTMENT_RESEARCH_PUBLISHED_API_PORT` for host development and isolated
 HTTP verification. Remove the mapping after use as described in the
-[development guide](development.md#run-locally). Checking the external
-request boundary before the Next.js rewrite remains separate work.
+[development guide](development.md#run-locally).
+
+**Web entry point (S4).** The Next.js Proxy checks the direct Host on pages
+and API requests before the external API rewrite replaces it with the
+internal service authority. Accept only `localhost`, `127.0.0.1` or `[::1]`
+on the configured public web port (omit port 80). A supplied Origin must
+match that same HTTP authority, including the loopback alias. Neither the
+reconstructed URL nor forwarding headers grant access. Reject mismatches
+with a non-cacheable 403. The proxy uses the headers exposed by Next.js,
+not the raw HTTP stream. It does not read the body or inject a write marker.
+FastAPI still enforces S1 and S2 independently.
+
+The health probe and isolated acceptance clients connect on the internal
+web port but send the published loopback authority. No internal service
+name or test-only host is allowed by the web proxy.
 
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
 

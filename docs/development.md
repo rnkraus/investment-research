@@ -241,6 +241,12 @@ a safe HTTP or connection explanation and any available request ID. See the
 [frontend API boundary](../frontend/src/lib/api/README.md) for the error-handling contract.
 
 Open the web application at <http://127.0.0.1:3000>. Only the web service publishes a host port.
+Compose passes `INVESTMENT_RESEARCH_WEB_PORT` to both Next.js and FastAPI.
+When running Next.js on the host on a different port, set the same value
+for both processes and start Next.js on that port. Use the same loopback
+address throughout a browser session. A mismatched Host or Origin returns
+HTTP 403 before the API rewrite.
+
 Use `docker compose ps api` to check the API container's health. Inside the container,
 `/health` reports whether the API process is running. The internal readiness
 endpoint `/ready` returns `200` only when PostgreSQL is reachable and its

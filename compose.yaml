@@ -272,6 +272,8 @@ services:
 
   web:
     image: investment-research-frontend:local
+    environment:
+      INVESTMENT_RESEARCH_WEB_PORT: ${INVESTMENT_RESEARCH_WEB_PORT:-3000}
     build:
       context: .
       dockerfile: frontend/Dockerfile
