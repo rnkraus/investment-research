@@ -346,12 +346,21 @@ class LocalRequestBoundary:
                 return False
             if host != _authority(server[0], server[1]):
                 return False
-        if origins:
-            return origins[0] in self._origins
-        # Older local HTTP clients and readiness checks do not send browser metadata.
-        if scope["method"] not in ("GET", "HEAD", "OPTIONS"):
-            return not any(k.lower().startswith(b"sec-fetch-") for k, _ in scope["headers"])
-        return True
+        if origins and origins[0] not in self._origins:
+            return False
+        if scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return True
+
+        headers = scope["headers"]
+        if not origins:
+            # Preserve local scripts without browser metadata.
+            return not any(
+                k.lower() == b"referer" or k.lower().startswith(b"sec-fetch-") for k, _ in headers
+            )
+        # A plain HTML form cannot supply this header. Keep cross-origin CORS disabled.
+        markers = [v for k, v in headers if k.lower() == b"x-research-request"]
+        sites = [v for k, v in headers if k.lower() == b"sec-fetch-site"]
+        return markers == [b"1"] and (not sites or sites == [b"same-origin"])
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and not self._accepts(scope):

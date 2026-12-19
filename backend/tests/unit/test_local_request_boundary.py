@@ -21,6 +21,7 @@ def test_local_health_and_web_request(host: str) -> None:
             "/health",
             headers={
                 "Origin": "http://localhost:3000",
+                "X-Research-Request": "1",
                 "Sec-Fetch-Site": "same-origin",
             },
         ).status_code
@@ -96,10 +97,36 @@ def test_container_proxy_and_randomized_ports() -> None:
     assert client.get("http://api:58001/health").status_code == 403
 
 
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+def test_write_boundary_requires_marker_for_browser_requests(method: str) -> None:
+    client = TestClient(create_app(ApiSettings()), base_url="http://localhost:8000")
+    origin = {"Origin": "http://localhost:3000"}
+    marked = {**origin, "X-Research-Request": "1"}
+    # The health route returns 405 only after the boundary accepts the request.
+    for headers in ({}, marked, {**marked, "Sec-Fetch-Site": "same-origin"}):
+        assert client.request(method, "/health", headers=headers).status_code == 405
+    for headers in (
+        origin,
+        {**origin, "X-Research-Request": "0"},
+        {**marked, "Origin": "http://localhost:3001"},
+        {**marked, "Sec-Fetch-Site": "same-site"},
+        {**marked, "Sec-Fetch-Site": "cross-site"},
+        {"Referer": "http://localhost:3000/"},
+        {"Sec-Fetch-Site": "same-origin", "X-Research-Request": "1"},
+    ):
+        assert client.request(method, "/health", headers=headers).status_code == 403
+
+
+_WEB_HEADERS = [(b"host", b"localhost:8000"), (b"origin", b"http://localhost:3000")]
+
+
 @pytest.mark.parametrize(
     "headers",
     [
         [],
+        _WEB_HEADERS,
+        _WEB_HEADERS + [(b"x-research-request", b"1")] * 2,
+        _WEB_HEADERS + [(b"x-research-request", b"1")] + [(b"sec-fetch-site", b"same-origin")] * 2,
         [(b"host", b"localhost:8000")] * 2,
         [
             (b"host", b"localhost:8000"),

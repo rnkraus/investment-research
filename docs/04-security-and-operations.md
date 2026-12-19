@@ -129,16 +129,26 @@ the matching in-process test authority or ephemeral loopback test listener.
 An Origin, when present, must occur once and exactly identify an HTTP loopback
 web origin on `INVESTMENT_RESEARCH_WEB_PORT` (default 3000). Set that port
 to the actual web listener when developing on another port. FastAPI rejects
-null, empty, foreign and ambiguous origins with HTTP 403. Requests other than
-GET, HEAD and OPTIONS carrying Sec-Fetch metadata must include Origin. Local
-HTTP clients without Origin or Fetch Metadata remain supported. This check
-does not authenticate clients or provide complete CSRF protection.
+null, empty, foreign and ambiguous origins with HTTP 403.
+
+**Local browser writes (S2).** For methods other than GET, HEAD and OPTIONS,
+the shared web client uses same-origin fetch and sets `X-Research-Request: 1`.
+FastAPI requires exactly one such header on requests with Origin. If present,
+Sec-Fetch-Site must occur once and equal `same-origin`. Requests with Referer
+or any Sec-Fetch metadata must include Origin. Reject violations with HTTP 403
+before reading the body, including multipart uploads. Keep cross-origin CORS
+disabled and never inject the marker at the proxy.
+
+Local scripts without Origin, Referer or Fetch Metadata remain supported.
+Requests stripped of all three signals are indistinguishable from these
+clients. The marker is public and does not authenticate callers or replace
+session-level CSRF protection.
 
 The current Compose file still publishes the API on loopback, a known gap
 against the web-only target above. It maps the host's
 `INVESTMENT_RESEARCH_API_PORT` to `INVESTMENT_RESEARCH_PUBLISHED_API_PORT`
 inside the API container, independently of the internal listener on 8000.
-Follow-up work covers browser write protection, removing that default mapping
+Follow-up work covers removing that default mapping
 and enforcing the external request boundary before the Next.js rewrite.
 
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
