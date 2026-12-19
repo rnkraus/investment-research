@@ -8,8 +8,9 @@ delivery, transfer, reservation, PDF capture, worker execution, status reads,
 selective recovery, opt-in HTTP routes, purge fencing and the offline checks
 through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
 both transfers and the follow-up explained both new size differences.
-Block 5.13.2 verified byte identity for both pinned samples. The capture
-policy, product activation, HTML processing and the website remain pending.
+Block 5.13.2 verified byte identity for both pinned samples. Block 5.13.3
+specifies the HTML capture policy. Its implementation, product activation,
+HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -737,9 +738,9 @@ flowchart TD
     B -->|No| C[Report unavailable for this item]
     B -->|Yes| D[Worker downloads bounded original]
     D -->|PDF| E[Existing PDF pipeline]
-    D -->|SEC HTML| F[Isolated parser validates staged bytes]
+    D -->|SEC HTML| F[Validate staged transfer and proposed original in isolation]
     F -->|Rejected| G[Discard staging and report safe error]
-    F -->|Valid| H[Capture immutable bytes and provenance]
+    F -->|Valid| H[Capture one immutable original and both fingerprints]
     H --> I[Worker sends verified bytes to isolated parser]
     I --> J[Worker validates text, tables and source mappings]
     J --> K[Persist versioned blocks and evidence locations]
@@ -760,7 +761,7 @@ No live PDF candidate is required.
 | 5.5 | Shared bounded transport for verified PDF and HTML targets | Apply the same target validation, admission, byte limits, deadlines, retry accounting and cleanup. Separate transfer from format approval. |
 | 5.12 | Offline integration with synthetic originals and real local infrastructure | Exercise PDF capture, provenance, retries, deduplication and deletion. In a mixed selection verify that disabled HTML causes zero original requests and no capture for that item. Test diagnostic HTML transfer, failures and cleanup with simulated HTTP. |
 | 5.13 | Separate opt-in HTML download diagnostic | Revalidate a 10-Q primary and a 6-K EX-99.2 through current submissions and indexes. Record status, byte counts, declared media type and elapsed time. Discard bodies under ADR-0024. Never count this as an import. |
-| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify stored bytes against the download digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
+| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify the transfer digest separately from the stored original digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
 | 7 | Research, citations and release decision | Verify exact passages, period and row/column context, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
 
 Use the NVIDIA 10-Q and Nebius 6-K as initial candidates. Resolve actual
@@ -1246,7 +1247,32 @@ and the SHA-256 of the indicated portion of the complete submission.
 For NVIDIA the 122 additional bytes belong to the surrounding document
 and XBRL framing. For Nebius the entire document block matched. Identify
 framing structurally, never by a fixed offset. These results apply to the
-two measured samples only. Block 5.13.3 will address the capture policy.
+two measured samples only.
+
+### Block 5.13.3 — HTML validation and original retention
+
+This block defines the Step 6 contract. The proposed
+[capture policy](adr/0024-sec-html-isolation.md#sec-html-capture-policy)
+governs the exact bytes, exclusions and provenance. The
+[source identity rules](adr/0023-sec-document-identity.md#html-transfer-differences-and-recovery)
+govern reuse and conflicts. Keep HTML disabled in the product. The complete
+submission comparison remains an explicit diagnostic outside the import path.
+
+Use the following acceptance cases when implementing Step 6:
+
+| Case | Expected result |
+| --- | --- |
+| Valid unchanged HTML with a positive matching index size | Store the exact bytes once. Transfer and original fingerprints agree. |
+| Same document, different valid delivery scripts | Validate each attempted transfer. Store only the admitted original. Verify the exclusion range, equal original hashes, stable source identity and single processing run. |
+| A matching byte pattern in a comment, extra scripts, a viewer script, unsupported path, unrelated edit causing a residual size delta or missing index size | Reject the item before capture. Do not fetch a fallback or block unrelated items. |
+| Original fits the allowance but the transfer exceeds it | Stop at the transfer limit. Check failed-attempt settlement and remaining job capacity. |
+| Recovery after uncertain commit, changed original of equal length or incompatible policy | Reconcile before retry. Preserve first-capture metadata and citations. Verify conflict or review handling as applicable. |
+| Reprocessing and deletion | Replay mappings from stored original bytes, then verify removal of scoped fingerprints, ranges and stored objects. |
+
+Before any Step 6 live import, verify the migration and atomic capture of both
+fingerprints, parser confinement and source-range validation with synthetic
+inputs. Retain the Step 7 activation gate. This decision adds no production
+download, schema change, parser or website behavior.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

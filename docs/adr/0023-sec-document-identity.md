@@ -1,6 +1,7 @@
 # ADR-0023 — SEC document identity, joint filers and amendments
 
-**Status:** Proposed for P3.1 Step 5. Block 4.14 defines a contract only.
+**Status:** Proposed for P3.1. Block 5.13.3 clarifies the future HTML capture
+contract without enabling HTML imports.
 
 ## Context
 
@@ -55,9 +56,31 @@ publication instant from a date or import time.
   type, archive target or incompatible known size requires review. Never
   replace stored provenance on a discrepancy. A metadata-only check cannot
   detect changed bytes of equal size. If another verified download reveals
-  different bytes under the same key, report a source conflict and preserve
+  different original bytes under the same key, report a source conflict and preserve
   the original and its citations. Any later correction needs an explicitly
   authorized version workflow. P3.1 does not perform automatic updates.
+
+### HTML transfer differences and recovery
+
+For SEC HTML, apply the [capture policy](./0024-sec-html-isolation.md#sec-html-capture-policy)
+to distinguish transfer metadata from original integrity. Keep the existing
+source key and metadata checks. Reuse an existing verified capture without
+downloading it for comparison. Record the policy version on first capture.
+
+If recovery independently obtains another transfer for the same key, first
+reconcile any uncertain commit under the existing source fence. Compare
+only independently validated originals under the same policy version:
+
+- Equal original sizes and SHA-256 values allow reuse even when a delivery
+  script changed the transfer size or digest. Keep first-capture provenance
+  intact. Do not schedule another processing run or reset charged bytes.
+- Different original sizes or digests, including same-length edits, are
+  source conflicts. An unknown or incompatible policy version requires
+  review. Never silently reinterpret existing bytes under a newer rule.
+- Invalid transfers cannot establish equivalence or replace a retained
+  source. Settle the attempt and preserve the existing version and citations.
+
+PDF and manual upload identity rules are unchanged.
 
 ### Concurrency and deletion
 

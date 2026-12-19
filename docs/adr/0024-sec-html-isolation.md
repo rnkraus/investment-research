@@ -1,6 +1,7 @@
 # ADR-0024 — Isolate SEC HTML and cite an inert source view
 
-**Status:** Proposed for P3.1 Steps 5–7. Blocks 4.15–4.16 change no runtime permissions.
+**Status:** Proposed for P3.1 Steps 5–7. Block 5.13.3 specifies the capture
+policy for Step 6. Product HTML import remains disabled.
 
 ## Context
 
@@ -40,6 +41,66 @@ text loses cell context and the connection to the captured bytes.
   Clean up rejected input and reconcile uncertain commits. Never replace the
   original with decoded text. Recheck workspace, version, digest and deletion
   eligibility before processing or publishing derived results.
+
+### SEC HTML capture policy
+
+The [two live comparisons](../17-sec-edgar-implementation-plan.md#block-5132--compare-the-published-document-bytes)
+matched different parts of the published submissions. The direct HTML is
+the basis for capture. Fetch only the verified selected file. Keep complete
+submission downloads in the separately authorized diagnostic. Never use a
+failed validation to trigger a larger download or select another document.
+
+Distinguish the **transfer** (all response body bytes of the successful
+attempt) from the **original** (the exact document bytes admitted below).
+Validate HTTP framing against the transfer. Require a positive index size
+for HTML. Apply [ADR-0022](./0022-sec-import-execution.md) limits to all
+received bytes, including any delivery script and failed attempts. Never
+reserve only the index size or credit removed bytes against the job budget.
+
+Apply the versioned policy `sec-html-v1` before capture:
+
+1. **Unchanged.** If the transfer matches the index size and contains no
+   script marker, preserve every byte. A transformation header by itself
+   never authorizes removal.
+2. **Single delivery script.** Require a positive size delta, exactly one
+   case-insensitive literal `<script` marker across the response, and the
+   narrow terminal signature measured in block 5.13.1. Within the final
+   4 KiB, match an empty element with optional `type="text/javascript"`
+   followed by a double-quoted root-relative multi-segment source path.
+   Allow only ASCII letters, digits, underscore, hyphen and tilde in nonempty
+   path segments. Reject extra attributes, URLs with authorities, file
+   extensions, queries and fragments. The element must immediately precede
+   the closing body and HTML tags apart from ASCII whitespace. Allow only
+   whitespace and an optional closing TEXT/DOCUMENT pair after those tags.
+   Omit precisely the element's byte range if its length equals the entire
+   delta. Preserve surrounding whitespace, encodings, line endings and
+   document wrappers. Never add, remove or reconstruct XBRL framing.
+3. **Reject everything else.** No size tolerance, global script removal,
+   decoding and reserialization, or heuristics based on the issuer.
+   A header, filename, matching length or digest alone cannot validate a
+   filing. Release staging, settle actual consumption and report a safe
+   item failure. Continue eligible siblings.
+
+Both admitted forms require isolated structural validation before storage.
+The isolated parser must confirm any exclusion is a real terminal element
+in the input, outside comments, quoted values and other inert text. It
+must reject remaining active content. The worker checks the bounded range
+against the staged transfer and policy, derives the candidate by byte copy,
+and verifies that the accepted original size and digest match the exact
+bytes validated for extraction. Keep the parser credential-free. Never
+execute a script or request its source. Diagnostic matches alone cannot
+authorize a capture.
+
+Store one immutable original in object storage. Bind its SHA-256 and size,
+the index size, successful transfer SHA-256 and size, policy version, action
+and optional half-open exclusion range in transfer byte coordinates to the
+same scoped source/version transaction. For unchanged input the two pairs
+must agree and the range must be absent. Discard transfer staging on every
+exit. Do not retain a second raw object, script path or cookies. The raw
+digest records the observation but cannot reconstruct discarded bytes.
+Use original coordinates for all parser mappings and citation replay.
+Reprocess from stored bytes without applying the delivery rule again.
+Purge the associated provenance with its source.
 
 ### Extraction boundary
 
