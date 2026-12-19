@@ -99,7 +99,11 @@ without raw input, parser exceptions or source text in logs and traces.
    diagnostic may exercise the same bounded download transport on verified
    HTML selections. Give it no archive or capture credentials. Stream to a
    disposable sink, discard all bytes on every exit and report only safe
-   transport metrics. No parsing, rendering, persistence of originals, jobs,
+   transport metrics. For the opt-in size investigation only, count literal
+   script markers across reads and match a fixed byte signature in a rolling
+   4 KiB suffix. Report only counts, sizes and presence of the transformation
+   header. Discard the suffix on exit. This cannot authorize normalization
+   or capture. No HTML parsing, rendering, persistence of originals, jobs,
    AI calls or product override. A successful transfer proves transport only.
 2. **Step 6** implements the isolated format and versioned representation
    behind the gate. Use synthetic originals. Test malformed input, active

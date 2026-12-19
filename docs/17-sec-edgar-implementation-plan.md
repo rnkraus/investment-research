@@ -6,8 +6,9 @@ metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
 HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
 delivery, transfer, reservation, PDF capture, worker execution, status reads,
 selective recovery, opt-in HTTP routes, purge fencing and the offline checks
-through block 5.12. Product activation, live transfer, HTML processing and
-the website remain pending.
+through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
+both transfers and the follow-up explained both new size differences.
+Byte identity, product activation, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -868,7 +869,7 @@ transfers in the archive transaction.
   without parsing or retaining content. No live command is enabled here.
 
 [Offline tests](../backend/tests/unit/test_sec_download.py) simulate HTTP,
-Redis and elapsed time. The opt-in diagnostic remains scheduled for block 5.13.
+Redis and elapsed time. See block 5.13 for the opt-in diagnostic.
 
 ### Block 5.6 — Source reservation and reuse
 
@@ -1109,6 +1110,87 @@ use synthetic HTTP and simulated admission without storage or archive access.
 Check metrics, invalid media and length, redirect rejection, response closure
 and absence of staged HTML. The live diagnostic remains a separate opt-in
 step. Keep both production SEC entry points disabled.
+
+### Block 5.13 — Discard-only SEC HTML transfer
+
+The [transfer CLI](../backend/scripts/verify_sec_transfer.py) runs in a
+[separate Compose profile](../compose.sec-transfer.yaml) with the same contact
+and Redis prerequisites as block 4.8.1. It has no archive credentials or
+writable results mount. The metadata-only probe remains independent.
+
+From the repository root, check startup with `--help`. Only after explicit
+approval for external SEC traffic, replace `--help` with `--live` outside CI.
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --help
+```
+
+Bypass the issuer cache and keep shared Redis admission. For each issuer,
+read recent submissions and check up to three matching indexes, newest first.
+Prefer Nebius accession `0001104659-26-126238` if still listed. Skip missing
+or ambiguous HTML matches and report the reason. Require one NVIDIA 10-Q
+primary and one Nebius 6-K EX-99.2. Never substitute the filing cover for
+an exhibit. If no candidate qualifies, leave verification pending.
+
+Allow at most ten HTTP requests total without retries, 20 MiB per original
+and a 40-second deadline per case including metadata (normal shorter client
+deadlines still apply). Stop on HTTP 403/429 or admission failure. Discard
+all original bytes. Compare the JSON lines on stdout with the expected cases.
+Require two `ok` results with HTTP 200, validated `text/html`, positive byte
+counts matching any index size, transfer timing and exit code 0. Exit code 1
+indicates failed or pending cases and 2 indicates a stopped or refused run.
+This proves transport only. Repeat verification before capture in Step 6.
+
+[Offline CLI tests](../backend/tests/unit/test_sec_transfer_probe.py) use
+synthetic HTTPS responses and simulated Redis admission. The first strict
+live run failed both index size checks. See the follow-up below.
+
+### Block 5.13.1 — Investigate the HTML size discrepancy
+
+The initial run received 1,665,719 bytes for NVIDIA accession
+`0001045810-26-000101` sequence 1 (index 1,665,600) and 1,768,226 for Nebius
+`0001104659-26-126238` sequence 3 (index 1,768,107). Both deltas were +119.
+This run did not measure the suffix. To repeat the subsequent investigation
+with separate approval, run from the repository root:
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --inspect-size
+```
+
+Check accession and sequence before comparing runs. The diagnostic prefers
+the original cases while available in recent submissions. Require an index
+size, keep HTTP framing and byte limits, and measure the actual body separately.
+Report the presence of `X-Akamai-Transformed` as a clue only. Count literal
+case-insensitive script starts across the stream. Inspect only the last 4 KiB
+for an empty script with a restricted root-relative path just before the
+closing body and HTML tags, optionally followed by SEC closing wrappers.
+Preserve whitespace after the script in the calculated size.
+
+- `explained` requires exactly one marker and an exact size match after
+  subtracting only the matched element. No bytes are rewritten.
+- `ok` indicates an exact raw match with no script marker.
+- `unexplained` means an unmatched delta or an ambiguous script signal.
+  It fails the diagnostic. The original strict mode remains unchanged.
+
+#### Live results for the same accessions and sequences
+
+Both cases returned HTTP 200 with validated `text/html` and status
+`explained` in the follow-up. Both responses included `X-Akamai-Transformed`,
+one script marker and a matching 105-byte empty script immediately before
+the closing body tag, with zero intervening whitespace bytes.
+
+| Case | Index bytes | Received bytes | Delta | Adjusted bytes | Transfer (ms) | Total (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NVIDIA 10-Q primary | 1,665,600 | 1,665,705 | +105 | 1,665,600 | 357.124 | 628.843 |
+| Nebius 6-K EX-99.2 | 1,768,107 | 1,768,212 | +105 | 1,768,107 | 397.016 | 654.879 |
+
+The measured script length accounts for each follow-up delta. The change
+from +119 to +105 rules out a fixed adjustment for these samples. The header
+alone does not identify who inserted the script. Equal adjusted lengths do
+not prove byte identity with the published filing. Both runs discarded the
+bodies. Strict validation remains unchanged and HTML imports remain disabled.
+The next proposed check is a separate byte comparison against the matching
+document in each complete SEC submission.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 

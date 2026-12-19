@@ -1,7 +1,9 @@
 """Bounded original transfers. HTML diagnostics never retain a response body."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from hashlib import sha256
 from http.client import HTTPResponse, IncompleteRead
 from math import isfinite
@@ -26,6 +28,44 @@ from investment_research.modules.sec.filing_index import original_path
 from investment_research.modules.sec.import_limits import DOWNLOAD_TIMEOUT_SECONDS
 
 _CHUNK = 64 * 1024
+_TAIL_LIMIT = 4096
+_MARKER = b"<script"
+_SUFFIX = re.compile(
+    rb'(<script\s+(?:type="text/javascript"\s+)?src="/[a-z0-9_~-]+/[a-z0-9_~/-]+"\s*></script>)'
+    rb"(\s*)</body>\s*</html>\s*(?:</text>\s*</document>\s*)?\Z",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class HtmlSizeEvidence:
+    akamai_transformed_header: bool
+    script_markers: int
+    suffix_script_bytes: int
+    following_whitespace_bytes: int
+
+
+class _SuffixProbe:
+    """Measure a narrow byte signature only. Never return markup or header values."""
+
+    def reset(self, response: HTTPResponse) -> None:
+        self.transformed = "X-Akamai-Transformed" in response.headers
+        self.tail = b""
+        self.markers = 0
+
+    def observe(self, block: bytes) -> None:
+        # Carry just enough overlap to count markers split across transport reads.
+        self.markers += (self.tail[1 - len(_MARKER) :] + block).lower().count(_MARKER)
+        self.tail = (self.tail + block[-_TAIL_LIMIT:])[-_TAIL_LIMIT:]
+
+    def evidence(self) -> HtmlSizeEvidence:
+        match = _SUFFIX.search(self.tail)
+        return HtmlSizeEvidence(
+            self.transformed,
+            self.markers,
+            len(match[1]) if match else 0,
+            len(match[2]) if match else 0,
+        )
 
 
 def _check_headers(
@@ -89,6 +129,26 @@ class SecOriginalDownloader(sec._SecTransport):
         )
         return SecTransferMetrics(200, "text/html", size, monotonic() - start)
 
+    def diagnose_html_size(
+        self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
+    ) -> tuple[SecTransferMetrics, HtmlSizeEvidence]:
+        """Measure index discrepancies separately from strict original validation."""
+        path = original_path(resolved)
+        if not path.lower().endswith((".htm", ".html")):
+            raise SecUnsupportedFormatError("Expected SEC HTML diagnostic target")
+        expected = resolved.document.size_bytes
+        if expected is None:
+            raise SecInvalidOriginalError("Missing SEC index size")
+        if expected > budget.remaining:
+            raise SecOriginalSizeError("SEC original exceeds remaining allowance")
+        start = monotonic()
+        probe = _SuffixProbe()
+        try:
+            size, _ = self._transfer(path, None, budget, execution_deadline, None, probe)
+            return SecTransferMetrics(200, "text/html", size, monotonic() - start), probe.evidence()
+        finally:
+            probe.tail = b""
+
     def _transfer(
         self,
         path: str,
@@ -96,6 +156,7 @@ class SecOriginalDownloader(sec._SecTransport):
         budget: SecTransferBudget,
         execution_deadline: float,
         output: BinaryIO | None,
+        probe: _SuffixProbe | None = None,
     ) -> tuple[int, str]:
         if not isfinite(execution_deadline):
             raise SecDeadlineError("Invalid SEC execution deadline")
@@ -106,6 +167,8 @@ class SecOriginalDownloader(sec._SecTransport):
             response: HTTPResponse, sock: socket, until: float, read_timeout: int, media: str
         ) -> tuple[int, str]:
             _check_headers(response, media, expected, budget.remaining)
+            if probe is not None:
+                probe.reset(response)
             length = response.length
             digest = sha256() if output is not None else None
             size = 0
@@ -123,6 +186,8 @@ class SecOriginalDownloader(sec._SecTransport):
                     break
                 budget.charge(len(block))
                 size += len(block)
+                if probe is not None:
+                    probe.observe(block)
                 if output is not None and digest is not None:
                     if output.write(block) != len(block):
                         raise SecInvalidOriginalError("Incomplete SEC staging write")
