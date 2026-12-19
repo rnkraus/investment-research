@@ -41,6 +41,10 @@ CASES = (
     Case("NVDA-10-Q", "0001045810", "10-Q", "10-Q"),
     Case("NBIS-6-K-EX-99.2", "0001513845", "6-K", "EX-99.2", "0001104659-26-126238"),
 )
+COMPARISONS = {
+    "NVDA-10-Q": ("0001045810-26-000101", 1),
+    "NBIS-6-K-EX-99.2": ("0001104659-26-126238", 3),
+}
 
 
 class FreshMetadata(SecHttpClient):
@@ -50,7 +54,9 @@ class FreshMetadata(SecHttpClient):
         self._issuers = RedisIssuerCache(None)
 
 
-def select(reader: SecMetadataReader, case: Case) -> SecResolvedDocument | None:
+def select(
+    reader: SecMetadataReader, case: Case, *, pinned: bool = False
+) -> SecResolvedDocument | None:
     recent = reader.submissions(case.cik).recent
     candidates = sorted(
         (f for f in recent if f.form == case.form and f.is_selectable),
@@ -58,6 +64,8 @@ def select(reader: SecMetadataReader, case: Case) -> SecResolvedDocument | None:
         reverse=True,
     )
     for filing in candidates[:MAX_INDEXES]:
+        if pinned and filing.accession_number != case.preferred:
+            continue
         matches = [
             doc
             for doc in reader.filing_documents(filing)
@@ -72,7 +80,13 @@ def select(reader: SecMetadataReader, case: Case) -> SecResolvedDocument | None:
     return None
 
 
-def run(settings: SecClientSettings, redis: Redis, *, inspect_size: bool = False) -> int:
+def run(
+    settings: SecClientSettings,
+    redis: Redis,
+    *,
+    inspect_size: bool = False,
+    compare_submission: bool = False,
+) -> int:
     settings = settings.model_copy(update={"max_retries": 0})
     metadata = FreshMetadata(settings, redis)
     downloader = SecOriginalDownloader(settings, redis=redis)
@@ -83,12 +97,21 @@ def run(settings: SecClientSettings, redis: Redis, *, inspect_size: bool = False
             reserved_bytes=MAX_BYTES, upload_limit=MAX_BYTES, parser_limit=MAX_BYTES
         )
         report: dict[str, object] = {"case": case.name, "stage": "metadata", "status": "failed"}
+        txt_budget = SecTransferBudget(
+            reserved_bytes=MAX_BYTES, upload_limit=MAX_BYTES, parser_limit=MAX_BYTES
+        )
         try:
             with metadata.operation() as reader:
                 candidate = case
-                if inspect_size and case.name == "NVDA-10-Q":
-                    candidate = replace(case, preferred="0001045810-26-000101")
-                target = select(reader, candidate)
+                if inspect_size or compare_submission:
+                    candidate = replace(case, preferred=COMPARISONS[case.name][0])
+                target = select(reader, candidate, pinned=compare_submission)
+                if (
+                    compare_submission
+                    and target
+                    and target.document.sequence != COMPARISONS[case.name][1]
+                ):
+                    target = None
             if target is None:
                 report.update(status="pending", reason="no_verified_candidate")
                 failed = True
@@ -99,6 +122,21 @@ def run(settings: SecClientSettings, redis: Redis, *, inspect_size: bool = False
                 sequence=target.document.sequence,
                 index_bytes=target.document.size_bytes,
             )
+            if compare_submission:
+                report["stage"] = "comparison"
+                comparison = downloader.compare_submission(
+                    target,
+                    budget=budget,
+                    submission_budget=txt_budget,
+                    execution_deadline=start + 70,
+                )
+                report.update(
+                    **asdict(comparison),
+                    match_scope=comparison.match_scope,
+                    status="matched" if comparison.match_scope else "mismatch",
+                )
+                failed |= comparison.match_scope is None
+                continue
             status = "ok"
             if inspect_size:
                 metrics, evidence = downloader.diagnose_html_size(
@@ -142,6 +180,8 @@ def run(settings: SecClientSettings, redis: Redis, *, inspect_size: bool = False
                 report["status"] = "stopped"
                 return 2
         finally:
+            if compare_submission:
+                report["submission_charged_bytes"] = txt_budget.charged_bytes
             report.update(
                 charged_bytes=budget.charged_bytes,
                 elapsed_ms=round((monotonic() - start) * 1000, 3),
@@ -153,8 +193,14 @@ def run(settings: SecClientSettings, redis: Redis, *, inspect_size: bool = False
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--live", action="store_true", required=True)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--inspect-size", action="store_true", help="Measure the HTML suffix and index size delta"
+    )
+    mode.add_argument(
+        "--compare-submission",
+        action="store_true",
+        help="Compare adjusted HTML with the pinned complete submission document",
     )
     args = parser.parse_args(argv)
     if os.environ.get("CI"):
@@ -162,7 +208,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         settings = load_sec_client_settings(env_file=None)
         with open_sec_redis(load_scheduler_settings()) as redis:
-            return run(settings, redis, inspect_size=args.inspect_size)
+            return run(
+                settings,
+                redis,
+                inspect_size=args.inspect_size,
+                compare_submission=args.compare_submission,
+            )
     except OSError, ValueError, RuntimeError, RedisError:
         print("SEC transfer diagnostics unavailable. Check contact and Redis.")
         return 2

@@ -13,6 +13,7 @@ from time import monotonic
 from typing import BinaryIO
 
 from investment_research.infrastructure import sec
+from investment_research.infrastructure.sec_submission_probe import SubmissionProbe
 from investment_research.modules.documents.application import PDF_HEADER_LENGTH, PDF_HEADER_PATTERN
 from investment_research.modules.sec import SecDeadlineError
 from investment_research.modules.sec.contracts import SecResolvedDocument
@@ -66,6 +67,52 @@ class _SuffixProbe:
             len(match[1]) if match else 0,
             len(match[2]) if match else 0,
         )
+
+
+class _FingerprintProbe(_SuffixProbe):
+    def reset(self, response: HTTPResponse) -> None:
+        super().reset(response)
+        self.prefix = sha256()
+
+    def observe(self, block: bytes) -> None:
+        # Commit bytes only once they leave the suffix inspection window.
+        combined = self.tail + block
+        self.prefix.update(combined[:-_TAIL_LIMIT])
+        super().observe(block)
+
+    def finish(self, size: int, expected: int) -> tuple[str, str]:
+        raw = self.prefix.copy()
+        raw.update(self.tail)
+        if self.markers == 0 and size == expected:
+            return raw.hexdigest(), raw.hexdigest()
+        match = _SUFFIX.search(self.tail)
+        if self.markers != 1 or not match or size - len(match[1]) != expected:
+            raise SecInvalidOriginalError("Unexplained SEC HTML size")
+        self.prefix.update(self.tail[: match.start(1)])
+        self.prefix.update(self.tail[match.end(1) :])
+        return raw.hexdigest(), self.prefix.hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ComparisonMetrics:
+    html_bytes: int
+    script_bytes: int
+    submission_bytes: int
+    document_bytes: int
+    raw_sha256: str
+    adjusted_sha256: str
+    document_sha256: str
+    xbrl_bytes: int | None
+    xbrl_sha256: str | None
+
+    @property
+    def match_scope(self) -> str | None:
+        expected = self.html_bytes - self.script_bytes
+        if self.document_bytes == expected and self.adjusted_sha256 == self.document_sha256:
+            return "document"
+        if self.xbrl_bytes == expected and self.adjusted_sha256 == self.xbrl_sha256:
+            return "xbrl_payload"
+        return None
 
 
 def _check_headers(
@@ -149,6 +196,42 @@ class SecOriginalDownloader(sec._SecTransport):
         finally:
             probe.tail = b""
 
+    def compare_submission(
+        self,
+        resolved: SecResolvedDocument,
+        *,
+        budget: SecTransferBudget,
+        submission_budget: SecTransferBudget,
+        execution_deadline: float,
+    ) -> ComparisonMetrics:
+        """Compare two independently bounded streams without staging either."""
+        path = original_path(resolved)
+        if not path.lower().endswith((".htm", ".html")):
+            raise SecUnsupportedFormatError("Expected SEC HTML diagnostic target")
+        expected = resolved.document.size_bytes
+        if expected is None or expected > budget.remaining:
+            raise SecOriginalSizeError("Missing or excessive SEC index size")
+        html = _FingerprintProbe()
+        try:
+            size, _ = self._transfer(path, None, budget, execution_deadline, None, html)
+            raw, adjusted = html.finish(size, expected)
+        finally:
+            html.tail = b""
+        txt_path = path.rpartition("/")[0] + "/" + resolved.filing.accession_number + ".txt"
+        submission = SubmissionProbe(resolved.document)
+        try:
+            total, _ = self._transfer(
+                txt_path, None, submission_budget, execution_deadline, None, submission
+            )
+            count, digest = submission.finish()
+            inner_size = submission.inner_size if submission.xbrl_closed else None
+            inner_hash = submission.inner_digest.hexdigest() if submission.xbrl_closed else None
+        finally:
+            submission.clear()
+        return ComparisonMetrics(
+            size, size - expected, total, count, raw, adjusted, digest, inner_size, inner_hash
+        )
+
     def _transfer(
         self,
         path: str,
@@ -156,12 +239,14 @@ class SecOriginalDownloader(sec._SecTransport):
         budget: SecTransferBudget,
         execution_deadline: float,
         output: BinaryIO | None,
-        probe: _SuffixProbe | None = None,
+        probe: _SuffixProbe | SubmissionProbe | None = None,
     ) -> tuple[int, str]:
         if not isfinite(execution_deadline):
             raise SecDeadlineError("Invalid SEC execution deadline")
         deadline = min(execution_deadline, monotonic() + DOWNLOAD_TIMEOUT_SECONDS)
         accept = "text/html" if output is None else "application/pdf"
+        if isinstance(probe, SubmissionProbe):
+            accept = "text/plain"
 
         def consume(
             response: HTTPResponse, sock: socket, until: float, read_timeout: int, media: str

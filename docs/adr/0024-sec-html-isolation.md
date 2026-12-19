@@ -102,8 +102,17 @@ without raw input, parser exceptions or source text in logs and traces.
    transport metrics. For the opt-in size investigation only, count literal
    script markers across reads and match a fixed byte signature in a rolling
    4 KiB suffix. Report only counts, sizes and presence of the transformation
-   header. Discard the suffix on exit. This cannot authorize normalization
-   or capture. No HTML parsing, rendering, persistence of originals, jobs,
+   header. Discard the suffix on exit. A separate opt-in comparison for the
+   two pinned samples may also stream the complete text submission, scan its
+   line-delimited dissemination envelope and report SHA-256 fingerprints of
+   the direct response, the adjusted byte stream and the unique matching
+   document block. When the selected TEXT starts and ends with standalone
+   XBRL wrapper lines, separately fingerprint the exact bytes between them.
+   Retain the full block fingerprint and identify the matching scope explicitly.
+   Exclude only the measured script from the adjusted hash.
+   Do not decode content or expose any document bytes. A match applies only
+   to the measured pair and cannot authorize normalization or capture.
+   No HTML parsing, rendering, persistence of originals, jobs,
    AI calls or product override. A successful transfer proves transport only.
 2. **Step 6** implements the isolated format and versioned representation
    behind the gate. Use synthetic originals. Test malformed input, active

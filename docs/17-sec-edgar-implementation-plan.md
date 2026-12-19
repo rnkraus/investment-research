@@ -8,7 +8,8 @@ delivery, transfer, reservation, PDF capture, worker execution, status reads,
 selective recovery, opt-in HTTP routes, purge fencing and the offline checks
 through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
 both transfers and the follow-up explained both new size differences.
-Byte identity, product activation, HTML processing and the website remain pending.
+Block 5.13.2 verified byte identity for both pinned samples. The capture
+policy, product activation, HTML processing and the website remain pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -1189,8 +1190,63 @@ from +119 to +105 rules out a fixed adjustment for these samples. The header
 alone does not identify who inserted the script. Equal adjusted lengths do
 not prove byte identity with the published filing. Both runs discarded the
 bodies. Strict validation remains unchanged and HTML imports remain disabled.
-The next proposed check is a separate byte comparison against the matching
-document in each complete SEC submission.
+
+### Block 5.13.2 — Compare the published document bytes
+
+The [transfer CLI](../backend/scripts/verify_sec_transfer.py) offers a separate
+diagnostic for the two accessions and sequences above. Require fresh recent
+submissions and an unambiguous index match. If unavailable, report `pending`
+without substituting another filing. After separate live approval, run:
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --compare-submission
+```
+
+Allow at most eight requests per run without retries. For each case allow
+70 seconds including metadata and two independent 20 MiB body limits.
+Retain the shared admission gate, shorter per-request deadlines, HTTP framing
+checks and CI exclusion. The comparison streams bytes without staging.
+
+1. Hash the raw HTML response. For the adjusted hash omit only the unique
+   terminal script identified in block 5.13.1 if this yields the exact index
+   size. Preserve whitespace. Accept unchanged bytes at the index size when
+   no script marker is present. Stop that case on any unexplained difference.
+2. Derive the complete `<accession>.txt` path from the verified archive
+   directory. Require plain text. The [envelope reader](../backend/src/investment_research/infrastructure/sec_submission_probe.py)
+   checks accession, sequence, filename and type. Hash the unique complete
+   `<DOCUMENT>` block including wrapper lines and original line endings.
+   Read through the closing submission marker to detect ambiguous matches.
+3. If standalone XBRL wrapper lines immediately enclose the TEXT payload,
+   additionally fingerprint the bytes between those lines without trimming.
+   Require two `matched` reports and exit code 0. Check `adjusted_sha256`
+   against `document_sha256` for `match_scope=document` or `xbrl_sha256`
+   for `match_scope=xbrl_payload`. Require the matching size to equal the index.
+   A `mismatch` or malformed envelope blocks acceptance. Do not retry with
+   looser whitespace rules or overwrite an archived source.
+
+[Synthetic tests](../backend/tests/unit/test_sec_submission_probe.py) cover
+split reads, equal-length changes, incorrect identities, duplicate matches,
+truncation and invalid media. This diagnostic
+does not enable product HTML imports or establish a general normalization rule.
+
+The first live comparison excluded a 105-byte script in each case. Nebius
+matched the entire 1,768,107-byte document block by size and SHA-256. NVIDIA
+returned 1,665,600 adjusted bytes versus 1,665,722 in the full block and
+different hashes. The NVIDIA index marks the primary as iXBRL.
+
+The repeat live comparison reported `matched` for both pinned selections.
+Each adjusted stream excluded one 105-byte script and matched the index size
+and the SHA-256 of the indicated portion of the complete submission.
+
+| Selection | Direct bytes | Full document bytes | Matching scope | Matched bytes |
+| --- | ---: | ---: | --- | ---: |
+| NVIDIA 10-Q, sequence 1 | 1,665,705 | 1,665,722 | `xbrl_payload` | 1,665,600 |
+| Nebius 6-K EX-99.2, sequence 3 | 1,768,212 | 1,768,107 | `document` | 1,768,107 |
+
+For NVIDIA the 122 additional bytes belong to the surrounding document
+and XBRL framing. For Nebius the entire document block matched. Identify
+framing structurally, never by a fixed offset. These results apply to the
+two measured samples only. Block 5.13.3 will address the capture policy.
 
 ## Step 6 — Additional HTML regression case: IREN Q2 FY26
 
