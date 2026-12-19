@@ -87,6 +87,9 @@ jobs:
       - name: Test
         run: pnpm test
 
+      - name: Verify the Next.js development boundary against a loopback fixture
+        run: pnpm --filter @investment-research/frontend exec playwright test --config playwright.dev.config.ts
+
       - name: Build
         run: pnpm build
 
@@ -342,7 +345,7 @@ jobs:
       - name: Install dependencies
         run: uv sync --locked
 
-      - name: Verify complete automatic M1 PDF and text journey
+      - name: Verify M1 port isolation, Chromium write protection and research journeys
         run: uv run --locked python -m scripts.verify_m1_runtime
 
       - name: Confirm M1 verification resources were removed

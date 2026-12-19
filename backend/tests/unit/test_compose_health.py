@@ -11,6 +11,35 @@ from scripts import compose_health as health
 COMPOSE = ["docker", "compose", "--project-name", "investment-research-queue-check-test"]
 
 
+@pytest.mark.parametrize(
+    "bindings",
+    [
+        None,
+        [],
+        [{"HostIp": "0.0.0.0", "HostPort": "53001"}],
+        [{"HostIp": "127.0.0.1", "HostPort": "3000"}],
+        [
+            {"HostIp": "127.0.0.1", "HostPort": "53001"},
+            {"HostIp": "::", "HostPort": "53001"},
+        ],
+    ],
+)
+def test_missing_or_unexpected_bindings_fail_closed(bindings: object) -> None:
+    inspection = {
+        "HostConfig": {"NetworkMode": "frontend"},
+        "NetworkSettings": {"Ports": {"3000/tcp": bindings}},
+    }
+    with pytest.raises(health.ComposeHealthVerificationError):
+        health.require_port_bindings(inspection, service="web", expected={"3000/tcp": 53001})
+
+
+@pytest.mark.parametrize("mode,ports", [("host", {}), ("bridge", None), ("", {})])
+def test_unverifiable_internal_service_is_rejected(mode: str, ports: object) -> None:
+    inspection = {"HostConfig": {"NetworkMode": mode}, "NetworkSettings": {"Ports": ports}}
+    with pytest.raises(health.ComposeHealthVerificationError):
+        health.require_port_bindings(inspection, service="api", expected={})
+
+
 def fake_run(monkeypatch: pytest.MonkeyPatch, outputs: list[str | Exception]) -> Mock:
     run = Mock(
         side_effect=[

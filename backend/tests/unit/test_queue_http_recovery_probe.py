@@ -17,6 +17,10 @@ from scripts import queue_http_recovery_probe as probe
 
 PROJECT = "investment-research-queue-check-12345678"
 COMPOSE = ["docker", "compose", "--project-name", PROJECT]
+API_NETWORK = {
+    "HostConfig": {"NetworkMode": "frontend"},
+    "NetworkSettings": {"Ports": {"8000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "58001"}]}},
+}
 PENDING = probe.CaptureSnapshot(ProcessingState.CAPTURED, 0, OutboxState.PENDING, 0, (), ())
 
 
@@ -148,7 +152,7 @@ def install_fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Mock
     factory.return_value.__enter__ = Mock(return_value=client)
     factory.return_value.__exit__ = Mock(return_value=False)
     monkeypatch.setattr(httpx2, "Client", factory)
-    metadata = {"Id": "unchanged", "RestartCount": 0}
+    metadata = {"Id": "unchanged", "RestartCount": 0, **API_NETWORK}
     monkeypatch.setattr(probe, "inspect_service", Mock(return_value=metadata))
     monkeypatch.setattr(probe, "event_count", Mock(side_effect=[0, 4]))
     wait = Mock()
@@ -231,7 +235,7 @@ def test_failures_are_not_success_and_redis_restart_is_preserved(
             "inspect_service",
             Mock(
                 side_effect=[
-                    {"Id": "same", "RestartCount": 0},
+                    {"Id": "same", "RestartCount": 0, **API_NETWORK},
                     {"Id": "same", "RestartCount": 0},
                     {"Id": "same", "RestartCount": 0},
                     {"Id": "different", "RestartCount": 0},

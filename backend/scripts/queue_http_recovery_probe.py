@@ -22,7 +22,7 @@ from investment_research.modules.processing.persistence import (
     ChunkSetRow,
     ProcessingRunRow,
 )
-from scripts.compose_health import wait_for_service_health
+from scripts.compose_health import require_port_bindings, wait_for_service_health
 from scripts.repair_scheduler_probe import event_count, wait_for_event
 from scripts.verify_parser_isolation import inspect_service, run_command
 
@@ -183,6 +183,7 @@ def _verify_http_capture_recovery(
         service: inspect_service(compose_command, service, environment=environment)
         for service in ("api", "worker", "scheduler")
     }
+    require_port_bindings(before["api"], service="api", expected={"8000/tcp": api_port})
     unavailable = event_count(
         compose_command, "delivery.repair_tick.unavailable", environment=environment
     )

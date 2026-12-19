@@ -380,6 +380,25 @@ New recordings also capture provider-reported tokens and estimated usage costs p
 role/model. Reports distinguish these estimates from conservative reservations, unknown usage
 after failures and excluded Pinecone database charges. Historical runs remain unchanged.
 
+### Local HTTP security checks
+
+Run these checks from the repository root with Docker available and the pinned
+Chromium installed. Stop any existing Next.js development server for this
+checkout first. The development check starts its own server on loopback port
+53101 and uses a synthetic HTTP fixture on 53102. Both ports must be free.
+
+```shell
+pnpm --filter @investment-research/frontend exec playwright test --config playwright.dev.config.ts
+uv run --directory backend --locked python -m scripts.verify_queue_recovery
+uv run --directory backend --locked python -m scripts.verify_m0_runtime
+uv run --directory backend --locked python -m scripts.verify_m1_runtime
+```
+
+Queue recovery checks the opt-in API port. M0 covers the page and API proxy
+with foreign authorities. M1 checks the running web and API bindings and
+executes the Chromium write tests. Do not use `--skip-browser` for this gate.
+See the [local HTTP boundary](04-security-and-operations.md) for the policy.
+
 ### Local checks before pushing or merging
 
 After installing dependencies, run one command from the repository root.

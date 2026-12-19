@@ -168,6 +168,16 @@ The health probe and isolated acceptance clients connect on the internal
 web port but send the published loopback authority. No internal service
 name or test-only host is allowed by the web proxy.
 
+**Regression checks (S5).** CI checks rendered Compose bindings for the default,
+provider-backed and explicit API configurations. The queue recovery probe checks
+the running API's opt-in loopback binding. The M1 verifier checks the actual
+web binding and absence of API publication before seeding. Its Chromium suite
+requires a foreign form submission to stop at Next.js and an unmarked
+same-origin write to stop at FastAPI. The same invalid payload with the marker
+must reach request validation without creating a document. A separate
+`next dev` test uses a loopback fixture to check that rejected requests never
+reach the rewrite target. See the [verification commands](development.md#verify-changes).
+
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
 
 ## 5. Safe document ingestion
