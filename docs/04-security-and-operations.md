@@ -118,6 +118,29 @@ isolation tests still apply. M5 must replace this adapter with OIDC identity, ca
 and server-side sessions before staging, shared-network, or public exposure. The exception must
 never be enabled as a production fallback.
 
+**Local HTTP boundary (S1).** FastAPI checks HTTP headers before reading the
+body or resolving application dependencies. Require one direct Host matching
+the configured API listener or published loopback authority. Support
+`localhost`, `127.0.0.1`, `[::1]`, an explicitly configured local bind address
+and, inside Compose, `api` on the internal API port. Never infer trust from
+forwarding headers or a wildcard bind. Only the test environment also accepts
+the matching in-process test authority or ephemeral loopback test listener.
+
+An Origin, when present, must occur once and exactly identify an HTTP loopback
+web origin on `INVESTMENT_RESEARCH_WEB_PORT` (default 3000). Set that port
+to the actual web listener when developing on another port. FastAPI rejects
+null, empty, foreign and ambiguous origins with HTTP 403. Requests other than
+GET, HEAD and OPTIONS carrying Sec-Fetch metadata must include Origin. Local
+HTTP clients without Origin or Fetch Metadata remain supported. This check
+does not authenticate clients or provide complete CSRF protection.
+
+The current Compose file still publishes the API on loopback, a known gap
+against the web-only target above. It maps the host's
+`INVESTMENT_RESEARCH_API_PORT` to `INVESTMENT_RESEARCH_PUBLISHED_API_PORT`
+inside the API container, independently of the internal listener on 8000.
+Follow-up work covers browser write protection, removing that default mapping
+and enforcing the external request boundary before the Next.js rewrite.
+
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
 
 ## 5. Safe document ingestion

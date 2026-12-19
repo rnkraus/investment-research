@@ -520,6 +520,8 @@ class ApiSettings(ObjectStorageSettings):
     app_name: str = "Investment Research Archive"
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1024, le=65535)
+    published_api_port: int | None = Field(default=None, ge=1, le=65535)
+    web_port: int = Field(default=3000, ge=1, le=65535)
     max_upload_bytes: int = Field(
         default=DEFAULT_MAX_UPLOAD_BYTES,
         ge=1024,

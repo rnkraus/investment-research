@@ -169,7 +169,7 @@ class RequestBodyLimitMiddleware:
         try:
             content_length = self._content_length(scope)
         except InvalidContentLengthError:
-            await self._send_error(
+            await _send_error(
                 scope,
                 receive,
                 send,
@@ -253,7 +253,7 @@ class RequestBodyLimitMiddleware:
     ) -> None:
         """Return the stable public oversized-request response."""
 
-        await self._send_error(
+        await _send_error(
             scope,
             receive,
             send,
@@ -266,28 +266,102 @@ class RequestBodyLimitMiddleware:
             ),
         )
 
-    @staticmethod
-    async def _send_error(
-        scope: Scope,
-        receive: Receive,
-        send: Send,
-        *,
-        status_code: int,
-        code: ErrorCode,
-        message: str,
-    ) -> None:
-        """Serialize one stable error envelope without exposing body content."""
 
-        error = ErrorResponse(
-            error=ErrorDetail(
-                code=code,
-                message=message,
-                request_id=current_request_id(),
+async def _send_error(
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    *,
+    status_code: int,
+    code: ErrorCode,
+    message: str,
+) -> None:
+    """Serialize one stable error envelope without exposing body content."""
+
+    error = ErrorResponse(
+        error=ErrorDetail(
+            code=code,
+            message=message,
+            request_id=current_request_id(),
+        )
+    )
+    response = JSONResponse(
+        status_code=status_code,
+        content=error.model_dump(mode="json"),
+        headers={"connection": "close"},
+    )
+    await response(scope, receive, send)
+
+
+_LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
+
+
+def _authority(host: str, port: int) -> bytes:
+    return (host if port == 80 else f"{host}:{port}").encode("ascii")
+
+
+class LocalRequestBoundary:
+    """Check the immediate HTTP authority and browser origin before body parsing."""
+
+    def __init__(
+        self,
+        application: ASGIApp,
+        *,
+        api_host: str,
+        api_port: int,
+        published_api_port: int | None,
+        web_port: int,
+        container: bool,
+        testing: bool,
+    ) -> None:
+        self._application = application
+        self._testing = testing
+        self._hosts = {
+            _authority(host, port)
+            for host in _LOOPBACK_NAMES
+            for port in (api_port, published_api_port)
+            if port is not None
+        }
+        if container:
+            self._hosts.add(_authority("api", api_port))
+        else:
+            bind = f"[{api_host}]" if ":" in api_host else api_host
+            self._hosts.add(_authority(bind.lower(), api_port))
+        self._origins = {b"http://" + _authority(host, web_port) for host in _LOOPBACK_NAMES}
+
+    def _accepts(self, scope: Scope) -> bool:
+        # Keep duplicate fields visible. Never derive trust from forwarding headers.
+        hosts = [v.lower() for k, v in scope["headers"] if k.lower() == b"host"]
+        origins = [v.lower() for k, v in scope["headers"] if k.lower() == b"origin"]
+        if len(hosts) != 1 or len(origins) > 1:
+            return False
+        host = hosts[0]
+        if host not in self._hosts:
+            # Starlette's in-process test transport and the isolated verification
+            # server bound to an ephemeral loopback socket have no published port.
+            server = scope.get("server")
+            if not self._testing or not server:
+                return False
+            if server[0] not in ("testserver", "127.0.0.1") or not server[1]:
+                return False
+            if host != _authority(server[0], server[1]):
+                return False
+        if origins:
+            return origins[0] in self._origins
+        # Older local HTTP clients and readiness checks do not send browser metadata.
+        if scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            return not any(k.lower().startswith(b"sec-fetch-") for k, _ in scope["headers"])
+        return True
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and not self._accepts(scope):
+            await _send_error(
+                scope,
+                receive,
+                send,
+                status_code=403,
+                code=ErrorCode.INVALID_REQUEST,
+                message="Request source is not allowed",
             )
-        )
-        response = JSONResponse(
-            status_code=status_code,
-            content=error.model_dump(mode="json"),
-            headers={"connection": "close"},
-        )
-        await response(scope, receive, send)
+            return
+        await self._application(scope, receive, send)

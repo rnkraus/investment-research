@@ -12,7 +12,11 @@ from investment_research.api.errors import (
     api_error_handler,
     request_validation_error_handler,
 )
-from investment_research.api.middleware import RequestBodyLimitMiddleware, RequestLoggingMiddleware
+from investment_research.api.middleware import (
+    LocalRequestBoundary,
+    RequestBodyLimitMiddleware,
+    RequestLoggingMiddleware,
+)
 from investment_research.api.openapi import install_openapi
 from investment_research.api.routes.archive_search import router as archive_search_router
 from investment_research.api.routes.companies import router as companies_router
@@ -79,6 +83,15 @@ def create_app(
     application.add_middleware(
         RequestBodyLimitMiddleware,
         max_upload_bytes=resolved_settings.max_upload_bytes,
+    )
+    application.add_middleware(
+        LocalRequestBoundary,
+        api_host=resolved_settings.api_host,
+        api_port=resolved_settings.api_port,
+        published_api_port=resolved_settings.published_api_port,
+        web_port=resolved_settings.web_port,
+        container=resolved_settings.runtime_location == "container",
+        testing=resolved_settings.environment == "test",
     )
     application.add_middleware(
         RequestLoggingMiddleware,

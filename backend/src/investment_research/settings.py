@@ -520,6 +520,10 @@ def load_api_settings(
             "127.0.0.1",
         ),
         "api_port": _configuration_value("INVESTMENT_RESEARCH_API_PORT", file_values, "8000"),
+        "published_api_port": _configuration_value(
+            "INVESTMENT_RESEARCH_PUBLISHED_API_PORT", file_values
+        ),
+        "web_port": _configuration_value("INVESTMENT_RESEARCH_WEB_PORT", file_values, "3000"),
         "max_upload_bytes": _configuration_value(
             "INVESTMENT_RESEARCH_MAX_UPLOAD_BYTES",
             file_values,

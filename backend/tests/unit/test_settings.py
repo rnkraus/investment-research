@@ -215,6 +215,8 @@ def test_api_settings_load_only_supported_environment_values(
     monkeypatch.setenv("INVESTMENT_RESEARCH_LOG_LEVEL", "DEBUG")
     monkeypatch.setenv("INVESTMENT_RESEARCH_API_HOST", "localhost")
     monkeypatch.setenv("INVESTMENT_RESEARCH_API_PORT", "8123")
+    monkeypatch.setenv("INVESTMENT_RESEARCH_PUBLISHED_API_PORT", "58123")
+    monkeypatch.setenv("INVESTMENT_RESEARCH_WEB_PORT", "53123")
     monkeypatch.setenv("INVESTMENT_RESEARCH_DATABASE_URL", LOCAL_DATABASE_URL)
     monkeypatch.setenv(
         "INVESTMENT_RESEARCH_REDIS_URL",
@@ -230,6 +232,8 @@ def test_api_settings_load_only_supported_environment_values(
     assert settings.log_level == "DEBUG"
     assert settings.api_host == "localhost"
     assert settings.api_port == 8123
+    assert settings.published_api_port == 58123
+    assert settings.web_port == 53123
     assert settings.require_database_url() == LOCAL_DATABASE_URL
     assert settings.require_redis_url() == ("redis://:synthetic-redis-secret@127.0.0.1:6379/0")
     assert settings.object_storage_root == object_storage_root
