@@ -240,9 +240,10 @@ error; do not immediately repeat a paid request without checking its outcome. Th
 a safe HTTP or connection explanation and any available request ID. See the
 [frontend API boundary](../frontend/src/lib/api/README.md) for the error-handling contract.
 
-Open the web application at <http://127.0.0.1:3000>. The API liveness endpoint is available at
-<http://127.0.0.1:8000/health>; it reports only whether the API process is running. The readiness
-endpoint at <http://127.0.0.1:8000/ready> returns `200` only when PostgreSQL is reachable and its
+Open the web application at <http://127.0.0.1:3000>. Only the web service publishes a host port.
+Use `docker compose ps api` to check the API container's health. Inside the container,
+`/health` reports whether the API process is running. The internal readiness
+endpoint `/ready` returns `200` only when PostgreSQL is reachable and its
 Alembic revision exactly matches the schema required by this API version, Redis accepts the Celery
 broker connection, and the configured S3 bucket is accessible. A failed readiness check returns only
 `503 {"status":"not_ready"}` and never exposes dependency or error details.
@@ -295,12 +296,27 @@ recheck the server-owned workspace, active document version, validation state, b
 checksum before returning source content; the browser never receives workspace credentials or
 connects directly to PostgreSQL.
 
-For focused frontend development, stop only the Compose web service, keep the backend services
-running, and start the local development server:
+For frontend development with the provider-backed stack, stop the Compose web service
+and explicitly publish FastAPI on loopback for the host Next.js process. Wait for
+active requests to finish first because changing ports recreates the API container.
 
 ```shell
 docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml stop web
+docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml -f compose.api-local.yaml up --detach --wait api
 pnpm dev
+```
+
+The override defaults to `127.0.0.1:8000`. If you change `INVESTMENT_RESEARCH_API_PORT`,
+set `INVESTMENT_RESEARCH_API_ORIGIN` for the host Next.js process to the matching HTTP
+loopback URL. Direct host tools such as the expansion pilot's optional collection mode
+also require the override on their expected port. The queue recovery verifier adds it
+automatically for its isolated HTTP probe.
+
+After stopping `pnpm dev`, restore the web-only stack by omitting the override.
+Recreate the API even if a previous container still publishes its port.
+
+```shell
+docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --detach --wait api web
 ```
 
 Stop the Compose stack without deleting its named volumes:

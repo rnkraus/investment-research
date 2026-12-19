@@ -28,7 +28,7 @@ def prepare_deterministic_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: "/usr/local/bin/pnpm",
     )
     monkeypatch.setattr(verify_m1_runtime, "uuid4", lambda: RUN_UUID)
-    available_ports = iter((55433, 58001, 53001))
+    available_ports = iter((55433, 53001))
     monkeypatch.setattr(
         verify_m1_runtime,
         "find_available_loopback_port",
@@ -80,7 +80,7 @@ def test_verification_runs_m1_journey_and_cleans_up(
     assert str(verify_m1_runtime.COMPOSE_TEST_FILE) in start_command
     assert str(verify_m1_runtime.COMPOSE_M1_FILE) in start_command
     assert calls[0][2]["POSTGRES_PORT"] == "55433"
-    assert calls[0][2]["INVESTMENT_RESEARCH_API_PORT"] == "58001"
+    assert not any(arg.endswith("compose.api-local.yaml") for arg in calls[0][1])
     assert calls[0][2]["INVESTMENT_RESEARCH_WEB_PORT"] == "53001"
     assert calls[0][2]["M0_ACCEPTANCE_FIXTURE_PATH"] == str(verify_m1_runtime.FIXTURE_PDF)
     assert calls[0][2]["M1_ACCEPTANCE_TEXT_FIXTURE_PATH"] == str(verify_m1_runtime.FIXTURE_TEXT)

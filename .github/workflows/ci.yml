@@ -163,7 +163,27 @@ jobs:
           POSTGRES_USER: investment_research
           SEAWEEDFS_ADMIN_ACCESS_KEY: ci-validation-admin-access
           SEAWEEDFS_ADMIN_SECRET_ACCESS_KEY: ci-validation-admin-secret
-        run: docker compose --file compose.yaml config --quiet
+          INVESTMENT_RESEARCH_API_PORT: "58000"
+          INVESTMENT_RESEARCH_WEB_PORT: "53000"
+        run: |
+          python3 - <<'PY'
+          import json
+          import subprocess
+
+          def published(*overrides):
+              command = ["docker", "compose", "--file", "compose.yaml", *overrides]
+              config = json.loads(subprocess.check_output([*command, "config", "--format", "json"]))
+              return sorted(
+                  (name, port["host_ip"], int(port["published"]), port["target"])
+                  for name, service in config["services"].items()
+                  for port in service.get("ports", [])
+              )
+
+          web = ("web", "127.0.0.1", 53000, 3000)
+          api = ("api", "127.0.0.1", 58000, 8000)
+          assert published() == [web]
+          assert published("--file", "compose.api-local.yaml") == [api, web]
+          PY
 
       - name: Validate provider-backed M1 Docker Compose override
         working-directory: .
@@ -182,6 +202,7 @@ jobs:
           import sys
 
           config = json.load(sys.stdin)
+          assert {name for name, service in config["services"].items() if service.get("ports")} == {"web"}
           worker_networks = config["services"]["worker"]["networks"]
           assert {"backend", "parser", "storage-data", "provider-egress"} <= worker_networks.keys()
           assert config["networks"]["provider-egress"].get("internal") is not True

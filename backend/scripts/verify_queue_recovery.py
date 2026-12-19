@@ -51,6 +51,7 @@ REPOSITORY_ROOT = BACKEND_ROOT.parent
 COMPOSE_FILE = REPOSITORY_ROOT / "compose.yaml"
 COMPOSE_TEST_FILE = REPOSITORY_ROOT / "compose.test.yaml"
 COMPOSE_M1_FILE = REPOSITORY_ROOT / "compose.m1-acceptance.yaml"
+COMPOSE_API_LOCAL_FILE = REPOSITORY_ROOT / "compose.api-local.yaml"
 FIXTURE_PDF = (
     REPOSITORY_ROOT / "fixtures/m0_0/documents/northstar-grid-analytics-fy2025-earnings-brief.pdf"
 )
@@ -866,11 +867,15 @@ def verify_queue_recovery() -> int:
         return 127
     if not all(
         path.is_file()
-        for path in (FIXTURE_PDF, EXPIRED_EXECUTION_PROBE, COMPOSE_M1_FILE, SEC_IMPORT_PROBE)
-    ):
-        print(
-            "A required fixture, probe, or M1 acceptance override is unavailable.", file=sys.stderr
+        for path in (
+            FIXTURE_PDF,
+            EXPIRED_EXECUTION_PROBE,
+            COMPOSE_M1_FILE,
+            COMPOSE_API_LOCAL_FILE,
+            SEC_IMPORT_PROBE,
         )
+    ):
+        print("A required fixture, probe, or Compose override is unavailable.", file=sys.stderr)
         return 2
 
     run_id = uuid4().hex[:8]
@@ -888,6 +893,13 @@ def verify_queue_recovery() -> int:
         str(COMPOSE_FILE),
         "--file",
         str(COMPOSE_TEST_FILE),
+    ]
+    http_compose_command = [
+        *compose_command,
+        "--file",
+        str(COMPOSE_M1_FILE),
+        "--file",
+        str(COMPOSE_API_LOCAL_FILE),
     ]
     python_command = [sys.executable, "-m"]
     parser_container_id: str | None = None
@@ -1175,7 +1187,6 @@ def verify_queue_recovery() -> int:
             wait_for_document_purge(engine, expired_document_id)
             # The inherited M0 parser deliberately accepts PDF only. Switch both processes
             # to the existing credential-free M1 PDF/text profile after its fixtures are purged.
-            http_compose_command = [*compose_command, "--file", str(COMPOSE_M1_FILE)]
             run_command(
                 "Start isolated M1 API and worker with default repair scheduler",
                 [*http_compose_command, "up", "--build", "--detach", "--wait", "api", "worker"],
@@ -1274,9 +1285,7 @@ def verify_queue_recovery() -> int:
             cleanup = run_command(
                 "Remove isolated queue-recovery project and its volumes",
                 [
-                    *compose_command,
-                    "--file",
-                    str(COMPOSE_M1_FILE),
+                    *http_compose_command,
                     "down",
                     "--volumes",
                     "--remove-orphans",

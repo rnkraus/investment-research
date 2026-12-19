@@ -295,6 +295,10 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
     http_label = "Start isolated M1 API and worker with default repair scheduler"
     assert commands[http_label][-2:] == ("api", "worker")
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) in commands[http_label]
+    api_override = str(verify_queue_recovery.COMPOSE_API_LOCAL_FILE)
+    assert api_override not in calls[0][1]
+    assert api_override in commands[http_label]
+    assert api_override in calls[-1][1]
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) not in calls[0][1]
     stop = commands["Stop isolated default consumers before SEC verification"]
     assert stop[-3:] == ("stop", "scheduler", "worker")

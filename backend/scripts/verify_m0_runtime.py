@@ -168,7 +168,6 @@ def verify_m0_runtime() -> int:
     project_name = f"investment-research-m0-check-{run_id}"
     acceptance_image = f"investment-research-m0-acceptance:{run_id}"
     postgres_port = find_available_loopback_port()
-    api_port = find_available_loopback_port()
     web_port = find_available_loopback_port()
     secret_values = {name: generate_disposable_credential() for name in COMPOSE_SECRET_FILES}
     compose_command = [
@@ -192,7 +191,6 @@ def verify_m0_runtime() -> int:
                 "POSTGRES_DB": POSTGRES_DATABASE,
                 "POSTGRES_USER": POSTGRES_USER,
                 "POSTGRES_PORT": str(postgres_port),
-                "INVESTMENT_RESEARCH_API_PORT": str(api_port),
                 "INVESTMENT_RESEARCH_WEB_PORT": str(web_port),
                 "INVESTMENT_RESEARCH_S3_BUCKET": f"m0-acceptance-{run_id}",
                 "INVESTMENT_RESEARCH_S3_REGION_NAME": "us-east-1",

@@ -112,7 +112,8 @@ Primary threat scenarios:
 
 M1 has one temporary exception: its fixed server-owned owner context may remain while the complete
 RAG path is developed locally. The host may publish the web entry point only on loopback; backend
-containers may bind inside private Compose networks but must not be directly exposed. The context
+containers bind inside private Compose networks. Direct API publication is limited to the
+explicit loopback development and verification exception below. The context
 must remain behind `IdentityContextProvider`, and all workspace-scoped repositories and negative
 isolation tests still apply. M5 must replace this adapter with OIDC identity, canonical memberships,
 and server-side sessions before staging, shared-network, or public exposure. The exception must
@@ -144,12 +145,15 @@ Requests stripped of all three signals are indistinguishable from these
 clients. The marker is public and does not authenticate callers or replace
 session-level CSRF protection.
 
-The current Compose file still publishes the API on loopback, a known gap
-against the web-only target above. It maps the host's
-`INVESTMENT_RESEARCH_API_PORT` to `INVESTMENT_RESEARCH_PUBLISHED_API_PORT`
-inside the API container, independently of the internal listener on 8000.
-Follow-up work covers removing that default mapping
-and enforcing the external request boundary before the Next.js rewrite.
+**Compose port isolation (S3).** The default and provider-backed stacks publish
+only the web service on loopback. Next.js forwards API traffic to `api:8000`
+on the frontend network. Setting `INVESTMENT_RESEARCH_API_PORT` alone cannot
+publish FastAPI. Only the explicit `compose.api-local.yaml` override maps
+that port on 127.0.0.1 and passes it to the API as
+`INVESTMENT_RESEARCH_PUBLISHED_API_PORT` for host development and isolated
+HTTP verification. Remove the mapping after use as described in the
+[development guide](development.md#run-locally). Checking the external
+request boundary before the Next.js rewrite remains separate work.
 
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
 

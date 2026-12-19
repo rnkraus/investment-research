@@ -1,0 +1,7 @@
+# Opt in only for host-side development or isolated HTTP verification.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_PUBLISHED_API_PORT: ${INVESTMENT_RESEARCH_API_PORT:-8000}
+    ports:
+      - "127.0.0.1:${INVESTMENT_RESEARCH_API_PORT:-8000}:8000"
