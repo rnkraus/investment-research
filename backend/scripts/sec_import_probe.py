@@ -208,6 +208,7 @@ def verify(
     repair()
     result = api.wait(path, "status", "PARTIAL")
     html, captured = result["items"]
+    assert html["position"] == 0 and html["status"] == "FAILED"
     assert html["error"] == "UNSUPPORTED_FORMAT" and html["document_id"] is None
     assert captured["status"] == "CAPTURED" and captured["attempts"] == 1
     assert result["counts"]["captured"] == result["counts"]["failed"] == 1
@@ -262,7 +263,18 @@ def verify(
         202,
     )
     api.wait(f"/api/v1/documents/{doc_id}/deletion", "state", "COMPLETED")
-    api.request(path, expected=404)
+    remaining = api.read(path)
+    assert remaining["import_id"] == first["import_id"]
+    assert remaining["items"] == [html]
+    assert remaining["status"] == "FAILED"
+    assert remaining["counts"] == {
+        "pending": 0,
+        "running": 0,
+        "retry_wait": 0,
+        "captured": 0,
+        "already_present": 0,
+        "failed": 1,
+    }
     api.request(other, expected=404)
     api.request(original, expected=404)
     for old in (manifest, duplicate):
