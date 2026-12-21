@@ -11,6 +11,7 @@ import {
   type SecReceipt,
 } from "./sec-confirmation";
 import { SecSelectedDocuments } from "./sec-documents";
+import { SecImportProgress } from "./sec-import-progress";
 import {
   confirmationIssue,
   documentSelection,
@@ -192,14 +193,17 @@ export function SecWorkspace({
       {receipt?.kind === "accepted" ? (
         <div className="mt-4 space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
           <div role="status" className="space-y-1">
-            <p className="font-semibold text-success">
+            <p className="font-semibold text-ink">
               {copy.accepted} · {receipt.count}
             </p>
-            <p className="text-muted">{copy.processingHint}</p>
             <p className="break-all text-xs text-muted">
               {copy.importId} · <code>{receipt.importId}</code>
             </p>
           </div>
+          <SecImportProgress
+            key={receipt.importId}
+            importId={receipt.importId}
+          />
           <button
             type="button"
             className={secondary}
