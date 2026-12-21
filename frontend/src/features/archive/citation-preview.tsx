@@ -9,6 +9,7 @@ import { SourceViewer } from "./source-viewer";
 
 interface CitationPreviewProps {
   readonly source: EvidenceSpanResult;
+  readonly secSource?: string;
   readonly headingRef: RefObject<HTMLHeadingElement | null>;
   readonly onClose: () => void;
 }
@@ -16,6 +17,7 @@ interface CitationPreviewProps {
 /** Show the cited original beside the answer; Escape and the close button return focus. */
 export function CitationPreview({
   source,
+  secSource,
   headingRef,
   onClose,
 }: CitationPreviewProps) {
@@ -61,7 +63,8 @@ export function CitationPreview({
       </a>
       <SourceViewer
         evidenceSpanId={source.evidence_span_id}
-        key={source.evidence_span_id}
+        secSource={secSource}
+        key={source.viewer_url}
         embedded
       />
     </aside>

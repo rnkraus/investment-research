@@ -20,13 +20,17 @@ import { groupAdjacentCitations } from "./citation-groups";
 import { ResearchCitationItem } from "./research-citation";
 import type { ResearchSession } from "./research-session";
 import type { Turn } from "@/lib/api/conversations";
+import { readSecSource } from "./sec-source";
 import { CitationPreview } from "./citation-preview";
 
-export async function readCitationSource(id: string, signal: AbortSignal) {
-  const source = await apiClient.resolveEvidenceSpan(
-    id,
-    AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-  );
+export async function readCitationSource(
+  id: string,
+  signal: AbortSignal,
+  secSource?: string,
+) {
+  const timeout = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+  if (secSource) return (await readSecSource(secSource, id, timeout)).citation;
+  const source = await apiClient.resolveEvidenceSpan(id, timeout);
   return { ...source, viewer_url: requireLocalSourcePath(source.viewer_url) };
 }
 
@@ -51,6 +55,11 @@ export function ResearchEvidence({
   const previewHeading = useRef<HTMLHeadingElement>(null);
   const previewTrigger = useRef<HTMLAnchorElement>(null);
   const [previewSource, setPreviewSource] = useState<EvidenceSpanResult>();
+  const previewCitation =
+    previewSource &&
+    session.statements
+      .flatMap((statement) => statement.citations)
+      .find((citation) => citation.source === previewSource);
   useEffect(() => {
     if (previewSource !== undefined) {
       previewHeading.current?.focus();
@@ -258,11 +267,12 @@ export function ResearchEvidence({
           </details>
         )}
       </div>
-      {previewSource && (
+      {previewCitation?.source && (
         <CitationPreview
           headingRef={previewHeading}
           onClose={closeCitation}
-          source={previewSource}
+          source={previewCitation.source}
+          secSource={previewCitation.secSource}
         />
       )}
     </div>

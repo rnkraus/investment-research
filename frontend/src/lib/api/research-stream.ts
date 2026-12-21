@@ -450,6 +450,9 @@ function isResearchStreamEvent(value: unknown): value is ResearchStreamEvent {
       return (
         isUuid(value.statement_id) &&
         isUuid(value.evidence_span_id) &&
+        (value.sec_source == null ||
+          value.sec_source === "incognito" ||
+          isUuid(value.sec_source)) &&
         isOneOf(value.relationship, new Set(["SUPPORTS", "CONFLICTS"])) &&
         isNonNegativeInteger(value.display_order) &&
         (value.retrieval_rank == null ||

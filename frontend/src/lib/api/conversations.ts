@@ -190,6 +190,7 @@ function turn(value: unknown, index: number): value is Turn {
             (c: unknown) =>
               isRecord(c) &&
               isUuid(c.evidence_span_id) &&
+              (c.sec_source == null || isUuid(c.sec_source)) &&
               (c.relationship === "SUPPORTS" || c.relationship === "CONFLICTS"),
           ),
       )

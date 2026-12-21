@@ -547,6 +547,11 @@ export interface components {
              */
             readonly schema_version: "1.0";
             /**
+             * Sec Source
+             * @default null
+             */
+            readonly sec_source: string | "incognito" | null;
+            /**
              * Statement Id
              * Format: uuid
              */
@@ -897,6 +902,8 @@ export interface components {
              */
             readonly evidence_span_id: string;
             readonly relationship: components["schemas"]["EvidenceRelationship"];
+            /** Sec Source */
+            readonly sec_source?: string | null;
         };
         /**
          * ConversationDetail

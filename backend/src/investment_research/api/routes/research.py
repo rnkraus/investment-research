@@ -59,6 +59,7 @@ from investment_research.api.research_diagnostics import (
 )
 from investment_research.api.routes.conversations import conversation_api_error, require_incognito
 from investment_research.infrastructure.logging import current_request_id
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.evidence.contracts import EvidenceValidationDecision
 from investment_research.modules.evidence.domain import ValidationRule
@@ -188,6 +189,11 @@ def build_research_stream_events(
         raise RuntimeError("streamed answer is missing coverage")
 
     events: list[ResearchStreamEvent] = []
+    html_spans = {
+        span.id
+        for span in result.evidence_spans
+        if span.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+    }
     relationships_by_statement = {
         statement.id: sorted(
             (
@@ -212,6 +218,11 @@ def build_research_stream_events(
             AnswerCitationEvent(
                 research_request_id=request_id,
                 statement_id=statement.id,
+                sec_source=(
+                    ("incognito" if citation_ids is not None else result.answer.id)
+                    if relationship.evidence_span_id in html_spans
+                    else None
+                ),
                 evidence_span_id=(
                     citation_ids[relationship.evidence_span_id]
                     if citation_ids is not None

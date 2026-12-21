@@ -523,6 +523,14 @@ either the PDF page or the one-based visible text range without inventing pages 
 avoids trusting an arbitrary URL returned over the network and keeps exact source text separate
 from the streamed answer contract.
 
+For SEC HTML, the optional `sec_source` field identifies the retained answer or the
+`incognito` mode. Both preview and full view recheck the [typed SEC window](../../../../docs/17-sec-edgar-implementation-plan.md#79--typed-sec-citation-view).
+The UI builds `/answers/{answerId}/sources/{evidenceSpanId}` locally, using
+`incognito` and the temporary reference for private citations. Only the cited block
+can contain a highlight. Adjacent blocks, gaps and document-wide omission counts
+are separate. Render all strings as text and never request an HTML original.
+The production API remains gated.
+
 The stable `/sources/{evidence_span_id}` page resolves the evidence span again and requires the API
 to confirm that exact opaque route. It then loads the original through the authorized same-origin
 endpoint. PDF bytes are exposed only through a short-lived browser object URL with the stored

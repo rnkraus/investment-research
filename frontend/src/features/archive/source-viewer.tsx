@@ -11,17 +11,21 @@ import {
 
 import { formatSourceAttribution } from "./source-attribution";
 
+import { readSecSource, type VerifiedSecSource } from "./sec-source";
+import { SecSourceView } from "./sec-source-view";
 import { archiveCopy } from "./copy";
 import { type VerifiedTextAnchor, verifyTextAnchor } from "./source-anchor";
 
 interface SourceViewerProps {
   readonly evidenceSpanId: string;
   readonly embedded?: boolean;
+  readonly secSource?: string;
 }
 
 type SourceViewerState =
   | { readonly status: "LOADING" }
   | { readonly status: "ERROR" }
+  | { readonly status: "SEC"; readonly view: VerifiedSecSource }
   | {
       readonly status: "PDF";
       readonly attribution?: string;
@@ -40,6 +44,7 @@ type SourceViewerState =
 export function SourceViewer({
   evidenceSpanId,
   embedded = false,
+  secSource,
 }: SourceViewerProps) {
   const [state, setState] = useState<SourceViewerState>({ status: "LOADING" });
 
@@ -50,6 +55,15 @@ export function SourceViewer({
     async function loadSource() {
       setState({ status: "LOADING" });
       try {
+        if (secSource !== undefined) {
+          const view = await readSecSource(
+            secSource,
+            evidenceSpanId,
+            controller.signal,
+          );
+          if (!controller.signal.aborted) setState({ status: "SEC", view });
+          return;
+        }
         const source = await apiClient.resolveEvidenceSpan(
           evidenceSpanId,
           controller.signal,
@@ -60,7 +74,9 @@ export function SourceViewer({
         }
 
         if (source.locator.kind === "HTML_BLOCK") {
-          throw new ApiProtocolError("HTML citation viewing is not enabled.");
+          throw new ApiProtocolError(
+            "This citation requires a scoped SEC source.",
+          );
         }
 
         const original = await apiClient.openOriginal(
@@ -121,7 +137,7 @@ export function SourceViewer({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [evidenceSpanId]);
+  }, [evidenceSpanId, secSource]);
 
   const Container = embedded ? "div" : "main";
 
@@ -139,7 +155,7 @@ export function SourceViewer({
                 {archiveCopy.source.eyebrow}
               </p>
               <h1 className="mt-2 text-2xl font-semibold tracking-tight text-ink sm:text-3xl">
-                {archiveCopy.source.heading}
+                {secSource ? "SEC filing excerpt" : archiveCopy.source.heading}
               </h1>
             </div>
             <Link
@@ -167,6 +183,9 @@ export function SourceViewer({
             </p>
           ) : null}
 
+          {state.status === "SEC" && (
+            <SecSourceView view={state.view} embedded={embedded} />
+          )}
           {state.status === "PDF" ? (
             <div className="space-y-4">
               {!embedded && (

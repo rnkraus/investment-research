@@ -452,6 +452,20 @@ export function isDocumentCatalogPage(
 export function isEvidenceSpanResult(
   value: unknown,
 ): value is EvidenceSpanResult {
+  return validSpan(value) && isEvidenceLocator(value.locator);
+}
+
+export function isSecCitation(value: unknown): value is EvidenceSpanResult {
+  return (
+    validSpan(value) &&
+    isRecord(value.locator) &&
+    value.locator.kind === "HTML_BLOCK" &&
+    isUuid(value.locator.structure_block_id) &&
+    value.adjacency == null
+  );
+}
+
+function validSpan(value: unknown): value is JsonRecord {
   return (
     isRecord(value) &&
     isUuid(value.evidence_span_id) &&
@@ -469,7 +483,6 @@ export function isEvidenceSpanResult(
     typeof value.text_sha256 === "string" &&
     SHA256_PATTERN.test(value.text_sha256) &&
     isNonEmptyString(value.viewer_url) &&
-    isEvidenceLocator(value.locator) &&
     (value.adjacency == null || isEvidenceAdjacency(value.adjacency))
   );
 }

@@ -50,6 +50,23 @@
             "title": "Schema Version",
             "type": "string"
           },
+          "sec_source": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "const": "incognito",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Sec Source"
+          },
           "statement_id": {
             "format": "uuid",
             "title": "Statement Id",
@@ -913,6 +930,18 @@
           },
           "relationship": {
             "$ref": "#/components/schemas/EvidenceRelationship"
+          },
+          "sec_source": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sec Source"
           }
         },
         "required": [

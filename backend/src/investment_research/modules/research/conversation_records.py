@@ -46,6 +46,7 @@ class ConversationCitationRecord:
     evidence_span_id: UUID
     relationship: EvidenceRelationship
     display_order: int
+    sec_answer_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

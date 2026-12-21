@@ -495,6 +495,9 @@ class AnswerCitationEvent(StreamEventBase):
     """One validated relationship between a statement and evidence."""
 
     event: Literal["answer.citation"] = "answer.citation"
+    sec_source: UUID | Literal["incognito"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     statement_id: UUID
     evidence_span_id: UUID
     relationship: EvidenceRelationship

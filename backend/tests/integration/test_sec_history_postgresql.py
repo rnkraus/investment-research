@@ -12,7 +12,10 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
+from investment_research.api.contracts import AnswerCitationEvent
+from investment_research.api.conversation_contracts import to_conversation_detail
 from investment_research.api.dependencies import get_workspace_context
+from investment_research.api.routes.research import build_research_stream_events
 from investment_research.api.routes.sec_evidence import SecSourceResult, create_sec_evidence_router
 from investment_research.infrastructure.database.document_deletion import (
     create_document_deletion_unit_of_work_factory,
@@ -51,9 +54,11 @@ from investment_research.modules.evidence.contracts import (
     StatementSupportResult,
 )
 from investment_research.modules.evidence.domain import (
+    AnswerValidation,
     EvidenceRelationship,
     EvidenceSpan,
     StatementEvidence,
+    ValidationRule,
 )
 from investment_research.modules.evidence.persistence import (
     EvidenceSpanRow,
@@ -72,7 +77,10 @@ from investment_research.modules.processing.persistence import (
     StructureBlockRow,
 )
 from investment_research.modules.research.citable_unit_contracts import CitableUnitError
-from investment_research.modules.research.contracts import ResearchRetrievalInput
+from investment_research.modules.research.contracts import (
+    ResearchRetrievalInput,
+    ValidatedAnswerResult,
+)
 from investment_research.modules.research.conversation_history import ConversationTurnOutcome
 from investment_research.modules.research.conversation_persistence import ConversationTurnRow
 from investment_research.modules.research.persistence import AnswerRow, ResearchRequestRow
@@ -195,24 +203,44 @@ def test_sec_history(
     with pytest.raises(EvidenceSpanUnavailableError):
         history.saved(context, answer, span.id)
     statement = saved.statements[0].id
+    link = StatementEvidence(
+        id=uuid4(),
+        workspace_id=context.workspace_id,
+        answer_statement_id=statement,
+        evidence_span_id=span.id,
+        relationship=EvidenceRelationship.SUPPORTS,
+        display_order=0,
+        created_at=now,
+    )
     with sessions.begin() as db:
-        SqlAlchemyEvidenceRepository(db).add_statement_evidence(
-            context,
-            statement,
-            (
-                StatementEvidence(
-                    id=uuid4(),
-                    workspace_id=context.workspace_id,
-                    answer_statement_id=statement,
-                    evidence_span_id=span.id,
-                    relationship=EvidenceRelationship.SUPPORTS,
-                    display_order=0,
-                    created_at=now,
-                ),
+        SqlAlchemyEvidenceRepository(db).add_statement_evidence(context, statement, (link,))
+    aggregate = ValidatedAnswerResult(
+        answer=saved.answer,
+        statements=saved.statements,
+        evidence_spans=(span,),
+        statement_evidence=(link,),
+        validations=(
+            AnswerValidation(
+                id=uuid4(),
+                workspace_id=context.workspace_id,
+                answer_id=answer,
+                rule=ValidationRule.EXACT_SOURCE_SPAN,
+                passed=True,
+                validation_config_version="synthetic-v1",
+                validated_at=now,
             ),
-        )
+        ),
+    )
+    for ids in (None, {span.id: reference}):
+        events = build_research_stream_events(aggregate, citation_ids=ids)
+        (event,) = [item for item in events if isinstance(item, AnswerCitationEvent)]
+        assert event.sec_source == ("incognito" if ids else answer)
+        assert event.evidence_span_id == (reference if ids else span.id)
     finish(engine, source, turn.turn_id, now)
-    restored = reader(engine).read(context, turn.conversation_id).turns[0]
+    conversation = reader(engine).read(context, turn.conversation_id)
+    public = to_conversation_detail(conversation).turns[0].answer
+    assert public and public.statements[0].citations[0].sec_source == answer
+    restored = conversation.turns[0]
     assert (
         restored.answer and restored.answer.statements[0].citations[0].evidence_span_id == span.id
     )

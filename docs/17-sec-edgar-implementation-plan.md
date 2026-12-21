@@ -2008,11 +2008,27 @@ uses synthetic transfer bytes, simulated providers, a saved answer fixture
 and test-only routes. It verifies the vector deletion request, not a live
 index. No product activation, external calls or browser evaluation.
 
+#### 7.11 — Inert SEC citation preview and full view
+
+Only HTML citations carry `sec_source`. Stream events identify the answer or
+the literal `incognito` with its temporary span reference. Saved turns derive
+the answer ID from the retained statement. The [source reader](../frontend/src/features/archive/sec-source.ts)
+constructs local paths from checked IDs, rejects redirects, checks the response
+scope and validates the Unicode slice and SHA-256 before display. Both views
+recheck the 7.9 endpoint. Never fall back to an original download.
+
+The [excerpt](../frontend/src/features/archive/sec-source-view.tsx) renders
+React text nodes, separates context from evidence and discloses historical
+versions, withheld passages and omitted images. The [Chromium test](../frontend/e2e/conversations.spec.ts)
+uses intercepted synthetic API responses. It checks a reopened chat, both
+full views, a repeated quote after an emoji, literal markup, absence of
+source-driven requests or execution and rejection of a changed digest.
+The product SEC source router remains unregistered pending explicit approval.
+
 #### Remaining sequence and gates
 
 | Block | Deliverable and check |
 | --- | --- |
-| 7.11 | Render inert text and exact highlights. Test saved answers and absence of source-driven requests or execution. |
 | 7.12 | Replay the local corpus separately from CI. Record quality targets before evaluation and require explicit approval for provider calls and product activation. |
 
 Keep HTML behind the [ADR-0024 rollout gates](adr/0024-sec-html-isolation.md#rollout-and-verification)
