@@ -106,7 +106,11 @@ def verify(live: bool, *, corpus: bool = False) -> None:
             for service in ("migration", "seed", "seaweedfs-bootstrap"):
                 run(*once, service)
             mounts = []
-            for name in ("sec_import_probe.py", "sec_html_import_probe.py"):
+            for name in (
+                "sec_import_probe.py",
+                "sec_html_import_probe.py",
+                "compare_sec_chunks.py",
+            ):
                 mounts.extend(["-v", f"./backend/scripts/{name}:/app/scripts/{name}:ro"])
             run(
                 *once,

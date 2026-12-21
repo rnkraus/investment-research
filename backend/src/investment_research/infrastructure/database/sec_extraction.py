@@ -82,7 +82,7 @@ class ExtractionSummary:
 
 
 def _source(
-    session: Session, context: WorkspaceContext, run_id: UUID
+    session: Session, context: WorkspaceContext, run_id: UUID, *, allow_ready: bool = False
 ) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None]:
     """Lock the active source and run only for snapshot or publication."""
     scope = context.workspace_id
@@ -96,7 +96,11 @@ def _source(
             ProcessingRunRow.id == run_id,
             ProcessingRunRow.parser_version == RUN_PARSER,
             ProcessingRunRow.parser_config_version == NORMALIZATION,
-            ProcessingRunRow.state == ProcessingState.CAPTURED,
+            ProcessingRunRow.state.in_(
+                [ProcessingState.CAPTURED, ProcessingState.LEXICAL_READY]
+                if allow_ready
+                else [ProcessingState.CAPTURED]
+            ),
         )
         .with_for_update()
     )
@@ -156,40 +160,51 @@ class SecHtmlExtractionService:
         """Stage once, then reopen the committed source under the same deletion fences."""
         self.extract(context, run_id)
         with transactional_session(self.sessions) as session:
-            original, record = _source(session, context, run_id)
-            if record is None:
+            return self.load_chunk_input(session, context, run_id)
+
+    def load_chunk_input(
+        self,
+        session: Session,
+        context: WorkspaceContext,
+        run_id: UUID,
+        *,
+        allow_ready: bool = False,
+    ) -> HtmlProcessingInput | None:
+        """Hold source, run and deletion locks through the caller's publication transaction."""
+        original, record = _source(session, context, run_id, allow_ready=allow_ready)
+        if record is None:
+            raise SecSourceUnavailableError
+        summary = ExtractionSummary.from_record(record)
+        rows = session.scalars(
+            select(StructureBlockRow)
+            .where(
+                StructureBlockRow.workspace_id == context.workspace_id,
+                StructureBlockRow.processing_run_id == run_id,
+            )
+            .order_by(StructureBlockRow.ordinal)
+            .limit(summary.block_count + 1)
+        ).all()
+        try:
+            diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+            if (
+                diagnostics.input_bytes != original.byte_size
+                or original.byte_size > self.max_bytes
+                or diagnostics.output_characters + max(0, diagnostics.output_blocks - 1)
+                > min(self.max_characters, 2000000)
+            ):
                 raise SecSourceUnavailableError
-            summary = ExtractionSummary.from_record(record)
-            rows = session.scalars(
-                select(StructureBlockRow)
-                .where(
-                    StructureBlockRow.workspace_id == context.workspace_id,
-                    StructureBlockRow.processing_run_id == run_id,
-                )
-                .order_by(StructureBlockRow.ordinal)
-                .limit(summary.block_count + 1)
-            ).all()
-            try:
-                diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
-                if (
-                    diagnostics.input_bytes != original.byte_size
-                    or original.byte_size > self.max_bytes
-                    or diagnostics.output_characters + max(0, diagnostics.output_blocks - 1)
-                    > min(self.max_characters, 2000000)
-                ):
-                    raise SecSourceUnavailableError
-                return prepare_html_input(
-                    workspace_id=context.workspace_id,
-                    version_id=original.document_version_id,
-                    run_id=run_id,
-                    diagnostics=diagnostics,
-                    manifest=record.block_manifest,
-                    blocks=tuple(
-                        StructureBlock.model_validate(row, from_attributes=True) for row in rows
-                    ),
-                )
-            except TypeError, ValueError:
-                raise SecSourceUnavailableError from None
+            return prepare_html_input(
+                workspace_id=context.workspace_id,
+                version_id=original.document_version_id,
+                run_id=run_id,
+                diagnostics=diagnostics,
+                manifest=record.block_manifest,
+                blocks=tuple(
+                    StructureBlock.model_validate(row, from_attributes=True) for row in rows
+                ),
+            )
+        except TypeError, ValueError:
+            raise SecSourceUnavailableError from None
 
     def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
         with transactional_session(self.sessions) as session:

@@ -7,6 +7,7 @@ EXPECTED_TABLE_NAMES = {
     "answer_validations",
     "answers",
     "chunk_sets",
+    "chunk_source_ranges",
     "chunks",
     "companies",
     "conversation_turns",

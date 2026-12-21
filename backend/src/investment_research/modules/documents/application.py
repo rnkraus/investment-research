@@ -44,6 +44,7 @@ from investment_research.modules.processing.application import (
     create_captured_processing_run,
 )
 from investment_research.modules.processing.contracts import ProcessingJobV1
+from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
 from investment_research.modules.processing.ports import (
     ProcessingDispatcher,
     ProcessingDispatchError,
@@ -512,6 +513,8 @@ class CaptureDocumentService:
             profile=replace(
                 self._processing_profile,
                 parser_version=RUN_PARSER,
+                chunker_version=HTML_CHUNKER,
+                chunking_config_version=HTML_CHUNK_CONFIG,
                 parser_config_version=NORMALIZATION,
             )
             if media_type == "text/html"

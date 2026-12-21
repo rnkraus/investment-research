@@ -100,6 +100,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "sec_import_items",
         "sec_document_sources",
         "sec_html_extractions",
+        "chunk_source_ranges",
         "sec_source_issuers",
     }
     command.downgrade(config, PREVIOUS)

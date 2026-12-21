@@ -1,0 +1,181 @@
+"""Private, lexical-only SEC publication from committed extraction records."""
+
+from datetime import UTC, datetime
+from uuid import UUID, uuid4
+
+from sqlalchemy import insert, select
+from sqlalchemy.orm import Session
+
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
+from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.html_chunking import (
+    HTML_CHUNK_CONFIG,
+    HTML_CHUNKER,
+    HtmlChunk,
+    build_html_chunks,
+)
+from investment_research.modules.processing.persistence import (
+    ChunkRow,
+    ChunkSetRow,
+    ChunkSourceRangeRow,
+    ProcessingRunRow,
+    latest_processing_run_order,
+)
+from investment_research.modules.sec.sources import SecSourceUnavailableError
+
+from .sec_extraction import SecHtmlExtractionService
+from .session import transactional_session
+
+
+def _verify(db: Session, batch: ChunkSetRow, expected: tuple[HtmlChunk, ...]) -> None:
+    """Compare persisted order, source identities and ranges, also on replay."""
+    scope = batch.workspace_id
+    chunks = db.scalars(
+        select(ChunkRow)
+        .where(ChunkRow.workspace_id == scope, ChunkRow.chunk_set_id == batch.id)
+        .order_by(ChunkRow.ordinal)
+    ).all()
+    if len(chunks) != len(expected):
+        raise SecSourceUnavailableError
+    for i, (actual, plan) in enumerate(zip(chunks, expected, strict=True)):
+        if (
+            actual.ordinal != i
+            or actual.text != plan.text
+            or actual.structure_block_id != plan.members[0].block_id
+        ):
+            raise SecSourceUnavailableError
+    r = ChunkSourceRangeRow
+    stored = db.execute(
+        select(r.chunk_id, r.ordinal, r.structure_block_id, r.chunk_start, r.chunk_end)
+        .join(ChunkRow, ChunkRow.id == r.chunk_id)
+        .where(r.workspace_id == scope, r.chunk_set_id == batch.id)
+        .order_by(ChunkRow.ordinal, r.ordinal)
+    ).all()
+    wanted = [
+        (chunk.id, j, m.block_id, m.start, m.end)
+        for chunk, plan in zip(chunks, expected, strict=True)
+        for j, m in enumerate(plan.members)
+    ]
+    if [tuple(item) for item in stored] != wanted:
+        raise SecSourceUnavailableError
+
+
+def publish_html_chunks(
+    service: SecHtmlExtractionService, context: WorkspaceContext, run_id: UUID
+) -> UUID | None:
+    """Publish a staged run once. No external I/O, dispatch or dense indexing."""
+    scope = context.workspace_id
+    with transactional_session(service.sessions) as db:
+        source = service.load_chunk_input(db, context, run_id, allow_ready=True)
+        if source is None:
+            return None
+        version = source.segments[0][0].block.document_version_id
+        row = db.scalar(
+            select(ProcessingRunRow)
+            .where(
+                ProcessingRunRow.workspace_id == scope,
+                ProcessingRunRow.document_version_id == version,
+            )
+            .order_by(*latest_processing_run_order())
+            .limit(1)
+        )
+        if row is None or row.id != run_id:
+            raise SecSourceUnavailableError
+        run = row.to_domain()
+        if (
+            run.chunker_version != HTML_CHUNKER
+            or run.chunking_config_version != HTML_CHUNK_CONFIG
+            or run.dense_indexing_enabled
+        ):
+            raise SecSourceUnavailableError
+        plans = build_html_chunks(source)
+        active = db.scalars(
+            select(ChunkSetRow)
+            .where(
+                ChunkSetRow.workspace_id == scope,
+                ChunkSetRow.document_version_id == version,
+                ChunkSetRow.lexical_config_version == run.lexical_config_version,
+                ChunkSetRow.is_active.is_(True),
+            )
+            .with_for_update()
+        ).one_or_none()
+        if run.state == ProcessingState.LEXICAL_READY:
+            if (
+                active is None
+                or active.processing_run_id != run_id
+                or active.chunker_version != HTML_CHUNKER
+                or active.chunking_config_version != HTML_CHUNK_CONFIG
+            ):
+                raise SecSourceUnavailableError
+            _verify(db, active, plans)
+            return active.id
+
+        # The source lock covers this entire short local attempt. Rollback restores CAPTURED.
+        now = datetime.now(UTC)
+        lease = uuid4()
+        policy = M0_0_PROCESSING_PROFILE
+        owned = run.claim_for_processing(
+            lease_id=lease,
+            claimed_at=now,
+            lease_expires_at=now + policy.lease_duration,
+            maximum_attempts=policy.maximum_attempts,
+        )
+        if active is not None:
+            if active.processing_run_id == run_id:
+                raise SecSourceUnavailableError
+            active.is_active = False
+            db.flush()
+        batch = ChunkSetRow(
+            id=uuid4(),
+            workspace_id=scope,
+            document_version_id=version,
+            processing_run_id=run_id,
+            chunker_version=HTML_CHUNKER,
+            chunking_config_version=HTML_CHUNK_CONFIG,
+            lexical_config_version=run.lexical_config_version,
+            is_active=True,
+            created_at=now,
+        )
+        db.add(batch)
+        db.flush()
+        keys = dict(
+            workspace_id=scope,
+            document_version_id=version,
+            processing_run_id=run_id,
+            chunk_set_id=batch.id,
+        )
+        chunks = []
+        ranges: list[dict[str, object]] = []
+        for i, plan in enumerate(plans):
+            key = uuid4()
+            chunks.append(
+                dict(
+                    **keys,
+                    id=key,
+                    ordinal=i,
+                    text=plan.text,
+                    token_count=len(plan.text.split()),
+                    structure_block_id=plan.members[0].block_id,
+                    created_at=now,
+                )
+            )
+            ranges.extend(
+                dict(
+                    **keys,
+                    chunk_id=key,
+                    ordinal=j,
+                    structure_block_id=m.block_id,
+                    chunk_start=m.start,
+                    chunk_end=m.end,
+                )
+                for j, m in enumerate(plan.members)
+            )
+        db.execute(insert(ChunkRow), chunks)
+        db.execute(insert(ChunkSourceRangeRow), ranges)
+        _verify(db, batch, plans)
+        completed = datetime.now(UTC)
+        if owned.lease_expires_at is None or completed >= owned.lease_expires_at:
+            raise SecSourceUnavailableError
+        row.apply_state(owned.mark_lexical_ready(lease_id=lease, completed_at=completed))
+        return batch.id

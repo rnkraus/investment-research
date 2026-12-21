@@ -22,6 +22,7 @@ from investment_research.infrastructure.database.outbox_unit_of_work import (
 )
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
+from investment_research.infrastructure.database.sec_chunks import publish_html_chunks
 from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
 from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
 from investment_research.infrastructure.database.sec_sources import SecSourceReservations
@@ -39,8 +40,11 @@ from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
 from investment_research.modules.documents.ports import ObjectNotFoundError
 from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
+from investment_research.modules.processing.domain import StructureBlockType
 from investment_research.modules.processing.persistence import (
     ChunkRow,
+    ChunkSetRow,
+    ChunkSourceRangeRow,
     ProcessingRunRow,
     StructureBlockRow,
 )
@@ -64,6 +68,7 @@ from investment_research.settings import (
     load_sec_client_settings,
     load_worker_settings,
 )
+from scripts.compare_sec_chunks import Block, chunks
 from scripts.sec_import_probe import ACCESSION, CIK, INDEX, ROOT, SUBMISSIONS, OfflineEdgar
 
 SYNTHETIC = (
@@ -314,6 +319,53 @@ def verify(
             assert (
                 body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
             )
+    chunk_count = 0
+    if not live:
+        batch = publish_html_chunks(extraction, context, run)
+        assert (batch is None) == review
+        reference = chunks(
+            [
+                Block(
+                    ordinal=b.ordinal,
+                    kind=StructureBlockType(b.kind),
+                    length=len(b.text),
+                    cell=(b.cell[0], b.cell[1], b.cell[2]) if b.cell else None,
+                    continuation=b.continues_paragraph,
+                )
+                for b in eligible
+            ],
+            2000,
+            64,
+        )
+        with sessions() as db:
+            stored = db.scalars(select(ChunkRow).order_by(ChunkRow.ordinal)).all()
+            by_id = {b.id: b for b in db.scalars(select(StructureBlockRow))}
+            ranges = db.scalars(
+                select(ChunkSourceRangeRow)
+                .join(ChunkRow, ChunkRow.id == ChunkSourceRangeRow.chunk_id)
+                .order_by(ChunkRow.ordinal, ChunkSourceRangeRow.ordinal)
+            ).all()
+            assert len(ranges) == len(eligible)
+            cursor = 0
+            for chunk, group in zip(stored, reference, strict=True):
+                assert chunk.chunk_set_id == batch
+                assert chunk.structure_block_id == ranges[cursor].structure_block_id
+                offset = 0
+                for index, member_info in enumerate(group):
+                    member = ranges[cursor]
+                    block = by_id[member.structure_block_id]
+                    assert member.chunk_id == chunk.id and member.ordinal == index
+                    assert block.ordinal == member_info.ordinal
+                    assert (member.chunk_start, member.chunk_end) == (
+                        offset,
+                        offset + member_info.length,
+                    )
+                    assert chunk.text[member.chunk_start : member.chunk_end] == block.text
+                    offset = member.chunk_end + 1
+                    cursor += 1
+                assert offset - 1 == len(chunk.text)
+            assert cursor == len(ranges)
+            chunk_count = len(stored)
     deletion = create_document_deletion_unit_of_work_factory(sessions)
     RequestDocumentDeletionService(deletion).request(
         context, DeleteDocumentsCommand(document_ids=(document,))
@@ -321,6 +373,9 @@ def verify(
     container.purge_document_service.purge(context, document)
     with sessions() as db:
         for model in (
+            ChunkSourceRangeRow,
+            ChunkRow,
+            ChunkSetRow,
             SecHtmlExtractionRow,
             StructureBlockRow,
             SecDocumentSourceRow,
@@ -340,6 +395,7 @@ def verify(
                 transfer_bytes=len(transfer.raw),
                 original_bytes=len(body),
                 blocks=result.block_count,
+                chunks=chunk_count,
                 withheld=result.withheld_blocks,
                 omitted_images=result.omitted_images,
                 purged=True,

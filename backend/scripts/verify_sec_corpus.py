@@ -68,7 +68,24 @@ print(json.dumps(dict(receipt=receipt.model_dump(),status=result.status,blocks=d
 """
 
 
-def inspect_html(body: bytes, size: int) -> dict[str, Any]:
+LAYOUT_CHILD = """
+import json,signal,sys
+from hashlib import sha256
+from investment_research.infrastructure.parsing.sec_html import extract_original
+from investment_research.modules.sec.html_extraction import ExtractRequest,ExtractionResult
+from investment_research.modules.sec.html_transfer import MAX_HTML
+signal.alarm(20)
+body=sys.stdin.buffer.read(MAX_HTML+1)
+request=ExtractRequest.create(len(body),sha256(body).hexdigest(),MAX_HTML,2000000)
+result=ExtractionResult.checked(extract_original(body,request),request)
+print(json.dumps(dict(parser=request.parser,status=result.status,
+    blocks=[[b.ordinal,b.kind,len(b.text),b.cell,b.continues_paragraph]
+            for b in result.publishable_blocks]),separators=(',',':')))
+"""
+
+
+def inspect_html(body: bytes, size: int, *, layout: bool = False) -> dict[str, Any]:
+    """Layout mode accepts retained originals and emits only block metadata."""
     proc = subprocess.run(
         [
             "docker",
@@ -99,7 +116,7 @@ def inspect_html(body: bytes, size: int) -> dict[str, Any]:
             PARSER_IMAGE,
             "-B",
             "-c",
-            CHILD,
+            LAYOUT_CHILD if layout else CHILD,
             str(size),
         ],
         input=body,
@@ -107,7 +124,7 @@ def inspect_html(body: bytes, size: int) -> dict[str, Any]:
         timeout=35,
         check=True,
     )
-    if len(proc.stdout) > 8192:
+    if len(proc.stdout) > (1_500_000 if layout else 8192):
         raise ValueError("Invalid parser response")
     report: dict[str, Any] = json.loads(proc.stdout)
     return report

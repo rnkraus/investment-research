@@ -1776,11 +1776,89 @@ chunk inside one segment. Do not send staged HTML through the PDF/text
 parser or publish a ready state before the chunks exist. Product worker
 dispatch, indexing and citation access remain gated.
 
+#### Blocks 7.3.1–7.3.3 — Offline SEC chunk layout experiment
+
+From `backend/`, run `uv run --no-sync python -m scripts.compare_sec_chunks --offline`
+with the verified local corpus and parser image. The isolated parser returns
+ordinal, kind, length, cell coordinates and continuation flag only. Check
+the parser version, status and retained counts against the corpus manifest.
+No source text, embeddings, database writes or Chromium runs are needed
+outside the parser for this comparison.
+
+The 24 originals yielded 50,219 eligible blocks after 96 exclusions.
+Paragraphs numbered 10,496 (median 104 characters) and physical cell
+fragments 39,723 (median 5). There were no explicit heading or list blocks.
+The experiment packs whole blocks in order with one separator character,
+no overlap and hard boundaries at gaps, headings, table changes and document
+ends. Keep rows together when they fit. Oversized blocks stand alone.
+Compare four character targets at caps of 16, 32, 64 and 20,000 blocks
+(the parser ceiling). Row breaks count adjacent same-row block pairs
+separated by a chunk boundary, excluding withheld intervals.
+
+| Target | Block cap | Chunks | Under 100 characters | Largest block count | Row breaks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One block per chunk | 1 | 50,219 | 44,527 | 1 | 29,802 |
+| 1,200 | 64 | 4,819 | 551 | 64 | 2 |
+| 1,600 | 64 | 4,155 | 517 | 64 | 0 |
+| 2,000 | 16 | 5,803 | 1,539 | 16 | 47 |
+| 2,000 | 32 | 4,352 | 635 | 32 | 0 |
+| 2,000 | 64 | 3,773 | 509 | 64 | 0 |
+| 2,000 | 20,000 | 3,565 | 477 | 254 | 0 |
+| 2,400 | 64 | 3,490 | 504 | 64 | 0 |
+
+All layouts kept seven continuation boundaries and a largest chunk of
+4,000 characters. Evaluate 2,000/64 as a candidate in 7.3.4. Address
+continuation context and the cost of resolving many cells before adoption.
+These measurements establish layout properties only. Retrieval accuracy,
+financial attribution, embedding cost and citation replay remain untested.
+The existing M1 one-block contract still applies in production.
+
+#### Block 7.3.4 — Chunk mapping decision
+
+[ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines the 2,000-character,
+64-block profile for gated implementation. Keep the M1 contract for existing
+formats. The owner approved this profile before migration. The offline
+experiment measured lengths and boundaries, not persisted source mappings.
+
+| Block | Required verification |
+| --- | --- |
+| 7.3.5 | Add scoped range storage and migration. Exercise foreign workspace, version, run and set references, duplicates, bounds, legacy data preservation and blocked lossy downgrade. |
+| 7.3.6 | Build versioned chunks from 7.2 segments. Verify exact reconstruction, Unicode, separators, repeated text, long blocks, row overflow and deterministic membership. Reuse existing block IDs. |
+| 7.3.7 | Verify transactional publication, stale leases, retry after rollback, concurrent attempts, reprocessing, deletion and purge. Reject missing or reordered members and incorrect first-block pointers. |
+| 7.3.8 | Replay the frozen 24 originals offline. Compare every eligible block and boundary with the reference layout, explain any drift from 3,773 chunks, and rerun PDF and pasted-text regressions. |
+
+Before HTML retrieval or evidence activation, replace candidate-only source
+lookup for this profile with the member-aware resolution in ADR-0025.
+Keep legacy checks intact and exercise budget exhaustion and separator
+rejection through the complete research path in 7.6–7.10.
+
+#### Blocks 7.3.5–7.3.8 — Gated chunk publication
+
+Migration `0039_chunk_source_ranges` adds scoped member ranges and cascades
+their removal with chunks. Existing single-block sources need no backfill.
+A downgrade refuses to discard HTML chunk sets or source ranges.
+
+The [chunker](../backend/src/investment_research/modules/processing/html_chunking.py)
+uses the verified 7.2 segments. The [publication transaction](../backend/src/investment_research/infrastructure/database/sec_chunks.py)
+only accepts the latest staged lexical-only run with the approved profile.
+It holds the source and run locks through local processing and readback.
+A failed attempt rolls back to captured. A second attempt verifies and
+returns the existing active set. Older runs cannot replace a newer set.
+Review-only input produces no chunks. Dense runs and automatic worker
+dispatch remain outside this private path.
+
+The offline probe compares the persisted membership, order, first pointer,
+ranges and exact slices with the independent 7.3.2 layout on each document.
+All 24 retained originals matched, with 3,773 chunks, 50,219 eligible
+members and 96 withheld blocks. Purge succeeded for all 24. The synthetic
+offline CI probe also checks publication and purge. Live mode remains
+capture and extraction only. This gate establishes no retrieval quality
+or answer accuracy.
+
 #### Remaining sequence and gates
 
 | Block | Deliverable and check |
 | --- | --- |
-| 7.3 | Preserve block coordinates through chunking. Never bridge withheld regions or join cells into claims. |
 | 7.4 | Verify scoped lexical search, filters, version and time eligibility. |
 | 7.5 | Verify embedding reservations, deterministic index identities, retries and reconciliation with fake providers. |
 | 7.6 | Exercise mixed-format retrieval, reranking and follow-ups without inferring ambiguous table relationships. |

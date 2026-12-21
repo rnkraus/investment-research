@@ -36,6 +36,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0019](./0019-permanent-local-document-deletion.md) | Permanent scoped local document/answer deletion with durable cleanup intent and preserved cost accounting | Accepted; implementation in progress |
 | [ADR-0020](./0020-retained-answer-historical-source-access.md) | Answer-bound historical source access without changing new-answer eligibility | Accepted for M2 implementation; runtime gates outstanding |
 | [ADR-0021](./0021-content-free-capture-replay-retention.md) | Minimal scoped replay protection after permanent purge | Accepted for M2 implementation; runtime gates outstanding |
+| [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
 
 ## 3. Proposed ADRs
 

@@ -1,0 +1,103 @@
+# ADR-0025 — Map SEC HTML retrieval chunks to ordered source blocks
+
+**Status** — Accepted for gated implementation in P3.1. Product activation remains pending.
+
+## Context and alternatives
+
+[M1](../11-m1-contracts.md) maps each chunk to one identical block.
+In the [24-document experiment](../17-sec-edgar-implementation-plan.md#blocks-731733--offline-sec-chunk-layout-experiment),
+44,527 of 50,219 eligible blocks contained fewer than 100 characters.
+Embedding each block and expanding neighbors later would still index
+39,723 individual table fragments. Joining text without recording membership
+would make repeated quotations ambiguous. A separate SEC index would
+duplicate search, eligibility and deletion logic.
+
+## Decision for the first HTML profile
+
+Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
+Keep the existing single-block path for PDFs and pasted text. Register
+`sec-html-blocks-v1` as the chunker and `sec-html-2000-64-v1` as its
+configuration on new HTML runs. Never relabel a previously captured run.
+Use a new run for reprocessing. Reject unknown or mismatched profiles.
+
+### Packing
+
+Consume the verified segments from block 7.2 in order. Never cross a
+segment, version, run, heading start, table boundary or table identity.
+A heading starts a group and may share it with following narrative.
+List items follow paragraph rules. Do not infer headings from typography.
+
+- Greedily pack complete blocks up to 2,000 Unicode code points including
+  separators and at most 64 blocks. A longer block stands alone, up to the
+  parser limit of 4,000. No overlap, truncation or minimum-size padding.
+- Treat consecutive physical cells of one row as a packing unit. If a row
+  does not fit, start a new chunk. If it exceeds either limit alone, split
+  greedily between blocks. Preserve cell coordinates and fragment identity.
+  Keep a row split explicit in the mapping via the same table and row
+  coordinates on adjacent chunk boundaries. Never infer units or periods.
+- Insert one LF between narrative blocks or rows, one space before a
+  paragraph continuation and one tab between table fragments in a row.
+  All separators are derived, including those between fragments of one cell.
+  Never reconstruct missing cells, repeat headers or add metadata to this text.
+- The measured profile produces 3,773 chunks with no within-row breaks.
+  A cap of 32 adds 579 chunks. Removing the cap allows 254 blocks per hit.
+  A 2,400 target saves another 283 chunks at cap 64 but combines more text.
+  The chosen midpoint is a starting point for retrieval evaluation. These
+  measurements establish neither search accuracy nor provider cost.
+
+### Storage and publication
+
+Store one `chunk_source_ranges` row per whole block, including singleton
+HTML chunks. Record workspace, version, processing run, chunk set, chunk,
+zero-based member ordinal, block ID and half-open chunk start/end in Unicode
+code points. The source interval is always the entire block. Do not store
+redundant block offsets or a second copy of the source text. Partial-block
+mapping would require another profile.
+
+Use composite foreign keys to bind each range to its exact scoped chunk
+and block. Enforce unique member positions per chunk, unique block membership
+per set, ordinals 0–63 and nonempty bounded ranges. Keep the existing required
+`chunks.structure_block_id` as the first member for compatibility. It alone
+cannot identify the evidence. Never fall back to the M1 reader on missing
+HTML mappings. Legacy chunks require no range backfill.
+
+Before publishing, reconstruct every chunk from the immutable extraction
+manifest and check IDs, hashes, order, exact coverage, offsets, separators,
+first member and limits. Each eligible block occurs once per set and no
+withheld block participates. Recheck source eligibility, processing ownership
+and deletion fences in the commit transaction. Reuse staged blocks. Publish
+the set, chunks, mappings and ready transition atomically. A retry recognizes
+the committed set or retries the entire rolled-back write. Never expose a
+partially mapped set. Purge mappings with their chunks before removing blocks.
+Refuse a downgrade that would leave a multi-block profile without its mapping.
+
+### Retrieval and evidence
+
+Rank and deduplicate by chunk. After canonical eligibility checks, resolve
+all selected mappings in a bounded batch. Keep existing chunk, character,
+source-unit and provider limits. A chunk with 64 members is one candidate,
+not 64 new candidate slots. If necessary select fewer complete candidates
+and report reduced coverage. Resolve the seven observed continuation breaks
+through optional separately eligible adjacent context within the same
+segment, subject to the same budget. Never join evidence across the break.
+
+The current candidate-keyed single-block catalog cannot represent these
+members. Use a versioned HTML catalog keyed by candidate and member ordinal.
+Bind each server-issued unit ID to one canonical block and its local range.
+Validate the whole mapping and exact block slice before accepting a quote.
+A range touching a separator or two blocks is invalid. Claims requiring
+multiple passages need distinct references. Keep the strict M1 equality
+check on the legacy path. Neither a shared row nor a shared chunk proves
+a financial relationship.
+
+For example, blocks `Alpha` and `Beta` produce `Alpha\nBeta` with ranges
+[0, 5) and [6, 10). Chunk range [6, 10) resolves to [0, 4) in the second
+block. Reject [4, 7). Persist the block-relative span for replay under
+[ADR-0020](0020-retained-answer-historical-source-access.md), independently
+of later chunk sets.
+
+### Rollout
+
+Verify the [implementation gates](../17-sec-edgar-implementation-plan.md#block-734--chunk-mapping-decision)
+before enabling any new path. Keep [ADR-0024](0024-sec-html-isolation.md)
+in force, including inert display, omitted content and explicit product approval.

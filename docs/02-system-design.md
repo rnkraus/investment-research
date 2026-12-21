@@ -153,6 +153,12 @@ reads the scoped original, verifies its digest and calls private v3 extraction.
 It rechecks the active document, source and run before committing eligible
 structure blocks and their manifest. Review results store diagnostics only.
 Extraction leaves the run captured without producing chunks or index work.
+For lexical-only test runs, the separate [HTML publication service](../backend/src/investment_research/infrastructure/database/sec_chunks.py)
+rechecks the staged extraction under the source lock. It commits the new
+active set, [whole-block mappings](adr/0025-sec-html-chunk-mapping.md) and
+lexical-ready state together. Replays compare persisted text and membership
+against the original extraction. The product worker does not call this
+operation and both retrieval lanes continue to exclude HTML.
 The source check takes the same workspace fence as SEC purge before locking
 the run and its document. Release it during storage and parser I/O. Concurrent
 attempts can parse twice but commit at most one manifest per run. A retry
