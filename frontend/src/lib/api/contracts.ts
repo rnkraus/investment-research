@@ -32,13 +32,25 @@ export type SourceAttributionPage =
   components["schemas"]["SourceAttributionPage"];
 export type DocumentCatalogPage = Omit<
   components["schemas"]["DocumentCatalogPage"],
-  "items"
-> & { readonly items: readonly DocumentCatalogEntry[] };
+  "items" | "html_filter_enabled"
+> & {
+  readonly items: readonly DocumentCatalogEntry[];
+  readonly html_filter_enabled?: boolean;
+};
 export type ArchiveSearchInput = components["schemas"]["ArchiveSearchInput"];
 export type ArchiveSearchMode = ArchiveSearchInput["mode"];
 export type LexicalSearchStrategy =
   components["schemas"]["LexicalSearchStrategy"];
-export type ArchiveSearchResult = components["schemas"]["ArchiveSearchResult"];
+// Default-valued capabilities are omitted on the wire for older clients.
+type TitleHit = components["schemas"]["ArchiveDocumentHit"];
+export type ArchiveSearchResult = Omit<
+  components["schemas"]["ArchiveSearchResult"],
+  "documents"
+> & {
+  readonly documents: readonly (Omit<TitleHit, "original_available"> & {
+    readonly original_available?: boolean;
+  })[];
+};
 export type DocumentListCursor = components["schemas"]["DocumentListCursor"];
 export type DocumentDeletionInput =
   components["schemas"]["DocumentDeletionInput"];

@@ -8,6 +8,7 @@ import type {
 } from "@/lib/api/client";
 import { FILTER_LIMIT } from "./archive-filters";
 import { highlightPattern, passagePreview } from "./archive-match-text";
+import { archiveCopy } from "./copy";
 import { OriginalViewer } from "./original-viewer";
 import { formatPublicationDate } from "./publication-date";
 
@@ -121,51 +122,64 @@ export function ArchiveMatches({
         d.document_version_id === hit.document_version_id,
     );
     const companies = doc?.companies?.map((c) => c.name).join(", ");
-    const location = passage
-      ? hit.page_number
-        ? "Page " + hit.page_number
-        : "Pasted text"
-      : undefined;
+    const restricted =
+      doc?.original_url === null ||
+      (passage
+        ? hit.source_locator_kind === "HTML_BLOCK"
+        : hit.original_available === false);
+    const location = restricted
+      ? archiveCopy.catalog.html
+      : passage
+        ? hit.page_number
+          ? "Page " + hit.page_number
+          : "Pasted text"
+        : undefined;
     return (
       <li
         key={passage ? hit.chunk_id : hit.document_version_id}
         className="group py-4"
       >
         <h4>
-          <a
-            href={originalPath(hit)}
-            onClick={(event) => {
-              if (
-                event.metaKey ||
-                event.ctrlKey ||
-                event.shiftKey ||
-                event.altKey
-              )
-                return;
-              event.preventDefault();
-              opener.current = event.currentTarget;
-              setPreview(hit);
-            }}
-            className="flex items-start justify-between gap-4 rounded text-base font-semibold text-ink hover:text-accent focus-visible:outline-accent"
-          >
-            <span className="wrap-anywhere">
+          {restricted ? (
+            <span className="wrap-anywhere text-base font-semibold text-ink">
               <Highlight text={hit.title} pattern={pattern} />
             </span>
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 16 16"
-              stroke="currentColor"
-              fill="none"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="1.5"
-              aria-hidden="true"
-              className="mt-1 shrink-0 text-subtle group-hover:text-accent"
+          ) : (
+            <a
+              href={originalPath(hit)}
+              onClick={(event) => {
+                if (
+                  event.metaKey ||
+                  event.ctrlKey ||
+                  event.shiftKey ||
+                  event.altKey
+                )
+                  return;
+                event.preventDefault();
+                opener.current = event.currentTarget;
+                setPreview(hit);
+              }}
+              className="flex items-start justify-between gap-4 rounded text-base font-semibold text-ink hover:text-accent focus-visible:outline-accent"
             >
-              <path d="M4 12 12 4M4 4h8v8" />
-            </svg>
-          </a>
+              <span className="wrap-anywhere">
+                <Highlight text={hit.title} pattern={pattern} />
+              </span>
+              <svg
+                width="16"
+                height="16"
+                viewBox="0 0 16 16"
+                stroke="currentColor"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="1.5"
+                aria-hidden="true"
+                className="mt-1 shrink-0 text-subtle group-hover:text-accent"
+              >
+                <path d="M4 12 12 4M4 4h8v8" />
+              </svg>
+            </a>
+          )}
         </h4>
         {(companies || date || location) && (
           <p className="mt-1 text-xs leading-5 text-subtle">

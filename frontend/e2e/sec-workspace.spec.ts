@@ -1,3 +1,4 @@
+import { expandDocumentGroup } from "./document-groups";
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 const limits = "/api/v1/sec/limits";
@@ -347,6 +348,177 @@ test.describe("SEC discovery", () => {
       writes,
     };
   }
+
+  const recordedAt = "2026-03-01T10:00:00Z";
+  const htmlEntry = {
+    document_id: saved.document_id,
+    document_version_id: saved.document_version_id,
+    title: "Synthetic filing",
+    language: "en",
+    document_type: "earnings_brief",
+    media_type: "text/html",
+    original_url: null,
+    byte_size: 1200,
+    created_at: recordedAt,
+    captured_at: recordedAt,
+    published_at: null,
+    available_at: null,
+    processing: {
+      processing_run_id: "40000000-0000-4000-8000-000000000001",
+      document_version_id: saved.document_version_id,
+      state: "SEARCHABLE",
+      error_summary: null,
+    },
+  };
+  const note = {
+    ...htmlEntry,
+    document_id: existing.document_id,
+    document_version_id: existing.document_version_id,
+    title: "Prior note",
+    media_type: "text/plain",
+    original_url: `/api/v1/documents/${existing.document_id}/versions/${existing.document_version_id}/original`,
+    processing: {
+      ...htmlEntry.processing,
+      document_version_id: existing.document_version_id,
+    },
+  };
+
+  test("a captured SEC filing refreshes the archive across pages without changing the question, selected version or focus", async ({
+    page,
+  }) => {
+    let captured = false;
+    const pages: string[] = [];
+    await page.route("**/api/v1/documents?*", (route) => {
+      const after = new URL(route.request().url()).searchParams.get(
+        "after_document_id",
+      );
+      if (captured) pages.push(after ?? "first");
+      const firstPage = captured && !after;
+      return route.fulfill({
+        json: {
+          items: firstPage ? [htmlEntry] : [note],
+          next_cursor: firstPage
+            ? { created_at: recordedAt, document_id: htmlEntry.document_id }
+            : null,
+          html_filter_enabled: true,
+        },
+      });
+    });
+    await page.route(statusPath, (route) => {
+      captured = true;
+      return route.fulfill({ json: completed });
+    });
+    await page.reload();
+    await expandDocumentGroup(page);
+    const selected = page.getByRole("checkbox", {
+      name: "Select document: Prior note",
+    });
+    const focus = page.getByRole("button", { name: "Focus: Prior note" });
+    await selected.check();
+    await focus.click();
+    await page.getByLabel("Research question").fill("What did management say?");
+    await page.getByRole("button", { name: "New document" }).click();
+    await page.getByText("SEC EDGAR", { exact: true }).click();
+    const { progress } = await confirm(page);
+    await expect(progress.getByText("Searchable · 2 / 2")).toBeVisible();
+    await expect.poll(() => pages).toEqual(["first", htmlEntry.document_id]);
+    await expandDocumentGroup(page);
+    await expect(selected).toBeChecked();
+    await expect(focus).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      page.getByRole("checkbox", { name: "Select document: Synthetic filing" }),
+    ).not.toBeChecked();
+    await progress.getByRole("button", { name: "Refresh status" }).click();
+    await expect(
+      progress.getByRole("button", { name: "Refresh status" }),
+    ).toBeEnabled();
+    await page.getByRole("button", { name: "Close import" }).click();
+    await expect(page.getByLabel("Research question")).toHaveValue(
+      "What did management say?",
+    );
+    expect(pages).toEqual(["first", htmlEntry.document_id]);
+  });
+
+  test("HTML has a gated server filter and inert archive details and matches without original links", async ({
+    page,
+  }) => {
+    const originals: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/original")) originals.push(request.url());
+    });
+    const formats: (string | null)[] = [];
+    await page.route("**/api/v1/documents?*", (route) => {
+      const format = new URL(route.request().url()).searchParams.get(
+        "media_type",
+      );
+      formats.push(format);
+      return route.fulfill({
+        json: {
+          items: format ? [htmlEntry] : [htmlEntry, note],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      });
+    });
+    await page.route("**/api/v1/archive-search", (route) =>
+      route.fulfill({
+        json: {
+          companies: [],
+          has_more: false,
+          documents: [
+            {
+              ...htmlEntry,
+              document_id: note.document_id,
+              title: "Unloaded HTML title",
+              original_available: false,
+            },
+          ],
+          items: [
+            {
+              ...htmlEntry,
+              chunk_id: htmlEntry.processing.processing_run_id,
+              source_locator_kind: "HTML_BLOCK",
+              page_number: null,
+              passage: "Quarterly <b>revenue</b> grew.",
+            },
+          ],
+        },
+      }),
+    );
+    await page.reload();
+    await page.getByLabel("Source format").selectOption("text/html");
+    await expect.poll(() => formats.at(-1)).toBe("text/html");
+    await expandDocumentGroup(page);
+    const list = page.getByTestId("documents-scroll");
+    await expect(list.getByText("Prior note")).toHaveCount(0);
+    await list
+      .getByRole("button", { name: "Actions for Synthetic filing" })
+      .click();
+    await expect(list.getByText("Open original")).toHaveCount(0);
+    await expect(list.getByRole("link")).toHaveCount(0);
+    await list
+      .getByRole("button", { name: "Synthetic filing", exact: true })
+      .click();
+    const info = page.getByTestId("document-info");
+    await expect(info).toContainText("SEC HTML");
+    await expect(info).toContainText("The original HTML stays in the archive");
+    await expect(
+      page.getByRole("button", { name: "Open original" }),
+    ).toHaveCount(0);
+    await page.getByRole("button", { name: "Close document" }).click();
+    await page
+      .getByRole("button", { name: "Search archive", exact: true })
+      .click();
+    await page.getByLabel("Ticker, title, or keywords").fill("revenue");
+    await page.getByRole("button", { name: "Find matches" }).click();
+    const results = page.getByRole("region", {
+      name: "Archive search results",
+    });
+    await expect(results).toContainText("Unloaded HTML title");
+    await expect(results).toContainText("Quarterly <b>revenue</b> grew.");
+    await expect(results.getByRole("link")).toHaveCount(0);
+    expect(originals).toEqual([]);
+  });
 
   const exhausted = {
     ...baseItem,

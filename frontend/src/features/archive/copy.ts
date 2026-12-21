@@ -276,6 +276,9 @@ export const archiveCopy = {
     documentActions: "Actions for",
     documentUpdated: "Document updated:",
     metadataDetails: "Document details",
+    html: "SEC HTML",
+    htmlNotice:
+      "The original HTML stays in the archive. Open a citation in a research answer to read the verified passage.",
     editSourceAttribution: "Edit source attribution",
     saveSourceAttribution: "Save source attribution",
     savingSourceAttribution: "Saving…",
@@ -293,8 +296,7 @@ export const archiveCopy = {
     deletionHint:
       "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
     retryPage: "Retry loading documents",
-    empty:
-      "No documents saved yet. Choose Add source to import a PDF or paste text.",
+    empty: "No documents saved yet. Choose New document to add a source.",
     unavailable:
       "Saved documents could not be loaded. Try refreshing the list.",
     openOriginal: "Open original",

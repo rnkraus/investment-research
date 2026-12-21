@@ -8,6 +8,7 @@ import { archiveCopy } from "./copy";
 import { monitorStatus } from "./processing-state";
 import {
   archived,
+  archiveSnapshot,
   importProgress,
   nextImportCheck,
   type ImportItem,
@@ -215,13 +216,16 @@ function Progress({
 export type Delivery = {
   readonly ready: boolean;
   readonly onUnavailable: () => void;
+  readonly onArchiveChanged: () => void;
 };
 
 export function SecImportProgress({
   importId,
   ready,
   onUnavailable,
+  onArchiveChanged,
 }: Delivery & { readonly importId: string }) {
+  const lastSnapshot = useRef("");
   const [notice, setNotice] = useState<
     "busy" | Awaited<ReturnType<typeof retrySelection>>
   >();
@@ -239,13 +243,23 @@ export function SecImportProgress({
     const current = monitorStatus(
       (signal) => apiClient.sec.importStatus(importId, signal),
       nextImportCheck,
-      setResult,
-      (error) =>
-        setResult(
-          error instanceof ApiRequestError && error.status === 404
-            ? "unavailable"
-            : "interrupted",
-        ),
+      (status) => {
+        setResult(status);
+        const snapshot = archiveSnapshot(status);
+        if (snapshot !== lastSnapshot.current) {
+          lastSnapshot.current = snapshot;
+          onArchiveChanged();
+        }
+      },
+      (error) => {
+        const missing =
+          error instanceof ApiRequestError && error.status === 404;
+        if (missing && lastSnapshot.current) {
+          lastSnapshot.current = "";
+          onArchiveChanged();
+        }
+        setResult(missing ? "unavailable" : "interrupted");
+      },
       setChecking,
     );
     monitor.current = current;
@@ -254,7 +268,7 @@ export function SecImportProgress({
       current.stop();
       monitor.current = null;
     };
-  }, [importId, revision]);
+  }, [importId, revision, onArchiveChanged]);
 
   async function submit(positions: number[]) {
     if (!ready || retry.current) return;

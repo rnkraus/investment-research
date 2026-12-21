@@ -48,6 +48,11 @@ export function DocumentInfo({
 
   return (
     <div className="space-y-5 text-sm" data-testid="document-info">
+      {document.media_type === "text/html" && (
+        <p className="rounded-lg bg-surface-raised p-3 text-muted">
+          {copy.htmlNotice}
+        </p>
+      )}
       <p
         className={
           processing?.state === "SEARCHABLE"
@@ -72,8 +77,12 @@ export function DocumentInfo({
           {displayDate(document.published_at)}
         </p>
         <p className="mt-2">
-          {document.media_type === "application/pdf" ? "PDF" : "Text"} ·{" "}
-          {document.language} · {document.byte_size.toLocaleString("en-US")}{" "}
+          {document.media_type === "application/pdf"
+            ? "PDF"
+            : document.media_type === "text/html"
+              ? copy.html
+              : "Text"}{" "}
+          · {document.language} · {document.byte_size.toLocaleString("en-US")}{" "}
           bytes
         </p>
         <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1">

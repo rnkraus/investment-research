@@ -75,9 +75,11 @@ function ServiceStatus({ result }: { readonly result: Availability }) {
 export function SecWorkspace({
   receipt,
   onReceipt,
+  onArchiveChanged,
 }: {
   readonly receipt?: SecReceipt;
   readonly onReceipt: (receipt: SecReceipt | undefined) => void;
+  readonly onArchiveChanged: () => void;
 }) {
   const [selected, setSelected] = useState<Draft>([]);
   const [review, setReview] = useState(false);
@@ -95,6 +97,7 @@ export function SecWorkspace({
   const delivery = {
     ready: limits?.availability === "ready",
     onUnavailable: refresh,
+    onArchiveChanged,
   };
   const issue = confirmationIssue(items, limits);
   const reviewing = review || !!pending;

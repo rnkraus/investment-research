@@ -3,8 +3,9 @@
 **Status:** The [website discovery flow](#8789--website-discovery) supports
 opt-in issuer and filing searches, [document selection](#810--document-selection),
 [explicit confirmation](#811--import-confirmation),
-[import progress](#812--import-progress) and
-[selective recovery](#813--recent-imports-and-selective-recovery). The isolated HTML capture, text extraction and research paths
+[import progress](#812--import-progress),
+[selective recovery](#813--recent-imports-and-selective-recovery) and
+[archive integration](#814--archive-integration). The isolated HTML capture, text extraction and research paths
 have separate activation gates. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
@@ -2391,6 +2392,33 @@ The [recovery tests](../frontend/tests/sec-recovery.test.mjs) cover sparse
 positions, cancellation, stale selection and response errors. The
 [browser suite](../frontend/e2e/sec-workspace.spec.ts) covers reload, read-only
 history, draft preservation, selective retry and lost responses.
+
+### 8.14 — Archive integration
+
+The open progress view compares saved document IDs, versions and processing
+states across validated snapshots. On change, reload the canonical catalog
+with its existing filters. Retry bookkeeping alone does not invalidate the
+catalog. Returning to a job reads current status again. Closing the SEC
+panel still stops its reads. No separate background observer runs.
+
+Automatic import refresh revalidates exact selected and focused versions
+across pages. Preserve the active chat, question and filters. Never add an
+import to an explicit selection. Keep the existing all-documents and
+filter-based scopes dynamic. Missing versions cannot widen a selection.
+
+The catalog advertises `html_filter_enabled` only under the existing isolated
+HTML gate. Filter by stored format before pagination. Keep the regular
+runtime rejection of `media_type=text/html`, PDF/text upload constraints
+and raw HTML download prohibition. Display HTML details for entries with
+`original_url: null`. Suppress original actions for HTML passages and title
+hits with `original_available: false`, even when catalog rows are absent.
+Use canonical publication dates and reviewed company assignments only.
+This block does not activate live HTML delivery or external providers.
+
+Verify the [route](../backend/tests/unit/test_document_listing_routes.py),
+[mixed PostgreSQL reads](../backend/tests/integration/test_sec_research_postgresql.py),
+[scope restoration](../frontend/tests/document-catalog.test.mjs) and
+[desktop behavior](../frontend/e2e/sec-workspace.spec.ts) with synthetic data.
 
 ### Implementation order and gates
 

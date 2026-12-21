@@ -4,6 +4,7 @@ import test from "node:test";
 import { secImportCountKeys } from "../src/lib/api/client.ts";
 import { monitorStatus } from "../src/features/archive/processing-state.ts";
 import {
+  archiveSnapshot,
   importProgress,
   nextImportCheck,
 } from "../src/features/archive/sec-progress.ts";
@@ -24,6 +25,29 @@ const now = Date.parse("2026-03-01T10:00:00Z");
 const deferred = (ms) => ({
   status: "RETRY_WAIT",
   retry_at: new Date(now + ms).toISOString(),
+});
+
+test("only material changes to saved versions and processing states invalidate the catalog", () => {
+  const archived = { ...present, document_id: "a", document_version_id: "v1" };
+  const snapshot = (...items) => archiveSnapshot(report(...items));
+  assert.equal(snapshot(pending, failed, deferred(1000)), "");
+  assert.notEqual(snapshot(archived), "");
+  assert.equal(
+    snapshot(archived, pending),
+    snapshot({ ...archived, attempts: 3 }, failed),
+  );
+  assert.notEqual(
+    snapshot(archived),
+    snapshot({ ...archived, processing_state: "INDEXING" }),
+  );
+  assert.notEqual(
+    snapshot(archived),
+    snapshot({ ...archived, document_version_id: "v2" }),
+  );
+  assert.notEqual(
+    snapshot(archived),
+    snapshot({ ...archived, document_id: "b" }),
+  );
 });
 
 test("capture totals remain separate from searchable and processing failure counts", () => {

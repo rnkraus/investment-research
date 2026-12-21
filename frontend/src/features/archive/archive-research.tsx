@@ -29,6 +29,7 @@ import {
   archiveScopeReducer,
   archiveScopeView,
   initialArchiveScope,
+  scopeForImportRefresh,
 } from "./archive-scope";
 import { ArchivePassageSearch } from "./archive-passage-search";
 
@@ -132,6 +133,7 @@ export function ArchiveResearch({
   } | null>(null);
   const [pageData, setPageData] = useState<{
     filters: typeof catalogFilters;
+    htmlEnabled: boolean;
     documents: readonly DocumentCatalogEntry[];
     cursor?: DocumentListCursor | null;
     others?: readonly DocumentCatalogEntry[];
@@ -193,7 +195,10 @@ export function ArchiveResearch({
   const controlsLocked = isResearching || isDeleting || selectingGroup;
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const pendingRestore = useEffectEvent(() => scopeState.pending);
+  const previousRefresh = useRef(refreshKey);
+  const pendingRestore = useEffectEvent((fromImport: boolean) =>
+    fromImport ? scopeForImportRefresh(scopeState) : scopeState.pending,
+  );
   const [resetVersion, bumpReset] = useState(0);
   const [canLeaveStream, setCanLeaveStream] = useState(false);
   const chat = useConversations((detail) => {
@@ -271,7 +276,8 @@ export function ArchiveResearch({
 
   useEffect(() => {
     const controller = new AbortController();
-    const saved = pendingRestore();
+    const saved = pendingRestore(previousRefresh.current !== refreshKey);
+    previousRefresh.current = refreshKey;
     request.current = controller;
     const visited = new Set<string>();
     visitedPages.current = visited;
@@ -283,7 +289,7 @@ export function ArchiveResearch({
       setFailed(false);
       setPageData(undefined);
       setPanel(null);
-      dispatch({ type: "refresh" });
+      dispatch({ type: "refresh", saved });
       try {
         let page = await apiClient.listDocuments(
           undefined,
@@ -330,6 +336,7 @@ export function ArchiveResearch({
           if (saved) dispatch({ type: "loaded", saved, catalog: loaded });
           setPageData({
             filters: catalogFilters,
+            htmlEnabled: page.html_filter_enabled === true,
             documents: loaded,
             cursor: page.next_cursor,
           });
@@ -880,21 +887,24 @@ export function ArchiveResearch({
                   <h2 className="min-w-0 flex-1 wrap-anywhere text-lg font-semibold">
                     {currentDoc.title}
                   </h2>
-                  <button
-                    className="text-sm text-accent"
-                    type="button"
-                    onClick={() =>
-                      setPanel({
-                        id: currentDoc.document_id,
-                        version: currentDoc.document_version_id,
-                        action: panel?.action === "edit" ? "original" : "edit",
-                      })
-                    }
-                  >
-                    {panel?.action === "edit"
-                      ? "Open original"
-                      : "Edit document info"}
-                  </button>
+                  {currentDoc.original_url !== null && (
+                    <button
+                      className="text-sm text-accent"
+                      type="button"
+                      onClick={() =>
+                        setPanel({
+                          id: currentDoc.document_id,
+                          version: currentDoc.document_version_id,
+                          action:
+                            panel?.action === "edit" ? "original" : "edit",
+                        })
+                      }
+                    >
+                      {panel?.action === "edit"
+                        ? "Open original"
+                        : "Edit document info"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label="Close document"
@@ -904,7 +914,8 @@ export function ArchiveResearch({
                     ×
                   </button>
                 </header>
-                {panel?.action === "original" ? (
+                {panel?.action === "original" &&
+                currentDoc.original_url !== null ? (
                   <OriginalViewer
                     embedded
                     documentId={currentDoc.document_id}
@@ -1071,6 +1082,7 @@ export function ArchiveResearch({
           <div className="grid grid-cols-1 gap-4 py-5">
             <DocumentListFilterControls
               filters={listFilters}
+              htmlEnabled={!!currentPage?.htmlEnabled}
               disabled={controlsLocked}
               onChange={changeListFilters}
             />

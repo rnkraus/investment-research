@@ -53,8 +53,10 @@ The home page is a dark research workspace with separate **Research** and **Sear
 views. Switching views keeps the question draft and search state. The left sidebar
 offers **New document**, which opens an inline import panel and moves keyboard focus to it. Closing
 returns focus to the trigger. The panel stays mounted while hidden: import drafts, selected dates,
-active uploads, and processing polls are preserved. The stable workspace callback refreshes the
-catalog after capture and observed processing-state transitions.
+active PDF/text uploads and their processing polls are preserved. The workspace refreshes
+the catalog after capture and observed processing transitions. On automatic refresh,
+revalidate selected and focused document versions across pages with the active filters.
+An unavailable selection blocks a scoped question until the user resolves it.
 
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
@@ -82,6 +84,10 @@ An accepted job continues on the server and may still fail individual file check
 While the panel is open, it tracks both stages and shows scheduled retries in UTC.
 Closing it stops updates. Reopening it reads the accepted job again. After a read
 error, **Refresh status** resumes tracking without resubmitting the import.
+Each open progress view refreshes the catalog when the set of saved versions or
+their processing states changes. Unchanged snapshots and updated retry times
+cause no extra catalog reads. Reopening an import checks for captures that
+finished while the panel was closed.
 
 Open **Recent imports** to find up to 20 jobs after a reload, with active jobs first.
 Select a job to read current file outcomes. **Back to recent imports** updates the list.
@@ -95,8 +101,11 @@ See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-p
 
 Desktop uses independent, collapsible document and filter sidebars. On narrow screens
 the same controls open in drawers. The question and current result remain mounted while
-viewing a document. The document title opens its saved version in the center. The three-dot
-menu also offers a separate tab and a central editor for category, attribution and companies.
+viewing a document. A PDF or pasted-text title opens its saved version in the center.
+Its menu offers a separate tab and a central editor for category, attribution and companies.
+An HTML title opens document details directly. The sidebar labels the format and hides
+original-file actions. The **SEC HTML** list filter is available when the API advertises
+it, independently of the current page contents. This does not enable HTML uploads.
 
 The [archive scope reducer](./archive-scope.ts) owns applied filters, explicit selection,
 focus and the manual visibility preference. The document list, checkboxes, focus
@@ -162,14 +171,15 @@ A plus sign indicates additional passages. Keyword and hybrid results highlight 
 query terms. **Show more** expands long passages without another search.
 
 Selecting a company applies its filter. Filter changes preserve the query and clear stale
-results. A title opens the authorized original in the center column at the matching PDF
+results. A PDF or pasted-text title opens the authorized original in the center column at the matching PDF
 page when available. **Back to results** restores the list and keyboard focus.
 **Open original** opens a separate full view. Company labels use matching document versions
-already available in the catalog.
+already available in the catalog. SEC HTML results display plain titles and escaped
+passage text. They provide no original-file links, even outside the loaded catalog pages.
 **Semantic** searches for passages by meaning. **Hybrid** combines keyword and semantic passage
 ranks using reciprocal rank fusion (RRF). Both use the configured embedding provider under the
 shared workspace budget. **Keyword** and **Hybrid** default to **Weighted OR** and also offer
-**Simple OR** and **Websearch** under **Search settings**. All three modes link to original passages and run without answer
+**Simple OR** and **Websearch** under **Search settings**. All three modes run without answer
 generation. Changing modes preserves the query and clears the previous results. Provider
 unavailability and budget exhaustion leave keyword search available.
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when

@@ -277,7 +277,11 @@ export function DocumentWorkflow({
       </fieldset>
 
       {isOpen && inputMode === "sec" && (
-        <SecWorkspace receipt={secReceipt} onReceipt={setSecReceipt} />
+        <SecWorkspace
+          receipt={secReceipt}
+          onReceipt={setSecReceipt}
+          onArchiveChanged={onArchiveChanged}
+        />
       )}
       <div
         className={

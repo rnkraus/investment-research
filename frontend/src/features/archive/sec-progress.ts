@@ -8,6 +8,19 @@ export function archived(item: ImportItem) {
   return item.status === "CAPTURED" || item.status === "ALREADY_PRESENT";
 }
 
+// Only changes visible in the catalog invalidate a page, regardless of how
+// often attempts, errors or scheduled retry times change in the same job.
+export function archiveSnapshot({ items }: ImportStatus) {
+  return items
+    .filter(archived)
+    .map((item) =>
+      [item.document_id, item.document_version_id, item.processing_state].join(
+        ":",
+      ),
+    )
+    .join(",");
+}
+
 export function importProgress({ counts, items }: ImportStatus) {
   const saved = counts.captured + counts.already_present;
   return {

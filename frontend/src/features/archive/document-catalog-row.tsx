@@ -28,6 +28,7 @@ export function DocumentCatalogRow({
   const trigger = useRef<HTMLButtonElement>(null);
   const [placement, setPlacement] = useState<"above" | "below" | null>(null);
   const expanded = placement !== null;
+  const hasOriginal = document.original_url !== null;
   const actionClass =
     "block w-full rounded-lg px-3 py-2 text-left text-sm text-muted hover:bg-surface-raised hover:text-ink";
   return (
@@ -45,10 +46,18 @@ export function DocumentCatalogRow({
         className="min-w-0 flex-1 truncate px-1.5 py-2 text-left text-sm text-muted hover:text-ink aria-current:text-accent"
         aria-current={active ? "page" : undefined}
         title={document.title}
-        onClick={() => onOpen("original")}
+        onClick={() => onOpen(hasOriginal ? "original" : "edit")}
       >
         {document.title}
       </button>
+      {!hasOriginal && (
+        <span
+          className="shrink-0 rounded bg-surface-raised px-1 text-[10px] font-medium text-subtle"
+          title={copy.html}
+        >
+          HTML
+        </span>
+      )}
       {onFocusToggle && (
         <button
           type="button"
@@ -135,13 +144,15 @@ export function DocumentCatalogRow({
               ? copy.statuses[document.processing.state]
               : copy.notProcessed}
           </p>
-          <button
-            className={actionClass}
-            type="button"
-            onClick={() => onOpen("original")}
-          >
-            {copy.openOriginal}
-          </button>
+          {hasOriginal && (
+            <button
+              className={actionClass}
+              type="button"
+              onClick={() => onOpen("original")}
+            >
+              {copy.openOriginal}
+            </button>
+          )}
           <button
             className={actionClass}
             type="button"
@@ -149,15 +160,17 @@ export function DocumentCatalogRow({
           >
             Edit document info
           </button>
-          <a
-            className={actionClass}
-            aria-label={copy.openOriginal + ": " + document.title}
-            href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Open in new tab ↗
-          </a>
+          {hasOriginal && (
+            <a
+              className={actionClass}
+              aria-label={copy.openOriginal + ": " + document.title}
+              href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open in new tab ↗
+            </a>
+          )}
         </div>
       </div>
     </li>

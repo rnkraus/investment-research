@@ -80,6 +80,8 @@ function isArchiveDocumentHit(
     isUuid(value.document_id) &&
     isUuid(value.document_version_id) &&
     isNonEmptyString(value.title) &&
+    (value.original_available === undefined ||
+      typeof value.original_available === "boolean") &&
     (value.published_at === null || isTimestamp(value.published_at))
   );
 }
@@ -111,7 +113,8 @@ export function isArchiveSearchResult(
           typeof item.page_number === "number" &&
           Number.isSafeInteger(item.page_number) &&
           item.page_number > 0) ||
-          (item.source_locator_kind === "TEXT_PASSAGE" &&
+          ((item.source_locator_kind === "TEXT_PASSAGE" ||
+            item.source_locator_kind === "HTML_BLOCK") &&
             item.page_number === null)),
     )
   );
@@ -409,7 +412,6 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     typeof value.document_type === "string" &&
     value.document_type.length <= 64 &&
     /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/.test(value.document_type) &&
-    ["application/pdf", "text/plain"].includes(String(value.media_type)) &&
     Number.isSafeInteger(value.byte_size) &&
     Number(value.byte_size) > 0 &&
     isTimestamp(value.created_at) &&
@@ -422,8 +424,12 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&
-    value.original_url ===
-      `/api/v1/documents/${value.document_id}/versions/${value.document_version_id}/original`
+    (value.media_type === "text/html"
+      ? value.original_url === null
+      : (value.media_type === "application/pdf" ||
+          value.media_type === "text/plain") &&
+        value.original_url ===
+          `/api/v1/documents/${value.document_id}/versions/${value.document_version_id}/original`)
   );
 }
 
@@ -432,6 +438,8 @@ export function isDocumentCatalogPage(
 ): value is DocumentCatalogPage {
   if (
     !isRecord(value) ||
+    (value.html_filter_enabled !== undefined &&
+      typeof value.html_filter_enabled !== "boolean") ||
     !Array.isArray(value.items) ||
     value.items.length > 100 ||
     !value.items.every(isDocumentCatalogEntry) ||
