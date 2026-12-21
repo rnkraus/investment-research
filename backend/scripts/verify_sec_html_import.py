@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import subprocess
+from hashlib import sha256
 from uuid import uuid4
 
 from scripts.docker_secrets import COMPOSE_SECRET_FILES, disposable_compose_secret_environment
@@ -14,7 +15,7 @@ from scripts.verify_parser_isolation import (
 )
 
 
-def corpus_input() -> bytes:
+def corpus_input(*, research: bool = False) -> bytes:
     from scripts.verify_sec_corpus import DIRECTORY
     from scripts.verify_sec_corpus import verify as verify_files
 
@@ -24,19 +25,36 @@ def corpus_input() -> bytes:
         for entry in json.loads((DIRECTORY / "manifest.json").read_bytes())["entries"]
         if "path" in entry
     ]
+    digest = sha256()
     data = bytearray([len(entries)])
     for entry in entries:
         original = (DIRECTORY / entry["path"]).read_bytes()
+        digest.update(sha256(original).digest())
         data.extend(len(original).to_bytes(4))
         data.extend(entry["status"].encode("ascii") + b"\n")
         data.extend(original)
+    if research:
+        from scripts.sec_research_probe import CORPUS
+
+        if len(entries) != 24 or digest.hexdigest() != CORPUS:
+            raise ValueError("Unexpected 7.12 corpus or document order")
     return bytes(data)
 
 
-def verify(live: bool, *, corpus: bool = False) -> None:
+def verify(
+    live: bool, *, corpus: bool = False, research: bool = False, references: bool = False
+) -> None:
+    if references and research:
+        raise ValueError("Choose one research evaluation")
+    mode = "--corpus" if corpus else "--live" if live else "--offline"
+    if research or references:
+        mode = "--references" if references else "--research"
+        if os.environ.get("CI"):
+            raise SystemExit("Local SEC research evaluation is disabled in CI")
+        corpus = True
     if corpus and live:
         raise ValueError("Offline corpus only")
-    payload = corpus_input() if corpus else None
+    payload = corpus_input(research=research or references) if corpus else None
     if live and os.environ.get("CI"):
         raise SystemExit("Live SEC verification is disabled in CI")
     suffix = uuid4().hex[:12]
@@ -110,6 +128,7 @@ def verify(live: bool, *, corpus: bool = False) -> None:
                 "sec_import_probe.py",
                 "sec_html_import_probe.py",
                 "compare_sec_chunks.py",
+                "sec_research_probe.py",
             ):
                 mounts.extend(["-v", f"./backend/scripts/{name}:/app/scripts/{name}:ro"])
             run(
@@ -124,7 +143,7 @@ def verify(live: bool, *, corpus: bool = False) -> None:
                 "worker",
                 "-m",
                 "scripts.sec_html_import_probe",
-                "--corpus" if corpus else "--live" if live else "--offline",
+                mode,
                 probe=True,
             )
         finally:
@@ -137,5 +156,7 @@ if __name__ == "__main__":
     mode.add_argument("--offline", action="store_true")
     mode.add_argument("--live", action="store_true")
     mode.add_argument("--corpus", action="store_true")
+    mode.add_argument("--research", action="store_true")
+    mode.add_argument("--references", action="store_true")
     args = cli.parse_args()
-    verify(args.live, corpus=args.corpus)
+    verify(args.live, corpus=args.corpus, research=args.research, references=args.references)

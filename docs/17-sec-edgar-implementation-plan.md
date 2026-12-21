@@ -2025,11 +2025,94 @@ full views, a repeated quote after an emoji, literal markup, absence of
 source-driven requests or execution and rejection of a changed digest.
 The product SEC source router remains unregistered pending explicit approval.
 
-#### Remaining sequence and gates
+#### 7.12 — Offline research acceptance
 
-| Block | Deliverable and check |
-| --- | --- |
-| 7.12 | Replay the local corpus separately from CI. Record quality targets before evaluation and require explicit approval for provider calls and product activation. |
+Freeze these targets before measuring. Use the 24 admitted originals in
+manifest order (SHA-256 of concatenated binary SHA-256 digests
+`3cad245b6105f9bb9707ba3f6908d9bd119773fa8014b64bdee988d4bf4c1feb`).
+No CI corpus dependency, live downloads, provider calls or product activation.
+
+- Recover all 3,773 chunks and 50,219 eligible blocks. Preserve the 96
+  withheld ordinals as gaps. Verify every generated unit against its exact
+  block ID, Unicode range, quote and digest. Require every eligible block
+  to contribute a unit. Reject every attempted cross-member quote.
+- Run one PostgreSQL websearch per document with a five-chunk cutoff.
+  Require the query words in order as a contiguous case-insensitive phrase
+  with word boundaries in one resolved unit. Target at least 22/24 hits
+  and all three named controls below. Report first-rank hits and misses.
+  Require zero hits for the absent term `zzsecabsentprobe` in every file.
+- Use `cash flows` for 10-K/10-Q, `exhibit` for 8-K, `report` for the
+  6-K primary, and `revenue` for exhibits. The three mandatory overrides
+  are NVIDIA 10-Q (`data center`), Nebius EX-99.2 (`AI cloud`) and
+  IREN EX-99.1 (`ARR`). These are topic probes, not financial assertions.
+- Require successful purge after every file. Report only counts, positions
+  and outcomes. This evaluates scoped lexical retrieval and evidence replay.
+  It cannot establish cross-company ranking, financial attribution, dense
+  retrieval quality, model answer accuracy or image completeness.
+
+Run from the repository root with the frozen local corpus and Docker available:
+
+```sh
+cd backend && uv run --no-sync python -m scripts.verify_sec_html_import --research
+```
+
+**Result: blocked.** Both offline runs scored 15/24 at rank one and
+20/24 within five, below the frozen 22/24 minimum. All three mandatory
+controls ranked first. The diagnostic replay found zero lexical hits
+and no standalone `exhibit` in any eligible block at positions 3, 11,
+13 and 15 (NVIDIA, Microsoft, Tesla and AMD 8-K). The IREN 8-K hit at
+rank one. The four missing positives cannot be recovered by reranking.
+This does not establish whether the word occurs elsewhere in the original.
+Do not count alternate word forms or remove the misses from the denominator.
+Independently label positive passages for the 8-K cases before a separate
+evaluation, retaining this baseline.
+
+All 3,773 chunks, 50,219 eligible blocks and 96 withheld ordinals were
+accounted for. All 59,920 generated units replayed exactly, 46,446
+cross-member attempts were rejected and no ranked catalog was truncated.
+All negative controls and all 24 temporary purges passed. The local
+originals remain outside the disposable database and object store.
+The command returns nonzero on the missed retrieval target.
+
+#### 7.12.1 — Independently labelled 8-K controls
+
+Keep the 7.12 baseline and command unchanged. Before ranking, inspect the
+five original 8-Ks in the networkless parser using literal word boundaries
+on decoded input and independently on concatenated HTMLParser data events
+with whitespace folded. Neither `exhibit` nor `exhibits` occurred at positions
+3, 11, 13 or 15 in either scan. Both occurred in position 8. These checks do
+not model CSS visibility or prove complete extraction.
+
+Freeze one phrase present in both scans and a single eligible block per
+filing. Pin its ordinal and full text digest before querying PostgreSQL.
+
+| Position | Issuer | Phrase | Block ordinal |
+| --- | --- | --- | --- |
+| 3 | NVIDIA | executive officers | 42 |
+| 8 | IREN | financial results | 40 |
+| 11 | Microsoft | annual meeting | 45 |
+| 13 | Tesla | board of directors | 41 |
+| 15 | AMD | compensatory arrangements | 41 |
+
+Require all five phrases in resolved quotes from their pinned blocks
+within five hits. Retain all other queries, the 22/24 minimum, the three
+mandatory controls and every integrity, negative and purge check. Score
+this as a separate labelled replay, never as a correction to the original
+score. These are known positives, not unseen retrieval benchmarks.
+
+Run the labelled evaluation from the repository root:
+
+```sh
+cd backend && uv run --no-sync python -m scripts.verify_sec_html_import --references
+```
+
+**Result: passed.** All five pinned 8-K passages and all three original
+mandatory controls ranked first. Overall, 19/24 ranked first and the
+remaining five ranked second. Across 3,773 chunks and 50,219 eligible
+blocks, 59,920 units resolved exactly and all 46,446 cross-member attempts
+were rejected. The 96 withheld ordinals stayed excluded. All negative
+checks and 24 purges passed. The baseline remains 20/24. No production
+search behavior changed. Provider evaluation and activation remain separate.
 
 Keep HTML behind the [ADR-0024 rollout gates](adr/0024-sec-html-isolation.md#rollout-and-verification)
 throughout these checks. Website filing selection belongs to Step 8.

@@ -5,6 +5,7 @@ import os
 import signal
 import sys
 from contextlib import closing
+from dataclasses import asdict
 from hashlib import sha256
 from time import monotonic
 from unittest.mock import Mock, patch
@@ -70,6 +71,7 @@ from investment_research.settings import (
 )
 from scripts.compare_sec_chunks import Block, chunks
 from scripts.sec_import_probe import ACCESSION, CIK, INDEX, ROOT, SUBMISSIONS, OfflineEdgar
+from scripts.sec_research_probe import Measurement, accepted, measure
 
 SYNTHETIC = (
     b"<DOCUMENT><TYPE>EX-99.2\n<SEQUENCE>2\n<FILENAME>letter.htm\n<TEXT>"
@@ -138,7 +140,12 @@ def verify(
     *,
     sample: bytes | None = None,
     expected_status: str | None = None,
-) -> None:
+    research_position: int | None = None,
+    labelled: bool = False,
+) -> Measurement | None:
+    measurement = None
+    if research_position is not None:
+        assert not live and sample is not None
     context = container.identity_context_provider.resolve()
     sessions = container.session_factory
     storage = container.object_storage
@@ -366,6 +373,20 @@ def verify(
                 assert offset - 1 == len(chunk.text)
             assert cursor == len(ranges)
             chunk_count = len(stored)
+            if research_position is not None:
+                assert prepared is not None
+                measurement = measure(
+                    db,
+                    context,
+                    research_position,
+                    document,
+                    record,
+                    stored,
+                    ranges,
+                    [item.block for segment in prepared.segments for item in segment],
+                    result.withheld_blocks,
+                    labelled=labelled,
+                )
     deletion = create_document_deletion_unit_of_work_factory(sessions)
     RequestDocumentDeletionService(deletion).request(
         context, DeleteDocumentsCommand(document_ids=(document,))
@@ -403,8 +424,13 @@ def verify(
         )
     )
 
+    return measurement
 
-def replay_corpus(container: WorkerContainer) -> None:
+
+def replay_corpus(
+    container: WorkerContainer, *, research: bool = False, labelled: bool = False
+) -> None:
+    results: list[Measurement] = []
     stream = sys.stdin.buffer
     count = int.from_bytes(stream.read(1))
     assert 20 <= count <= 25
@@ -418,22 +444,60 @@ def replay_corpus(container: WorkerContainer) -> None:
         print("Offline original", index + 1, flush=True)
         fixture = CorpusExhibit(sample)
         with patch.object(sec, "HTTPSConnection", fixture.connection):
-            verify(container, False, sample=sample, expected_status=status)
+            measured = verify(
+                container,
+                False,
+                sample=sample,
+                expected_status=status,
+                research_position=index + 1 if research else None,
+                labelled=labelled,
+            )
+        if research:
+            assert measured is not None
+            results.append(measured)
+            print(json.dumps(asdict(measured)), flush=True)
         assert fixture.calls == {SUBMISSIONS: 1, INDEX: 1, ROOT + "letter.htm": 1}
         fixture.verify_closed()
     assert not stream.read(1)
+    if research:
+        passed = accepted(results, labelled=labelled)
+        print(
+            json.dumps(
+                dict(
+                    documents=len(results),
+                    evaluation="7.12.1" if labelled else "7.12",
+                    top_one=sum(r.rank == 1 for r in results),
+                    top_five=sum(r.rank is not None for r in results),
+                    misses=[r.position for r in results if r.rank is None],
+                    units=sum(r.units for r in results),
+                    boundaries=sum(r.boundaries for r in results),
+                    reduced=sum(r.reduced for r in results),
+                    passed=passed,
+                )
+            ),
+            flush=True,
+        )
+        if not passed:
+            raise SystemExit(1)
 
 
 def main() -> None:
-    if not __debug__ or sys.argv[1:] not in (["--live"], ["--offline"], ["--corpus"]):
+    if not __debug__ or sys.argv[1:] not in (
+        ["--live"],
+        ["--offline"],
+        ["--corpus"],
+        ["--research"],
+        ["--references"],
+    ):
         raise SystemExit(2)
-    signal.alarm(150)
+    research = sys.argv[1] in ("--research", "--references")
+    signal.alarm(300 if research else 150)
     settings = load_worker_settings(env_file=None)
     assert settings.environment == "test" and settings.processing_profile == "m0-regression"
     assert settings.s3 and settings.s3.bucket.startswith("sec-html-")
     with closing(build_worker_container(settings)) as container:
-        if sys.argv[1] == "--corpus":
-            replay_corpus(container)
+        if sys.argv[1] == "--corpus" or research:
+            replay_corpus(container, research=research, labelled=sys.argv[1] == "--references")
         elif sys.argv[1] == "--live":
             assert not os.environ.get("CI")
             verify(container, True)
