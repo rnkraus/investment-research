@@ -2,7 +2,7 @@
 
 from io import StringIO
 from typing import cast
-from unittest.mock import create_autospec
+from unittest.mock import Mock, create_autospec
 from uuid import UUID
 
 import pytest
@@ -19,10 +19,18 @@ from investment_research.infrastructure.queue.celery import (
     PROCESSING_QUEUE_NAME,
     PURGE_DOCUMENT_TASK_NAME,
     REPAIR_OUTBOX_TASK_NAME,
+    SEC_FILING_TASK_NAME,
     CeleryBrokerReadinessProbe,
     CeleryProcessingDispatcher,
     create_celery_app,
 )
+from investment_research.infrastructure.queue.sec_tasks import (
+    InvalidSecFilingJobError,
+    SecFilingExecutionError,
+    register_sec_filing_task,
+)
+from investment_research.modules.delivery.contracts import SecFilingJobV1
+from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.ports import ProcessingDispatchError
 from investment_research.settings import QueueSettings
@@ -78,6 +86,7 @@ def test_celery_app_is_json_only_broker_configuration() -> None:
         PROCESS_DOCUMENT_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         PURGE_DOCUMENT_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         REPAIR_OUTBOX_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
+        SEC_FILING_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
     }
 
 
@@ -180,3 +189,38 @@ def test_dispatcher_does_not_hide_programming_errors() -> None:
 
     with pytest.raises(TypeError, match="synthetic programming error"):
         dispatcher.dispatch(make_job())
+
+
+def test_sec_task_validates_scope_and_rejects_source_fields() -> None:
+    context = WorkspaceContext(workspace_id=WORKSPACE_ID, user_id=PROCESSING_RUN_ID)
+    job = SecFilingJobV1(
+        schema_version="sec-filing.v1",
+        workspace_id=WORKSPACE_ID,
+        filing_id=PROCESSING_RUN_ID,
+        generation=1,
+    )
+    payload = job.model_dump(mode="json")
+    assert set(payload) == {"schema_version", "workspace_id", "filing_id", "generation"}
+    executor = Mock()
+    with create_celery_app(QueueSettings.model_validate({"redis_url": REDIS_URL})) as application:
+        register_sec_filing_task(application, lambda: context, executor)
+        task = application.tasks[SEC_FILING_TASK_NAME]
+        assert task.max_retries == 0
+        for changes in (
+            {"workspace_id": str(PROCESSING_RUN_ID)},
+            {"url": "private-input"},
+            {"generation": 0},
+            {"generation": True},
+            {"schema_version": "wrong"},
+        ):
+            with pytest.raises(InvalidSecFilingJobError, match=r"^Invalid SEC filing job$"):
+                task.run(payload=payload | changes)
+        executor.assert_not_called()
+        task.run(payload=payload)
+        executor.assert_called_once_with(context, job)
+
+        assert task.soft_time_limit == 150
+        assert task.time_limit == 170
+        executor.side_effect = RuntimeError("private-input")
+        with pytest.raises(SecFilingExecutionError, match=r"^SEC filing execution interrupted$"):
+            task.run(payload=payload)

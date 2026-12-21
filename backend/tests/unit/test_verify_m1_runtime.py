@@ -3,6 +3,7 @@
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -28,7 +29,19 @@ def prepare_deterministic_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: "/usr/local/bin/pnpm",
     )
     monkeypatch.setattr(verify_m1_runtime, "uuid4", lambda: RUN_UUID)
-    available_ports = iter((55433, 58001, 53001))
+    network = {"HostConfig": {"NetworkMode": "frontend"}}
+    web_ports = {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "53001"}]}
+    monkeypatch.setattr(
+        verify_m1_runtime,
+        "inspect_service",
+        Mock(
+            side_effect=[
+                {**network, "NetworkSettings": {"Ports": web_ports}},
+                {**network, "NetworkSettings": {"Ports": {"8000/tcp": None}}},
+            ]
+        ),
+    )
+    available_ports = iter((55433, 53001))
     monkeypatch.setattr(
         verify_m1_runtime,
         "find_available_loopback_port",
@@ -80,7 +93,7 @@ def test_verification_runs_m1_journey_and_cleans_up(
     assert str(verify_m1_runtime.COMPOSE_TEST_FILE) in start_command
     assert str(verify_m1_runtime.COMPOSE_M1_FILE) in start_command
     assert calls[0][2]["POSTGRES_PORT"] == "55433"
-    assert calls[0][2]["INVESTMENT_RESEARCH_API_PORT"] == "58001"
+    assert not any(arg.endswith("compose.api-local.yaml") for arg in calls[0][1])
     assert calls[0][2]["INVESTMENT_RESEARCH_WEB_PORT"] == "53001"
     assert calls[0][2]["M0_ACCEPTANCE_FIXTURE_PATH"] == str(verify_m1_runtime.FIXTURE_PDF)
     assert calls[0][2]["M1_ACCEPTANCE_TEXT_FIXTURE_PATH"] == str(verify_m1_runtime.FIXTURE_TEXT)
@@ -106,6 +119,29 @@ def test_verification_runs_m1_journey_and_cleans_up(
     assert "--force" not in calls[-1][1]
     assert all(TEST_CREDENTIAL not in argument for _, command, _ in calls for argument in command)
     assert all("POSTGRES_PASSWORD" not in environment for _, _, environment in calls)
+
+
+def test_published_api_stops_before_seed_and_still_cleans_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    prepare_deterministic_runtime(monkeypatch)
+    ports = {"3000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "53001"}]}
+    inspection = Mock(
+        return_value={
+            "HostConfig": {"NetworkMode": "frontend"},
+            "NetworkSettings": {"Ports": ports},
+        }
+    )
+    monkeypatch.setattr(verify_m1_runtime, "inspect_service", inspection)
+    run = Mock(return_value=subprocess.CompletedProcess([], 0))
+    monkeypatch.setattr(verify_m1_runtime, "run_command", run)
+    assert verify_m1_runtime.verify_m1_runtime() == 1
+    assert [call.args[1] for call in inspection.call_args_list] == ["web", "api"]
+    assert [call.args[0] for call in run.call_args_list] == [
+        "Build and start isolated complete M1 runtime",
+        "Remove isolated M1 runtime and its volumes",
+        "Remove isolated M1 acceptance image",
+    ]
 
 
 def test_verification_preserves_failure_and_still_cleans_up(

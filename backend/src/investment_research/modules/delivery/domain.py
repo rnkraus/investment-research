@@ -10,6 +10,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validato
 
 OUTBOX_SCHEMA_VERSION = "outbox-event.v1"
 OUTBOX_MAX_GENERATIONS = 3
+# 100 items times four execution attempts, each with three delivery generations.
+SEC_MAX_GENERATIONS = 400 * OUTBOX_MAX_GENERATIONS
 OUTBOX_MAX_ATTEMPTS = 3
 OUTBOX_CLAIM_SECONDS = 30
 OUTBOX_MAX_RETRY_DELAY_SECONDS = 30
@@ -23,6 +25,7 @@ class OutboxTransitionError(ValueError):
 class OutboxKind(StrEnum):
     PROCESS_DOCUMENT = "PROCESS_DOCUMENT"
     PURGE_DOCUMENT = "PURGE_DOCUMENT"
+    SEC_FILING = "SEC_FILING"
 
 
 class OutboxState(StrEnum):
@@ -60,7 +63,7 @@ class OutboxEvent(BaseModel):
     workspace_id: UUID
     kind: OutboxKind
     target_id: UUID
-    generation: int = Field(default=0, ge=0, lt=OUTBOX_MAX_GENERATIONS)
+    generation: int = Field(default=0, ge=0, lt=SEC_MAX_GENERATIONS)
     created_at: AwareDatetime
     state: OutboxState = OutboxState.PENDING
     attempt_count: int = Field(default=0, ge=0, le=OUTBOX_MAX_ATTEMPTS)
@@ -79,6 +82,8 @@ class OutboxEvent(BaseModel):
 
     @model_validator(mode="after")
     def require_consistent_intent(self) -> Self:
+        if self.kind != OutboxKind.SEC_FILING and self.generation >= OUTBOX_MAX_GENERATIONS:
+            raise ValueError("Invalid delivery generation")
         if self.event_id != outbox_event_id(
             self.workspace_id, self.kind, self.target_id, self.generation
         ):
@@ -164,6 +169,21 @@ class OutboxEvent(BaseModel):
             next_attempt_at=created_at,
         )
 
+    @classmethod
+    def for_sec_filing(
+        cls, *, workspace_id: UUID, filing_id: UUID, created_at: datetime, generation: int = 0
+    ) -> Self:
+        """Stage initial or continuation intent for one filing."""
+        return cls(
+            event_id=outbox_event_id(workspace_id, OutboxKind.SEC_FILING, filing_id, generation),
+            generation=generation,
+            workspace_id=workspace_id,
+            kind=OutboxKind.SEC_FILING,
+            target_id=filing_id,
+            created_at=created_at,
+            next_attempt_at=created_at,
+        )
+
     def claim(self, *, lease_id: UUID, claimed_at: datetime) -> Self:
         """Consume one publication attempt, reclaiming only an expired delivery fence."""
 
@@ -216,7 +236,12 @@ class OutboxEvent(BaseModel):
             self.state is not OutboxState.PUBLISHED
             or self.published_at is None
             or now < self.published_at + timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
-            or self.generation + 1 >= OUTBOX_MAX_GENERATIONS
+            or self.generation + 1
+            >= (
+                SEC_MAX_GENERATIONS
+                if self.kind is OutboxKind.SEC_FILING
+                else OUTBOX_MAX_GENERATIONS
+            )
         ):
             raise OutboxTransitionError("published delivery is not eligible for a new generation")
         return type(self)(

@@ -130,8 +130,21 @@ function documentCompaniesPath(documentId: string): string {
 }
 
 export function createApiClient(
-  fetchImplementation: FetchImplementation = globalThis.fetch.bind(globalThis),
+  send: FetchImplementation = globalThis.fetch.bind(globalThis),
 ) {
+  const fetchImplementation: FetchImplementation = (input, init) => {
+    const method = init?.method?.toUpperCase() ?? "GET";
+    if (["GET", "HEAD", "OPTIONS"].includes(method)) return send(input, init);
+
+    const headers = new Headers(init?.headers);
+    headers.set("x-research-request", "1");
+    return send(input, {
+      ...init,
+      headers: Object.fromEntries(headers),
+      mode: "same-origin",
+    });
+  };
+
   return {
     conversations: conversationApi(fetchImplementation),
     async listCompanies(

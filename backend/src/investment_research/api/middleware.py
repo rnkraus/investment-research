@@ -15,6 +15,7 @@ from investment_research.infrastructure.logging import (
     current_request_id,
     request_log_context,
 )
+from investment_research.modules.sec.import_limits import MAX_MANIFEST_BYTES
 
 MULTIPART_OVERHEAD_ALLOWANCE_BYTES = 64 * 1024
 PRIVATE_JSON_BODY_LIMIT_BYTES = 64 * 1024
@@ -23,6 +24,8 @@ REQUEST_ID_HEADER = b"x-request-id"
 
 def _private_json_method(path: str) -> str | None:
     path = path.rstrip("/")
+    if path.startswith("/api/v1/sec/"):
+        return "POST"
     if path in {"/api/v1/companies", "/api/v1/archive-search"}:
         return "POST"
     if re.fullmatch(r"/api/v1/companies/[^/]+(?:/ticker)?", path):
@@ -166,7 +169,7 @@ class RequestBodyLimitMiddleware:
         try:
             content_length = self._content_length(scope)
         except InvalidContentLengthError:
-            await self._send_error(
+            await _send_error(
                 scope,
                 receive,
                 send,
@@ -182,6 +185,12 @@ class RequestBodyLimitMiddleware:
             if private_method is not None and scope.get("method") == private_method
             else self._max_request_body_bytes
         )
+        if (
+            scope.get("path", "").rstrip("/") == "/api/v1/sec/imports"
+            and scope.get("method") == "POST"
+        ):
+            # The identifier manifest has its own cap, independent of original file sizes.
+            request_limit = MAX_MANIFEST_BYTES
         if content_length is not None and content_length > request_limit:
             await self._send_too_large(scope, receive, send)
             return
@@ -244,7 +253,7 @@ class RequestBodyLimitMiddleware:
     ) -> None:
         """Return the stable public oversized-request response."""
 
-        await self._send_error(
+        await _send_error(
             scope,
             receive,
             send,
@@ -257,28 +266,111 @@ class RequestBodyLimitMiddleware:
             ),
         )
 
-    @staticmethod
-    async def _send_error(
-        scope: Scope,
-        receive: Receive,
-        send: Send,
-        *,
-        status_code: int,
-        code: ErrorCode,
-        message: str,
-    ) -> None:
-        """Serialize one stable error envelope without exposing body content."""
 
-        error = ErrorResponse(
-            error=ErrorDetail(
-                code=code,
-                message=message,
-                request_id=current_request_id(),
+async def _send_error(
+    scope: Scope,
+    receive: Receive,
+    send: Send,
+    *,
+    status_code: int,
+    code: ErrorCode,
+    message: str,
+) -> None:
+    """Serialize one stable error envelope without exposing body content."""
+
+    error = ErrorResponse(
+        error=ErrorDetail(
+            code=code,
+            message=message,
+            request_id=current_request_id(),
+        )
+    )
+    response = JSONResponse(
+        status_code=status_code,
+        content=error.model_dump(mode="json"),
+        headers={"connection": "close"},
+    )
+    await response(scope, receive, send)
+
+
+_LOOPBACK_NAMES = ("localhost", "127.0.0.1", "[::1]")
+
+
+def _authority(host: str, port: int) -> bytes:
+    return (host if port == 80 else f"{host}:{port}").encode("ascii")
+
+
+class LocalRequestBoundary:
+    """Check the immediate HTTP authority and browser origin before body parsing."""
+
+    def __init__(
+        self,
+        application: ASGIApp,
+        *,
+        api_host: str,
+        api_port: int,
+        published_api_port: int | None,
+        web_port: int,
+        container: bool,
+        testing: bool,
+    ) -> None:
+        self._application = application
+        self._testing = testing
+        self._hosts = {
+            _authority(host, port)
+            for host in _LOOPBACK_NAMES
+            for port in (api_port, published_api_port)
+            if port is not None
+        }
+        if container:
+            self._hosts.add(_authority("api", api_port))
+        else:
+            bind = f"[{api_host}]" if ":" in api_host else api_host
+            self._hosts.add(_authority(bind.lower(), api_port))
+        self._origins = {b"http://" + _authority(host, web_port) for host in _LOOPBACK_NAMES}
+
+    def _accepts(self, scope: Scope) -> bool:
+        # Keep duplicate fields visible. Never derive trust from forwarding headers.
+        hosts = [v.lower() for k, v in scope["headers"] if k.lower() == b"host"]
+        origins = [v.lower() for k, v in scope["headers"] if k.lower() == b"origin"]
+        if len(hosts) != 1 or len(origins) > 1:
+            return False
+        host = hosts[0]
+        if host not in self._hosts:
+            # Starlette's in-process test transport and the isolated verification
+            # server bound to an ephemeral loopback socket have no published port.
+            server = scope.get("server")
+            if not self._testing or not server:
+                return False
+            if server[0] not in ("testserver", "127.0.0.1") or not server[1]:
+                return False
+            if host != _authority(server[0], server[1]):
+                return False
+        if origins and origins[0] not in self._origins:
+            return False
+        if scope["method"] in ("GET", "HEAD", "OPTIONS"):
+            return True
+
+        headers = scope["headers"]
+        if not origins:
+            # Preserve local scripts without browser metadata.
+            return not any(
+                k.lower() == b"referer" or k.lower().startswith(b"sec-fetch-") for k, _ in headers
             )
-        )
-        response = JSONResponse(
-            status_code=status_code,
-            content=error.model_dump(mode="json"),
-            headers={"connection": "close"},
-        )
-        await response(scope, receive, send)
+        # A plain HTML form cannot supply this header. Keep cross-origin CORS disabled.
+        markers = [v for k, v in headers if k.lower() == b"x-research-request"]
+        sites = [v for k, v in headers if k.lower() == b"sec-fetch-site"]
+        return markers == [b"1"] and (not sites or sites == [b"same-origin"])
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and not self._accepts(scope):
+            await _send_error(
+                scope,
+                receive,
+                send,
+                status_code=403,
+                code=ErrorCode.INVALID_REQUEST,
+                message="Request source is not allowed",
+            )
+            return
+        await self._application(scope, receive, send)

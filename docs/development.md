@@ -240,9 +240,16 @@ error; do not immediately repeat a paid request without checking its outcome. Th
 a safe HTTP or connection explanation and any available request ID. See the
 [frontend API boundary](../frontend/src/lib/api/README.md) for the error-handling contract.
 
-Open the web application at <http://127.0.0.1:3000>. The API liveness endpoint is available at
-<http://127.0.0.1:8000/health>; it reports only whether the API process is running. The readiness
-endpoint at <http://127.0.0.1:8000/ready> returns `200` only when PostgreSQL is reachable and its
+Open the web application at <http://127.0.0.1:3000>. Only the web service publishes a host port.
+Compose passes `INVESTMENT_RESEARCH_WEB_PORT` to both Next.js and FastAPI.
+When running Next.js on the host on a different port, set the same value
+for both processes and start Next.js on that port. Use the same loopback
+address throughout a browser session. A mismatched Host or Origin returns
+HTTP 403 before the API rewrite.
+
+Use `docker compose ps api` to check the API container's health. Inside the container,
+`/health` reports whether the API process is running. The internal readiness
+endpoint `/ready` returns `200` only when PostgreSQL is reachable and its
 Alembic revision exactly matches the schema required by this API version, Redis accepts the Celery
 broker connection, and the configured S3 bucket is accessible. A failed readiness check returns only
 `503 {"status":"not_ready"}` and never exposes dependency or error details.
@@ -295,12 +302,27 @@ recheck the server-owned workspace, active document version, validation state, b
 checksum before returning source content; the browser never receives workspace credentials or
 connects directly to PostgreSQL.
 
-For focused frontend development, stop only the Compose web service, keep the backend services
-running, and start the local development server:
+For frontend development with the provider-backed stack, stop the Compose web service
+and explicitly publish FastAPI on loopback for the host Next.js process. Wait for
+active requests to finish first because changing ports recreates the API container.
 
 ```shell
 docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml stop web
+docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml -f compose.api-local.yaml up --detach --wait api
 pnpm dev
+```
+
+The override defaults to `127.0.0.1:8000`. If you change `INVESTMENT_RESEARCH_API_PORT`,
+set `INVESTMENT_RESEARCH_API_ORIGIN` for the host Next.js process to the matching HTTP
+loopback URL. Direct host tools such as the expansion pilot's optional collection mode
+also require the override on their expected port. The queue recovery verifier adds it
+automatically for its isolated HTTP probe.
+
+After stopping `pnpm dev`, restore the web-only stack by omitting the override.
+Recreate the API even if a previous container still publishes its port.
+
+```shell
+docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --detach --wait api web
 ```
 
 Stop the Compose stack without deleting its named volumes:
@@ -357,6 +379,25 @@ separate run limits. Generated contexts, answers and manifests stay under ignore
 New recordings also capture provider-reported tokens and estimated usage costs per case and
 role/model. Reports distinguish these estimates from conservative reservations, unknown usage
 after failures and excluded Pinecone database charges. Historical runs remain unchanged.
+
+### Local HTTP security checks
+
+Run these checks from the repository root with Docker available and the pinned
+Chromium installed. Stop any existing Next.js development server for this
+checkout first. The development check starts its own server on loopback port
+53101 and uses a synthetic HTTP fixture on 53102. Both ports must be free.
+
+```shell
+pnpm --filter @investment-research/frontend exec playwright test --config playwright.dev.config.ts
+uv run --directory backend --locked python -m scripts.verify_queue_recovery
+uv run --directory backend --locked python -m scripts.verify_m0_runtime
+uv run --directory backend --locked python -m scripts.verify_m1_runtime
+```
+
+Queue recovery checks the opt-in API port. M0 covers the page and API proxy
+with foreign authorities. M1 checks the running web and API bindings and
+executes the Chromium write tests. Do not use `--skip-browser` for this gate.
+See the [local HTTP boundary](04-security-and-operations.md) for the policy.
 
 ### Local checks before pushing or merging
 

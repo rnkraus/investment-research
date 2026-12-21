@@ -349,6 +349,36 @@ class ObjectStorageSettings(QueueSettings):
         return self.s3
 
 
+class SecClientSettings(BaseModel):
+    """Explicit contact for EDGAR requests, independent of application startup."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True, strict=True)
+
+    contact_email: str = Field(min_length=5, max_length=254, repr=False)
+    connect_timeout_seconds: int = Field(default=5, ge=1, le=30)
+    read_timeout_seconds: int = Field(default=10, ge=1, le=60)
+    total_timeout_seconds: int = Field(default=15, ge=1, le=120)
+    operation_timeout_seconds: int = Field(default=10, ge=1, le=120)
+    max_operation_requests: int = Field(default=20, ge=1, le=100)
+    max_retries: int = Field(default=2, ge=0, le=2)
+
+    @field_validator("contact_email")
+    @classmethod
+    def validate_contact(cls, value: str) -> str:
+        local, _, domain = value.partition("@")
+        if (
+            len(local) > 64
+            or not fullmatch(r"[A-Za-z0-9_+-]+(?:\.[A-Za-z0-9_+-]+)*", local)
+            or "." not in domain
+            or any(
+                not fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                for label in domain.split(".")
+            )
+        ):
+            raise ValueError("A valid SEC contact address is required")
+        return value
+
+
 class EmbeddingProviderSettings(BaseModel):
     """Fixed M1 embedding configuration plus one role-specific secret."""
 
@@ -490,6 +520,8 @@ class ApiSettings(ObjectStorageSettings):
     app_name: str = "Investment Research Archive"
     api_host: str = "127.0.0.1"
     api_port: int = Field(default=8000, ge=1024, le=65535)
+    published_api_port: int | None = Field(default=None, ge=1, le=65535)
+    web_port: int = Field(default=3000, ge=1, le=65535)
     max_upload_bytes: int = Field(
         default=DEFAULT_MAX_UPLOAD_BYTES,
         ge=1024,

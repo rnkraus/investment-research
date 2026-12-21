@@ -1178,7 +1178,9 @@ def test_worker_repair_enables_purge_with_existing_identity_and_processing_ceili
             container.session_factory,
             maximum_processing_attempts=profile.maximum_attempts,
             enable_purge_repair=True,
+            enable_sec_delivery=False,
         )
+        assert container.sec_executor is None
         publisher = service.repair_service.publisher
         assert isinstance(publisher, BoundedCeleryOutboxPublisher)
         assert publisher.settings.redis_url == settings.redis_url
@@ -1518,3 +1520,33 @@ def test_provider_answer_services_require_an_operation_executor(tmp_path: Path) 
             evaluators={},
             citable_units_enabled=False,
         )
+
+
+def test_sec_worker_composition_is_explicit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from contextlib import nullcontext
+
+    from investment_research.modules.documents.domain import DocumentCategory
+    from investment_research.settings import SecClientSettings
+    from tests.unit.test_sec_http import CONTACT
+
+    settings = make_m1_acceptance_worker_settings(tmp_path / "objects", tmp_path / "dense.sqlite3")
+    factory = Mock(wraps=create_outbox_delivery_unit_of_work_factory)
+    monkeypatch.setattr(bootstrap_module, "create_outbox_delivery_unit_of_work_factory", factory)
+    monkeypatch.setattr(bootstrap_module, "open_sec_redis", lambda _: nullcontext(Mock()))
+    options = bootstrap_module.SecWorkerOptions(
+        SecClientSettings(contact_email=CONTACT), DocumentCategory.TRANSCRIPT, 4096
+    )
+    container = build_worker_container(settings, sec=options)
+    try:
+        assert container.sec_executor is not None
+        assert container.sec_executor.category == DocumentCategory.TRANSCRIPT
+        factory.assert_called_with(
+            container.session_factory,
+            maximum_processing_attempts=container.process_document_service._profile.maximum_attempts,
+            enable_purge_repair=True,
+            enable_sec_delivery=True,
+        )
+    finally:
+        container.close()

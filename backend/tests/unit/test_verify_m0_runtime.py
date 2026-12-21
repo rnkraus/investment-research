@@ -22,7 +22,7 @@ def prepare_deterministic_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
         lambda: "/usr/local/bin/docker",
     )
     monkeypatch.setattr(verify_m0_runtime, "uuid4", lambda: RUN_UUID)
-    available_ports = iter((55432, 58000, 53000))
+    available_ports = iter((55432, 53000))
     monkeypatch.setattr(
         verify_m0_runtime,
         "find_available_loopback_port",
@@ -77,7 +77,7 @@ def test_verification_runs_complete_journey_and_cleans_up(
     start_command = calls[0][1]
     assert start_command[-2:] == ("web", "worker")
     assert calls[0][2]["POSTGRES_PORT"] == "55432"
-    assert calls[0][2]["INVESTMENT_RESEARCH_API_PORT"] == "58000"
+    assert not any(arg.endswith("compose.api-local.yaml") for arg in calls[0][1])
     assert calls[0][2]["INVESTMENT_RESEARCH_WEB_PORT"] == "53000"
     assert calls[1][1][-7:] == (
         "--profile",

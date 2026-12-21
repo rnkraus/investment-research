@@ -41,6 +41,15 @@ flowchart TD
 
 Routes must not open another module's tables directly, choose infrastructure adapters, perform long-running parsing, or accept a client-provided workspace as authorization.
 
+## Opt-in SEC EDGAR routes
+
+[SEC discovery and manual import](../../../../../docs/17-sec-edgar-implementation-plan.md#block-510--opt-in-fastapi-routes)
+uses [sec.py](sec.py) under `/api/v1/sec`. The default application omits
+these routes. Explicit M1 composition provides metadata search, document
+listing, import limits, confirmation, progress and selective recovery.
+The API never downloads originals. See the linked contract for limits,
+HTTP errors and the remaining activation gates.
+
 ## Permanent deletion
 
 ```mermaid

@@ -24,6 +24,22 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+test("the API client marks chat writes and leaves reads unchanged", async () => {
+  const requests = [];
+  const client = createApiClient(async (_path, init) => {
+    requests.push(init);
+    return init.method === "DELETE"
+      ? new Response(null, { status: 204 })
+      : jsonResponse({ items: [], next_cursor: null });
+  });
+  await client.listCompanies("");
+  await client.conversations.remove(RESEARCH_REQUEST_ID);
+  const [read, write] = requests;
+  assert.equal(new Headers(read.headers).has("x-research-request"), false);
+  assert.equal(write.headers["x-research-request"], "1");
+  assert.equal(write.mode, "same-origin");
+});
+
 test("company pagination reuses the literal search and rejects a stalled cursor", async () => {
   const client = createApiClient(async (path) => {
     const url = new URL(path, "http://local.invalid");
@@ -428,6 +444,8 @@ test("captureDocument sends the exact multipart API fields", async () => {
   assert.equal(capturedPath, "/api/v1/documents");
   assert.equal(capturedInit.method, "POST");
   assert.ok(capturedInit.body instanceof FormData);
+  assert.equal(capturedInit.headers["x-research-request"], "1");
+  assert.equal(capturedInit.headers["content-type"], undefined);
   assert.equal(capturedInit.body.get("file").name, "earnings.pdf");
   assert.equal(capturedInit.body.get("title"), "FY2025 earnings");
   assert.equal(capturedInit.body.get("language"), "en");
@@ -468,6 +486,7 @@ test("capturePastedText sends the exact JSON API contract", async () => {
   assert.equal(capturedPath, "/api/v1/documents/text");
   assert.equal(capturedInit.method, "POST");
   assert.equal(capturedInit.headers["content-type"], "application/json");
+  assert.equal(capturedInit.headers["x-research-request"], "1");
   assert.deepEqual(JSON.parse(capturedInit.body), {
     title: "Research note",
     language: "en",

@@ -51,9 +51,11 @@ REPOSITORY_ROOT = BACKEND_ROOT.parent
 COMPOSE_FILE = REPOSITORY_ROOT / "compose.yaml"
 COMPOSE_TEST_FILE = REPOSITORY_ROOT / "compose.test.yaml"
 COMPOSE_M1_FILE = REPOSITORY_ROOT / "compose.m1-acceptance.yaml"
+COMPOSE_API_LOCAL_FILE = REPOSITORY_ROOT / "compose.api-local.yaml"
 FIXTURE_PDF = (
     REPOSITORY_ROOT / "fixtures/m0_0/documents/northstar-grid-analytics-fy2025-earnings-brief.pdf"
 )
+SEC_IMPORT_PROBE = BACKEND_ROOT / "scripts/sec_import_probe.py"
 EXPIRED_EXECUTION_PROBE = BACKEND_ROOT / "scripts/queue_expired_execution_probe.py"
 POSTGRES_DATABASE = "investment_research"
 POSTGRES_USER = "investment_research"
@@ -62,15 +64,29 @@ STATE_TIMEOUT_SECONDS = 45.0
 POLL_INTERVAL_SECONDS = 0.25
 
 CAPTURE_PROBE_CODE = """\
+import json
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from http.client import HTTPResponse
+from io import BytesIO
 from pathlib import Path
+from threading import Barrier
+from unittest.mock import Mock, patch
 
 from pydantic import SecretStr
 from redis import Redis
 from sqlalchemy import select
 
 from investment_research.bootstrap import build_api_container
+from investment_research.infrastructure import sec
+from investment_research.infrastructure.sec_cache import SecMetadataCache
+from investment_research.infrastructure.sec_codec import history_field, encode_metadata
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
+from investment_research.modules.sec.submissions import parse_submissions
+from investment_research.modules.sec.contracts import SecHistoryBatch, SecIssuerSubmissions
+from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -96,7 +112,9 @@ from investment_research.modules.processing.application import M0_0_PROCESSING_P
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.persistence import ProcessingRunRow
-from investment_research.settings import load_api_settings
+from investment_research.modules.sec import SecAccessError, SecContinuationError
+from investment_research.modules.sec.contracts import SecFilingCheckpoint, SecFilingQuery
+from investment_research.settings import SecClientSettings, load_api_settings
 from investment_research.settings_models import QueueSettings
 
 
@@ -109,7 +127,17 @@ phase = sys.argv[1]
 container = build_api_container(load_api_settings(env_file=None))
 try:
     context = container.identity_context_provider.resolve()
+    sec_settings = SecClientSettings(contact_email="research@example.test", max_retries=0)
     if phase == "capture-outage":
+        with patch.object(sec, "HTTPSConnection") as https:
+            with sec.open_sec_client(container.settings, sec_settings) as reader:
+                try:
+                    reader.company_tickers()
+                except SecAccessError as error:
+                    assert "admission" in str(error)
+                else:
+                    raise AssertionError("SEC request allowed during Redis outage")
+            https.assert_not_called()
         capture_input = PdfCaptureInput(
             filename="northstar-grid-analytics-fy2025-earnings-brief.pdf",
             media_type="application/pdf",
@@ -186,6 +214,186 @@ try:
         container.settings.require_redis_url(), socket_connect_timeout=2, socket_timeout=2,
     ) as broker:
         assert broker.llen(PROCESSING_QUEUE_NAME) == 0, "isolated processing queue is not empty"
+
+        # Exercise the atomic reservation and remaining TTL with two real connections.
+        # Use a longer slot only in this isolated probe to tolerate slow CI scheduling.
+        with broker.client() as peer, patch.object(sec, "_SLOT_MS", 10000):
+            sec._require_admission(broker)
+            try:
+                sec._require_admission(peer)
+            except sec._SlotBusyError as busy:
+                assert 0 < broker.pttl(sec._ADMISSION_KEY) <= busy.milliseconds <= 10000
+            else:
+                raise AssertionError("independent Redis clients admitted the same SEC slot")
+            sec._pause(broker, 60)
+            sec._pause(peer, 1)
+            assert 10000 < peer.pttl(sec._ADMISSION_KEY) <= 60000
+            directory = {
+                "fields": ["cik", "name", "ticker", "exchange"],
+                "data": [[42, "Example Inc.", "TEST", "Test Exchange"]],
+            }
+            cache = SecMetadataCache(broker)
+            cache.write(directory)
+            assert SecMetadataCache(peer).read() == directory
+            assert 0 < peer.ttl(cache.key) <= 86400
+            assert peer.pttl(sec._ADMISSION_KEY) > 0
+            checkpoint = SecFilingCheckpoint(
+                version="sec-scan-v1", query=SecFilingQuery(cik="42"),
+                snapshot_digest="a" * 64, next_file=1, candidates=(), seen={},
+            )
+            token = RedisSecContinuations(broker).save(checkpoint)
+            checkpoints = RedisSecContinuations(peer)
+            assert checkpoints.load(token) == checkpoint
+            key = f"investment-research:sec:continuations:v1:{token[0]}"
+            assert 0 < peer.ttl(key) <= 900
+            assert broker.expire(key, 0)
+            try:
+                checkpoints.load(token)
+            except SecContinuationError:
+                pass
+            else:
+                raise AssertionError("Expired SEC continuation remained usable")
+            print("SEC continuation replay and expiry verified.", flush=True)
+
+        # Two independent pools share the real gate. Only the SEC transport is synthetic.
+        issuers = ("0000000051", "0000000054")
+        responses = {}
+        for issuer in issuers:
+            history = f"CIK{issuer}-submissions-001.json"
+            recent = {
+                "form": ["10-K"], "filingDate": ["2026-03-01"],
+                "accessionNumber": [f"{issuer}-26-000001"], "primaryDocument": ["new.htm"],
+            }
+            files = [{
+                "name": history, "filingCount": 1,
+                "filingFrom": "2025-03-01", "filingTo": "2025-03-01",
+            }]
+            responses[f"/submissions/CIK{issuer}.json"] = json.dumps({
+                "cik": issuer, "filings": {"recent": recent, "files": files},
+            }).encode()
+            responses[f"/submissions/{history}"] = json.dumps({
+                "form": ["10-K"], "filingDate": ["2025-03-01"],
+                "accessionNumber": [f"{issuer}-25-000001"], "primaryDocument": ["old.htm"],
+            }).encode()
+
+        def metadata(host, path, deadline, accept):
+            assert host == "data.sec.gov" and accept == "application/json"
+            return responses[path]
+
+        parallel = Barrier(2)
+        bounded = SecClientSettings(
+            contact_email="research@example.test", max_retries=0, max_operation_requests=1,
+        )
+
+        def search(issuer):
+            with sec.open_sec_filing_service(container.settings, bounded) as service:
+                parallel.wait(timeout=10)
+                page = service.list_filings(SecFilingQuery(cik=issuer))
+            assert page.status == "incomplete" and page.incomplete_reason == "request_budget"
+            assert [r.accession_number for r in page.items] == [f"{issuer}-26-000001"]
+            assert page.continuation_cursor
+            query = SecFilingQuery(cik=issuer, continuation_cursor=page.continuation_cursor)
+            with sec.open_sec_filing_service(container.settings, bounded) as resumed:
+                last = resumed.list_filings(query)
+                assert last.status == "complete" and resumed.list_filings(query) == last
+                assert [r.accession_number for r in last.items] == [f"{issuer}-25-000001"]
+
+        with (
+            patch.object(sec, "_ADMISSION_KEY", "probe:sec:parallel"),
+            patch.object(sec, "HTTPSConnection", side_effect=AssertionError("unexpected HTTPS")),
+            patch.object(sec.SecHttpClient, "_request", side_effect=metadata) as transport,
+            ThreadPoolExecutor(max_workers=2) as pool,
+        ):
+            started = time.monotonic()
+            sec._require_admission(broker)
+            list(pool.map(search, issuers))
+            assert time.monotonic() - started >= 0.800
+            assert sorted(c.args[1] for c in transport.call_args_list) == sorted(responses)
+        print("SEC parallel search, shared admission and continuation replay verified.", flush=True)
+
+        # Exercise the actual pool, HTTP parser and cache without any SEC traffic.
+        with patch.object(sec, "HTTPSConnection") as https:
+            with sec.open_sec_client(container.settings, sec_settings) as reader:
+                assert reader.company_tickers() == directory
+                try:
+                    reader.submissions("42")
+                except sec.SecRateLimitedError:
+                    pass
+                else:
+                    raise AssertionError("SEC cache miss bypassed shared backoff")
+            https.assert_not_called()
+            filings = {"cik": "0000000042", "filings": {"recent": {
+                "accessionNumber": [], "form": [], "filingDate": [], "primaryDocument": [],
+            }}}
+            sock = Mock()
+            sock.makefile.return_value = BytesIO(
+                b"HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n"
+                + json.dumps(filings).encode()
+            )
+            response = HTTPResponse(sock)
+            response.begin()
+            https.return_value.getresponse.return_value = response
+            # Keep the existing cooldown intact while testing a fresh admission key.
+            with patch.object(sec, "_ADMISSION_KEY", "probe:sec:request-slot"):
+                with sec.open_sec_client(container.settings, sec_settings) as reader:
+                    assert reader.submissions("42") == parse_submissions(filings, "42")
+                with sec.open_sec_client(container.settings, sec_settings) as reader:
+                    assert reader.submissions("0000000042") == parse_submissions(filings, "42")
+            https.assert_called_once()
+            assert RedisIssuerCache(broker).read("0000000042")[1] is not None
+            print("SEC Redis admission, cooldown and cross-client cache verified.", flush=True)
+
+        # No provider traffic. Exercise the same Lua against real Redis, including
+        # empty history, independent expiration, concurrent writes and slot pressure.
+        cache = RedisIssuerCache(broker, "probe:sec:issuer")
+        cik = issuers[0]
+        base = parse_submissions(json.loads(responses[f"/submissions/CIK{cik}.json"]), cik)
+        files = tuple(base.history_files[0].model_copy(update={"number": n})
+                      for n in range(73, 0, -1))
+        issuer = SecIssuerSubmissions(cik, base.recent, files)
+        gen = cache.publish(issuer, None)
+        assert gen and cache.publish(issuer, None) is None
+        slot = cache.keys[0]
+        def ttl(field):
+            return broker.execute_command("HTTL", slot, "FIELDS", 1, field)[0]
+        assert 0 < ttl("recent") <= 900
+        batches = [SecHistoryBatch(file, ()) for file in files]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert list(pool.map(lambda b: cache.publish(b, gen), batches)) == [gen] * 73
+        assert all(cache.read(cik, b.file, gen)[1] == b for b in batches)
+        keep = history_field(files[-1])
+        assert 900 < ttl(keep) <= 86400
+        assert broker.execute_command("HEXPIRE", slot, 1234, "FIELDS", 1, keep) == [1]
+        assert broker.execute_command("HEXPIRE", slot, 0, "FIELDS", 1, "recent") == [2]
+        assert cache.read(cik) == (gen, None)
+        assert cache.read(cik, files[-1], gen)[1] is None
+        assert cache.publish(batches[-1], gen) is None
+        new_file = files[0].model_copy(update={"filing_count": 2})
+        refreshed = SecIssuerSubmissions(cik, base.recent, (new_file, *files[2:]))
+        current = cache.publish(refreshed, gen)
+        assert current and current != gen
+        assert cache.publish(issuer, gen) is None
+        assert cache.publish(batches[0], gen) is None
+        assert cache.publish(batches[0], current) is None
+        assert not broker.hexists(slot, history_field(files[0]))
+        assert not broker.hexists(slot, history_field(files[1]))
+        assert cache.read(cik, files[-1], current)[1] == batches[-1]
+        assert 0 < ttl(keep) <= 1234
+        # Force an aggregate overflow even though the new field fits alone.
+        with patch("investment_research.infrastructure.sec_issuer_cache.ISSUER_BYTES",
+                   len(encode_metadata(refreshed)) + len(broker.hget(slot, "manifest")) +
+                   sum(len(encode_metadata(b)) for b in batches[2:])):
+            assert cache.publish(SecHistoryBatch(new_file, ()), current) is None
+            assert cache.read(cik)[1] == refreshed
+            assert cache.read(cik, files[-1], current)[1] == batches[-1]
+        for n in range(100, 115):
+            assert cache.publish(SecIssuerSubmissions(str(n).zfill(10), (), ()), None)
+        assert cache.read(cik)[1] == refreshed
+        assert cache.publish(SecIssuerSubmissions("0000000115", (), ()), None)
+        assert cache.read("0000000100")[1] is None
+        assert cache.read(cik)[1] == refreshed
+        assert cache.read("0000000115")[1] is not None
+        print("SEC issuer cache, atomic refresh, history TTL and LRU verified.", flush=True)
 
         def lose_one_message():
             # Only this paused, disposable project's explicit processing queue is touched.
@@ -657,10 +865,17 @@ def verify_queue_recovery() -> int:
     if find_docker_executable() is None:
         print("Docker is required for queue recovery verification.", file=sys.stderr)
         return 127
-    if not all(path.is_file() for path in (FIXTURE_PDF, EXPIRED_EXECUTION_PROBE, COMPOSE_M1_FILE)):
-        print(
-            "A required fixture, probe, or M1 acceptance override is unavailable.", file=sys.stderr
+    if not all(
+        path.is_file()
+        for path in (
+            FIXTURE_PDF,
+            EXPIRED_EXECUTION_PROBE,
+            COMPOSE_M1_FILE,
+            COMPOSE_API_LOCAL_FILE,
+            SEC_IMPORT_PROBE,
         )
+    ):
+        print("A required fixture, probe, or Compose override is unavailable.", file=sys.stderr)
         return 2
 
     run_id = uuid4().hex[:8]
@@ -678,6 +893,13 @@ def verify_queue_recovery() -> int:
         str(COMPOSE_FILE),
         "--file",
         str(COMPOSE_TEST_FILE),
+    ]
+    http_compose_command = [
+        *compose_command,
+        "--file",
+        str(COMPOSE_M1_FILE),
+        "--file",
+        str(COMPOSE_API_LOCAL_FILE),
     ]
     python_command = [sys.executable, "-m"]
     parser_container_id: str | None = None
@@ -965,7 +1187,6 @@ def verify_queue_recovery() -> int:
             wait_for_document_purge(engine, expired_document_id)
             # The inherited M0 parser deliberately accepts PDF only. Switch both processes
             # to the existing credential-free M1 PDF/text profile after its fixtures are purged.
-            http_compose_command = [*compose_command, "--file", str(COMPOSE_M1_FILE)]
             run_command(
                 "Start isolated M1 API and worker with default repair scheduler",
                 [*http_compose_command, "up", "--build", "--detach", "--wait", "api", "worker"],
@@ -983,6 +1204,36 @@ def verify_queue_recovery() -> int:
                 engine=engine,
                 api_port=api_port,
                 fixture_pdf=FIXTURE_PDF,
+            )
+            # Only the disposable SEC-enabled consumer may receive these tasks.
+            run_command(
+                "Stop isolated default consumers before SEC verification",
+                [*http_compose_command, "stop", "scheduler", "worker"],
+                environment=compose_environment,
+            )
+            run_command(
+                "Verify offline SEC import and permanent deletion",
+                [
+                    *http_compose_command,
+                    "run",
+                    "--rm",
+                    "--no-deps",
+                    "--entrypoint",
+                    "/app/.venv/bin/python",
+                    "--volume",
+                    f"{SEC_IMPORT_PROBE}:/verification-sec-import.py:ro",
+                    "--volume",
+                    f"{FIXTURE_PDF}:/verification-fixture.pdf:ro",
+                    "--volume",
+                    f"{REPOSITORY_ROOT / 'config' / 'rag.toml'}:/config/rag.toml:ro",
+                    "--env",
+                    "INVESTMENT_RESEARCH_API_HOST=0.0.0.0",
+                    "--env",
+                    "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1",
+                    "worker",
+                    "/verification-sec-import.py",
+                ],
+                environment=compose_environment,
             )
         except (
             ComposeHealthVerificationError,
@@ -1034,9 +1285,7 @@ def verify_queue_recovery() -> int:
             cleanup = run_command(
                 "Remove isolated queue-recovery project and its volumes",
                 [
-                    *compose_command,
-                    "--file",
-                    str(COMPOSE_M1_FILE),
+                    *http_compose_command,
                     "down",
                     "--volumes",
                     "--remove-orphans",

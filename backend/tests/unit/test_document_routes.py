@@ -217,6 +217,32 @@ def valid_form_data() -> dict[str, str]:
     }
 
 
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Host": "foreign.invalid", "Origin": "http://localhost:3000"},
+        {"Origin": "https://foreign.invalid"},
+        {"Origin": "null"},
+        {"Sec-Fetch-Site": "cross-site"},
+    ],
+)
+def test_capture_rejects_untrusted_source_before_import(
+    capture_client: tuple[TestClient, FakeCaptureDocumentService],
+    headers: dict[str, str],
+) -> None:
+    client, service = capture_client
+    response = client.post(
+        "/api/v1/documents",
+        headers=headers,
+        data=valid_form_data(),
+        files={"file": ("earnings-brief.pdf", PDF_CONTENT, "application/pdf")},
+    )
+    assert response.status_code == 403
+    assert response.json()["error"]["request_id"] == response.headers["x-request-id"]
+    assert "foreign.invalid" not in response.text
+    assert not service.calls
+
+
 def test_capture_route_maps_multipart_input_and_returns_accepted(
     capture_client: tuple[TestClient, FakeCaptureDocumentService],
 ) -> None:

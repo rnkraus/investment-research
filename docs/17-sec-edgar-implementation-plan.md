@@ -1,0 +1,1319 @@
+# P3.1 — SEC EDGAR client and manual filing import
+
+**Status:** Step 4 covers read-only discovery, resumable filing searches and
+selection of multiple documents across filings. Block 4.12 verified the live
+metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
+HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
+delivery, transfer, reservation, PDF capture, worker execution, status reads,
+selective recovery, opt-in HTTP routes, purge fencing and the offline checks
+through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
+both transfers and the follow-up explained both new size differences.
+Block 5.13.2 verified byte identity for both pinned samples. Block 5.13.3
+specifies the HTML capture policy. Its implementation, product activation,
+HTML processing and the website remain pending.
+
+**Goal:** Find a company, choose a filing or an individual exhibit, import it into
+the current workspace and open the exact passage cited by a research answer.
+
+The [product roadmap](16-product-roadmap.md#phase-3) defines scope. At the start of
+each step, review the existing code, decide how to implement that step and agree on
+the first work block and its checks. Leave later design choices open. Follow the
+[repository workflow](../AGENTS.md#implementation-step-order) and verify each step
+before moving on.
+
+## Steps
+
+| Step | Goal | Completion check |
+| --- | --- | --- |
+| 1. Scope and service boundaries | Map company lookup, filing discovery and manual import onto existing services. Identify the reads a future MCP server can reuse. | Walk through a 10-Q and a 6-K exhibit from selection to citation. Record ownership, missing capabilities and decisions needed before coding. |
+| 2. SEC access | Establish reliable access to approved SEC endpoints. Verify current [SEC fair-access guidance](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data) before live use. | Synthetic tests cover an identifying user agent, shared rate limits, caching, bounded retries and failure handling. |
+| 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
+| 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
+| 5. Manual import | Prove capture and provenance with synthetic PDFs and exercise bounded HTML transport separately. | Preserve CIK, accession, form, document identity, filing date and available period. Distinguish publication from import. Verify scoped retries without duplicate processing. Record live transport results separately under block 4.16. |
+| 6. HTML and tables | Safely extract HTML and inline XBRL with section and table context. | Prove isolation and trace passages and table values to the original. Verify the first real HTML imports in an isolated stack under block 4.16. |
+| 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
+| 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
+| 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
+
+## Step 1 — Browse first, import selected documents
+
+In **New document → SEC EDGAR**, search by ticker or name, confirm the issuer,
+filter by form and date, then expand a filing. Each primary document and exhibit
+has its own checkbox. Selections can span filings. Show the selected count and
+enable **Import selected** only when at least one document is selected.
+
+```mermaid
+sequenceDiagram
+    participant UI as Website
+    participant API as FastAPI
+    participant SEC as SEC service
+    participant DB as PostgreSQL
+    participant Worker as Celery worker
+    participant EDGAR as SEC.gov
+    participant Archive as Document capture
+    UI->>API: Search issuers or browse filings
+    API->>SEC: Request metadata
+    SEC->>EDGAR: Read issuer, filing or exhibit metadata on cache miss
+    EDGAR-->>SEC: Metadata
+    SEC-->>API: Matching records
+    API-->>UI: Results and selectable documents
+    UI->>API: Import selected document identifiers
+    API->>SEC: Validate selection in the trusted workspace
+    SEC->>DB: Commit job, ordered items and filing outbox intents
+    SEC-->>API: Import ID
+    API-->>UI: 202 Accepted with import ID
+    loop Each filing delivered through the outbox and broker
+        Worker->>DB: Claim pending filing work
+        Worker->>SEC: Resolve pending selections under one filing budget
+        SEC->>EDGAR: Check metadata on miss and read a fresh index
+        SEC-->>Worker: Verified documents or filing error
+        opt Filing verified
+            Worker->>DB: Record unavailable formats without fetching originals
+            loop Each pending document with an enabled format
+                Worker->>DB: Reserve scoped source or check existing binding
+                alt Compatible retained source
+                    Worker->>DB: Link verified issuer and record existing capture
+                else Reservation acquired
+                    Worker->>SEC: Download verified original
+                    Worker->>Archive: Capture original with scoped source claim
+                    Archive->>DB: Commit capture, source, item and processing intent together
+                    Archive-->>Worker: Document and processing identifiers
+                else Contention or conflict
+                    Worker->>DB: Defer busy item or report source conflict
+                end
+            end
+        end
+        Worker->>DB: Persist progress or bounded retry
+    end
+    UI->>API: Poll import status by ID
+    API->>DB: Read workspace-scoped progress
+    API-->>UI: Ordered item outcomes and processing status
+```
+
+Browsing, previewing, checking boxes and cancelling create no archive entries,
+processing jobs or embeddings. A bounded metadata cache is allowed. Only explicit
+confirmation starts import. Reject empty selections and verify each identifier
+against the filing server-side. Never accept arbitrary download URLs.
+
+| Responsibility | Existing boundary and remaining decision |
+| --- | --- |
+| Issuer lookup | The SEC service resolves the public CIK. [Companies](../backend/src/investment_research/modules/companies/README.md) owns local company identities. Decide how to link them in step 3. Browsing never creates a local company. |
+| Filing discovery | Share read-only issuer, filing and document lookups with the future MCP adapter. Keep import outside its tool set. |
+| Capture | Reuse [document capture](../backend/src/investment_research/modules/documents/README.md) and its durable processing intent. Define provenance and concurrent retry handling in step 5. |
+| Processing and evidence | Existing capture supports PDF and pasted text. Apply the block 4.15 isolation and evidence gates before enabling SEC HTML. Only eligible, searchable documents enter research. |
+
+### Walkthroughs to verify during implementation
+
+- **10-Q:** Select the primary report only. Import it, wait for searchable status,
+  ask about a table value and open its citation at the matching row and period.
+- **6-K:** Select only EX-99.2. Leave the cover document and EX-99.1 unchecked.
+  Import the exhibit, ask about its contents and reopen the same passage from
+  saved history. Retrying the selection must not duplicate the exhibit or embeddings.
+
+## Step 2 — SEC access
+
+### Block 2.1 — Metadata client
+
+The [read interface](../backend/src/investment_research/modules/sec/__init__.py)
+supports the SEC [ticker and exchange directory](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
+and [submissions by CIK](https://www.sec.gov/search-filings/edgar-application-programming-interfaces).
+The [HTTPS adapter](../backend/src/investment_research/infrastructure/sec.py) builds
+fixed GET targets, pads positive CIKs to ten digits and rejects redirects.
+These JSON endpoints expect an object of at most 16 MiB. The directory and recent
+filing parsers validate the corresponding records before caching.
+
+`SecClientSettings` requires a contact email for the identifying User-Agent.
+Connect and read timeouts default to 5 and 10 seconds. No application startup
+configuration or new credentials are required. [Synthetic tests](../backend/tests/unit/test_sec_http.py)
+exercise the transport without contacting EDGAR.
+
+### Block 2.2 — Shared request admission
+
+Each HTTPS attempt needs an atomic Redis `SET NX PX` reservation before connecting.
+Both SEC hosts share one key across workspaces. All callers must use the same Redis
+database and supply a synchronous client with bounded connection and socket timeouts.
+The caller owns the Redis connection pool.
+
+The 201 ms slot spaces admissions at most five per rolling second while Redis retains
+the key. The extra millisecond accounts for clock granularity. A failed HTTP attempt
+keeps its slot. Block 4.9.1 bounds waiting for a busy slot. Missing Redis,
+connection errors and unexpected replies block access without a local fallback.
+Redis state loss can reset the current slot. This limits admission times, not arrival
+times at the SEC.
+
+[Deterministic tests](../backend/tests/unit/test_sec_admission.py) cover contention,
+time boundaries and outages. The [isolated queue check](../backend/scripts/verify_queue_recovery.py)
+also verifies contention and expiry configuration with two real Redis connections.
+
+### Block 2.3 — Retries and shared backoff
+
+The client allows two retries by default (`max_retries` from 0 to 2). Every attempt
+needs fresh admission. Transport timeouts, connection failures such as resets and
+incomplete HTTP reads consume attempts. Wait one second before the first retry and
+two before the second. Redis failures, invalid metadata, redirects and permanent
+HTTP errors such as 403 and 404 stop the call.
+
+HTTP 408, 429, 500, 502, 503 and 504 extend the same Redis slot atomically, even
+on the final attempt. The longer pause wins. Accept [Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+as seconds or an HTTP date, with a one-day ceiling. A 429 triggers at least
+ten minutes of shared backoff following the [SEC access policy](https://www.sec.gov/about/privacy-information).
+Return the HTTP error immediately when the wait would exhaust the budget.
+
+The monotonic budget (`total_timeout_seconds`, default 15, range 1–120) covers all
+attempts and waits for one resource. Block 4.9.2 also bounds the service operation.
+Cap socket timeouts by the remaining budget and check between
+body reads. Reject late results. Blocking DNS, Redis and in-progress socket operations
+can delay return beyond the deadline. The budget does not cancel those operations.
+See [offline retry tests](../backend/tests/unit/test_sec_retries.py).
+
+### Block 2.4 — Bounded public metadata cache
+
+The [Redis cache](../backend/src/investment_research/infrastructure/sec_cache.py)
+holds public SEC metadata and transient discovery checkpoints. It uses a versioned namespace separate from
+workspace records, processing jobs and the admission key. Each attempt checks
+the cache before admission, within the original time budget. A hit during shared
+backoff needs no HTTP request and does not refresh the expiry.
+
+| Resource | Lifetime | Payload limit |
+| --- | --- | --- |
+| Ticker and exchange directory | 24 hours | One 2 MiB entry |
+| Recent filings and manifest | 15 minutes | 16 issuer slots of 896 KiB, shared with history |
+| Validated history projections | 24 hours per file | Within the same issuer slot |
+| Filing search checkpoints (block 4.9.4) | 15 minutes | 8 slots of 256 KiB each |
+
+The 18 MiB payload ceiling leaves room for the broker in the shared 128 MiB
+Redis instance. Redis overhead is additional. Block 4.10 supersedes per-file
+modulo placement. Validate directory rows against the field count and issuer
+projections against the requested CIK and descriptor.
+
+Invalid entries and read failures count as misses. Fresh access still requires
+Redis admission. Only successful, structurally valid responses are eligible for
+storage. Oversized cache candidates within the HTTP limit and failed writes
+leave the current result usable. See [cache tests](../backend/tests/unit/test_sec_cache.py).
+
+### Block 2.5 — Configuration and acceptance
+
+Only an explicit call to [load_sec_client_settings](../backend/src/investment_research/settings.py)
+reads `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` from the process or, when unset,
+from the local repository-root `.env`. The client sends `Investment Research`
+followed by the configured address as its User-Agent. Use only a synthetic address
+in tests. No contact is required to start the API, worker or scheduler.
+
+Use `open_sec_client(queue, settings)` as a context manager with the existing
+validated queue configuration. It owns a pool of up to eight connections to the
+shared Redis database, with two-second connection and socket timeouts and no
+driver retries. Leaving the context closes the pool even when a request fails.
+Loading settings alone never starts a request.
+
+- [Offline composition tests](../backend/tests/unit/test_sec_runtime.py) cover
+  invalid configuration, a 503 followed by a successful retry, a cache hit and
+  cleanup after failure. The backend and frontend checks passed locally.
+- [Queue recovery verification](../backend/scripts/verify_queue_recovery.py)
+  runs in the existing isolated Compose CI job with synthetic HTTP responses.
+  Verify that a Redis outage blocks HTTPS, a shared cooldown permits only cache
+  hits and two independently opened clients reuse one issuer response. Require
+  the SEC confirmation line and successful completion of the full verifier.
+  Retain the full verification output in CI for direct confirmation.
+- Keep live EDGAR checks separate and opt-in. Before any live test, confirm the
+  shared Redis check, review current SEC access rules and supply an authorized
+  contact. No live SEC probe or application endpoint is enabled by this block.
+
+## Step 3 — Company lookup
+
+### Block 3.1 — Issuer and listing validation
+
+The [SEC contracts](../backend/src/investment_research/modules/sec/contracts.py)
+separate the issuer (CIK and name) from its listing (ticker and nullable exchange).
+These immutable public records carry no local company ID. A CIK is a positive
+integer or one to ten ASCII decimal digits, normalized to ten digits for directory
+entries and submissions requests. Names and symbols use the existing company
+normalization rules.
+
+The [directory parser](../backend/src/investment_research/modules/sec/directory.py)
+matches columns by name and preserves every association, including multiple
+listings for one CIK. Additional named columns are allowed. Reject the entire
+snapshot on invalid structure or row data so that a dropped row cannot make an
+ambiguous match appear unique. Invalid cached snapshots count as misses. Invalid
+fresh responses fail without a cache write. See [directory tests](../backend/tests/unit/test_sec_directory.py).
+
+### Block 3.2 — Grouping
+
+Group by CIK alone. Collapse identical ticker/exchange pairs and retain distinct
+listings. Equal names or tickers across CIKs do not merge issuers. For one CIK,
+reject conflicting normalized names before caching. Choose the lexicographically
+first spelling among case variants for provider-order independence.
+See [grouping tests](../backend/tests/unit/test_sec_grouping.py).
+
+### Blocks 3.3 and 3.4 — Search and resolution
+
+The [lookup rules](../backend/src/investment_research/modules/sec/lookup.py) rank
+exact CIK, ticker and issuer name ahead of ticker prefix, name prefix and literal
+name substring. Break ties by case-folded name and CIK. Ticker comparisons require
+ASCII. Each issuer appears once. Return up to 20 issuers by default (limit 1–100)
+and report the full count.
+
+Resolution considers all exact matches before limiting display results. One distinct
+CIK yields `RESOLVED`. Multiple CIKs yield `AMBIGUOUS`, even across match types.
+Partial matches alone yield `NOT_FOUND`. Provider failures remain errors.
+See [lookup tests](../backend/tests/unit/test_sec_lookup.py).
+
+### Block 3.5 — Shared service and verification
+
+The [company service](../backend/src/investment_research/modules/sec/application.py)
+accepts a `SecMetadataReader` and exposes `search_companies` and `resolve_company`
+with a `SecCompanyQuery`. It reads the public directory only. It never writes
+workspace companies or fetches individual filings. The reader owns cache freshness.
+
+[Offline service tests](../backend/tests/unit/test_sec_company_service.py) exercise
+the HTTP adapter with synthetic responses and simulated Redis, including reuse
+across clients. Backend and frontend checks passed. Live directory compatibility
+and interactive search performance remain unverified. Website integration belongs
+to step 8 and the read-only MCP adapter to P3.5.
+
+## Step 4 — Filing discovery
+
+### Block 4.1 — Filing, document and filter contracts
+
+The [immutable records](../backend/src/investment_research/modules/sec/contracts.py)
+pair the issuer CIK with the dashed accession number. Its prefix may belong to a
+filing agent. Keep the filing date separate from the optional reporting date and
+timezone-aware acceptance time. The five supported forms exclude amendments.
+An empty form filter includes all five. Date bounds are inclusive and the page
+limit defaults to 25 (range 1–100).
+
+Document candidates carry their own sequence and single-component filename.
+The form or exhibit type determines the role. Only HTML and PDF candidates with
+unknown or positive size are marked selectable. This hint cannot authorize import.
+The index reader must still verify membership and the primary filename against
+the filing. Import must verify the original content separately.
+See [offline contract tests](../backend/tests/unit/test_sec_filing_contracts.py).
+
+### Block 4.2 — Recent submissions
+
+The [submissions parser](../backend/src/investment_research/modules/sec/submissions.py)
+checks the requested CIK and requires aligned arrays throughout `filings.recent`,
+including additional columns. It preserves provider order and skips out-of-scope
+forms without shifting row indices. Missing, null or empty optional report dates,
+acceptance timestamps and primary document descriptions become absent values.
+Dates use YYYY-MM-DD and acceptance timestamps require an explicit offset or Z.
+
+A malformed supported filing invalidates the response. The cache treats an invalid
+entry as a miss and rejects invalid fresh responses before storage. An empty list
+of supported filings is valid. See [synthetic tests](../backend/tests/unit/test_sec_submissions.py).
+
+### Block 4.3 — Historical submissions
+
+The [batch iterator](../backend/src/investment_research/modules/sec/filings.py)
+returns recent filings first. Each subsequent advance reads at most one file from
+`filings.files`, newest end date first, skipping ranges outside the inclusive
+query window. An empty batch can precede more data. Only normal exhaustion means
+completion. Propagate errors to the caller. Row filtering, global sorting and
+pagination belong to block 4.4.
+
+The [SEC submissions API](https://www.sec.gov/search-filings/edgar-application-programming-interfaces)
+advertises historical files by date range. Accept only issuer-matched names of
+the form `CIK##########-submissions-NNN.json` (001–999). Rebuild the fixed
+`data.sec.gov/submissions/` target and reuse the existing admission and retry
+budget per file within the shared service budget. Check column alignment, total
+row count and filing dates against the manifest. Cache the supported rows with their full file descriptor because
+history responses lack the recent response's issuer envelope.
+
+Within one traversal, collapse identical supported filings by issuer and accession.
+Reject conflicting metadata. [Offline tests](../backend/tests/unit/test_sec_history.py)
+cover overlap, cache collisions, path validation and failed reads. Live file
+naming and historical payload compatibility remain unverified.
+
+### Block 4.4 — Filtered filing pages
+
+[`list_filings`](../backend/src/investment_research/modules/sec/filings.py)
+matches any selected form within the inclusive filing date range. Order by
+filing date and then accession number, both descending. Read overlapping
+history files through the last page item's date, including ties. Stop early
+once the page order is settled and at least one further match is known.
+Sparse filters can require all relevant files. No total count is computed.
+
+Pass `next_cursor` as `after` to resume strictly after the last returned item.
+The cursor binds the issuer, unordered form selection and date bounds. Page
+size may change between ordinary pages. An interrupted scan uses the separate
+continuation in block 4.9.4. The fingerprint detects filter mismatches and grants no
+authority. Each request reads available metadata independently. Refresh from
+the first page to see newer filings or corrections. See the [pagination
+tests](../backend/tests/unit/test_sec_filing_pages.py).
+
+### Block 4.5 — Filing index and exhibits
+
+`filing_documents(filing)` builds a fixed HTTPS index path under
+`www.sec.gov/Archives/edgar/data/` from the issuer CIK and accession. It shares
+request admission, retries and deadlines with JSON reads. Each call fetches
+the index directly (UTF-8 HTML, at most 2 MiB). No HTML is cached.
+
+The [index parser](../backend/src/investment_research/modules/sec/filing_index.py)
+reads the Document Format Files table without executing scripts or following
+links. It requires the expected primary form and filename. Document links must
+match one archive directory, the requested accession and the displayed filename,
+including when wrapped in a recognized inline XBRL viewer path. See block 4.8.4
+for joint filings. Reject duplicate sequences or filenames.
+Return candidates in sequence order, preserving distinct exhibits of the same
+type. Exclude graphics, the full submission text and the separate Data Files table.
+
+The [offline tests](../backend/tests/unit/test_sec_filing_index.py) use synthetic
+6-K, 10-Q and joint 10-K examples.
+
+### Block 4.6 — Shared filing service
+
+[SecFilingService](../backend/src/investment_research/modules/sec/application.py)
+exposes read operations for future API and MCP adapters.
+
+- `list_filings` returns the filtered page without requesting a filing index.
+- `list_filing_documents` checks the issuer, accession and filing date against
+  recent submissions and every historical file covering that day. It uses
+  the confirmed filing to read the index and includes unsupported candidates
+  with their selection status.
+- `resolve_document` delegates to `resolve_documents` (block 4.11) for a single
+  selection. It repeats those checks and reads the index again. It requires
+  a selectable entry matching the sequence, filename and document type together.
+  The result contains the filing and document metadata supplied by the reader.
+
+An unconfirmed or unsupported selection raises `SecSelectionError`. Provider
+errors and inconsistent metadata remain `SecAccessError` failures. The result
+does not authorize an import. Step 5 owns workspace checks, explicit confirmation
+and original download. See [service tests](../backend/tests/unit/test_sec_filing_service.py).
+
+### Block 4.7 — Offline discovery acceptance
+
+The [discovery tests](../backend/tests/unit/test_sec_discovery.py) exercise the
+company and filing services with the production HTTP adapter, synthetic HTTP
+responses and simulated Redis. The existing backend CI verifier runs them with
+the unit suite. The scenarios cover all five forms, pagination into history,
+selection of a recent 10-Q primary document and independent selection of each
+historical 6-K exhibit (EX-99.1 and EX-99.2).
+
+The tests check metadata-only requests, repeated index validation, unsupported
+formats, a substituted filing and cache hits during shared backoff. They guard
+against capture, embedding and answer generation during discovery. Stopping
+after browsing models cancellation at the service boundary. Website cancellation
+and original import remain unverified.
+
+### Block 4.7.1 — Submissions issuer normalization
+
+Normalize the requested and returned CIKs to ten digits before comparison.
+Accept equivalent positive integers and ASCII digit strings with or without
+leading zeros. Missing, invalid or mismatched issuer values raise `SecAccessError`
+before cache writes. Invalid cached responses count as misses. The [regression
+tests](../backend/tests/unit/test_sec_submissions.py) cover both cache paths
+using synthetic submissions.
+
+### Block 4.8.1 — Opt-in EDGAR diagnostics
+
+The [one-off Compose profile](../compose.sec-live.yaml) mounts the
+[probe](../backend/scripts/verify_sec_live.py) read-only and writes only to
+the ignored `tmp/sec-live/` directory. Create that directory with write access
+for the container user (UID 65532). Compose passes the configured contact and
+the existing Redis credential to the container. Keep the shared Redis service
+on the application's Compose project. No API, database or AI credentials are needed
+by the probe. The base Compose configuration still requires its usual settings.
+
+The CLI requires `--live` and rejects a nonempty `CI` variable. Before block 4.8.2,
+confirm the Redis check, contact and current SEC access policy, verify container
+startup with `--help` and obtain approval for live access. A run allows up to
+30 admitted HTTP attempts including retries, with a 180-second budget for starting
+requests and waiting. Blocking operations can overrun the budget. The shared
+admission key remains unchanged. HTTP 403/429, exhausted slot waits and
+gate failures stop the run. Individual format errors allow independent checks
+to continue.
+
+- Check ticker associations and independently fetch submissions for NVIDIA,
+  Nebius, IREN, ASML, JPMorgan and Eversource. Sample one available history file
+  per issuer and two for JPMorgan. This samples files rather than traversing
+  every historical page.
+- Use recent NVIDIA, IREN and ASML form rows plus fixed public 6-K controls for
+  Nebius and ASML and one joint 10-K under two CIKs. Fixed controls test index
+  parsing independently and cannot authorize imports. No original is requested.
+- Start each run with an isolated namespace. For each JSON case, load once and immediately
+  measure a second cache-only read. A miss is a warning. Index HTML stays uncached.
+  Remove only this run's keys on exit. Existing TTLs bound abandoned keys.
+- Each run directory contains bounded, untrusted HTTP 200 bodies as `.bin` files
+  and a `report.json`. Keep raw files local. Do not execute or render them.
+  Cold times include transport, waits, recording and adapter validation.
+  HTTP times include connection setup. Wait times cover slot waits and retry sleeps.
+  Parse times measure post-fetch checks, including independent index replay.
+  Submissions parsing is included in cold time. Warm times include cache
+  validation. Issuer byte counts measure the encoded field alone, excluding
+  hash metadata and the manifest lookup string. A missing field reports zero.
+
+Exit codes are 0 for completion with no failures (warnings allowed), 1 for
+case failures and 2 for a controlled stop or configuration error. The
+[offline tests](../backend/tests/unit/test_sec_live_probe.py) use simulated
+HTTP and Redis. Normal CI must never invoke the live CLI.
+
+### Block 4.8.3 — Historical filings without a primary filename
+
+Only in historical submissions, map an explicit empty `primaryDocument` string
+to `None` for supported forms. Keep the filing in filtered, paginated results.
+Missing columns, nulls and unsafe names still invalidate the response. Recent
+submissions continue to require a valid filename.
+
+Derive `SecFiling.is_selectable` from the presence of the filename. Disable
+expansion for unavailable filings. The service rejects both index listing and
+document selection with `SecSelectionError` before requesting the index.
+The HTTP adapter also refuses to build an index path for such filings.
+Individual document eligibility still requires separate index validation.
+See the [history tests](../backend/tests/unit/test_sec_history.py) and
+[service tests](../backend/tests/unit/test_sec_filing_service.py).
+
+### Block 4.8.4 — Joint filings and archive directories
+
+Request the index under the issuer CIK verified through submissions. Require all
+linked rows of the Document Format Files table, including excluded graphics, to
+agree on one canonical archive directory and accession. If its CIK differs from
+the issuer, verify both against explicit `(Filer)` company headers on the same
+page. The displayed CIK must match the EDGAR company link. Other roles and
+unrelated links cannot establish membership. Fail before returning any documents
+if verification fails.
+
+Keep the requested issuer in `SecFilingDocument.cik`. The normalized
+`archive_cik` is server-derived path metadata, excluded from caller selections
+and document identity. Never follow index links. Revalidate the index when
+resolving a selection. Step 5 must construct the original path from verified
+metadata. The discovery tests do not establish original download availability.
+
+### Block 4.9.1 — Bounded slot waits
+
+One Redis Lua script reserves the existing shared key with `SET NX PX` or
+returns its remaining lifetime via `PTTL`. Only a successful reservation returns
+zero. Round an occupied key with zero milliseconds left up to one millisecond.
+Reject missing expiries, invalid replies and Redis errors before opening HTTPS.
+
+For a remaining lifetime of 1–201 ms, sleep for that interval and retry admission
+within the original request deadline. Recheck the JSON cache first. Slot waits
+consume no transport retries, even when retries are disabled. Bound contention
+to one second per HTTP attempt, including repeated losses to other callers.
+Report longer shared pauses immediately as `SecRateLimitedError`. A slot wait
+that would exhaust the request deadline raises `SecDeadlineError`. Existing
+HTTP retry delays and shared backoff extensions still apply.
+
+### Block 4.9.2 — Shared service operation budgets
+
+Each public company or filing service call opens a reader scope with a monotonic
+deadline and an HTTP attempt counter. Configure these on `SecClientSettings` via
+`operation_timeout_seconds` (default 10, range 1–120) and `max_operation_requests`
+(default 20, range 1–100). Independent calls share the Redis pool and admission
+key but have separate budgets. Nested scopes on the bound reader reuse its budget.
+Direct diagnostic reads retain their individual resource limits and the live
+probe's separate run limits.
+
+Submissions, historical files and index verification within a call inherit the
+earlier of the operation deadline and each resource deadline. Cache access,
+admission, retry delays, transport and local processing count toward elapsed
+time. Reject late results, including service-side processing after the final
+read. Blocking operations can still delay return.
+
+Charge each admitted HTTP attempt before connecting, including failed connections
+and retries. Cache hits remain available within the deadline even after the last
+attempt. Fail before reserving another slot on a cache miss. Preserve the final
+provider or transport failure and shared backoff without sleeping for an
+unavailable retry. See block 4.9.3 for exhaustion and failure handling.
+See the [offline budget tests](../backend/tests/unit/test_sec_operation_budget.py).
+
+### Block 4.9.3 — Distinguish operation limits from failures
+
+Only `SecOperationBudgetError` identifies local operation exhaustion. Filing
+discovery uses its reason for interruptions covered by block 4.9.4.
+Index verification and document resolution must always finish successfully.
+
+| Condition | Error | Operation limit reason |
+| --- | --- | --- |
+| Shared deadline limits a read or expires during local processing | `SecOperationDeadlineError` | `time_budget` |
+| Cache miss requires another HTTP attempt after the last allowed attempt | `SecRequestLimitError` | `request_budget` |
+| Individual resource deadline is earlier or tied | `SecDeadlineError` | None |
+| HTTP failure, including 403, 404 and 429 | `SecHttpError` with status | None |
+| Transport failure, including socket timeout and truncated body | `SecTransportError` | None |
+| Shared admission unavailable or blocked | `SecAdmissionError` or `SecRateLimitedError` | None |
+| Invalid or conflicting provider metadata | `SecAccessError` | None |
+
+Choose the limiting deadline before starting I/O, even if a blocking call
+returns after both deadlines. A known HTTP or transport failure stays visible
+when the remaining time cannot accommodate a retry or the retry sleep overruns.
+Apply required shared backoff even on the last attempt. A failed Redis gate
+still blocks access. Never infer exhaustion from exception text or from the
+clock after a provider failure.
+
+### Block 4.9.4 — Replayable filing search continuations
+
+Use `open_sec_filing_service` to share a bounded Redis pool between metadata
+reads and the [checkpoint store](../backend/src/investment_research/infrastructure/sec_continuations.py).
+Services constructed without a store propagate budget errors. The service has
+no website or MCP route yet.
+
+| Page status | Meaning | Next request |
+| --- | --- | --- |
+| `complete` | All relevant files exhausted | None |
+| `more_available` | At least one further match is known | Pass `next_cursor` as `after` |
+| `incomplete` | A history read hit the operation budget | Pass only `continuation_cursor` with the same filters and page size |
+
+An incomplete page identifies `time_budget` or `request_budget` and returns
+the safe prefix described in block 4.9.5. Never infer completion from item count.
+The [scan](../backend/src/investment_research/modules/sec/filings.py) preserves
+the original page boundary, first unread file position, up to limit plus one
+candidates, and per-accession row digests for conflict detection. On resume,
+read submissions under a fresh budget and compare the normalized supported
+recent rows and full history manifest with the saved digest. Rebuild paths from
+validated metadata. Previously read history bodies are not fetched again.
+Changes invisible to the cached manifest cannot be detected until a fresh scan.
+
+The Redis store rotates through eight slots using one fixed counter. Each
+checkpoint has a 900-second TTL. The opaque token binds a slot to the digest
+of a random nonce and the serialized state. Reads neither consume a token nor
+extend its TTL. Overwrite, expiry, invalid tokens or a changed snapshot require
+a restart. A changed filter or page size cannot resume the saved search.
+Checkpoints grant no document access or import authority. Store no raw provider
+responses, workspace records or credentials. Keep tokens out of logs.
+
+Only an interrupted history read can create a checkpoint. Propagate the budget
+error if a resumed operation makes no progress. Report storage failure or
+oversized state explicitly and never issue a token for an unsuccessful write.
+Checkpoint persistence follows the interrupted operation and can add Redis
+latency. See the [offline tests](../backend/tests/unit/test_sec_continuations.py)
+and the cross-connection expiry check in the isolated queue verifier.
+
+### Block 4.9.5 — Stable partial results
+
+History descriptors are sorted by descending end date. When a history read
+hits a local operation limit, the first unread file bounds the latest possible
+filing date across all remaining files. Emit only matching candidates strictly
+newer than that bound. Hold the entire boundary day because an unseen accession
+can precede another filing on that day. This assumes an unchanged, accurate
+manifest. Reject inconsistent metadata on discovery.
+
+Append each successful response once. A replay of the same request replaces
+that response. Resume with the original page size. The checkpoint retains
+only pending candidates (remaining capacity plus one lookahead), digests for
+all seen accessions, and the count already emitted in the current page.
+Older checkpoints default to zero emitted. The original filter and exclusive
+page boundary stay fixed so the history file offset remains valid.
+
+When a full page is safe but no further match is known, return `incomplete`
+and continue with fresh page capacity. Completion can then return zero items.
+Issue `next_cursor` only after a further match is proven. Compare the concatenated
+results with uninterrupted discovery in the
+[continuation tests](../backend/tests/unit/test_sec_continuations.py).
+
+### Block 4.9.6 — Integrated search and load checks
+
+The [synthetic load tests](../backend/tests/unit/test_sec_search_load.py) run
+through the filing service, HTTP adapter, cache and Redis continuation adapter
+with in-memory HTTP responses, a simulated Redis gate and a virtual clock.
+The existing backend unit job runs them through `scripts.verify_backend`.
+
+- Search 73 history files of 2,000 rows each with sparse and absent 10-K
+  matches. The 4.6 MB synthetic response fits after projection. Expect one
+  recent read, 73 distinct history reads and three continuations across
+  operations of 20, 20, 20 and 14 HTTP attempts. A warm filter change needs
+  zero requests. After 15 minutes only recent metadata needs refreshing.
+  Check all HTTP targets, per-operation limits, rolling admission spacing and
+  ordered results. These are deterministic checks, not network latency estimates.
+- Exhaust the time budget during a slot wait. Resume from the first unread file
+  and preserve same-day order. Confirm that a saved search survives a simulated
+  Redis outage and provider cooldown while its checkpoint remains available.
+- The [isolated queue verifier](../backend/scripts/verify_queue_recovery.py)
+  uses two concurrent searches with independent Redis pools, a shared admission
+  key and synthetic SEC transport. Each must return its own partial result,
+  resume through a new pool and replay the token from cache. The existing CI
+  queue-recovery job exercises this path. Run `uv run --locked python -m
+  scripts.verify_queue_recovery` from `backend/` with Docker available.
+  Require a zero exit status for the entire check.
+
+### Block 4.10 — Compact issuer cache
+
+The [HTTP adapter](../backend/src/investment_research/infrastructure/sec.py)
+validates each provider response once. The reader returns typed recent filings
+and an ordered manifest, or a batch bound to one exact history descriptor.
+The [codec](../backend/src/investment_research/infrastructure/sec_codec.py)
+stores versioned UTF-8 JSON with a SHA-256 corruption check. Revalidate cached
+records and identity on read. Omit unsupported forms, unused columns, repeated
+issuer identifiers and absent optional values. A validated empty batch counts
+as a hit. Fetch history lazily and preserve the original order of supported rows.
+
+The [issuer cache](../backend/src/investment_research/infrastructure/sec_issuer_cache.py)
+uses 16 Redis hashes and an access counter. Allocate a free slot first, then
+replace the least recently used issuer. The payload budget includes the encoded
+recent field, the manifest lookup string and all encoded history fields.
+A history write that would overflow the budget leaves existing fields intact.
+Recent metadata takes priority on refresh. Old v1 submission slots are ignored
+and can occupy additional memory until their original 15-minute expiry.
+
+- Each successful recent publication assigns a new generation. Atomic Lua
+  checks the generation observed before HTTP and merges history fields without
+  replacing unrelated entries. A lost race cannot invalidate the caller's
+  already validated response. No network request holds a cache lock.
+- Redis field expiry keeps each lifetime independent. A hit never renews it.
+  Require a fresh recent field and matching generation to use history. Retain
+  unexpired fields across refresh only for identical CIK, file number, start,
+  end and count. Drop removed or changed descriptors. This comparison cannot
+  detect corrections within an unchanged descriptor until field expiry.
+- The continuation digest covers normalized 10-K, 10-Q, 8-K, 20-F and 6-K
+  rows followed by the full sorted manifest. Hash each typed JSON record with
+  a trailing newline. Exclude generation, provider padding and unsupported
+  forms. A new 424B2 alone does not invalidate a checkpoint. The independent
+  15-minute checkpoint lifetime still applies.
+- The offline load suite crosses recent expiry during a continuation.
+  The isolated queue verifier exercises real Redis field expiry, concurrent
+  merges, stale writers, descriptor changes, aggregate overflow and eviction.
+  Run both checks from block 4.9.6. Live diagnostics remain opt-in.
+
+### Block 4.11 — Verify selected documents once per filing
+
+`SecFilingService.resolve_documents` accepts a nonempty tuple of document
+selections. Group by issuer CIK and accession, requiring a single filing date
+per group. Reject duplicate sequences or filenames within a group before any
+provider access. Keep joint filers separate even when their archive paths match.
+
+Use one operation budget for the entire confirmation. Recheck each filing
+against submissions and overlapping history, then read one fresh index for
+that group. Match each selectable row by sequence, filename and type. Return
+verified metadata in caller order, including for interleaved selections.
+Never reuse the browsing index or retain an index across calls. Transport
+retries remain subject to the existing budget.
+
+Reject the entire selection on a missing or unsupported document. Propagate
+provider, integrity and budget errors without returning partial results or
+issuing a continuation. This read-only check neither downloads originals
+nor authorizes import. Step 5 owns workspace and capture decisions.
+
+The [service tests](../backend/tests/unit/test_sec_filing_service.py) cover
+duplicates, ordering and changes between confirmations. The [adapter
+tests](../backend/tests/unit/test_sec_discovery.py) verify the exact requests
+for two historical 6-K exhibits and a recent 10-Q under one shared budget.
+
+### Block 4.12 — Live metadata comparison
+
+The opt-in probe completed 20 cases in 20 requests with no warnings or
+failures, versus four failures and one warning in the first run. NVIDIA and
+Eversource history, both joint 10-K controls and the JPMorgan cache check
+passed. All 11 cacheable cases hit on reread. Total elapsed time fell from
+11.14 to 4.83 seconds and recorded waits from 6.01 to 1.00 seconds. These
+are sample observations. HTTP latency varied between runs.
+
+The live sample included two of JPMorgan's 73 history files. Full traversal
+and multi-selection used synthetic transport. Neither run tested downloads.
+
+### Block 4.13 — Proposed manual import execution
+
+[ADR-0022](adr/0022-sec-import-execution.md) defines the proposed boundary
+between synchronous discovery and durable import. The Step 1 diagram shows
+the target workflow. Step 5 must verify the ADR's failure and recovery cases
+before enabling imports. Keep the synchronous block 4.11 contract unchanged.
+Invoke it separately per filing in the worker. A failed filing leaves
+successful siblings intact.
+
+Confirm the proposed count limit and set the remaining resource bounds before
+runtime activation.
+
+### Block 4.14 — Proposed SEC document identity
+
+[ADR-0023](adr/0023-sec-document-identity.md) defines source reuse and the
+Step 5 concurrency and deletion checks. Preserve separate issuer verification
+for joint filings. After verification, use the workspace, accession and exact
+filename to identify one retained SEC source. Different exhibits retain their
+own originals. Existing captures keep their actual processing state.
+
+Both stored live samples yielded 29 matching index entries under the two
+issuer CIKs for the joint Eversource filing. This verifies index agreement
+only. Test capture and reuse with synthetic originals in Step 5. Amendments
+remain excluded. Block 4.15 covers HTML isolation.
+
+### Block 4.15 — Proposed isolation and citation boundary for SEC HTML
+
+[ADR-0024](adr/0024-sec-html-isolation.md) defines the proposed staged
+extension. Discovery can identify HTML candidates while import is disabled.
+Show availability separately and enforce it server-side. Step 5 verifies
+capture with synthetic PDFs. Report unavailable formats per item before downloading
+originals. Steps 6 and 7 must pass the isolation and citation checks before
+HTML activation. The existing PDF and pasted-text security policy remains
+in force until the extension is approved and verified.
+
+```mermaid
+flowchart TD
+    A[Verified SEC selection] --> B{Format enabled?}
+    B -->|No| C[Report unavailable for this item]
+    B -->|Yes| D[Worker downloads bounded original]
+    D -->|PDF| E[Existing PDF pipeline]
+    D -->|SEC HTML| F[Validate staged transfer and proposed original in isolation]
+    F -->|Rejected| G[Discard staging and report safe error]
+    F -->|Valid| H[Capture one immutable original and both fingerprints]
+    H --> I[Worker sends verified bytes to isolated parser]
+    I --> J[Worker validates text, tables and source mappings]
+    J --> K[Persist versioned blocks and evidence locations]
+    K --> L[Authorized API and inert citation viewer]
+```
+
+### Block 4.16 — Format strategy and live acceptance
+
+The nine index pages from block 4.12 contained 97 primary and exhibit rows
+linking to HTML and zero PDF links. The 29 entries of the joint ES/CLP 10-K
+appear twice. This is a sample of index entries, not a count of distinct
+originals or a claim about all EDGAR filings. Both planned walkthroughs
+require HTML. Prioritize HTML for SEC acceptance and retain PDF support.
+No live PDF candidate is required.
+
+| Stage | Planned verification | Pass condition |
+| --- | --- | --- |
+| 5.5 | Shared bounded transport for verified PDF and HTML targets | Apply the same target validation, admission, byte limits, deadlines, retry accounting and cleanup. Separate transfer from format approval. |
+| 5.12 | Offline integration with synthetic originals and real local infrastructure | Exercise PDF capture, provenance, retries, deduplication and deletion. In a mixed selection verify that disabled HTML causes zero original requests and no capture for that item. Test diagnostic HTML transfer, failures and cleanup with simulated HTTP. |
+| 5.13 | Separate opt-in HTML download diagnostic | Revalidate a 10-Q primary and a 6-K EX-99.2 through current submissions and indexes. Record status, byte counts, declared media type and elapsed time. Discard bodies under ADR-0024. Never count this as an import. |
+| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify the transfer digest separately from the stored original digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
+| 7 | Research, citations and release decision | Verify exact passages, period and row/column context, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
+
+Use the NVIDIA 10-Q and Nebius 6-K as initial candidates. Resolve actual
+identifiers from verified metadata. If unavailable, record the reason and
+select an equivalent filing for the same scenario. Keep the existing
+metadata-only probe unchanged. Each live stage requires separate explicit
+approval and bounded opt-in execution outside CI. Record a skipped live
+check as pending. Report deterministic results independently. No paid
+provider calls are part of the transfer or isolated capture checks.
+
+## Step 5 — Manual import
+
+### Blocks 5.1 and 5.2 — Confirmation contracts and PostgreSQL state
+
+[ADR-0022](./adr/0022-sec-import-execution.md) defines the ordered confirmation,
+limits and derived status. [Migration 0031](../backend/migrations/versions/0031_sec_imports.py)
+adds the [SEC mappings](../backend/src/investment_research/modules/sec/persistence.py)
+without modifying archived documents.
+
+- A job owns the scoped request UUID, fingerprint and cumulative byte budget.
+  One filing per job, issuer and accession carries a generation and lease.
+  Items retain their original positions, attempt counts, reservations and outcomes.
+- The [source key](./adr/0023-sec-document-identity.md) identifies either a
+  fenced claim owned by a filing or an exact scoped document version. Archive
+  CIK and index size describe the source. Actual size and digest stay on the
+  original artifact.
+- A successful item references a verified issuer link for that source and
+  version. Joint filers can share a version after independent verification.
+  Filing date, report date and acceptance time remain issuer-specific.
+
+The [PostgreSQL tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
+cover archive preservation, rollback protection, workspace boundaries, budget
+constraints and joint filers. Downgrade requires empty jobs and sources.
+
+### Block 5.3 — Atomic confirmation and replay
+
+The internal [confirmation service](../backend/src/investment_research/modules/sec/confirmation.py)
+takes a trusted workspace context and a validated request. Import sequences
+must fit a signed 64-bit integer. The [PostgreSQL adapter](../backend/src/investment_research/infrastructure/database/sec_admission.py)
+serializes admission per workspace with a transaction-scoped advisory lock.
+Under READ COMMITTED, a separate lookup after lock acquisition observes the
+preceding admission. Manual recovery takes the same lock.
+
+1. Look up the request UUID in the workspace. Return the original import ID
+   for an identical fingerprint even at capacity. Reject changed selections.
+2. Count distinct jobs with pending, running or deferred items. Reject a third
+   open job without consuming the request UUID.
+3. Insert the job, one filing per issuer and accession, and all pending items
+   in request order. Return the ID only after commit. Retry an uncertain
+   confirmation with the same UUID and ordered selection.
+
+[Unit tests](../backend/tests/unit/test_sec_confirmation.py) cover decision order,
+commit failure and sequence limits. [Integration tests](../backend/tests/integration/test_sec_confirmation_postgresql.py)
+cover concurrency, isolation, grouping, capacity and rollback.
+The opt-in HTTP adapter calls this service in block 5.10.
+
+### Block 5.4 — Filing outbox and Celery transport
+
+[Migration 0032](../backend/migrations/versions/0032_sec_outbox.py) extends the
+[existing outbox](./adr/0010-transactional-outbox-and-reconciliation.md).
+New confirmations atomically stage one `SEC_FILING` event per issuer and
+accession. Replay stages nothing. The migration never queues earlier filings
+and refuses rollback while SEC delivery history exists.
+
+The optional SEC scan runs after purge and processing in the shared bounded
+drain. It locks the latest due event and matching unleased filing with pending
+items. Publication uses the existing broker deadline outside the transaction.
+The [message](../backend/src/investment_research/modules/delivery/contracts.py)
+carries only `sec-filing.v1`, workspace ID, filing ID and one-based generation.
+The first outbox generation is zero. After the unstarted grace period, a lost
+publication can advance the filing fence and create a successor atomically.
+Exhaustion blocks delivery. Publication never increments item attempts.
+
+Block 5.8 pairs the optional delivery scan with the
+[task adapter](../backend/src/investment_research/infrastructure/queue/sec_tasks.py).
+Default deployments keep both disabled pending integration checks and activation.
+[PostgreSQL coverage](../backend/tests/integration/test_sec_confirmation_postgresql.py)
+uses simulated publication. Live SEC access is unnecessary.
+
+### Block 5.5 — Bounded original transfers
+
+The [downloader](../backend/src/investment_research/infrastructure/sec_download.py)
+takes a freshly resolved document from the filing service. It checks consistency
+and builds a fixed HTTPS archive path from the verified archive CIK, undashed
+accession and exact filename. These checks cannot replace fresh issuer and
+index verification. Never construct resolver results from an API or broker payload.
+
+Each attempt shares the metadata client's Redis admission, cooldown and retry
+policy. The download has its own 30-second monotonic limit, shortened by the
+worker deadline. The blocking I/O limitations in block 2.3 still apply.
+The [reservation](../backend/src/investment_research/modules/sec/downloads.py)
+must fit both configured size limits and the job's remaining allowance.
+Settle cumulative body bytes across attempts even on failure. Block 5.6 reserves the
+allowance and settles failed or abandoned transfers. Block 5.7 settles successful
+transfers in the archive transaction.
+
+- Reject redirects, ambiguous framing, unexpected media or encoding, and
+  empty, incomplete or inconsistent originals. Check declared and index sizes
+  when present. Never read beyond the reservation. If the last allowed byte
+  arrives without a confirmed end of body, reject the ambiguous transfer.
+- Stage PDF bytes in a private temporary file. Rewind after checking the
+  archive signature and expose the digest and byte count inside the context.
+  Closing the context discards the file. The isolated parser remains responsible
+  for document structure.
+- Product HTML fails before admission. Only the separate diagnostic can
+  consume verified HTML. Discard each block and return transport metrics
+  without parsing or retaining content. No live command is enabled here.
+
+[Offline tests](../backend/tests/unit/test_sec_download.py) simulate HTTP,
+Redis and elapsed time. See block 5.13 for the opt-in diagnostic.
+
+### Block 5.6 — Source reservation and reuse
+
+The [reservation service](../backend/src/investment_research/infrastructure/database/sec_sources.py)
+requires a trusted workspace, live filing lease, running item and fresh
+resolver result matching the confirmed selection. A short transaction-scoped
+advisory lock serializes source changes within one workspace, including
+creation of missing keys and takeovers across jobs. No download or provider
+call runs under the lock. The key remains the exact workspace, accession
+and filename from [ADR-0023](./adr/0023-sec-document-identity.md).
+
+- Reserve a new source and its byte allowance together. The claim expires
+  with the filing lease. Recheck both the filing fence and the source token
+  and generation in the final transaction. A competing live claim reports
+  busy. Scheduling a later attempt belongs to worker execution.
+- On a failed transfer charge cumulative bytes once and release unused capacity.
+  Charge the whole reservation for unknown consumption. After expiry, the
+  next owner can take over with a new token and generation. A renewed filing
+  can also settle its abandoned reservation without starting another transfer.
+- Reuse an active, current original before allocating bytes. Require compatible
+  metadata and a processing record. Atomically link the verified issuer and
+  mark its item `ALREADY_PRESENT`. Return the latest processing state separately.
+  Never replace a conflicting or pending-deletion source. A metadata-only
+  comparison cannot detect changed bytes of equal length.
+
+[Policy tests](../backend/tests/unit/test_sec_sources.py) cover limits,
+metadata conflicts, lease checks and settlement. [PostgreSQL tests](../backend/tests/integration/test_sec_sources_postgresql.py)
+cover concurrent ownership, workspace isolation, expiry, joint issuers,
+deletion and reuse without available download capacity.
+
+### Block 5.7 — Capture one verified PDF in the archive
+
+[SecArchiveCapture](../backend/src/investment_research/infrastructure/database/sec_capture.py)
+checks the source claim before network access and caps transfer time by the
+remaining lease. The internal caller must supply an existing archive category.
+The SEC form and exhibit type remain separate provenance. Filing and acceptance
+times never populate unknown publication or availability timestamps.
+
+1. Pass the rewound original to the existing PDF capture service outside the
+   database transaction. Compare its validated byte count and SHA-256 with
+   the download. Store the immutable original using the archive storage adapter.
+2. Within the same PostgreSQL transaction as the document, version, original
+   metadata, processing run and processing outbox event, recheck both fences,
+   bind the exact version, record the issuer, settle all transferred bytes
+   and mark the item `CAPTURED`. Check expiry after flushing. Only dispatch
+   after a confirmed commit. Manual captures keep their existing transaction.
+3. On an uncertain commit, wait for the source lock in a fresh transaction.
+   Match the scoped artifact, active version and source binding before returning
+   success. Only compensate an absent object record with a still-owned claim.
+   Preserve the object if the outcome remains uncertain. The worker must
+   reconcile before retry, and settle failed transfers separately.
+
+[Unit tests](../backend/tests/unit/test_sec_capture.py) use local immutable
+storage. [PostgreSQL tests](../backend/tests/integration/test_sec_capture_postgresql.py)
+cover atomic binding, joint issuer reuse, stale workers, rollback after binding
+and lost acknowledgements. Block 5.11 integrates purge.
+HTML remains disabled for capture under ADR-0024.
+
+### Block 5.8 — Execute and resume confirmed filings
+
+The internal M1 worker accepts explicit `SecWorkerOptions` containing client
+settings, upload limit and archive category. Worker construction shares the
+Redis admission gate across metadata and transfers and reuses the archive
+dispatcher. No environment switch, public route or default category is enabled.
+The normal worker does not claim SEC work. Keep live execution disabled until
+deletion safety and the later acceptance gates are verified.
+
+1. [Claim the current delivery](../backend/src/investment_research/infrastructure/database/sec_execution.py)
+   in the trusted workspace. Require a claimed or published event, matching
+   filing generation, no existing lease and due items. Start the first attempt
+   before metadata I/O. Use a 180-second lease and Celery soft and hard limits
+   of 150 and 170 seconds. Never hold a transaction across provider calls.
+2. [Resolve the due selection once](../backend/src/investment_research/modules/sec/execution.py).
+   A group verification failure settles those positions together. For each
+   verified PDF reserve or reuse the source and checkpoint independently.
+   Reject HTML before reserving bytes. Yield before starting another item
+   when less than one download budget plus 15 seconds remains.
+3. Persist transient failures with a due time and stop further downloads on
+   shared access failures. Allow up to three automatic attempts per position.
+   Commit a successor with the lease release when work remains. The next
+   execution revalidates only due positions. Never reset item attempts on
+   broker redelivery. A stale task cannot finalize a newer generation.
+4. The delivery scan recovers at most one expired filing per claim. Charge
+   abandoned reservations in full and retain committed bindings. Uncertain
+   failures leave the lease for repair. Exhausted delivery marks open positions
+   failed even when the worker never started.
+
+[Migration 0033](../backend/migrations/versions/0033_sec_execution.py) records
+the start of each delivery sequence. Each execution allows three publication
+generations. Only SEC permits up to 1,200 generations per filing (100 positions,
+three automatic attempts plus one reserved for manual recovery, three deliveries
+each). Rollback refuses
+active leases or incompatible continuation state.
+
+[Unit coverage](../backend/tests/unit/test_sec_execution.py) and
+[PostgreSQL scenarios](../backend/tests/integration/test_sec_execution_postgresql.py)
+use synthetic data, including duplicate delivery, cooldown, exhaustion,
+abandoned reservations and independent checkpoints.
+
+### Block 5.9 — Read import progress and retry selected failures
+
+The internal [status service](../backend/src/investment_research/modules/sec/import_status.py)
+takes a trusted workspace and import UUID. Missing and foreign jobs have the
+same outcome. The [PostgreSQL adapter](../backend/src/investment_research/infrastructure/database/sec_status.py)
+uses one read statement to return positions in confirmation order, attempt
+counts, safe errors, automatic retry times and manual eligibility. Derive
+totals and overall state from those items. Polling does not enqueue work.
+
+For captured and reused items, show the current processing state of the
+exact active version separately. Processing failure does not invalidate
+capture or enable another download. Suppress identifiers and return
+`SOURCE_UNAVAILABLE` for inactive bindings. This read guard does not replace
+the permanent cleanup in block 5.11.
+
+- Accept 1–100 distinct zero-based positions. Retry only `FAILED` items
+  with `ATTEMPTS_EXHAUSTED` in an unleased filing with no open items.
+  Successful, permanently failed and automatically deferred positions
+  cannot be restarted. Reject invalid selections atomically.
+- Serialize with confirmation, lock the job's filings in stable order,
+  recheck eligibility and enforce the two-job limit when reopening a job.
+  A job already open through another filing retains its place. The status
+  flag describes item eligibility. Workspace capacity is checked on submission.
+- Consume one manual allowance per selected item and stage one successor per
+  affected filing in the same transaction. Keep the original confirmation,
+  attempts and cumulative byte charges. Replayed positions with a consumed
+  allowance do nothing. Even if broker delivery failed before any worker
+  attempt, manual recovery authorizes just one execution.
+
+[Unit tests](../backend/tests/unit/test_sec_import_status.py) cover selection
+validation, snapshots and replay. [PostgreSQL tests](../backend/tests/integration/test_sec_import_status_postgresql.py)
+cover concurrency, isolation, recovery and rollback. The
+[capture tests](../backend/tests/integration/test_sec_capture_postgresql.py)
+check processing status for both new and reused originals.
+The internal HTTP adapter follows below. Website controls remain pending.
+
+### Block 5.10 — Opt-in FastAPI routes
+
+[SEC routes](../backend/src/investment_research/api/routes/sec.py) are registered
+only when the M1 application factory receives explicit `sec` client settings.
+The normal application and OpenAPI schema omit the routes. No environment
+switch enables them. Register the corresponding worker before operational
+use. Purge verification and format activation remain prerequisites.
+
+All paths below use `/api/v1/sec`. The server resolves the workspace. Send
+POST inputs as `application/json` objects without query parameters. Responses
+use `Cache-Control: private, no-store`. Discovery uses POST to keep search
+terms and continuation tokens out of URLs. Only confirmation and explicit
+recovery can enqueue work.
+
+| Method and path | Request and result |
+| --- | --- |
+| GET `/limits` | Read the maximum item count, manifest bytes and enabled formats. |
+| POST `/companies/search` | Send `term` and optional `limit` for ranked public issuers. |
+| POST `/companies/resolve` | Use the same input for exact resolution, ambiguity or no match. |
+| POST `/filings/search` | Send CIK, optional forms, inclusive filing dates, limit and at most one cursor. Preserve paging semantics and the original filters when resuming. |
+| POST `/filings/documents` | Send CIK, accession number and filing date. Return index rows with primary and importable flags. HTML remains visible but disabled. |
+| POST `/imports` | Send a request UUID and ordered selections. Return HTTP 202 with `import_id` after commit or identical replay. |
+| GET `/imports/{import_id}` | Return ordered positions, counts, overall status and separate processing states. |
+| POST `/imports/{import_id}/retry` | Send explicit zero-based `positions`. Return HTTP 202 with the same import ID on acceptance or replay. |
+
+The middleware enforces 128 KiB for the manifest, including streamed bodies.
+The [HTTP models](../backend/src/investment_research/api/sec_contracts.py)
+preserve strict JSON validation. Submit only selection fields from the index
+and parent filing. A discovery hint never authorizes transfer. The worker
+revalidates selections and rejects unsupported formats before download.
+
+Return 404 for foreign or missing imports, 409 for conflicting confirmation,
+ineligible recovery or stale continuation, 429 for capacity or throttling and
+503 for unavailable dependencies. Errors use the existing safe envelope.
+After an uncertain confirmation retry the same UUID and ordered selection.
+
+[HTTP tests](../backend/tests/unit/test_sec_routes.py) exercise the routes
+offline. The [PostgreSQL test](../backend/tests/integration/test_sec_routes_postgresql.py)
+uses application startup, real scoped admission, polling and recovery without
+contacting EDGAR or publishing to a broker.
+
+### Block 5.11 — Permanent deletion and SEC replay protection
+
+[Migration 0034](../backend/migrations/versions/0034_sec_purge.py) adds
+workspace-scoped used request keys under [ADR-0021](adr/0021-content-free-capture-replay-retention.md).
+The operation is identified by the table. Each marker stores only the workspace
+UUID, request UUID and UTC purge time. Downgrade refuses to erase these keys
+or detach surviving work from its protection.
+
+1. Serialize deletion admission with confirmation and recovery. Once the
+   document is pending, reject new confirmations for its exact accession and
+   filename across all issuers. The existing active-version guard also blocks
+   reuse. Leave the binding in place through external cleanup and retries.
+2. [Finalize deletion](../backend/src/investment_research/infrastructure/database/document_deletion.py)
+   under admission and source locks before locking the pending document and
+   its receipt. [Remove SEC dependencies](../backend/src/investment_research/infrastructure/database/sec_purge.py)
+   in the same transaction as the version and receipt. Include unresolved
+   selections of the same key. Cancel and detach delivery events for empty
+   filings. Preserve unrelated transfers and resume remaining work when a
+   removed position held the lease. Remove issuer links and source bindings.
+3. Retire every affected confirmation key and erase its fingerprint. Delete
+   empty jobs. A mixed job retains its import ID, byte accounting and remaining
+   items with their original positions. Counts cover only surviving positions.
+   Use the explicit position for retry, never the displayed array index.
+4. A retired request key returns HTTP 409 even with different selections.
+   An empty purged job returns 404. After completion a new request UUID can
+   intentionally import the same source through normal admission. Replaying
+   the old purge cannot affect a newly captured document.
+
+[PostgreSQL deletion tests](../backend/tests/integration/test_sec_purge_postgresql.py)
+cover joint issuers, delayed delivery, rollback, scoped replay, partial jobs
+and fresh capture. [Migration tests](../backend/tests/integration/test_sec_import_migration_postgresql.py)
+cover schema and downgrade protection. Block 5.12 exercises the full local
+runtime before any separate live diagnostic.
+
+### Block 5.12 — Offline SEC runtime verification
+
+Run the existing CI commands from `backend/` with Docker available.
+
+1. `uv run --locked python -m scripts.verify_postgres` includes the
+   [30-filing scenario](../backend/tests/integration/test_sec_execution_postgresql.py).
+   Submit 60 interleaved exhibits, deliver every job twice, and expect a single
+   submissions fetch and one index fetch per filing. A simulated missing index
+   affects two positions only. The other exhibits are disabled HTML. No original
+   should be requested. This case uses a simulated broker and Redis admission.
+2. `uv run --locked python -m scripts.verify_queue_recovery` runs the
+   [SEC probe](../backend/scripts/sec_import_probe.py) after the M1 HTTP outage
+   check. Stop the disposable scheduler and default consumer first. A one-off
+   worker container runs a loopback FastAPI server and an embedded solo Celery
+   worker on the real Redis broker. The SEC HTTPS connection accepts only
+   synthetic metadata and the repository PDF. Use an isolated Redis admission
+   key to avoid the earlier cooldown test. Keep PostgreSQL, SeaweedFS, parser,
+   outbox delivery and credential-free M1 indexing in the path.
+3. Require a partial result for a 6-K HTML primary and PDF exhibit. Verify zero
+   HTML transfer, one PDF retry following HTTP 503, exact original bytes, issuer
+   provenance, a single searchable processing run, reuse without redownload,
+   removal from storage, and rejected replay of both retired keys. Require
+   `SEC offline import, retry, deduplication and purge verified.` and a successful
+   command exit including Compose cleanup.
+
+The [separate diagnostic tests](../backend/tests/unit/test_sec_import_probe.py)
+use synthetic HTTP and simulated admission without storage or archive access.
+Check metrics, invalid media and length, redirect rejection, response closure
+and absence of staged HTML. The live diagnostic remains a separate opt-in
+step. Keep both production SEC entry points disabled.
+
+### Block 5.13 — Discard-only SEC HTML transfer
+
+The [transfer CLI](../backend/scripts/verify_sec_transfer.py) runs in a
+[separate Compose profile](../compose.sec-transfer.yaml) with the same contact
+and Redis prerequisites as block 4.8.1. It has no archive credentials or
+writable results mount. The metadata-only probe remains independent.
+
+From the repository root, check startup with `--help`. Only after explicit
+approval for external SEC traffic, replace `--help` with `--live` outside CI.
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --help
+```
+
+Bypass the issuer cache and keep shared Redis admission. For each issuer,
+read recent submissions and check up to three matching indexes, newest first.
+Prefer Nebius accession `0001104659-26-126238` if still listed. Skip missing
+or ambiguous HTML matches and report the reason. Require one NVIDIA 10-Q
+primary and one Nebius 6-K EX-99.2. Never substitute the filing cover for
+an exhibit. If no candidate qualifies, leave verification pending.
+
+Allow at most ten HTTP requests total without retries, 20 MiB per original
+and a 40-second deadline per case including metadata (normal shorter client
+deadlines still apply). Stop on HTTP 403/429 or admission failure. Discard
+all original bytes. Compare the JSON lines on stdout with the expected cases.
+Require two `ok` results with HTTP 200, validated `text/html`, positive byte
+counts matching any index size, transfer timing and exit code 0. Exit code 1
+indicates failed or pending cases and 2 indicates a stopped or refused run.
+This proves transport only. Repeat verification before capture in Step 6.
+
+[Offline CLI tests](../backend/tests/unit/test_sec_transfer_probe.py) use
+synthetic HTTPS responses and simulated Redis admission. The first strict
+live run failed both index size checks. See the follow-up below.
+
+### Block 5.13.1 — Investigate the HTML size discrepancy
+
+The initial run received 1,665,719 bytes for NVIDIA accession
+`0001045810-26-000101` sequence 1 (index 1,665,600) and 1,768,226 for Nebius
+`0001104659-26-126238` sequence 3 (index 1,768,107). Both deltas were +119.
+This run did not measure the suffix. To repeat the subsequent investigation
+with separate approval, run from the repository root:
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --inspect-size
+```
+
+Check accession and sequence before comparing runs. The diagnostic prefers
+the original cases while available in recent submissions. Require an index
+size, keep HTTP framing and byte limits, and measure the actual body separately.
+Report the presence of `X-Akamai-Transformed` as a clue only. Count literal
+case-insensitive script starts across the stream. Inspect only the last 4 KiB
+for an empty script with a restricted root-relative path just before the
+closing body and HTML tags, optionally followed by SEC closing wrappers.
+Preserve whitespace after the script in the calculated size.
+
+- `explained` requires exactly one marker and an exact size match after
+  subtracting only the matched element. No bytes are rewritten.
+- `ok` indicates an exact raw match with no script marker.
+- `unexplained` means an unmatched delta or an ambiguous script signal.
+  It fails the diagnostic. The original strict mode remains unchanged.
+
+#### Live results for the same accessions and sequences
+
+Both cases returned HTTP 200 with validated `text/html` and status
+`explained` in the follow-up. Both responses included `X-Akamai-Transformed`,
+one script marker and a matching 105-byte empty script immediately before
+the closing body tag, with zero intervening whitespace bytes.
+
+| Case | Index bytes | Received bytes | Delta | Adjusted bytes | Transfer (ms) | Total (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| NVIDIA 10-Q primary | 1,665,600 | 1,665,705 | +105 | 1,665,600 | 357.124 | 628.843 |
+| Nebius 6-K EX-99.2 | 1,768,107 | 1,768,212 | +105 | 1,768,107 | 397.016 | 654.879 |
+
+The measured script length accounts for each follow-up delta. The change
+from +119 to +105 rules out a fixed adjustment for these samples. The header
+alone does not identify who inserted the script. Equal adjusted lengths do
+not prove byte identity with the published filing. Both runs discarded the
+bodies. Strict validation remains unchanged and HTML imports remain disabled.
+
+### Block 5.13.2 — Compare the published document bytes
+
+The [transfer CLI](../backend/scripts/verify_sec_transfer.py) offers a separate
+diagnostic for the two accessions and sequences above. Require fresh recent
+submissions and an unambiguous index match. If unavailable, report `pending`
+without substituting another filing. After separate live approval, run:
+
+```sh
+docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --compare-submission
+```
+
+Allow at most eight requests per run without retries. For each case allow
+70 seconds including metadata and two independent 20 MiB body limits.
+Retain the shared admission gate, shorter per-request deadlines, HTTP framing
+checks and CI exclusion. The comparison streams bytes without staging.
+
+1. Hash the raw HTML response. For the adjusted hash omit only the unique
+   terminal script identified in block 5.13.1 if this yields the exact index
+   size. Preserve whitespace. Accept unchanged bytes at the index size when
+   no script marker is present. Stop that case on any unexplained difference.
+2. Derive the complete `<accession>.txt` path from the verified archive
+   directory. Require plain text. The [envelope reader](../backend/src/investment_research/infrastructure/sec_submission_probe.py)
+   checks accession, sequence, filename and type. Hash the unique complete
+   `<DOCUMENT>` block including wrapper lines and original line endings.
+   Read through the closing submission marker to detect ambiguous matches.
+3. If standalone XBRL wrapper lines immediately enclose the TEXT payload,
+   additionally fingerprint the bytes between those lines without trimming.
+   Require two `matched` reports and exit code 0. Check `adjusted_sha256`
+   against `document_sha256` for `match_scope=document` or `xbrl_sha256`
+   for `match_scope=xbrl_payload`. Require the matching size to equal the index.
+   A `mismatch` or malformed envelope blocks acceptance. Do not retry with
+   looser whitespace rules or overwrite an archived source.
+
+[Synthetic tests](../backend/tests/unit/test_sec_submission_probe.py) cover
+split reads, equal-length changes, incorrect identities, duplicate matches,
+truncation and invalid media. This diagnostic
+does not enable product HTML imports or establish a general normalization rule.
+
+The first live comparison excluded a 105-byte script in each case. Nebius
+matched the entire 1,768,107-byte document block by size and SHA-256. NVIDIA
+returned 1,665,600 adjusted bytes versus 1,665,722 in the full block and
+different hashes. The NVIDIA index marks the primary as iXBRL.
+
+The repeat live comparison reported `matched` for both pinned selections.
+Each adjusted stream excluded one 105-byte script and matched the index size
+and the SHA-256 of the indicated portion of the complete submission.
+
+| Selection | Direct bytes | Full document bytes | Matching scope | Matched bytes |
+| --- | ---: | ---: | --- | ---: |
+| NVIDIA 10-Q, sequence 1 | 1,665,705 | 1,665,722 | `xbrl_payload` | 1,665,600 |
+| Nebius 6-K EX-99.2, sequence 3 | 1,768,212 | 1,768,107 | `document` | 1,768,107 |
+
+For NVIDIA the 122 additional bytes belong to the surrounding document
+and XBRL framing. For Nebius the entire document block matched. Identify
+framing structurally, never by a fixed offset. These results apply to the
+two measured samples only.
+
+### Block 5.13.3 — HTML validation and original retention
+
+This block defines the Step 6 contract. The proposed
+[capture policy](adr/0024-sec-html-isolation.md#sec-html-capture-policy)
+governs the exact bytes, exclusions and provenance. The
+[source identity rules](adr/0023-sec-document-identity.md#html-transfer-differences-and-recovery)
+govern reuse and conflicts. Keep HTML disabled in the product. The complete
+submission comparison remains an explicit diagnostic outside the import path.
+
+Use the following acceptance cases when implementing Step 6:
+
+| Case | Expected result |
+| --- | --- |
+| Valid unchanged HTML with a positive matching index size | Store the exact bytes once. Transfer and original fingerprints agree. |
+| Same document, different valid delivery scripts | Validate each attempted transfer. Store only the admitted original. Verify the exclusion range, equal original hashes, stable source identity and single processing run. |
+| A matching byte pattern in a comment, extra scripts, a viewer script, unsupported path, unrelated edit causing a residual size delta or missing index size | Reject the item before capture. Do not fetch a fallback or block unrelated items. |
+| Original fits the allowance but the transfer exceeds it | Stop at the transfer limit. Check failed-attempt settlement and remaining job capacity. |
+| Recovery after uncertain commit, changed original of equal length or incompatible policy | Reconcile before retry. Preserve first-capture metadata and citations. Verify conflict or review handling as applicable. |
+| Reprocessing and deletion | Replay mappings from stored original bytes, then verify removal of scoped fingerprints, ranges and stored objects. |
+
+Before any Step 6 live import, verify the migration and atomic capture of both
+fingerprints, parser confinement and source-range validation with synthetic
+inputs. Retain the Step 7 activation gate. This decision adds no production
+download, schema change, parser or website behavior.
+
+## Step 6 — Additional HTML regression case: IREN Q2 FY26
+
+Use the [IREN 8-K index](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/0001878848-26-000014-index.htm)
+filed on 2026-02-05 and its [EX-99.1 earnings release](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/a991irenreportsq2fy26res.htm)
+as a third case alongside the 10-Q and 6-K examples. Accession
+`0001878848-26-000014`, sequence 2. The release pairs twelve JPG references
+with text. Complete equivalence of the images and text is unverified.
+
+- Use synthetic counterparts in CI. In a separately approved isolated review,
+  compare all twelve images against the corresponding text. Record omissions,
+  duplicated text, ambiguous reading order and visual-only information per page.
+  Never let the parser fetch images or treat hidden text as verified by default.
+- Check the ARR target and its assumptions on pages 1 and 5, including the
+  distinction between a target and contracted revenue. Preserve footnote
+  references separately from years, amounts and units.
+- On pages 9–12 verify table headers, periods, signs and row associations.
+  Page 10 must distinguish total revenue of USD 184.7 million for the quarter
+  ended December 31, 2025 from USD 240.3 million for September 30, 2025.
+  If flattening destroys the mapping, report the limitation and withhold the
+  ambiguous attribution. Never reconstruct missing facts from expected values.
+- Check evidence replay against immutable HTML blocks under ADR-0024. Printed
+  page numbers identify review cases only. An image-only fact must remain
+  unavailable without a separately approved extraction path.
+
+## Acceptance scenarios
+
+- Run both walkthroughs with synthetic filings. Verify the table column as well as the row.
+- Cancel after selecting documents and verify zero captures and embedding calls.
+  Import two exhibits from different filings and confirm that only those two appear.
+- Cover all five forms and both exhibit types in discovery tests. Exercise an
+  unavailable SEC response and an unsupported document without reporting success.
+
+Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
+the [security requirements](04-security-and-operations.md) and existing
+[source anchors](adr/0009-stable-source-anchors.md). Verify SEC HTML against
+the isolation and staged acceptance gates in blocks 4.15 and 4.16.
+
+## Later work
+
+The website calls native services through FastAPI. P3.5 exposes shared read
+operations through a local MCP server. Manual import stays in the website.
+The public sample corpus (P3.2), demo (P3.3), normalized XBRL metrics (P3.4)
+and automatic synchronization (P6.3) have separate acceptance criteria.

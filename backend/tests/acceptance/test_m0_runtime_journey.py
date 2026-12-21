@@ -20,10 +20,10 @@ from investment_research.infrastructure.generation.deterministic import (
     M0_0_INSUFFICIENT_MESSAGE,
 )
 from tests.acceptance.research_stream import parse_answer_events
+from tests.acceptance.web_client import web_client
 
 FIXTURE_PDF = Path("/verification-fixture.pdf")
 RUNTIME_ACCEPTANCE_ENVIRONMENT = "INVESTMENT_RESEARCH_M0_RUNTIME_ACCEPTANCE"
-RUNTIME_WEB_ORIGIN = "http://web:3000"
 EXPECTED_PUBLICATION_TIME = "2026-02-19T00:00:00Z"
 EXPECTED_CITATION_PAGE = 2
 UNANSWERABLE_QUESTION = "What dividend did Northstar Grid Analytics declare for FY2025?"
@@ -57,13 +57,26 @@ def wait_for_terminal_processing(
     )
 
 
+def test_web_boundary_rejects_foreign_authorities_before_rewrite() -> None:
+    with web_client(timeout=10.0) as client:
+        for path in ("/", "/api/v1/documents"):
+            for headers in (
+                {"Host": "foreign.invalid", "X-Forwarded-Host": client.headers["host"]},
+                {"Origin": "http://foreign.invalid"},
+            ):
+                response = client.get(path, headers=headers)
+                assert response.status_code == 403
+                assert response.text == "Forbidden"
+                assert "no-store" in response.headers["cache-control"]
+
+
 def test_complete_m0_runtime_journey_uses_automatic_processing() -> None:
     """Prove the complete browser-facing journey through the live container stack."""
 
     assert FIXTURE_PDF.is_file()
 
     with (
-        httpx2.Client(base_url=RUNTIME_WEB_ORIGIN, timeout=10.0) as client,
+        web_client(timeout=10.0) as client,
         FIXTURE_PDF.open("rb") as fixture_file,
     ):
         page_response = client.get("/")
@@ -182,7 +195,7 @@ def test_pdf_near_upload_limit_is_processed_and_reopened() -> None:
         original_bytes = padded_pdf.getvalue()
     assert 24 * 1024 * 1024 < len(original_bytes) < 25 * 1024 * 1024
 
-    with httpx2.Client(base_url=RUNTIME_WEB_ORIGIN, timeout=15.0) as client:
+    with web_client(timeout=15.0) as client:
         response = client.post(
             "/api/v1/documents",
             data={

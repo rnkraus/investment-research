@@ -18,6 +18,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.delivery.domain import (
+    SEC_MAX_GENERATIONS,
     DeliveryErrorCategory,
     OutboxEvent,
     OutboxKind,
@@ -26,8 +27,12 @@ from investment_research.modules.delivery.domain import (
 
 OUTBOX_CHECKS = (
     ("schema_version = 'outbox-event.v1'", "schema_version"),
-    ("kind IN ('PROCESS_DOCUMENT', 'PURGE_DOCUMENT')", "supported_kind"),
-    ("generation BETWEEN 0 AND 2", "bounded_generation"),
+    ("kind IN ('PROCESS_DOCUMENT', 'PURGE_DOCUMENT', 'SEC_FILING')", "supported_kind"),
+    (
+        "generation BETWEEN 0 AND 2 OR "
+        f"(kind = 'SEC_FILING' AND generation BETWEEN 3 AND {SEC_MAX_GENERATIONS - 1})",
+        "bounded_generation",
+    ),
     ("attempt_count BETWEEN 0 AND 3", "bounded_attempt_count"),
     (
         "state IN ('PENDING', 'CLAIMED', 'RETRY_WAIT', 'PUBLISHED', 'BLOCKED', 'CANCELLED')",
@@ -39,11 +44,14 @@ OUTBOX_CHECKS = (
         "safe_error_category",
     ),
     (
-        "(kind = 'PROCESS_DOCUMENT' AND purge_document_id IS NULL AND "
+        "(kind = 'PROCESS_DOCUMENT' AND sec_filing_id IS NULL AND purge_document_id IS NULL AND "
         "((state = 'CANCELLED' AND processing_run_id IS NULL) OR "
         "(processing_run_id IS NOT NULL AND processing_run_id = target_id))) OR "
-        "(kind = 'PURGE_DOCUMENT' AND processing_run_id IS NULL AND "
-        "purge_document_id IS NOT NULL AND purge_document_id = target_id)",
+        "(kind = 'PURGE_DOCUMENT' AND sec_filing_id IS NULL AND processing_run_id IS NULL AND "
+        "purge_document_id IS NOT NULL AND purge_document_id = target_id) OR "
+        "(kind = 'SEC_FILING' AND processing_run_id IS NULL AND purge_document_id IS NULL AND "
+        "((state = 'CANCELLED' AND sec_filing_id IS NULL) OR "
+        "(sec_filing_id IS NOT NULL AND sec_filing_id = target_id)))",
         "scoped_target_binding",
     ),
     (
@@ -102,6 +110,12 @@ class OutboxEventRow(Base):
             name="fk_outbox_purge_receipt",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["workspace_id", "sec_filing_id"],
+            ["sec_import_filings.workspace_id", "sec_import_filings.id"],
+            name="fk_outbox_sec_filing",
+            ondelete="RESTRICT",
+        ),
         *(CheckConstraint(expression, name=name) for expression, name in OUTBOX_CHECKS),
         Index("ix_outbox_events_due", "state", "next_attempt_at", "event_id"),
         Index("ix_outbox_events_processing_target", "workspace_id", "processing_run_id"),
@@ -115,6 +129,7 @@ class OutboxEventRow(Base):
     )
     target_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     processing_run_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
+    sec_filing_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     purge_document_id: Mapped[UUID | None] = mapped_column(PG_UUID(as_uuid=True))
     generation: Mapped[int] = mapped_column(Integer, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

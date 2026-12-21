@@ -13,6 +13,29 @@ class ComposeHealthVerificationError(RuntimeError):
     """A static readiness failure that never includes inspected content or credentials."""
 
 
+def require_port_bindings(
+    inspection: Mapping[str, object], *, service: str, expected: Mapping[str, int]
+) -> None:
+    """Check effective Docker bindings, including extra interfaces and anonymous ports."""
+    host = inspection.get("HostConfig")
+    network = inspection.get("NetworkSettings")
+    ports = network.get("Ports") if isinstance(network, dict) else None
+    if (
+        not isinstance(host, dict)
+        or not host.get("NetworkMode")
+        or host["NetworkMode"] == "host"
+        or not isinstance(ports, dict)
+    ):
+        raise ComposeHealthVerificationError(f"Cannot verify isolated {service} network")
+    # Docker represents exposed but unpublished ports with null.
+    actual = {name: bindings for name, bindings in ports.items() if bindings is not None}
+    required = {
+        name: [{"HostIp": "127.0.0.1", "HostPort": str(port)}] for name, port in expected.items()
+    }
+    if actual != required:
+        raise ComposeHealthVerificationError(f"Unexpected {service} host port bindings")
+
+
 def wait_for_service_health(
     compose_command: Sequence[str], *, service: str, environment: Mapping[str, str]
 ) -> None:

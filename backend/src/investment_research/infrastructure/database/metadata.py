@@ -15,6 +15,7 @@ from investment_research.modules.research import (
 )
 from investment_research.modules.research import persistence as _research_persistence
 from investment_research.modules.search import persistence as _search_persistence
+from investment_research.modules.sec import persistence as _sec_persistence
 
 MAPPING_MODULES = (
     _identity_persistence,
@@ -23,6 +24,7 @@ MAPPING_MODULES = (
     _processing_persistence,
     _delivery_persistence,
     _search_persistence,
+    _sec_persistence,
     _research_persistence,
     _conversation_persistence,
     _evidence_persistence,

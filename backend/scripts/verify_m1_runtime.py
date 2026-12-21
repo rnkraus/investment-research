@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from investment_research.infrastructure.acceptance import M1_TEXT_FIXTURE_ANSWER_CASE
 from investment_research.infrastructure.generation.deterministic import M0_0_FIXTURE_ANSWER_CASE
+from scripts.compose_health import ComposeHealthVerificationError, require_port_bindings
 from scripts.docker_secrets import (
     COMPOSE_SECRET_FILES,
     disposable_compose_secret_environment,
@@ -23,6 +24,7 @@ from scripts.verify_m0_runtime import (
     generate_disposable_credential,
     run_command,
 )
+from scripts.verify_parser_isolation import ParserIsolationVerificationError, inspect_service
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY_ROOT = BACKEND_ROOT.parent
@@ -147,7 +149,6 @@ def verify_m1_runtime(*, skip_browser: bool = False) -> int:
     project_name = f"investment-research-m1-check-{run_id}"
     acceptance_image = f"investment-research-m1-acceptance:{run_id}"
     postgres_port = find_available_loopback_port()
-    api_port = find_available_loopback_port()
     web_port = find_available_loopback_port()
     secret_values = {name: generate_disposable_credential() for name in COMPOSE_SECRET_FILES}
     compose_command = [
@@ -173,7 +174,6 @@ def verify_m1_runtime(*, skip_browser: bool = False) -> int:
                 "POSTGRES_DB": POSTGRES_DATABASE,
                 "POSTGRES_USER": POSTGRES_USER,
                 "POSTGRES_PORT": str(postgres_port),
-                "INVESTMENT_RESEARCH_API_PORT": str(api_port),
                 "INVESTMENT_RESEARCH_WEB_PORT": str(web_port),
                 "INVESTMENT_RESEARCH_S3_BUCKET": f"m1-acceptance-{run_id}",
                 "INVESTMENT_RESEARCH_S3_REGION_NAME": "us-east-1",
@@ -188,6 +188,12 @@ def verify_m1_runtime(*, skip_browser: bool = False) -> int:
                 [*compose_command, "up", "--build", "--detach", "--wait", "web", "worker"],
                 environment=compose_environment,
             )
+            for service, ports in (("web", {"3000/tcp": web_port}), ("api", {})):
+                require_port_bindings(
+                    inspect_service(compose_command, service, environment=compose_environment),
+                    service=service,
+                    expected=ports,
+                )
             run_command(
                 "Seed isolated M1 PostgreSQL through the internal tool container",
                 [
@@ -246,6 +252,9 @@ def verify_m1_runtime(*, skip_browser: bool = False) -> int:
             runtime_logs = capture_runtime_logs(compose_command, compose_environment)
             assert_runtime_logs_are_safe(runtime_logs, secret_values)
             print("Automatic M1 PDF and text journey passed.", flush=True)
+        except (ComposeHealthVerificationError, ParserIsolationVerificationError) as error:
+            print(f"M1 network verification failed: {error}", file=sys.stderr)
+            exit_code = 1
         except (SensitiveRuntimeLogError, subprocess.CalledProcessError) as error:
             if isinstance(error, subprocess.CalledProcessError):
                 exit_code = error.returncode or 1

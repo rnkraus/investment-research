@@ -52,6 +52,6 @@ EXPOSE 3000
 STOPSIGNAL SIGTERM
 
 HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=3 \
-    CMD ["/nodejs/bin/node", "-e", "fetch('http://127.0.0.1:3000/', { signal: AbortSignal.timeout(2000) }).then((response) => { if (!response.ok) process.exit(1); }).catch(() => process.exit(1));"]
+    CMD ["/nodejs/bin/node", "-e", "const port = process.env.INVESTMENT_RESEARCH_WEB_PORT ?? '3000'; const host = port === '80' ? '127.0.0.1' : '127.0.0.1:' + port; require('node:http').get('http://127.0.0.1:3000/', { headers: { Host: host }, signal: AbortSignal.timeout(2000) }, res => { res.resume(); if (res.statusCode !== 200) process.exit(1); }).on('error', () => process.exit(1));"]
 
 CMD ["frontend/server.js"]

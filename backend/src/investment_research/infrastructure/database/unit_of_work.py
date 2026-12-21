@@ -1,6 +1,6 @@
 """SQLAlchemy units of work for cross-module application transactions."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Literal
@@ -203,6 +203,8 @@ def create_citable_source_unit_of_work_factory(
 @contextmanager
 def sqlalchemy_capture_unit_of_work(
     session_factory: SessionFactory,
+    *,
+    finalize: Callable[[Session], None] | None = None,
 ) -> Iterator[CaptureUnitOfWork]:
     """Commit all canonical capture records together or roll them all back."""
 
@@ -214,6 +216,8 @@ def sqlalchemy_capture_unit_of_work(
                 processing=SqlAlchemyProcessingRepository(session),
                 outbox=SqlAlchemyOutboxRepository(session),
             )
+            if finalize is not None:
+                finalize(session)
             body_completed = True
     except BaseException as error:
         if body_completed and not isinstance(error, IntegrityError):

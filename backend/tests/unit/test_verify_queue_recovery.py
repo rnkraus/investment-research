@@ -234,6 +234,8 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
         "Verify one due scheduler step through the bounded broker sender",
         "Run one manual repair pass after synthetic cleanup",
         "Start isolated M1 API and worker with default repair scheduler",
+        "Stop isolated default consumers before SEC verification",
+        "Verify offline SEC import and permanent deletion",
         "Remove isolated queue-recovery project and its volumes",
     ]
     assert states == [
@@ -293,7 +295,21 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
     http_label = "Start isolated M1 API and worker with default repair scheduler"
     assert commands[http_label][-2:] == ("api", "worker")
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) in commands[http_label]
+    api_override = str(verify_queue_recovery.COMPOSE_API_LOCAL_FILE)
+    assert api_override not in calls[0][1]
+    assert api_override in commands[http_label]
+    assert api_override in calls[-1][1]
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) not in calls[0][1]
+    stop = commands["Stop isolated default consumers before SEC verification"]
+    assert stop[-3:] == ("stop", "scheduler", "worker")
+    probe = commands["Verify offline SEC import and permanent deletion"]
+    assert str(verify_queue_recovery.COMPOSE_M1_FILE) in probe
+    assert "INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION=1" in probe
+    assert f"{verify_queue_recovery.SEC_IMPORT_PROBE}:/verification-sec-import.py:ro" in probe
+    assert f"{verify_queue_recovery.FIXTURE_PDF}:/verification-fixture.pdf:ro" in probe
+    assert probe[-2:] == ("worker", "/verification-sec-import.py")
+    assert "--no-deps" in probe and "--rm" in probe
+    assert all("sec-live" not in arg for arg in probe)
     assert calls[0][2]["INVESTMENT_RESEARCH_API_PORT"] == "55432"
     rag_mount = (
         f"{verify_queue_recovery.REPOSITORY_ROOT / 'config' / 'rag.toml'}:/config/rag.toml:ro"
@@ -305,6 +321,7 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
             "Publish permanent deletion for the isolated synthetic document",
             "Verify live-fence rejection and expired-execution repair",
             "Purge the isolated expired-execution fixture",
+            "Verify offline SEC import and permanent deletion",
         }:
             assert rag_mount in command
             assert command[command.index(rag_mount) - 1] == "--volume"

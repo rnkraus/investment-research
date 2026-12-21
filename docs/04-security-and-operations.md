@@ -112,11 +112,71 @@ Primary threat scenarios:
 
 M1 has one temporary exception: its fixed server-owned owner context may remain while the complete
 RAG path is developed locally. The host may publish the web entry point only on loopback; backend
-containers may bind inside private Compose networks but must not be directly exposed. The context
+containers bind inside private Compose networks. Direct API publication is limited to the
+explicit loopback development and verification exception below. The context
 must remain behind `IdentityContextProvider`, and all workspace-scoped repositories and negative
 isolation tests still apply. M5 must replace this adapter with OIDC identity, canonical memberships,
 and server-side sessions before staging, shared-network, or public exposure. The exception must
 never be enabled as a production fallback.
+
+**Local HTTP boundary (S1).** FastAPI checks HTTP headers before reading the
+body or resolving application dependencies. Require one direct Host matching
+the configured API listener or published loopback authority. Support
+`localhost`, `127.0.0.1`, `[::1]`, an explicitly configured local bind address
+and, inside Compose, `api` on the internal API port. Never infer trust from
+forwarding headers or a wildcard bind. Only the test environment also accepts
+the matching in-process test authority or ephemeral loopback test listener.
+
+An Origin, when present, must occur once and exactly identify an HTTP loopback
+web origin on `INVESTMENT_RESEARCH_WEB_PORT` (default 3000). Set that port
+to the actual web listener when developing on another port. FastAPI rejects
+null, empty, foreign and ambiguous origins with HTTP 403.
+
+**Local browser writes (S2).** For methods other than GET, HEAD and OPTIONS,
+the shared web client uses same-origin fetch and sets `X-Research-Request: 1`.
+FastAPI requires exactly one such header on requests with Origin. If present,
+Sec-Fetch-Site must occur once and equal `same-origin`. Requests with Referer
+or any Sec-Fetch metadata must include Origin. Reject violations with HTTP 403
+before reading the body, including multipart uploads. Keep cross-origin CORS
+disabled and never inject the marker at the proxy.
+
+Local scripts without Origin, Referer or Fetch Metadata remain supported.
+Requests stripped of all three signals are indistinguishable from these
+clients. The marker is public and does not authenticate callers or replace
+session-level CSRF protection.
+
+**Compose port isolation (S3).** The default and provider-backed stacks publish
+only the web service on loopback. Next.js forwards API traffic to `api:8000`
+on the frontend network. Setting `INVESTMENT_RESEARCH_API_PORT` alone cannot
+publish FastAPI. Only the explicit `compose.api-local.yaml` override maps
+that port on 127.0.0.1 and passes it to the API as
+`INVESTMENT_RESEARCH_PUBLISHED_API_PORT` for host development and isolated
+HTTP verification. Remove the mapping after use as described in the
+[development guide](development.md#run-locally).
+
+**Web entry point (S4).** The Next.js Proxy checks the direct Host on pages
+and API requests before the external API rewrite replaces it with the
+internal service authority. Accept only `localhost`, `127.0.0.1` or `[::1]`
+on the configured public web port (omit port 80). A supplied Origin must
+match that same HTTP authority, including the loopback alias. Neither the
+reconstructed URL nor forwarding headers grant access. Reject mismatches
+with a non-cacheable 403. The proxy uses the headers exposed by Next.js,
+not the raw HTTP stream. It does not read the body or inject a write marker.
+FastAPI still enforces S1 and S2 independently.
+
+The health probe and isolated acceptance clients connect on the internal
+web port but send the published loopback authority. No internal service
+name or test-only host is allowed by the web proxy.
+
+**Regression checks (S5).** CI checks rendered Compose bindings for the default,
+provider-backed and explicit API configurations. The queue recovery probe checks
+the running API's opt-in loopback binding. The M1 verifier checks the actual
+web binding and absence of API publication before seeding. Its Chromium suite
+requires a foreign form submission to stop at Next.js and an unmarked
+same-origin write to stop at FastAPI. The same invalid payload with the marker
+must reach request validation without creating a document. A separate
+`next dev` test uses a loopback fixture to check that rejected requests never
+reach the rewrite target. See the [verification commands](development.md#verify-changes).
 
 For a public deployment, use secure cookies or short-lived tokens, strict redirect and CORS rules, CSRF protection where applicable, security headers, and rate limits.
 

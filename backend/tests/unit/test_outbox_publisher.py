@@ -17,9 +17,11 @@ from investment_research.infrastructure.queue.celery import (
     PROCESS_DOCUMENT_TASK_NAME,
     PURGE_DOCUMENT_TASK_NAME,
     REPAIR_OUTBOX_TASK_NAME,
+    SEC_FILING_TASK_NAME,
 )
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
 from investment_research.infrastructure.queue.outbox_transport import BrokerOperation
+from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.delivery.ports import (
     OutboxPublicationInvalidError,
     OutboxPublicationUnavailableError,
@@ -200,10 +202,12 @@ def test_purge_publisher_checks_identity_before_starting_helper(
     )
 
 
-@pytest.mark.parametrize("purge", [False, True])
+@pytest.mark.parametrize(
+    "task_name", [PROCESS_DOCUMENT_TASK_NAME, PURGE_DOCUMENT_TASK_NAME, SEC_FILING_TASK_NAME]
+)
 def test_transport_uses_one_connection_and_disables_celery_retries(
     monkeypatch: pytest.MonkeyPatch,
-    purge: bool,
+    task_name: str,
 ) -> None:
     application = Mock()
     application.__enter__ = Mock(return_value=application)
@@ -212,11 +216,15 @@ def test_transport_uses_one_connection_and_disables_celery_retries(
     application.connection_for_write.return_value.__enter__ = Mock(return_value=connection)
     application.connection_for_write.return_value.__exit__ = Mock(return_value=False)
     monkeypatch.setattr(outbox_transport, "create_celery_app", Mock(return_value=application))
-    job = (
-        DocumentPurgeJobV1.create(workspace_id=uuid4(), document_id=uuid4())
-        if purge
-        else make_job()
-    )
+    job: ProcessingJobV1 | DocumentPurgeJobV1 | SecFilingJobV1
+    if task_name == SEC_FILING_TASK_NAME:
+        job = SecFilingJobV1(
+            schema_version="sec-filing.v1", workspace_id=uuid4(), filing_id=uuid4(), generation=2
+        )
+    elif task_name == PURGE_DOCUMENT_TASK_NAME:
+        job = DocumentPurgeJobV1.create(workspace_id=uuid4(), document_id=uuid4())
+    else:
+        job = make_job()
     request = BrokerOperation(
         operation="publish",
         broker_url=SecretStr(SYNTHETIC_BROKER_URL),
@@ -224,11 +232,16 @@ def test_transport_uses_one_connection_and_disables_celery_retries(
         deadline=monotonic() + 2,
         job=job,
     )
-    assert outbox_transport.execute_operation(request) == 0
-    application.send_task.assert_called_once()
-    assert application.send_task.call_args.args == (
-        PURGE_DOCUMENT_TASK_NAME if purge else PROCESS_DOCUMENT_TASK_NAME,
+    assert (
+        outbox_transport.execute_operation(
+            BrokerOperation.model_validate(
+                request.model_dump(mode="python") | {"job": job.model_dump(mode="json")}
+            )
+        )
+        == 0
     )
+    application.send_task.assert_called_once()
+    assert application.send_task.call_args.args == (task_name,)
     assert application.send_task.call_args.kwargs["task_id"] == job.idempotency_key
     arguments = application.send_task.call_args.kwargs
     assert arguments["connection"] is connection

@@ -24,11 +24,11 @@ from investment_research.infrastructure.generation.deterministic import (
 )
 from investment_research.modules.search.archive import ArchiveSearchResult
 from tests.acceptance.research_stream import parse_answer_events
+from tests.acceptance.web_client import web_client
 
 FIXTURE_PDF = Path("/verification-fixture.pdf")
 FIXTURE_TEXT = Path("/verification-text-fixture.txt")
 RUNTIME_ACCEPTANCE_ENVIRONMENT = "INVESTMENT_RESEARCH_M1_RUNTIME_ACCEPTANCE"
-RUNTIME_WEB_ORIGIN = "http://web:3000"
 EXPECTED_PDF_PUBLICATION_TIME = "2026-02-19T00:00:00Z"
 EXPECTED_TEXT_PUBLICATION_TIME = "2026-07-22T00:00:00Z"
 EXPECTED_PDF_CITATION_PAGE = 2
@@ -237,7 +237,7 @@ def test_complete_m1_runtime_journey_is_searchable_and_evidence_grounded() -> No
     text_evidence_start = text_value.index(M1_TEXT_FIXTURE_ANSWER_CASE.evidence_text)
     text_evidence_end = text_evidence_start + len(M1_TEXT_FIXTURE_ANSWER_CASE.evidence_text)
 
-    with httpx2.Client(base_url=RUNTIME_WEB_ORIGIN, timeout=15.0) as client:
+    with web_client(timeout=15.0) as client:
         page_response = client.get("/")
         assert page_response.status_code == 200
         assert "Investment Research Archive" in page_response.text

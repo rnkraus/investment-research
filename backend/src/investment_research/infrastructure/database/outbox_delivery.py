@@ -7,6 +7,10 @@ from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
+from investment_research.infrastructure.database.sec_execution import (
+    fail_undeliverable,
+    recover_expired_filing,
+)
 from investment_research.modules.delivery.budget import validate_target_limit
 from investment_research.modules.delivery.domain import (
     OUTBOX_MAX_ATTEMPTS,
@@ -37,6 +41,7 @@ from investment_research.modules.documents.persistence import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.persistence import ProcessingRunRow
+from investment_research.modules.sec.persistence import SecImportFilingRow, SecImportItemRow
 
 
 class SqlAlchemyOutboxDeliveryRepository:
@@ -48,11 +53,13 @@ class SqlAlchemyOutboxDeliveryRepository:
         *,
         maximum_processing_attempts: int | None = None,
         enable_purge_repair: bool = False,
+        enable_sec_delivery: bool = False,
     ) -> None:
         if maximum_processing_attempts is not None and maximum_processing_attempts < 1:
             raise ValueError("maximum_processing_attempts must be positive")
         self._session = session
         self._enable_purge_repair = enable_purge_repair
+        self._enable_sec_delivery = enable_sec_delivery
         self._maximum_processing_attempts = maximum_processing_attempts
 
     def list_unstarted_candidates(
@@ -347,7 +354,82 @@ class SqlAlchemyOutboxDeliveryRepository:
             purge = self._claim_due_purge(context, now=now)
             if purge is not None:
                 return purge
-        return self._claim_due(context, now=now)
+        processing = self._claim_due(context, now=now)
+        if processing is not None or not self._enable_sec_delivery:
+            return processing
+        return self._claim_due_sec(context, now=now)
+
+    def _claim_due_sec(self, context: WorkspaceContext, *, now: datetime) -> OutboxEvent | None:
+        """Reserve only current, unclaimed filings with confirmed pending items."""
+        recover_expired_filing(self._session, context, now)
+        event = OutboxEventRow
+        filing = SecImportFilingRow
+        item = SecImportItemRow
+        pending = (
+            select(item.position)
+            .where(
+                item.workspace_id == filing.workspace_id,
+                item.job_id == filing.job_id,
+                item.cik == filing.cik,
+                item.accession_number == filing.accession_number,
+                item.status.in_(("PENDING", "RETRY_WAIT")),
+            )
+            .exists()
+        )
+        cutoff = now - timedelta(seconds=OUTBOX_UNSTARTED_GRACE_SECONDS)
+        candidate = self._session.execute(
+            select(event, filing)
+            .join(
+                filing,
+                and_(
+                    filing.workspace_id == event.workspace_id,
+                    filing.id == event.sec_filing_id,
+                    filing.generation == event.generation + 1,
+                ),
+            )
+            .where(
+                event.workspace_id == context.workspace_id,
+                event.kind == OutboxKind.SEC_FILING,
+                self._latest_generation(),
+                filing.lease_token.is_(None),
+                pending,
+                or_(
+                    self._due(now),
+                    event.state == OutboxState.BLOCKED,
+                    and_(
+                        event.state == OutboxState.PUBLISHED,
+                        event.published_at <= cutoff,
+                    ),
+                ),
+            )
+            .order_by(
+                func.coalesce(event.next_attempt_at, event.lease_expires_at, event.published_at),
+                event.event_id,
+            )
+            .limit(1)
+            .with_for_update(skip_locked=True)
+            .execution_options(populate_existing=True)
+        ).one_or_none()
+        if candidate is None:
+            return None
+        row: OutboxEventRow
+        target: SecImportFilingRow
+        row, target = candidate
+        if row.state is OutboxState.BLOCKED:
+            fail_undeliverable(self._session, target)
+            return row.to_domain()
+        if row.state is OutboxState.PUBLISHED:
+            published = row.to_domain()
+            if target.generation - target.delivery_start >= OUTBOX_MAX_GENERATIONS - 1:
+                blocked = published.block_exhausted_recovery(now=now)
+                self._store(row, blocked)
+                fail_undeliverable(self._session, target)
+                return blocked
+            successor = published.redeliver_unstarted(now=now)
+            target.generation += 1
+            row = OutboxEventRow(**successor.model_dump(), sec_filing_id=target.id)
+            self._session.add(row)
+        return self._reserve(row, now=now)
 
     @staticmethod
     def _due(now: datetime) -> ColumnElement[bool]:

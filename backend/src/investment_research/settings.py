@@ -58,6 +58,7 @@ from investment_research.settings_models import (
     RuntimeLocation,
     RuntimeSettings,
     S3Settings,
+    SecClientSettings,
     WorkerSettings,
 )
 
@@ -111,6 +112,7 @@ __all__ = (
     "RuntimeLocation",
     "RuntimeSettings",
     "S3Settings",
+    "SecClientSettings",
     "WorkerSettings",
     "get_api_settings",
     "get_parser_settings",
@@ -121,6 +123,7 @@ __all__ = (
     "load_outbox_repair_settings",
     "load_parser_settings",
     "load_scheduler_settings",
+    "load_sec_client_settings",
     "load_worker_settings",
 )
 
@@ -423,6 +426,15 @@ def load_database_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> Database
     return DatabaseSettings.model_validate(_database_runtime_values(_read_local_values(env_file)))
 
 
+def load_sec_client_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> SecClientSettings:
+    """Prefer the process contact and fall back to the local project file."""
+    key = "INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL"
+    contact = environ.get(key)
+    if contact is None:
+        contact = _read_local_values(env_file).get(key)
+    return SecClientSettings(contact_email=contact or "")
+
+
 def load_scheduler_settings() -> QueueSettings:
     """Read only runtime/broker process values; never load local files or other secret groups."""
 
@@ -508,6 +520,10 @@ def load_api_settings(
             "127.0.0.1",
         ),
         "api_port": _configuration_value("INVESTMENT_RESEARCH_API_PORT", file_values, "8000"),
+        "published_api_port": _configuration_value(
+            "INVESTMENT_RESEARCH_PUBLISHED_API_PORT", file_values
+        ),
+        "web_port": _configuration_value("INVESTMENT_RESEARCH_WEB_PORT", file_values, "3000"),
         "max_upload_bytes": _configuration_value(
             "INVESTMENT_RESEARCH_MAX_UPLOAD_BYTES",
             file_values,
