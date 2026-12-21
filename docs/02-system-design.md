@@ -141,6 +141,18 @@ Required behavior:
 - Optional enrichment failure does not make successfully indexed content unavailable.
 - Exact duplicate detection preserves separate provenance rather than silently dropping an import.
 
+### Planned SEC HTML text import
+
+For selected SEC HTML the planned worker stages a bounded transfer and verifies
+admission before immutable capture. The isolated Selectolax extractor produces
+ordered text blocks and content-free diagnostics under the
+[versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification).
+Validate response, original digest, processing identity and block offsets
+before publishing. Hold review results and failures out of retrieval.
+Production HTML remains disabled pending the
+[SEC rollout gates](17-sec-edgar-implementation-plan.md#steps).
+Existing PDF and pasted-text paths remain unchanged.
+
 ### Cross-store consistency
 
 PostgreSQL and Pinecone do not use distributed transactions.

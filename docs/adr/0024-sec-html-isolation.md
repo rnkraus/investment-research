@@ -1,7 +1,8 @@
 # ADR-0024 — Isolate SEC HTML and cite an inert source view
 
-**Status:** Proposed for P3.1 Steps 5–7. Block 5.13.3 specifies the capture
-policy for Step 6. Product HTML import remains disabled.
+**Status:** Approved in P3.1 block 6.2 for gated implementation. The
+[versioned text contract](#block-level-original-verification) supersedes
+the B+ byte-range design from 6.1.29–32. Product HTML import remains disabled.
 
 ## Context
 
@@ -22,7 +23,7 @@ require a separate browser security boundary. Parsing inside the credentialed
 worker exposes its privileges to complex inputs. Flattening filings to pasted
 text loses cell context and the connection to the captured bytes.
 
-## Proposed decision
+## Step 6 design
 
 ### Admission and capture
 
@@ -98,7 +99,7 @@ same scoped source/version transaction. For unchanged input the two pairs
 must agree and the range must be absent. Discard transfer staging on every
 exit. Do not retain a second raw object, script path or cookies. The raw
 digest records the observation but cannot reconstruct discarded bytes.
-Use original coordinates for all parser mappings and citation replay.
+Keep transfer coordinates separate from the canonical text offsets used for citations.
 Reprocess from stored bytes without applying the delivery rule again.
 Purge the associated provenance with its source.
 
@@ -121,28 +122,135 @@ configuration versions, block order, text ranges, cell references and aggregate
 counts, and accepts only a complete valid result. Return safe failure categories
 without raw input, parser exceptions or source text in logs and traces.
 
+### Parser design for block 6.2
+
+The isolated [extractor](../../backend/src/investment_research/infrastructure/parsing/sec_html.py)
+uses Selectolax 1.0.2 with Lexbor for HTML5 tree construction. Pin the
+native dependency, audit upgrades and repeat extraction controls on change.
+The 6.1.33 allowlists missed entire documents. Tolerate unfamiliar wrappers
+and formatting while retaining strict admission, resource and output controls.
+Chromium remains an isolated QA reference only. No library may fetch resources.
+
+Parse UTF-8 strictly after bounded envelope handling. Walk the repaired DOM
+in order. Skip technical subtrees, hidden facts, hidden attributes, display
+none and zero opacity. Track inherited visibility, transparent color and
+zero font size separately. Preserve visible inline XBRL, including ix:exclude
+and visible references to hidden facts, without following references.
+Record excluded nodes by reason and warnings without content. CSS heuristics
+cannot certify visibility. Stylesheet risks, unresolved style effects,
+mostly excluded text, empty output or sparse output (under one visible
+character per 1,000 bytes for inputs of at least 4 KiB) require review.
+Unknown wrappers and omitted images warn. Failures return no blocks.
+Neither review nor failure qualifies for automatic indexing.
+
+The approved 6.2.2 revisions use `sec-text-v3.3/selectolax-1.0.2`.
+Allow ordinary text indents up to 72 pt, 96 px, 1 in or 6 em/rem.
+Negative values require sufficient same-unit left padding or margin on
+the element. Ambiguous spacing requires review. A bounded two-axis
+translation alone warns without requiring review only when its entire
+subtree contributes no non-whitespace text. Retain all other exclusions.
+The [live evaluation](../17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate)
+uses a separate browser policy. Its metadata checks do not authorize import.
+
+These are extraction controls, not admission. Before activating the private
+protocol, verify strict media, framing and active-content checks independently
+of HTML5 tree repair, including discarded nodes and malformed input.
+
+#### Private v3 operations
+
+Extend the [existing transport](./0006-credential-free-parser-runtime.md)
+with a proposed private `POST /internal/v3/parse` for `text/html` bytes only.
+Keep v1/v2 routes, schemas and media checks unchanged. Use a strict ASCII
+JSON metadata header with protocol, operation, parser, configuration, policy
+versions, effective limits and input size and SHA-256. Include index size
+only for admission. No archive IDs, URLs, filenames, credentials or caller
+paths. Reject duplicate or unknown fields and mismatched versions or hashes.
+
+| Operation | Input | Successful bounded JSON result |
+| --- | --- | --- |
+| `admit` (6.3) | Staged transfer | Validate under `sec-html-v1`. Return both size/hash pairs, action and optional transfer exclusion range only. |
+| `extract` (6.3–6.4) | Integrity-checked original | Return ordered blocks, diagnostics and the versioned binding below. |
+
+Require complete results bound to operation, fingerprints and versions.
+The worker validates status, counts, cell positions, monotonic ranges and
+recomputed text hashes. Reject redirects, partial or stale responses and
+unknown failures. Digests do not authenticate a compromised parser.
+
+#### Initial HTML ceilings
+
+These are test ceilings for Step 6. Apply lower configured or remaining
+budgets first. Never enlarge PDF/text limits to fit HTML.
+
+| Resource | Ceiling |
+| --- | --- |
+| Transfer and original | 4 MiB each, additionally subject to ADR-0022. Count the delivery element against the transfer ceiling. Framing inspection is limited to 4 KiB at each end. |
+| Extraction traversal | 100,000 visited DOM nodes including excluded nodes, depth 64, 64 DOM attributes per tag, 1,024 bytes per inline style. The native DOM is built first, so process limits must also protect construction. |
+| Tables | 256 tables, 20,000 cells and 20,000 total expanded slots, span 1–99 per axis as in the probe. Bound products and sums before allocation. No grid expansion needed for literal text. |
+| Text | 20,000 candidate blocks including exclusions, 4,000 Unicode code points per canonical block and 2,000,000 total per pass. Count candidate text before local exclusions. No clipping. |
+| Wire | 1,024 metadata bytes. Admission and safe errors at most 4 KiB. Extraction at most 64 KiB + 512 bytes per allowed block + 6 bytes per allowed code point using UTF-8 JSON with literal non-ASCII characters. Bound serialized bytes before sending and before decoding. |
+| Isolation | Existing local parser container, 1 CPU, 640 MiB and 64 processes. Share the existing two child slots across versions. At most 20 seconds per child and 30 seconds per worker call, shortened by applicable deadlines. Terminate and reap on timeout. |
+
+Retain non-root, read-only filesystem, bounded temporary storage, dropped
+capabilities and private parser network requirements from ADR-0006. Verify
+limits at the boundary and one over, concurrent peak memory, cancellation,
+and network and credential isolation in the real container before live use.
+
+#### Capture and recovery
+
+Extend the [SEC capture unit of work](../../backend/src/investment_research/infrastructure/database/sec_capture.py)
+with a distinct HTML input. Hold no database locks over transfer, parser
+or storage I/O. After admission the worker checks the transfer digest,
+policy and narrow suffix range, copies the approved bytes and recomputes
+the original digest and size before immutable storage. Recheck the source
+claim, lease and deletion fence at finalization. Commit scoped provenance,
+both fingerprints, document/version and artifact metadata, source and
+issuer links, item outcome and one durable processing intent together in
+PostgreSQL. Settle actual transfer consumption exactly once on every path.
+
+The object write precedes this transaction. On uncertain commit reconcile
+under the source fence before retry or compensation. Delete only the exact
+unreferenced object after confirmed rollback. Retain unresolved objects
+for reconciliation. Apply [first-capture reuse](./0023-sec-document-identity.md#html-transfer-differences-and-recovery)
+and purge rules. Clear private staging on every exit. Extraction failures
+after commit affect processing state only. Retry from the retained original
+without fetching again or applying delivery removal twice.
+
+### Block-level original verification
+
+For SEC HTML, extend [ADR-0009](./0009-stable-source-anchors.md) to
+`HTML_BLOCK` without a page number. Preserve the immutable original and
+its SHA-256. Bind an immutable extraction to workspace, document version,
+processing run, original digest, parser/library and normalization version.
+Each block has a run-local ID, zero-based ordinal, kind, text and text digest.
+Extraction emits ordinals before persistence assigns IDs. Use one LF between
+blocks for document offsets. The separator is never a citation target.
+Split overlong paragraphs at the last normalized space within the limit.
+Mark subsequent pieces with `continues_paragraph`. Replacing the LF before
+each continuation with one space reconstructs the normalized paragraph
+without changing offsets. Preserve this distinction in the future protocol
+and storage. Never split inside a word or silently truncate a cell. Reject
+oversized unsplittable blocks. All pieces count toward the output limits.
+
+Decode entities once, collapse ASCII HTML whitespace and NBSP to a space,
+trim those spaces, and retain punctuation, case, signs and digits. Inline
+fragments add no separator. A line break contributes whitespace. Use the
+existing paragraph, heading, list item and table kinds. Separate physical
+cells, counting empty cells in one-based table/row/cell positions. Never
+invent Markdown, infer financial relationships or expand spans. Ambiguous
+nested tables fail. Gaps can split a cell into distinct text fragments.
+
+Require exact equality between the quotation and the stored block slice
+at half-open Unicode code-point offsets. Validate bounds and the full
+run and source binding on the server. Never search another block, chunk
+or newer run for a replacement. This proves quotation fidelity to the
+versioned extraction. It cannot prove browser visibility, perfect extraction
+or semantic support. Original byte offsets and a second production reader
+are no longer required. Keep quality comparisons separate from evidence.
+
 ### Evidence and display
 
-- Extract a deterministic reading order from supported document content.
-  Exclude scripts, styles, templates, embedded objects, hidden facts, XBRL
-  headers, resources and other non-display data. Preserve displayed inline
-  values without adding hidden duplicates or applying financial transformations.
-  Define decoding, whitespace, entity, visibility and continuation rules with
-  fixtures. Reject unsupported or ambiguous visibility and table mappings
-  instead of guessing. Financial normalization belongs to P3.4.
-- Persist an immutable ordered block representation for each parsed version
-  and run. Introduce a discriminated `HTML_BLOCK` locator with no page number.
-  Bind it to the exact document version, processing run and block ID. Retain
-  source byte ranges for contributing tokens and the versioned transformation
-  mapping so replay against the original can reproduce the block. Byte ranges
-  are provenance only. Preserve [ADR-0009](./0009-stable-source-anchors.md)
-  half-open Unicode code-point offsets relative to the stored block for evidence.
-  Require `exact_text == block.text[start:end]`. Never locate citations by
-  searching for the first matching string or reparsing a live SEC page.
-- Keep table identity, row, column, spans, applicable header references and
-  units tied to source blocks. Include relevant headers and period context in
-  the viewer. Cite their own spans when needed to support a claim. Never
-  concatenate inferred labels into an alleged verbatim quote.
+- Keep source order and block boundaries. Do not stitch across excluded
+  regions, hidden facts or disconnected XBRL continuations.
 - Return scoped typed data through FastAPI. Build the viewer with application
   components and escaped text nodes. No raw HTML response, iframe, HTML
   injection, direct storage link, embedded resource or source-controlled URL.
@@ -185,15 +293,15 @@ without raw input, parser exceptions or source text in logs and traces.
    through the real import path with external AI and indexing disabled.
    Clean up test state and keep product HTML access closed.
 3. **Step 7** proves exact citation replay, repeated text, supplementary Unicode,
-   entities, merged cells, periods, units, reprocessing, workspace isolation
-   and deletion. Browser tests must show no source-driven navigation, requests
+   entities, block exclusions, cell boundaries, reprocessing, workspace
+   isolation and deletion. Browser tests must show no source-driven navigation, requests
    or execution, including escaped markup displayed as text. Test direct
    original access too. Enable SEC HTML only after explicit scope and security
    approval, compatible storage and API migrations, and all gates pass.
 
 The inert view sacrifices original layout and interactive features. The benefit
 is a reproducible evidence surface with no need to run SEC-provided markup.
-No library, dependency or parser implementation is selected here.
+Selectolax adds native parsing code to the isolated processing path.
 
 ## References
 

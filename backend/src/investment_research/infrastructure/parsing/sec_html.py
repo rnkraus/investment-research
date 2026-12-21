@@ -1,0 +1,455 @@
+"""SEC HTML extraction candidate for the isolated child. No admission or I/O."""
+
+import re
+from collections import Counter
+from dataclasses import dataclass, field
+from hashlib import sha256
+from typing import Literal
+
+from selectolax import __version__
+from selectolax.lexbor import LexborHTMLParser, LexborNode
+
+from investment_research.modules.processing.domain import StructureBlockType as Kind
+
+from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
+
+VERSION = f"sec-text-v3.3/selectolax-{__version__}"
+_BLOCK_LIMIT = 4000
+MAX_BYTES = 4 * 1024 * 1024
+_META_DIRECTIVES = {
+    "content-type",
+    "refresh",
+    "content-security-policy",
+    "content-language",
+    "default-style",
+    "x-ua-compatible",
+    "set-cookie",
+}
+
+
+def _media_shape(content: str) -> str:
+    """Report only fixed forms. No detected encoding changes the decoder."""
+    media, separator, params = content.lower().partition(";")
+    if media.strip() != "text/html":
+        return "missing_media" if not media.strip() else "other_media"
+    if not separator:
+        return "html_no_charset"
+    key, _, value = params.partition("=")
+    if key.strip() != "charset":
+        return "html_other_parameters"
+    charset = value.strip()
+    if charset == "utf-8":
+        return "html_utf8"
+    if charset in {"ascii", "us-ascii"}:
+        return "html_ascii"
+    if charset in {"'utf-8'", '"utf-8"', "utf8", "utf-8;"}:
+        return "html_utf8_variant"
+    return "html_other_charset"
+
+
+def _directive(tag: str, value: str | None) -> str:
+    """Classify a DOM attribute without retaining its value or meta content."""
+    if tag != "meta":
+        return "non_meta"
+    name = (value or "").strip(" \t\r\n\f").lower()
+    if not name:
+        return "empty"
+    return name if name in _META_DIRECTIVES else "other"
+
+
+_SPACE = re.compile(r"[ \f\t\r\n\u00a0]+")
+_ENVELOPE = re.compile(
+    rb"\s*<document>\s*"
+    rb"(?:<type>[A-Z0-9./-]{1,32}\r?\n<sequence>[0-9]{1,10}\r?\n"
+    rb"<filename>[A-Z0-9_.-]{1,255}\r?\n(?:<description>[^\x00-\x1f<>\x7f-\xff]{1,512}\r?\n)?)?"
+    rb"<text>\s*",
+    re.I,
+)
+_TRAILER = re.compile(rb"</html>(\s*</text>\s*</document>\s*)\Z", re.I)
+_BLOCKS = set(
+    [
+        "p",
+        "div",
+        "section",
+        "article",
+        "aside",
+        "header",
+        "footer",
+        "address",
+        "center",
+        "blockquote",
+        "pre",
+        "main",
+        "hr",
+        "ul",
+        "ol",
+        "dl",
+        "dt",
+        "dd",
+        "figure",
+        "figcaption",
+        "caption",
+        "table",
+        "tr",
+        "td",
+        "th",
+    ]
+)
+_HEADINGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
+_INLINE = set(
+    [
+        "html",
+        "head",
+        "body",
+        "span",
+        "a",
+        "em",
+        "b",
+        "strong",
+        "i",
+        "u",
+        "s",
+        "small",
+        "sup",
+        "sub",
+        "font",
+        "br",
+        "wbr",
+        "label",
+        "tbody",
+        "thead",
+        "tfoot",
+        "col",
+        "colgroup",
+        "style",
+        "title",
+        "link",
+        "meta",
+        "template",
+        "noscript",
+        "img",
+        "ix:header",
+        "ix:hidden",
+        "ix:references",
+        "ix:resources",
+        "ix:nonfraction",
+        "ix:nonnumeric",
+        "ix:exclude",
+        "ix:continuation",
+        "ix:footnote",
+        "ix:fraction",
+    ]
+)
+type Position = tuple[int, int, int]
+type Status = Literal["SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED", "FAILED"]
+
+
+@dataclass(frozen=True, slots=True)
+class TextBlock:
+    ordinal: int
+    kind: Kind
+    start_character: int
+    end_character: int
+    text: str = field(repr=False)
+    cell: Position | None
+    continues_paragraph: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Diagnostics:
+    input_bytes: int
+    nodes: int
+    text_nodes: int
+    included_nodes: int
+    excluded: tuple[tuple[str, int], ...]
+    warnings: tuple[tuple[str, int], ...]
+    css_reasons: tuple[tuple[str, int], ...]
+    http_equiv: tuple[tuple[str, int], ...]
+    utf8_head_meta: int
+    content_types: tuple[tuple[str, int], ...]
+    candidates: int
+    output_characters: int
+    output_blocks: int
+    failure: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Extraction:
+    status: Status
+    original_sha256: str
+    blocks: tuple[TextBlock, ...]
+    diagnostics: Diagnostics
+    version: str = VERSION
+
+
+class _RejectedError(Exception):
+    """Only fixed, non-content reason codes may leave the child."""
+
+
+def _check(valid: bool, code: str) -> None:
+    if not valid:
+        raise _RejectedError(code)
+
+
+def _payload(source: bytes) -> str:
+    _check(0 < len(source) <= MAX_BYTES, "size")
+    _check(b"\x00" not in source, "encoding")
+    header = _ENVELOPE.match(source, 0, 4096)
+    if header:
+        trailer = _TRAILER.search(source, max(0, len(source) - 4096))
+        if not trailer:
+            raise _RejectedError("envelope")
+        source = source[header.end() : trailer.start(1)]
+    text = source.decode("utf-8-sig")
+    _check(
+        not re.search(
+            r"<(?:/?document\b|script\b|!entity\b|!doctype\b(?!\s+html\s*>))", text, re.I
+        ),
+        "unsafe_framing",
+    )
+    if text.lstrip().startswith("<?"):
+        declaration = re.match(
+            r"""\s*<\?xml\s+version\s*=\s*['"]1\.0['"]"""
+            r"""(?:\s+encoding\s*=\s*['"](utf-?8|(?:us-)?ascii)['"])?"""
+            r"""(?:\s+standalone\s*=\s*['"](?:yes|no)['"])?\s*\?>""",
+            text[:512],
+            re.I,
+        )
+        if not declaration or ("ascii" in declaration[0].lower() and not source.isascii()):
+            raise _RejectedError("declaration")
+        text = text[declaration.end() :]
+    return text
+
+
+def _span(value: str | None) -> int:
+    if not value or not re.fullmatch(r"[1-9][0-9]?", value):
+        raise _RejectedError("span")
+    return int(value)
+
+
+class _Reader:
+    def __init__(self) -> None:
+        self.nodes = self.text_nodes = self.included = self.characters = self.candidates = 0
+        self.tables = self.cells = self.slots = self.row = self.column = 0
+        self.excluded: Counter[str] = Counter()
+        self.warnings: Counter[str] = Counter()
+        self.css_reasons: Counter[str] = Counter()
+        self.http_equiv: Counter[str] = Counter()
+        self.utf8_head_meta = 0
+        self.content_types: Counter[str] = Counter()
+        self.blocks: list[TextBlock] = []
+        self.parts: list[str] = []
+        self.kind = Kind.PARAGRAPH
+        self.cell: Position | None = None
+        self.review = False
+        self.visible_chars = 0
+        self.excluded_chars = 0
+
+    def warn(self, reason: str, *, review: bool = True) -> None:
+        self.warnings[reason] += 1
+        self.review |= review
+
+    def flush(self) -> None:
+        if not self.parts:
+            return
+        text = _SPACE.sub(" ", "".join(self.parts)).strip(" ")
+        self.parts.clear()
+        if not text.strip():
+            return
+        # A continuation replaces one normalized space with the block separator.
+        # Search bounded windows in the same string, without copying its entire tail.
+        pos = 0
+        while len(text) - pos > _BLOCK_LIMIT:
+            _check(self.kind == Kind.PARAGRAPH and self.cell is None, "block_characters")
+            end = text.rfind(" ", pos, pos + _BLOCK_LIMIT + 1)
+            _check(end > pos, "block_characters")
+            self.append_block(text[pos:end], continued=pos > 0)
+            pos = end + 1
+        self.append_block(text[pos:], continued=pos > 0)
+
+    def append_block(self, text: str, *, continued: bool) -> None:
+        _check(bool(text.strip()) and len(text) <= _BLOCK_LIMIT, "block_characters")
+        _check(len(self.blocks) < 20000, "blocks")
+        start = self.blocks[-1].end_character + 1 if self.blocks else 0
+        _check(start + len(text) <= 2000000, "output_characters")
+        self.blocks.append(
+            TextBlock(
+                len(self.blocks), self.kind, start, start + len(text), text, self.cell, continued
+            )
+        )
+
+    def text(self, value: str, visibility: Visibility) -> None:
+        self.text_nodes += 1
+        self.characters += len(value)
+        _check(self.characters <= 2000000, "characters")
+        reason = visibility.reason
+        if reason:
+            self.excluded[reason] += 1
+            self.excluded_chars += len(value.strip())
+            if value.strip():
+                self.flush()
+            return
+        self.included += 1
+        self.visible_chars += len(value.strip())
+        self.parts.append(value)
+
+    def structure(self, tag: str, attrs: dict[str, str | None], in_table: bool) -> None:
+        if tag == "table":
+            _check(not in_table, "nested_table")
+            self.tables += 1
+            _check(self.tables <= 256, "tables")
+            self.row = 0
+        if tag == "tr":
+            self.row += 1
+            self.column = 0
+        if tag in {"td", "th"}:
+            self.cells += 1
+            self.column += 1
+            self.slots += _span(attrs.get("rowspan", "1")) * _span(attrs.get("colspan", "1"))
+            _check(self.cells <= 20000 and self.slots <= 20000, "cells")
+            self.cell = (self.tables, self.row, self.column)
+            self.kind = Kind.TABLE
+        elif tag in _HEADINGS:
+            self.kind = Kind.HEADING
+        elif tag == "li":
+            self.kind = Kind.LIST_ITEM
+        elif tag in _BLOCKS and self.kind != Kind.LIST_ITEM:
+            self.kind = Kind.PARAGRAPH
+
+    def walk(self, node: LexborNode, parent: Visibility, depth: int, in_table: bool) -> None:
+        self.nodes += 1
+        _check(self.nodes <= 100000, "nodes")
+        _check(depth <= 64, "depth")
+        tag = node.tag or ""
+        if tag == "-text":
+            self.text(node.text_content or "", parent)
+            return
+        if tag == "-comment":
+            return
+        attrs = node.attributes
+        _check(len(attrs) <= 64, "attributes")
+        _check(len((attrs.get("style") or "").encode()) <= 1024, "style")
+        if "http-equiv" in attrs:
+            directive = _directive(tag, attrs["http-equiv"])
+            self.http_equiv[directive] += 1
+            if directive == "content-type":
+                head = node.parent is not None and node.parent.tag == "head"
+                exact = set(attrs) == {"http-equiv", "content"}
+                content = attrs.get("content") or ""
+                self.content_types["head" if head else "outside_head"] += 1
+                self.content_types["exact_attributes" if exact else "other_attributes"] += 1
+                self.content_types[_media_shape(content)] += 1
+                if (
+                    head
+                    and exact
+                    and re.fullmatch(
+                        r"\s*text/html\s*;\s*charset\s*=\s*utf-8\s*",
+                        content,
+                        re.I | re.ASCII,
+                    )
+                ):
+                    self.utf8_head_meta += 1
+        _check(
+            tag not in {"script", "iframe", "frame", "object", "embed", "document"}
+            and not any(k.startswith("on") for k in attrs),
+            "active",
+        )
+        if tag == "style" and stylesheet_risk(node.text() or ""):
+            self.warn("stylesheet")
+        visibility, reasons = parent.child(tag, attrs)
+        before_children = self.visible_chars
+        boundary = tag in _BLOCKS or tag in _HEADINGS or tag == "li"
+        if not boundary and tag not in _INLINE and not visibility.subtree:
+            self.warn("unknown_tag", review=False)
+        old_kind, old_cell = self.kind, self.cell
+        if boundary:
+            if not self.cell or tag == "table":
+                self.flush()
+                self.structure(tag, attrs, in_table)
+            else:
+                self.parts.append(" ")
+        if tag in _HEADINGS or tag in {"li", "p", "td", "th", "div", "pre", "blockquote"}:
+            self.candidates += 1
+            _check(self.candidates <= 20000, "candidates")
+        if tag == "br" and not visibility.reason:
+            self.parts.append(" ")
+        if tag == "img" and not visibility.reason:
+            self.flush()
+            self.warn("image_omitted", review=False)
+        if tag == "link" and "stylesheet" in (attrs.get("rel") or "").lower().split():
+            self.warn("external_stylesheet")
+        child = node.first_child
+        while child is not None:
+            self.walk(child, visibility, depth + 1, in_table or tag == "table")
+            child = child.next
+        if "transform" in reasons and bounded_translation(attrs.get("style") or ""):
+            if self.visible_chars == before_children:
+                reasons.remove("transform")
+                self.warn("text_free_translation", review=False)
+            else:
+                self.warn("translated_text")
+        if reasons:
+            self.css_reasons.update(reasons)
+            self.warn("unsupported_css")
+        if boundary:
+            if old_cell:
+                self.parts.append(" ")
+            else:
+                self.flush()
+            self.kind, self.cell = old_kind, old_cell
+
+    def parse(self, source: bytes) -> Status:
+        tree = LexborHTMLParser(_payload(source))
+        root = tree.root
+        if root is None or tree.body is None:
+            raise _RejectedError("missing_body")
+        self.walk(root, Visibility(), 1, False)
+        self.flush()
+        if not self.blocks:
+            self.warn("empty")
+        elif self.excluded_chars > self.visible_chars:
+            self.warn("mostly_excluded")
+        elif len(source) >= 4096 and self.visible_chars * 1000 < len(source):
+            self.warn("sparse_text")
+        if self.review:
+            return "REVIEW_REQUIRED"
+        return "SUCCESS_WITH_WARNINGS" if self.warnings else "SUCCESS"
+
+
+def extract_html(source: bytes) -> Extraction:
+    """Return candidate blocks for diagnostics. Never publish review or failed output."""
+    reader = _Reader()
+    failure = ""
+    try:
+        status = reader.parse(source)
+    except _RejectedError as exc:
+        failure = str(exc)
+    except UnicodeError:
+        failure = "encoding"
+    except ValueError, RuntimeError, OverflowError, MemoryError:
+        failure = "parser"
+    if failure:
+        status = "FAILED"
+        reader.blocks.clear()
+    diagnostics = Diagnostics(
+        len(source),
+        reader.nodes,
+        reader.text_nodes,
+        reader.included,
+        tuple(sorted(reader.excluded.items())),
+        tuple(sorted(reader.warnings.items())),
+        tuple(sorted(reader.css_reasons.items())),
+        tuple(sorted(reader.http_equiv.items())),
+        reader.utf8_head_meta,
+        tuple(sorted(reader.content_types.items())),
+        reader.candidates,
+        sum(len(b.text) for b in reader.blocks),
+        len(reader.blocks),
+        failure,
+    )
+    return Extraction(
+        status,
+        sha256(source).hexdigest() if len(source) <= MAX_BYTES else "",
+        tuple(reader.blocks),
+        diagnostics,
+    )

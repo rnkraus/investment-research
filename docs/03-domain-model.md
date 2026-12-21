@@ -238,6 +238,25 @@ An answer may be `complete`, `partial`, `insufficient`, or `conflicting`. Covera
 
 Evidence relationships initially use `supports` and `conflicts`. Later structured knowledge may add `updates`, `supersedes`, or `answers` where their meanings are explicitly reviewed.
 
+### 3.7 Planned SEC HTML evidence
+
+Under the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification),
+bind each immutable extraction to the workspace, document version, original
+SHA-256, processing run, parser and normalization versions. Store the block
+ID, ordinal, kind, canonical text and digest. Document offsets count Unicode
+code points with one LF between blocks. A paragraph continuation records
+that this LF represents a single normalized source space. The continuation
+retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
+the existing TABLE kind and one-based table, row and cell ordinals. These
+positions describe literal source order only.
+
+An `HTML_BLOCK` span has no page number. Require the exact quoted text at
+the specified half-open code-point range within the cited block. Reject
+invalid bounds and mismatched bindings. Never retarget a span to a newer
+run or an identical passage elsewhere. Preserve [historical access rules](adr/0020-retained-answer-historical-source-access.md)
+and purge derived records with their source. The extraction does not establish
+browser visibility, financial relationships or exact HTML byte positions.
+
 ## 4. Core relationships
 
 ```mermaid

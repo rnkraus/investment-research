@@ -201,6 +201,19 @@ runner. ADR-0004 records the temporary synthetic-fixture exception and its remov
 implementation and negative-test sequence is maintained in
 [09-m0-implementation-plan.md](./09-m0-implementation-plan.md).
 
+### Planned SEC HTML exception
+
+[ADR-0024](adr/0024-sec-html-isolation.md#block-level-original-verification) governs
+future text evidence from selected, verified SEC originals. It grants no new
+upload type, network access or production activation. Keep native DOM
+construction and extraction inside the credential-free, resource-limited
+child. Tolerate unfamiliar formatting only during text extraction. Never
+execute or serve source markup or fetch linked resources. Verify admission
+before capture independently of tree repair. Fail on unsafe input, invalid
+response bindings, ambiguous framing or exceeded limits. Hold uncertain
+visibility and suspiciously incomplete results out of automatic indexing.
+Use isolated Chromium only for separately approved quality checks.
+
 ### Local object-storage boundary
 
 [ADR-0007](./adr/0007-local-s3-provider.md) selects SeaweedFS only for the local Docker Compose

@@ -9,8 +9,12 @@ selective recovery, opt-in HTTP routes, purge fencing and the offline checks
 through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
 both transfers and the follow-up explained both new size differences.
 Block 5.13.2 verified byte identity for both pinned samples. Block 5.13.3
-specifies the HTML capture policy. Its implementation, product activation,
-HTML processing and the website remain pending.
+specifies the HTML capture policy. Blocks 6.1.2–6.1.28 cover the offline
+prototype and isolated diagnostics. Blocks 6.1.29–33 evaluated the B+
+byte-range approach and stopped after insufficient coverage. Block 6.2
+supersedes that approach with an offline-tested Selectolax extractor.
+The 6.2.2 follow-up passed the three pinned HTML controls with v3.3.
+Block 6.3 admission and capture, persistence and activation remain open.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -30,7 +34,7 @@ before moving on.
 | 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
 | 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
 | 5. Manual import | Prove capture and provenance with synthetic PDFs and exercise bounded HTML transport separately. | Preserve CIK, accession, form, document identity, filing date and available period. Distinguish publication from import. Verify scoped retries without duplicate processing. Record live transport results separately under block 4.16. |
-| 6. HTML and tables | Safely extract HTML and inline XBRL with section and table context. | Prove isolation and trace passages and table values to the original. Verify the first real HTML imports in an isolated stack under block 4.16. |
+| 6. HTML text | Verify text blocks against immutable originals under B+. | Prove isolation and exact block replay. Verify a real HTML import in a disposable stack under block 4.16. |
 | 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
 | 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
 | 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
@@ -105,7 +109,8 @@ against the filing server-side. Never accept arbitrary download URLs.
 ### Walkthroughs to verify during implementation
 
 - **10-Q:** Select the primary report only. Import it, wait for searchable status,
-  ask about a table value and open its citation at the matching row and period.
+  ask about a narrative passage and open its exact citation. Verify that a
+  neighboring table cannot supply an inferred period or unit.
 - **6-K:** Select only EX-99.2. Leave the cover document and EX-99.1 unchecked.
   Import the exhibit, ask about its contents and reopen the same passage from
   saved history. Retrying the selection must not duplicate the exhibit or embeddings.
@@ -742,7 +747,7 @@ flowchart TD
     F -->|Rejected| G[Discard staging and report safe error]
     F -->|Valid| H[Capture one immutable original and both fingerprints]
     H --> I[Worker sends verified bytes to isolated parser]
-    I --> J[Worker validates text, tables and source mappings]
+    I --> J[Worker validates block verification bindings and coverage]
     J --> K[Persist versioned blocks and evidence locations]
     K --> L[Authorized API and inert citation viewer]
 ```
@@ -761,12 +766,12 @@ No live PDF candidate is required.
 | 5.5 | Shared bounded transport for verified PDF and HTML targets | Apply the same target validation, admission, byte limits, deadlines, retry accounting and cleanup. Separate transfer from format approval. |
 | 5.12 | Offline integration with synthetic originals and real local infrastructure | Exercise PDF capture, provenance, retries, deduplication and deletion. In a mixed selection verify that disabled HTML causes zero original requests and no capture for that item. Test diagnostic HTML transfer, failures and cleanup with simulated HTTP. |
 | 5.13 | Separate opt-in HTML download diagnostic | Revalidate a 10-Q primary and a 6-K EX-99.2 through current submissions and indexes. Record status, byte counts, declared media type and elapsed time. Discard bodies under ADR-0024. Never count this as an import. |
-| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify the transfer digest separately from the stored original digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
-| 7 | Research, citations and release decision | Verify exact passages, period and row/column context, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
+| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch the approved selection afresh. Verify separate transfer and original digests, provenance, retry reuse, verified narrative text and partial coverage. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
+| 7 | Research, citations and release decision | Verify exact passages, saved citation replay, exclusion of ambiguous attributions, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
 
-Use the NVIDIA 10-Q and Nebius 6-K as initial candidates. Resolve actual
+Target one Nebius 6-K EX-99.2 for the first isolated text import. Resolve
 identifiers from verified metadata. If unavailable, record the reason and
-select an equivalent filing for the same scenario. Keep the existing
+require approval before changing the selection. Keep the existing
 metadata-only probe unchanged. Each live stage requires separate explicit
 approval and bounded opt-in execution outside CI. Record a skipped live
 check as pending. Report deterministic results independently. No paid
@@ -1251,7 +1256,7 @@ two measured samples only.
 
 ### Block 5.13.3 — HTML validation and original retention
 
-This block defines the Step 6 contract. The proposed
+This block defines the Step 6 contract. The
 [capture policy](adr/0024-sec-html-isolation.md#sec-html-capture-policy)
 governs the exact bytes, exclusions and provenance. The
 [source identity rules](adr/0023-sec-document-identity.md#html-transfer-differences-and-recovery)
@@ -1274,7 +1279,145 @@ fingerprints, parser confinement and source-range validation with synthetic
 inputs. Retain the Step 7 activation gate. This decision adds no production
 download, schema change, parser or website behavior.
 
-## Step 6 — Additional HTML regression case: IREN Q2 FY26
+## Step 6 — HTML text
+
+The [current extraction contract](#blocks-6266--text-import-behind-the-activation-gate)
+uses versioned text and character positions. The following measurements
+explain the scope and the choice of extractor. The retired prototypes and
+their commands are excluded from the runtime and verification suite.
+
+### Historical evaluation of HTML extraction (6.1)
+
+**Table interpretation (6.1.2–28).** The strict HTMLParser prototype
+could not reliably bind values to units and reporting periods. The final
+review run measured the following before the text-only decision.
+
+| Review measurement | NVIDIA | Nebius | IREN |
+| --- | ---: | ---: | ---: |
+| Strict result | 15 | 2 | partial, whitespace only |
+| Review result | 10 | replayed | replayed |
+| Nonempty review runs | unavailable | 4,022 | 178 |
+| Trimmed characters | unavailable | 128,998 | 28,780 |
+| Withheld characters | unavailable | 1,182 | 0 |
+| Rectangular grids | unavailable | 84 | 0 |
+| Structurally excluded grids | unavailable | 60 | 0 |
+| Grids with two distinct recognized periods in one row | unavailable | 3 | 0 |
+| Grids with a recognized unit in the first cell | unavailable | 0 | 0 |
+| Mapped values | unavailable | 0 | 0 |
+
+NVIDIA failed before replay with an unclassified error. Neither a count of
+zero recognized units nor an unavailable value describes the filing itself.
+Table interpretation and the visual verification of image-only information
+were deferred. No diagnostic output was accepted as archive evidence.
+
+**Block verification (6.1.29–33).** The B+ experiment required independent
+verification of each enclosing element’s byte range and normalized text.
+Two synthetic fixtures passed with ten expected blocks and seven expected
+exclusions. The paired comparison with offline Chromium 153.0.8010.12
+then measured matched non-whitespace characters over reference totals.
+
+| Case | Transfer bytes | v1 narrative | v2 narrative | v2 table | v1 / v2 ms |
+| --- | ---: | --- | --- | --- | --- |
+| NBIS EX-99.2 | 1,768,222 | rejected, 0/83,138 | completed, 0/83,138 | 0/29,608 | 3 / 257 |
+| IREN EX-99.1 | 33,639 | rejected, 0/24,241 | rejected, 0/24,241 | no table text | 1 / 2 |
+
+- NBIS original SHA-256: `87e07d7f8ec57220e55576f7daefb25be28f81e49efdf353167051f81caa3f25`.
+- IREN original SHA-256: `caa893f30fdc2703ee416e8dab666c0bbe945b60cd5c7f9d7f45dff2875d311b`.
+
+The NVIDIA input guard stopped the comparison before rendering. Its
+coverage was unknown. Neither policy reached the 95% narrative target on
+the completed cases. Neither produced extra passages. The diagnostics
+could not identify the individual rejection reasons. The experiment
+stopped after one allowlist revision. The replacement records exclusion
+reasons and validates citations against an immutable extraction.
+
+### Annual filing capacity (6.1.33)
+
+The [size sample](../backend/scripts/sec_annual.py) used a cutoff of
+2026-12-20T01:53:24.360410Z. Primary sequences were all 1. XOM and WMT
+required a separate metadata projection after full index rejection.
+That projection cannot authorize downloads.
+
+| Symbol | CIK | Form | Accepted UTC | Accession | Primary | Index bytes |
+| --- | --- | --- | --- | --- | --- | ---: |
+| JPM | 0000019617 | 10-K | 2026-02-13T21:20:00Z | 0001628280-26-008131 | jpm-20251231.htm | 12927325 |
+| BAC | 0000070858 | 10-K | 2026-02-25T22:01:44Z | 0000070858-26-000157 | bac-20251231.htm | 12819060 |
+| C | 0000831001 | 10-K | 2026-02-20T22:06:54Z | 0000831001-26-000011 | c-20251231.htm | 16150764 |
+| GS | 0000886982 | 10-K | 2026-02-25T22:22:27Z | 0000886982-26-000091 | gs-20251231.htm | 9611165 |
+| BRK | 0001067983 | 10-K | 2026-03-02T11:02:28Z | 0001193125-26-083899 | brka-20251231.htm | 10396820 |
+| MET | 0001099219 | 10-K | 2026-02-19T21:34:30Z | 0001099219-26-000013 | met-20251231.htm | 13958657 |
+| AIG | 0000005272 | 10-K | 2026-02-12T16:44:59Z | 0000005272-26-000023 | aig-20251231.htm | 9811602 |
+| ASML | 0000937966 | 20-F | 2026-02-25T11:06:02Z | 0001628280-26-011378 | asml-20251231.htm | 24864615 |
+| TSM | 0001046179 | 20-F | 2026-04-16T10:05:49Z | 0001628280-26-025362 | tsm-20251231.htm | 10355816 |
+| SHEL | 0001306965 | 20-F | 2026-03-12T12:06:26Z | 0001628280-26-017024 | shel-20251231.htm | 10268427 |
+| NVDA | 0001045810 | 10-K | 2026-02-25T21:42:19Z | 0001045810-26-000021 | nvda-20260125.htm | 1967816 |
+| AAPL | 0000320193 | 10-K | 2026-11-03T13:05:15Z | 0000320193-26-000026 | aapl-20260926.htm | 1650003 |
+| MSFT | 0000789019 | 10-K | 2026-07-29T20:08:01Z | 0001193125-26-323660 | msft-20260630.htm | 8585501 |
+| GOOGL | 0001652044 | 10-K | 2026-02-05T02:56:03Z | 0001652044-26-000018 | goog-20251231.htm | 2616499 |
+| XOM | 0000034088 | 10-K | 2026-02-18T21:06:52Z | 0000034088-26-000045 | xom-20251231.htm | 5591068 |
+| CVX | 0000093410 | 10-K | 2026-02-24T20:03:12Z | 0000093410-26-000078 | cvx-20251231.htm | 6061316 |
+| CAT | 0000018230 | 10-K | 2026-02-13T15:18:27Z | 0000018230-26-000008 | cat-20251231.htm | 6100469 |
+| BA | 0000012927 | 10-K | 2026-01-30T19:24:40Z | 0001628280-26-004357 | ba-20251231.htm | 3439474 |
+| WMT | 0000104169 | 10-K | 2026-03-13T20:06:24Z | 0000104169-26-000055 | wmt-20260131.htm | 2323981 |
+| AMZN | 0001018724 | 10-K | 2026-02-05T23:44:31Z | 0001018724-26-000004 | amzn-20251231.htm | 1968342 |
+
+Median size was 9,098,333 bytes. Six primary documents fit 4 MiB by
+index size (NVDA, AAPL, GOOGL, BA, WMT and AMZN), three more fit
+8 MiB, ten more fit 16 MiB and one exceeded 16 MiB. Keep the 4 MiB
+ceiling. Passing the size check alone does not establish eligibility.
+
+An isolated diagnostic sampled four larger originals under a temporary
+25 MiB transfer ceiling and a 640 MiB memory limit. Each transfer exceeded
+the index by 115 bytes consistent with a terminal delivery signature.
+No original was archived.
+
+| Metric | C | MET | ASML | MSFT |
+| --- | ---: | ---: | ---: | ---: |
+| Transfer bytes | 16150879 | 13958772 | 24864730 | 8585616 |
+| Events | 385588 | 350912 | 475254 | 188570 |
+| Peak depth | 13 | 12 | 20 | 17 |
+| Peak attributes | 18 | 18 | 20 | 23 |
+| Longest style bytes | 176 | 202 | 286 | 193 |
+| Tables | 330 | 282 | 1590 | 88 |
+| Cells | 54404 | 65057 | 41449 | 19803 |
+| Expanded slots | 95256 | 153555 | 43884 | 22563 |
+| Largest span | 30 | 69 | 26 | 24 |
+| Candidate starts | 54404 | 65057 | 41449 | 39935 |
+| Candidate characters | 239628 | 235883 | 395352 | 299414 |
+| Longest candidate | 423 | 1306 | 2266 | 2474 |
+| Scan ms | 1438 | 1299 | 2861 | 882 |
+| Process peak KiB | 83920 | 79748 | 100380 | 68692 |
+
+All four exceeded the initial byte, event, expanded-slot and candidate
+limits. The first three also exceeded the table and cell limits. Their
+candidate starts consisted entirely of cells. Counts precede normalization
+and eligibility checks. They cannot establish recall or production memory
+requirements.
+
+### Filing index correction
+
+The WMT and XOM full-index failures above were reproduced in one subsequent
+index-only observation each. WMT used EX-10.8(A) and XOM used EX-10.(III)(A3),
+EX-10.(III)(F3) and EX-10.(III)(F4). The shared type rule now accepts balanced
+alphanumeric suffixes. [Migration 0035](../backend/migrations/versions/0035_sec_exhibit_labels.py)
+updates both stored checks. Downgrade refuses incompatible rows. All path,
+identity, sequence, format and byte limits remain in force. No second live
+index retrieval or document import is implied by the offline regressions.
+
+### Blocks 6.2–6.6 — Text import behind the activation gate
+
+**6.2 decision.** Use the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification)
+and [Selectolax extractor](../backend/src/investment_research/infrastructure/parsing/sec_html.py).
+Keep the 4 MiB limit. Oversized annual reports remain outside scope.
+Keep PDF and pasted text behavior unchanged. Do not fetch XBRL files,
+images or stylesheets.
+
+The synthetic controls cover hidden facts, Unicode, literal cells and review outcomes.
+
+### Additional HTML regression case: IREN Q2 FY26
+
+Deferred image and financial interpretation checks follow. They do not
+gate text import. Keep the synthetic text case for partial coverage.
 
 Use the [IREN 8-K index](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/0001878848-26-000014-index.htm)
 filed on 2026-02-05 and its [EX-99.1 earnings release](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/a991irenreportsq2fy26res.htm)
@@ -1300,7 +1443,8 @@ with text. Complete equivalence of the images and text is unverified.
 
 ## Acceptance scenarios
 
-- Run both walkthroughs with synthetic filings. Verify the table column as well as the row.
+- Run both walkthroughs with synthetic filings. Verify the cited text, its
+  character range in the retained block and the original digest. Exclude unsupported numerical associations.
 - Cancel after selecting documents and verify zero captures and embedding calls.
   Import two exhibits from different filings and confirm that only those two appear.
 - Cover all five forms and both exhibit types in discovery tests. Exercise an
@@ -1317,3 +1461,6 @@ The website calls native services through FastAPI. P3.5 exposes shared read
 operations through a local MCP server. Manual import stays in the website.
 The public sample corpus (P3.2), demo (P3.3), normalized XBRL metrics (P3.4)
 and automatic synchronization (P6.3) have separate acceptance criteria.
+Evaluate Company Facts before optional full XBRL processing. Defer financial
+table interpretation and shared PDF/HTML image processing, including OCR,
+to separate decisions. No image downloads or OCR evidence are authorized.
