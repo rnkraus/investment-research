@@ -269,6 +269,21 @@ test("recent and individual imports validate sparse positions, counts, identity 
   assert.equal(calls[1].path, "/api/v1/sec/imports/" + id);
 });
 
+test("unavailable sources cannot carry filing labels into import progress", async () => {
+  const unavailable = {
+    ...failed,
+    error: "SOURCE_UNAVAILABLE",
+    can_retry: false,
+  };
+  const hidden = {
+    ...snapshot,
+    items: [captured, { ...unavailable, label: null }],
+  };
+  const { sec } = mock({ ...snapshot, items: [captured, unavailable] }, hidden);
+  await assert.rejects(sec.importStatus(id), ApiProtocolError);
+  assert.deepEqual(await sec.importStatus(id), hidden);
+});
+
 test("manual retry validates IDs and distinct original positions before sending", async () => {
   const { sec, calls } = mock({ import_id: id }, { import_id: other });
   await assert.rejects(sec.importStatus("../limits"), ApiProtocolError);

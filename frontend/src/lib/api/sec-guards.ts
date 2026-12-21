@@ -261,7 +261,7 @@ function label(value: unknown) {
   );
 }
 
-const countKeys = {
+export const countKeys = Object.freeze({
   PENDING: "pending",
   RUNNING: "running",
   RETRY_WAIT: "retry_wait",
@@ -271,7 +271,7 @@ const countKeys = {
 } as const satisfies Record<
   Schema["SecImportItemStatus"],
   keyof Schema["SecImportProgress"]
->;
+>);
 
 function progress(
   counts: unknown,
@@ -340,6 +340,7 @@ function statusItem(item: unknown): item is Schema["SecImportStatusItem"] {
     item.manual_recoveries > 1 ||
     item.attempts > 3 + item.manual_recoveries ||
     !label(item.label) ||
+    (item.error === "SOURCE_UNAVAILABLE" && item.label !== null) ||
     typeof item.can_retry !== "boolean" ||
     typeof item.status !== "string" ||
     !Object.hasOwn(countKeys, item.status)

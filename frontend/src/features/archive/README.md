@@ -21,12 +21,14 @@ PostgreSQL, or parse document content.
 | `document-workflow.tsx`         | Captures one PDF or pasted-text original and polls its background-processing status.   |
 | `sec-workspace.tsx`             | Checks availability and manages SEC review and confirmation.                           |
 | `sec-confirmation.ts`           | Preserves ordered request identities and distinguishes rejection from lost responses.  |
+| `sec-import-progress.tsx`       | Shows the accepted job, individual outcomes and processing readiness.                  |
+| `sec-progress.ts`               | Derives progress totals and the next status check from a validated snapshot.           |
 | `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
 | `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
 | `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
 | `sec-selection.ts`              | Derives checkbox state and selection limits from the current draft and API hints.      |
 | `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
-| `processing-state.ts`           | Defines polling completion and fail-closed research admission.                         |
+| `processing-state.ts`           | Coordinates cancellable status reads for uploads and SEC imports.                      |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
 | `research-workflow.tsx`         | Coordinates the question, spelling check, research stream, and answer display.         |
@@ -73,6 +75,11 @@ submitting. After an uncertain response, **Retry confirmation** sends the same
 request ID and document order. The page keeps this pending request or the accepted
 import ID across panel closes and source changes. A full reload clears page memory.
 An accepted job continues on the server and may still fail individual file checks.
+**Import progress** counts newly saved, already archived and failed files as settled.
+**Searchable** counts only saved or existing versions that finished processing.
+While the panel is open, it tracks both stages and shows scheduled retries in UTC.
+Closing it stops updates. Reopening it reads the accepted job again. After a read
+error, **Refresh status** resumes tracking without resubmitting the import.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
 Desktop uses independent, collapsible document and filter sidebars. On narrow screens

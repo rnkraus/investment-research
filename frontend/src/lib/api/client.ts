@@ -1,6 +1,7 @@
 import { conversationApi, type Admission } from "./conversations.ts";
 import { secApi } from "./sec.ts";
 export type { SecSchema } from "./sec.ts";
+export { countKeys as secImportCountKeys } from "./sec-guards.ts";
 import {
   type CompanySummary,
   type CompanyCatalogPage,

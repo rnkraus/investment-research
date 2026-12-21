@@ -260,6 +260,9 @@ test.describe("SEC discovery", () => {
   };
 
   async function review(page: Page) {
+    await page
+      .context()
+      .route(statusPath, (route) => route.fulfill({ json: completed }));
     const panel = page.getByRole("region", { name: "Company filings" });
     await page.route("**" + limits, (route) =>
       route.fulfill({ json: enabled }),
@@ -284,6 +287,213 @@ test.describe("SEC discovery", () => {
     ).toBeVisible();
     return panel;
   }
+
+  const statusPath = imports + "/" + accepted.import_id;
+  const baseItem = {
+    position: 0,
+    attempts: 1,
+    manual_recoveries: 0,
+    retry_at: null,
+    can_retry: false,
+    processing_state: null,
+    label: {
+      cik,
+      accession_number: first.accession_number,
+      filing_date: first.filing_date,
+      sequence: "3",
+      document_type: "EX-99.2",
+    },
+  };
+  const saved = {
+    ...baseItem,
+    status: "CAPTURED",
+    document_id: "20000000-0000-4000-8000-000000000001",
+    document_version_id: "30000000-0000-4000-8000-000000000001",
+    processing_state: "SEARCHABLE",
+  };
+  const existing = {
+    ...saved,
+    position: 1,
+    status: "ALREADY_PRESENT",
+    document_id: "20000000-0000-4000-8000-000000000002",
+    document_version_id: "30000000-0000-4000-8000-000000000002",
+    label: { ...baseItem.label, sequence: "1", document_type: "10-K" },
+  };
+  const counts = {
+    captured: 1,
+    already_present: 1,
+    running: 0,
+    pending: 0,
+    retry_wait: 0,
+    failed: 0,
+  };
+  const completed = {
+    ...accepted,
+    status: "COMPLETED",
+    counts,
+    items: [saved, existing],
+  };
+
+  async function confirm(page: Page) {
+    const panel = await review(page);
+    const writes: string[] = [];
+    await page.route(imports, (route) => {
+      writes.push(route.request().method());
+      return route.fulfill({ status: 202, json: accepted });
+    });
+    await panel.getByRole("button", { name: "Confirm import" }).click();
+    return {
+      progress: panel.getByRole("region", { name: "Import progress" }),
+      writes,
+    };
+  }
+
+  test("import progress keeps tracking processing after capture and distinguishes duplicates and indexing failures", async ({
+    page,
+  }) => {
+    const responses = [
+      {
+        ...accepted,
+        status: "RUNNING",
+        counts: { ...counts, captured: 0, running: 1 },
+        items: [{ ...baseItem, status: "RUNNING" }, existing],
+      },
+      {
+        ...completed,
+        items: [{ ...saved, processing_state: "INDEXING" }, existing],
+      },
+      {
+        ...completed,
+        items: [{ ...saved, processing_state: "FAILED" }, existing],
+      },
+    ];
+    const reads: string[] = [];
+    await page.route(statusPath, (route) => {
+      reads.push(route.request().method());
+      return route.fulfill({ json: responses.shift() });
+    });
+    const { progress, writes } = await confirm(page);
+    const outcomes = progress.getByRole("progressbar", {
+      name: "Import outcomes",
+    });
+    await expect(progress.getByText("Importing documents")).toBeVisible();
+    await expect(outcomes).toHaveAttribute("value", "1");
+    await expect(progress.getByRole("listitem").last()).toContainText(
+      "Already in archive",
+    );
+    await expect(progress.getByText("Indexing")).toBeVisible();
+    await expect(outcomes).toHaveAttribute("value", "2");
+    await expect(progress.getByText("Searchable · 1 / 2")).toBeVisible();
+    await expect(progress.getByText("Processing failed · 1")).toBeVisible();
+    await expect(
+      progress.getByRole("heading", { name: "Import complete" }),
+    ).toBeVisible();
+    await expect(progress.getByText("Import failed")).toHaveCount(0);
+    expect(reads).toEqual(["GET", "GET", "GET"]);
+    expect(writes).toEqual(["POST"]);
+  });
+
+  test("refresh observes scheduled retries, clears stale labels on errors and only reads the accepted job", async ({
+    page,
+  }) => {
+    const retry = {
+      ...accepted,
+      status: "RETRY_WAIT",
+      counts: { ...counts, captured: 0, retry_wait: 1 },
+      items: [
+        {
+          ...baseItem,
+          status: "RETRY_WAIT",
+          error: "RATE_LIMITED",
+          retry_at: "2099-03-01T10:00:00Z",
+        },
+        existing,
+      ],
+    };
+    const partial = {
+      ...accepted,
+      status: "PARTIAL",
+      counts: { ...counts, already_present: 0, failed: 1 },
+      items: [
+        saved,
+        {
+          ...baseItem,
+          position: 1,
+          status: "FAILED",
+          error: "SOURCE_UNAVAILABLE",
+          label: null,
+        },
+      ],
+    };
+    const responses = [
+      { json: retry },
+      { status: 503, json: {} },
+      { json: partial },
+      { status: 404, json: {} },
+    ];
+    const reads: string[] = [];
+    await page.route(statusPath, (route) => {
+      reads.push(route.request().method());
+      return route.fulfill(responses.shift()!);
+    });
+    const { progress, writes } = await confirm(page);
+    const refresh = progress.getByRole("button", { name: "Refresh status" });
+    await expect(
+      progress.getByText("Waiting for automatic retry"),
+    ).toBeVisible();
+    await expect(progress.getByText(/SEC request limit reached/)).toBeVisible();
+    await expect(progress.locator("time")).toHaveAttribute(
+      "datetime",
+      "2099-03-01T10:00:00Z",
+    );
+    await refresh.click();
+    await expect(progress.getByRole("alert")).toContainText("Couldn’t read");
+    await expect(progress.getByRole("listitem")).toHaveCount(0);
+    await refresh.click();
+    await expect(
+      progress.getByText("Some documents failed to import"),
+    ).toBeVisible();
+    await expect(progress.getByRole("listitem").last()).toContainText(
+      "Document 2",
+    );
+    await expect(progress.getByText(/10-K/)).toHaveCount(0);
+    await expect(progress.getByText("Searchable · 1 / 1")).toBeVisible();
+    await refresh.click();
+    await expect(progress.getByRole("alert")).toContainText(
+      "no longer available",
+    );
+    await expect(progress.getByRole("listitem")).toHaveCount(0);
+    await expect(refresh).toHaveCount(0);
+    expect(reads).toEqual(["GET", "GET", "GET", "GET"]);
+    expect(writes).toEqual(["POST"]);
+  });
+
+  test("reopening an accepted job reads fresh progress without submitting it again", async ({
+    page,
+  }) => {
+    let reads = 0;
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(statusPath, async (route) => {
+      if (++reads === 1) {
+        await wait;
+        await route.fulfill({ status: 404, json: {} });
+      } else {
+        await route.fulfill({ json: completed });
+      }
+    });
+    const { progress, writes } = await confirm(page);
+    await expect.poll(() => reads).toBe(1);
+    await page.getByRole("button", { name: "Close import" }).click();
+    await page.getByRole("button", { name: "New document" }).click();
+    await expect(progress.getByText("Searchable · 2 / 2")).toBeVisible();
+    release();
+    await expect(progress.getByRole("listitem")).toHaveCount(2);
+    expect(reads).toBe(2);
+    expect(writes).toEqual(["POST"]);
+  });
 
   test("review and edit are read-only and a double click submits one ordered request", async ({
     page,

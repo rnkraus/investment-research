@@ -1,8 +1,9 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
 **Status:** The [website discovery flow](#8789--website-discovery) supports
-opt-in issuer and filing searches, [document selection](#810--document-selection)
-and [explicit confirmation](#811--import-confirmation). The isolated HTML capture, text extraction and research paths
+opt-in issuer and filing searches, [document selection](#810--document-selection),
+[explicit confirmation](#811--import-confirmation) and
+[import progress](#812--import-progress). The isolated HTML capture, text extraction and research paths
 have separate activation gates. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
@@ -2340,9 +2341,31 @@ cannot by itself establish the outcome of an earlier request.
 Keep the pending snapshot or accepted job ID in page memory across panel
 closes and source changes. Never automatically resubmit. A full reload
 discards page state. Rediscover committed jobs using the scoped history
-in 8.13. Acceptance confirms job admission only. Progress and per-item
-outcomes follow in 8.12. Exercise these paths with simulated responses in
+in 8.13. Acceptance confirms job admission only. Exercise these paths with simulated responses in
 the [browser suite](../frontend/e2e/sec-workspace.spec.ts).
+
+### 8.12 — Import progress
+
+Read the accepted job via `GET /api/v1/sec/imports/{import_id}` when the SEC
+panel is open. Use the latest validated snapshot for totals, labels and
+original item positions. Count captured, already-present and failed items
+as settled. Report search readiness and processing failures separately
+among saved versions. Show server-scheduled retries with their UTC time.
+Use a numbered fallback when a label is withheld.
+
+Check active imports or processing every two seconds. Allow ten seconds
+for a saved version without a processing state. For a scheduled retry,
+wait until the earliest due time within a two-to-thirty-second interval.
+The shortest applicable delay wins. Stop when all stages are terminal.
+Closing or changing the panel cancels reads and timers. Reopening it
+resumes observation of the retained ID. Clear stale results on errors,
+stop on 404 and allow a manual status refresh after other read failures.
+Status checks never submit work, change the chat selection or trigger delivery.
+
+Verify [timing and totals](../frontend/tests/sec-progress.test.mjs),
+[response validation](../frontend/tests/sec-api.test.mjs) and
+[browser transitions](../frontend/e2e/sec-workspace.spec.ts) with simulated
+data. Existing runtime activation gates remain in force.
 
 ### Implementation order and gates
 
@@ -2356,7 +2379,8 @@ the [browser suite](../frontend/e2e/sec-workspace.spec.ts).
 | 8.7–8.9 | Typed client, workspace entry, company and filing search | Reject stale responses. Distinguish ordinary pages from incomplete history. |
 | 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
 | 8.11 | Import confirmation | Recheck readiness, prevent duplicate submissions and replay uncertain requests with identical identifiers. |
-| 8.12–8.14 | Progress, recovery and archive integration | Preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
+| 8.12 | Import progress | Show per-item outcomes and distinguish archive capture from search readiness. Prevent overlapping or stale status reads. |
+| 8.13–8.14 | Recovery and archive integration | Recover recent imports, retry only eligible failures and preserve chat scope when refreshing the archive. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
