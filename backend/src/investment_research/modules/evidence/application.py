@@ -9,7 +9,11 @@ from uuid import UUID, uuid4
 
 from pydantic import ValidationError
 
-from investment_research.modules.documents.domain import DocumentLifecycleState, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    RESEARCH_LOCATORS,
+    DocumentLifecycleState,
+    SourceLocatorKind,
+)
 from investment_research.modules.evidence.contracts import (
     MAX_CITATION_WHITESPACE,
     CanonicalEvidenceSource,
@@ -130,6 +134,7 @@ class ResolveEvidenceSpanService:
 
         if (
             source is None
+            or source.span.source_locator_kind not in RESEARCH_LOCATORS
             or source.span.id != span_id
             or source.span.workspace_id != context.workspace_id
             or source.document_lifecycle_state is not DocumentLifecycleState.ACTIVE
@@ -467,7 +472,8 @@ class ValidateGeneratedAnswerService:
         """Accept only canonical candidates eligible for their recorded retrieval mode."""
 
         if (
-            source.retrieval_run_id != retrieval_run_id
+            source.source_locator_kind not in RESEARCH_LOCATORS
+            or source.retrieval_run_id != retrieval_run_id
             or not source.chunk_set_is_active
             or source.chunk_set_lexical_config_version != source.retrieval_lexical_config_version
             or source.processing_lexical_config_version != source.retrieval_lexical_config_version

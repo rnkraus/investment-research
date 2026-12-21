@@ -19,6 +19,7 @@ from investment_research.modules.evidence.domain import (
     EvidenceSpan,
     ValidationReason,
     ValidationRule,
+    validate_html_locator,
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
@@ -297,7 +298,9 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
             if self.page_number is None:
                 raise ValueError("PDF_PAGE evidence source requires page_number")
         elif self.page_number is not None:
-            raise ValueError("TEXT_PASSAGE evidence source must not define page_number")
+            raise ValueError(
+                f"{self.source_locator_kind} evidence source must not define page_number"
+            )
         return self
 
 
@@ -356,6 +359,10 @@ class ValidatedEvidenceReference(ImmutableEvidenceContract):
                 raise ValueError("PDF_PAGE reference requires page_number")
             if self.source_start_character is not None or self.source_end_character is not None:
                 raise ValueError("PDF_PAGE reference must not define text-passage offsets")
+        elif self.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
+            validate_html_locator(
+                self.page_number, self.source_start_character, self.source_end_character
+            )
         else:
             if self.page_number is not None:
                 raise ValueError("TEXT_PASSAGE reference must not define page_number")

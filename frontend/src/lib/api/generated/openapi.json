@@ -1985,6 +1985,28 @@
         "title": "ErrorResponse",
         "type": "object"
       },
+      "EvidenceHtmlBlockLocator": {
+        "additionalProperties": false,
+        "description": "The enclosing span carries the code-point range within this immutable block.",
+        "properties": {
+          "kind": {
+            "const": "HTML_BLOCK",
+            "default": "HTML_BLOCK",
+            "title": "Kind",
+            "type": "string"
+          },
+          "structure_block_id": {
+            "format": "uuid",
+            "title": "Structure Block Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "structure_block_id"
+        ],
+        "title": "EvidenceHtmlBlockLocator",
+        "type": "object"
+      },
       "EvidencePdfPageLocator": {
         "additionalProperties": false,
         "description": "Physical one-based page inside an immutable PDF original.",
@@ -2116,6 +2138,7 @@
           "locator": {
             "discriminator": {
               "mapping": {
+                "HTML_BLOCK": "#/components/schemas/EvidenceHtmlBlockLocator",
                 "PDF_PAGE": "#/components/schemas/EvidencePdfPageLocator",
                 "TEXT_PASSAGE": "#/components/schemas/EvidenceTextPassageLocator"
               },
@@ -2127,6 +2150,9 @@
               },
               {
                 "$ref": "#/components/schemas/EvidenceTextPassageLocator"
+              },
+              {
+                "$ref": "#/components/schemas/EvidenceHtmlBlockLocator"
               }
             ],
             "title": "Locator"
@@ -4590,7 +4616,8 @@
         "description": "Stable ways to locate exact content inside an immutable original.",
         "enum": [
           "PDF_PAGE",
-          "TEXT_PASSAGE"
+          "TEXT_PASSAGE",
+          "HTML_BLOCK"
         ],
         "title": "SourceLocatorKind",
         "type": "string"

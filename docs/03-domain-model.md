@@ -277,7 +277,15 @@ quotation or context window may bridge a withheld interval. Treat an
 empty cell warning (`text_free_indent`) separately from omitted text.
 Whole-document review and partial publication are mutually exclusive.
 
-An `HTML_BLOCK` span has no page number. Require the exact quoted text at
+The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
+The block ID identifies its immutable processing run. Evidence must match
+the block's workspace, version and locator kind. The API locator contains
+the block ID. The enclosing span carries the block-relative range.
+Both page number and absolute plain-text offsets must be null. Retrieval
+and citation access remain restricted to PDF and pasted text pending
+[Step 7 acceptance](17-sec-edgar-implementation-plan.md#block-71--shared-source-locators).
+
+Require the exact quoted text at
 the specified half-open code-point range within the cited block. Reject
 invalid bounds and mismatched bindings. Never retarget a span to a newer
 run or an identical passage elsewhere. Preserve [historical access rules](adr/0020-retained-answer-historical-source-access.md)

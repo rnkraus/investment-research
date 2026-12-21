@@ -8,7 +8,11 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_research.modules.documents.domain import DocumentLifecycleState, OriginalArtifact
+from investment_research.modules.documents.domain import (
+    DocumentLifecycleState,
+    OriginalArtifact,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentVersionRow,
@@ -17,9 +21,13 @@ from investment_research.modules.documents.persistence import (
 from investment_research.modules.documents.ports import ObjectStorage
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import (
-    HtmlStructureBlock,
     ProcessingState,
+    StructureBlock,
     StructureBlockType,
+)
+from investment_research.modules.processing.html_publication import (
+    HtmlProcessingInput,
+    prepare_html_input,
 )
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.processing.ports import ParserProtocolError, ParserTransportError
@@ -49,7 +57,10 @@ class ExtractionSummary:
 
     @classmethod
     def from_record(cls, record: SecHtmlExtractionRow) -> ExtractionSummary:
-        diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+        try:
+            diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+        except ValueError:
+            raise SecSourceUnavailableError from None
         withheld = set(diagnostics.withheld_ordinals)
         review = record.status == "REVIEW_REQUIRED"
         expected = (
@@ -58,6 +69,7 @@ class ExtractionSummary:
         if (
             record.status != diagnostics.expected_status
             or (review and withheld)
+            or any(not isinstance(item, dict) for item in record.block_manifest)
             or [item.get("ordinal") for item in record.block_manifest] != expected
         ):
             raise SecSourceUnavailableError
@@ -71,7 +83,7 @@ class ExtractionSummary:
 
 def _source(
     session: Session, context: WorkspaceContext, run_id: UUID
-) -> tuple[OriginalArtifact, ExtractionSummary | None]:
+) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None]:
     """Lock the active source and run only for snapshot or publication."""
     scope = context.workspace_id
     # Purge takes the SEC source fence before document and processing rows.
@@ -127,7 +139,7 @@ def _source(
         or existing.normalization_version != NORMALIZATION
     ):
         raise SecSourceUnavailableError
-    return artifact.to_domain(), ExtractionSummary.from_record(existing)
+    return artifact.to_domain(), existing
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,11 +150,52 @@ class SecHtmlExtractionService:
     max_bytes: int = MAX_HTML
     max_characters: int = 2000000
 
+    def prepare_for_chunking(
+        self, context: WorkspaceContext, run_id: UUID
+    ) -> HtmlProcessingInput | None:
+        """Stage once, then reopen the committed source under the same deletion fences."""
+        self.extract(context, run_id)
+        with transactional_session(self.sessions) as session:
+            original, record = _source(session, context, run_id)
+            if record is None:
+                raise SecSourceUnavailableError
+            summary = ExtractionSummary.from_record(record)
+            rows = session.scalars(
+                select(StructureBlockRow)
+                .where(
+                    StructureBlockRow.workspace_id == context.workspace_id,
+                    StructureBlockRow.processing_run_id == run_id,
+                )
+                .order_by(StructureBlockRow.ordinal)
+                .limit(summary.block_count + 1)
+            ).all()
+            try:
+                diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+                if (
+                    diagnostics.input_bytes != original.byte_size
+                    or original.byte_size > self.max_bytes
+                    or diagnostics.output_characters + max(0, diagnostics.output_blocks - 1)
+                    > min(self.max_characters, 2000000)
+                ):
+                    raise SecSourceUnavailableError
+                return prepare_html_input(
+                    workspace_id=context.workspace_id,
+                    version_id=original.document_version_id,
+                    run_id=run_id,
+                    diagnostics=diagnostics,
+                    manifest=record.block_manifest,
+                    blocks=tuple(
+                        StructureBlock.model_validate(row, from_attributes=True) for row in rows
+                    ),
+                )
+            except TypeError, ValueError:
+                raise SecSourceUnavailableError from None
+
     def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
         with transactional_session(self.sessions) as session:
             original, existing = _source(session, context, run_id)
             if existing is not None:
-                return existing
+                return ExtractionSummary.from_record(existing)
         request = ExtractRequest.create(
             original.byte_size,
             original.checksum_sha256,
@@ -168,7 +221,7 @@ class SecHtmlExtractionService:
             if current != original:
                 raise SecSourceUnavailableError
             if existing is not None:
-                return existing
+                return ExtractionSummary.from_record(existing)
             return _publish(session, original, run_id, validated)
 
 
@@ -179,11 +232,12 @@ def _publish(
     now = datetime.now(UTC)
     if result.status != "REVIEW_REQUIRED":
         for data in result.publishable_blocks:
-            block = HtmlStructureBlock(
+            block = StructureBlock(
                 id=uuid4(),
                 workspace_id=original.workspace_id,
                 document_version_id=original.document_version_id,
                 processing_run_id=run_id,
+                source_locator_kind=SourceLocatorKind.HTML_BLOCK,
                 page_number=None,
                 block_type=StructureBlockType(data.kind),
                 ordinal=data.ordinal,

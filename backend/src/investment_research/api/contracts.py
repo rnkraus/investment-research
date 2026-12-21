@@ -394,8 +394,15 @@ class EvidenceTextPassageLocator(StrictContract):
         return self
 
 
+class EvidenceHtmlBlockLocator(StrictContract):
+    """The enclosing span carries the code-point range within this immutable block."""
+
+    kind: Literal["HTML_BLOCK"] = "HTML_BLOCK"
+    structure_block_id: UUID
+
+
 EvidenceSourceLocator = Annotated[
-    EvidencePdfPageLocator | EvidenceTextPassageLocator,
+    EvidencePdfPageLocator | EvidenceTextPassageLocator | EvidenceHtmlBlockLocator,
     Field(discriminator="kind"),
 ]
 
@@ -424,6 +431,10 @@ class EvidenceSpanResult(StrictContract):
 
         if self.end_character <= self.start_character:
             raise ValueError("end_character must be greater than start_character")
+        if isinstance(
+            self.locator, EvidenceHtmlBlockLocator
+        ) and self.end_character - self.start_character != len(self.exact_text):
+            raise ValueError("HTML_BLOCK range must match exact_text length")
         return self
 
 

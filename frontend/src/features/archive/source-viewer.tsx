@@ -59,6 +59,10 @@ export function SourceViewer({
           throw new ApiProtocolError("The citation source does not match.");
         }
 
+        if (source.locator.kind === "HTML_BLOCK") {
+          throw new ApiProtocolError("HTML citation viewing is not enabled.");
+        }
+
         const original = await apiClient.openOriginal(
           source.document_id,
           source.document_version_id,

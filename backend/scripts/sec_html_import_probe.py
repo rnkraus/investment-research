@@ -271,9 +271,10 @@ def verify(
                 body
                 == transfer.raw[: source.exclusion_start] + transfer.raw[source.exclusion_end :]
             )
-    extract = SecHtmlExtractionService(sessions, storage, parser).extract
-    result = extract(context, run)
-    assert result == extract(context, run)
+    extraction = SecHtmlExtractionService(sessions, storage, parser)
+    result = extraction.extract(context, run)
+    assert result == extraction.extract(context, run)
+    prepared = extraction.prepare_for_chunking(context, run)
     review = sample is not None and expected_status == "REVIEW_REQUIRED"
     if sample is not None:
         assert body == sample and result.status == expected_status
@@ -292,6 +293,15 @@ def verify(
         assert record.diagnostics["withheld_ordinals"] == sorted(withheld)
         eligible = [] if review else [b for b in replay.blocks if b.ordinal not in withheld]
         assert result.withheld_blocks == len(replay.blocks) - len(eligible)
+        assert (prepared is None) == review
+        if prepared is not None:
+            assert prepared.withheld_ordinals == tuple(sorted(withheld))
+            assert prepared.omitted_images == result.omitted_images
+            published = [item.block for segment in prepared.segments for item in segment]
+            assert [b.id for b in published] == [b.id for b in blocks]
+            for segment in prepared.segments:
+                start = segment[0].block.ordinal
+                assert all(item.block.ordinal == start + i for i, item in enumerate(segment))
         for block, entry, original in zip(blocks, record.block_manifest, eligible, strict=True):
             assert block.ordinal == entry["ordinal"] == original.ordinal
             assert block.ordinal not in withheld

@@ -31,6 +31,7 @@ from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.domain import CompanyTicker
 from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.domain import (
+    RESEARCH_LOCATORS,
     DocumentCategory,
     DocumentLifecycleState,
     SourceLocatorKind,
@@ -309,7 +310,7 @@ class PostgresLexicalSearch:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
-                    StructureBlockRow.source_locator_kind.in_(tuple(SourceLocatorKind)),
+                    StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
                 ),
             )
             .join(
@@ -1035,7 +1036,7 @@ class PostgresDenseCandidateQualifier:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
-                    StructureBlockRow.source_locator_kind.in_(tuple(SourceLocatorKind)),
+                    StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
                 ),
             )
             .join(

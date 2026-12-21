@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import Engine, select, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.document_deletion import (
@@ -35,8 +35,9 @@ from investment_research.modules.documents.deletion_contracts import (
     DeleteDocumentsCommand,
     DocumentDeletionState,
 )
-from investment_research.modules.documents.domain import DocumentCategory
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
 from investment_research.modules.documents.persistence import OriginalArtifactRow
+from investment_research.modules.evidence.persistence import EvidenceSpanRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.persistence import (
     ChunkRow,
@@ -194,6 +195,10 @@ def test_scoped_sec_blocks(
         return
     summary = extraction.extract(context, run)
     assert extraction.extract(context, run) == summary
+    with pytest.raises(SecSourceUnavailableError):
+        extraction.prepare_for_chunking(other, run)
+    prepared = extraction.prepare_for_chunking(context, run)
+    assert prepared == extraction.prepare_for_chunking(context, run)
     assert parser.calls == 1 and staged.calls == 1
     with Session(engine) as db:
         manifest = db.get(SecHtmlExtractionRow, key)
@@ -202,6 +207,13 @@ def test_scoped_sec_blocks(
         assert manifest.diagnostics["output_blocks"] == 2
         assert db.scalar(select(ChunkRow).where(ChunkRow.processing_run_id == run)) is None
         rows = list(db.scalars(blocks))
+        assert (prepared is None) == (scenario == "review")
+        if prepared is not None:
+            output = [item for segment in prepared.segments for item in segment]
+            assert [item.block.id for item in output] == [row.id for row in rows]
+            assert output[-1].cell == (1, 1, 2)
+            assert prepared.omitted_images == summary.omitted_images
+            assert prepared.withheld_ordinals == ((0,) if scenario == "indent" else ())
         if scenario == "indent":
             assert summary.status == "SUCCESS_WITH_WARNINGS"
             assert summary.withheld_blocks == summary.block_count == 1
@@ -342,3 +354,80 @@ def test_html_lifecycle(
         )
     with pytest.raises(SecSourceUnavailableError):
         extract(context, run)
+
+
+def test_html_span_binding(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "success")
+    other = workspace(engine)
+    run = capture.processing_run_id
+    SecHtmlExtractionService(create_session_factory(engine), storage, RestrictedParser()).extract(
+        context, run
+    )
+    with Session(engine) as db:
+        block = db.scalars(
+            select(StructureBlockRow).where(StructureBlockRow.processing_run_id == run)
+        ).first()
+        assert block and block.source_locator_kind is SourceLocatorKind.HTML_BLOCK
+        values = dict(
+            workspace_id=context.workspace_id,
+            document_version_id=capture.document_version_id,
+            structure_block_id=block.id,
+            source_locator_kind=SourceLocatorKind.HTML_BLOCK,
+            page_number=None,
+            source_start_character=None,
+            source_end_character=None,
+            start_character=0,
+            end_character=len(block.text),
+            exact_text=block.text,
+            text_sha256=sha256(block.text.encode()).hexdigest(),
+            created_at=datetime.now(UTC),
+        )
+        for invalid in (
+            dict(workspace_id=other.workspace_id),
+            dict(document_version_id=uuid4()),
+            dict(page_number=1),
+            dict(source_start_character=0),
+            dict(source_end_character=len(block.text)),
+            dict(source_locator_kind=SourceLocatorKind.PDF_PAGE, page_number=1),
+            dict(
+                source_locator_kind=SourceLocatorKind.TEXT_PASSAGE,
+                source_start_character=0,
+                source_end_character=len(block.text),
+            ),
+        ):
+            with pytest.raises(IntegrityError), db.begin_nested():
+                db.add(EvidenceSpanRow(**(values | invalid)))
+                db.flush()
+        row = EvidenceSpanRow(**values)
+        db.add(row)
+        db.flush()
+        db.refresh(row)
+        assert row.to_domain().source_locator_kind is SourceLocatorKind.HTML_BLOCK
+        assert row.to_domain().exact_text == block.text
+
+
+def test_html_publication_rechecks_deletion_after_staging(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "success")
+    sessions = create_session_factory(engine)
+    parser = RestrictedParser()
+    service = SecHtmlExtractionService(sessions, storage, parser)
+    run = capture.processing_run_id
+    ready = service.prepare_for_chunking(context, run)
+    assert ready is not None and len(ready.segments[0]) == 2
+    with pytest.raises(SecSourceUnavailableError):
+        SecHtmlExtractionService(sessions, storage, parser, max_characters=2).prepare_for_chunking(
+            context, run
+        )
+    deletion = create_document_deletion_unit_of_work_factory(sessions)
+    RequestDocumentDeletionService(deletion).request(
+        context, DeleteDocumentsCommand(document_ids=(capture.document_id,))
+    )
+    with pytest.raises(SecSourceUnavailableError):
+        service.prepare_for_chunking(context, run)
+    assert parser.calls == 1

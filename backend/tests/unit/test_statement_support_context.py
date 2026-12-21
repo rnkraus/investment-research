@@ -173,8 +173,12 @@ def make_source_and_reference(
         structure_block_id=block_id,
         source_locator_kind=kind,
         page_number=page,
-        source_start_character=block_start + start if page is None else None,
-        source_end_character=block_start + start + len(quote) if page is None else None,
+        source_start_character=block_start + start
+        if kind is SourceLocatorKind.TEXT_PASSAGE
+        else None,
+        source_end_character=block_start + start + len(quote)
+        if kind is SourceLocatorKind.TEXT_PASSAGE
+        else None,
         start_character=start,
         end_character=start + len(quote),
         exact_text=quote,
@@ -394,7 +398,12 @@ def test_context_input_rejects_mixed_attribution_policies() -> None:
         )
 
 
-@pytest.mark.parametrize("kind", list(SourceLocatorKind))
+def test_staged_html_is_unavailable_for_support_evaluation() -> None:
+    source, reference = make_source_and_reference(kind=SourceLocatorKind.HTML_BLOCK)
+    assert prepare(source, reference) is None
+
+
+@pytest.mark.parametrize("kind", [SourceLocatorKind.PDF_PAGE, SourceLocatorKind.TEXT_PASSAGE])
 def test_pairs_unchanged_quote_with_its_exact_original_prefix(kind: SourceLocatorKind) -> None:
     source, reference = make_source_and_reference(kind=kind)
     request = prepare(source, reference)
@@ -656,4 +665,16 @@ def test_context_shape_is_not_silently_added_to_the_frozen_m1_input() -> None:
     with pytest.raises(ValidationError):
         StatementSupportInput.model_validate(
             original.model_dump() | {"attribution_context": HEADER}
+        )
+
+
+def test_html_reference_rejects_plain_text_coordinates() -> None:
+    _, reference = make_source_and_reference(kind=SourceLocatorKind.HTML_BLOCK)
+    with pytest.raises(ValueError, match="HTML_BLOCK"):
+        ValidatedEvidenceReference.model_validate(
+            {
+                **reference.model_dump(),
+                "source_start_character": 0,
+                "source_end_character": len(reference.exact_text),
+            }
         )

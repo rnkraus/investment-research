@@ -135,6 +135,11 @@ class SourceLocatorKind(StrEnum):
 
     PDF_PAGE = "PDF_PAGE"
     TEXT_PASSAGE = "TEXT_PASSAGE"
+    HTML_BLOCK = "HTML_BLOCK"
+
+
+# Keep staged SEC text out of both retrieval lanes until Step 7 acceptance.
+RESEARCH_LOCATORS = (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.TEXT_PASSAGE)
 
 
 class DocumentScopeError(ValueError):

@@ -1739,6 +1739,61 @@ to enforce gap boundaries, surface missing coverage and verify exact
 citations before activation. No live downloads, provider calls, image
 fetches or search indexing were required for this revision.
 
+### Step 7 — Research and citations
+
+#### Block 7.1 — Shared source locators
+
+Migration `0038_html_evidence` binds each evidence span to its block's
+locator kind in addition to the existing workspace and version constraints.
+Require complete PDF and plain-text coordinates even on direct writes.
+A legacy mismatch stops migration rather than rewriting a citation.
+Downgrading with HTML spans must fail without discarding evidence.
+
+Use the [shared block contract](03-domain-model.md#37-sec-html-provenance-extraction-and-planned-evidence).
+The OpenAPI union describes the future HTML locator. Keep both PostgreSQL
+retrieval lanes, support evaluation, citation resolution and original
+display closed to staged HTML. The generated type alone grants no access.
+
+#### Block 7.2 — Private handoff to chunking
+
+[SecHtmlExtractionService.prepare_for_chunking](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+stages missing output or reuses the committed extraction. It rechecks the
+active workspace, version, original, parser configuration and captured run
+under the SEC deletion fence before reading at most the expected block
+count plus one. A document under review returns no input. Missing, stale
+or inconsistent sources fail closed.
+
+The [processing input](../backend/src/investment_research/modules/processing/html_publication.py)
+preserves canonical IDs, original ordinals, text digests checked against the
+manifest, continuation flags and physical cell coordinates. Withheld blocks
+split the input into separate segments. Keep omission counts and positions
+without exposing omitted text. Retrying after staging needs no second parse.
+
+This handoff is an internal snapshot, not an authorization to commit later.
+The run stays `CAPTURED`. Step 7.3 must reuse the existing blocks, recheck
+the active source and run before committing derived output, and keep each
+chunk inside one segment. Do not send staged HTML through the PDF/text
+parser or publish a ready state before the chunks exist. Product worker
+dispatch, indexing and citation access remain gated.
+
+#### Remaining sequence and gates
+
+| Block | Deliverable and check |
+| --- | --- |
+| 7.3 | Preserve block coordinates through chunking. Never bridge withheld regions or join cells into claims. |
+| 7.4 | Verify scoped lexical search, filters, version and time eligibility. |
+| 7.5 | Verify embedding reservations, deterministic index identities, retries and reconciliation with fake providers. |
+| 7.6 | Exercise mixed-format retrieval, reranking and follow-ups without inferring ambiguous table relationships. |
+| 7.7 | Verify manifest binding, exact quote replay, repeated text, Unicode, exclusions and independent support decisions. |
+| 7.8 | Cover saved and incognito answers, historical access, reprocessing, stale hits, deletion and purge. |
+| 7.9 | Resolve authorized sources as typed text with bounded context and omissions. Deny direct HTML access. |
+| 7.10 | Exercise synthetic import through citation and deletion in PostgreSQL and CI. |
+| 7.11 | Render inert text and exact highlights. Test saved answers and absence of source-driven requests or execution. |
+| 7.12 | Replay the local corpus separately from CI. Record quality targets before evaluation and require explicit approval for provider calls and product activation. |
+
+Keep HTML behind the [ADR-0024 rollout gates](adr/0024-sec-html-isolation.md#rollout-and-verification)
+throughout these checks. Website filing selection belongs to Step 8.
+
 ### Additional HTML regression case: IREN Q2 FY26
 
 Deferred image and financial interpretation checks follow. They do not
