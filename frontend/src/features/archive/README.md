@@ -19,6 +19,10 @@ PostgreSQL, or parse document content.
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
 | `document-deletion-panel.tsx`   | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
 | `document-workflow.tsx`         | Captures one PDF or pasted-text original and polls its background-processing status.   |
+| `sec-workspace.tsx`             | Shows SEC EDGAR availability and the formats and limits reported by the API.           |
+| `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
+| `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
+| `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
 | `processing-state.ts`           | Defines polling completion and fail-closed research admission.                         |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
@@ -42,8 +46,21 @@ The home page is a dark research workspace with separate **Research** and **Sear
 views. Switching views keeps the question draft and search state. The left sidebar
 offers **New document**, which opens an inline import panel and moves keyboard focus to it. Closing
 returns focus to the trigger. The panel stays mounted while hidden: import drafts, selected dates,
-active requests, and processing polls are preserved. The stable workspace callback refreshes the
+active uploads, and processing polls are preserved. The stable workspace callback refreshes the
 catalog after capture and observed processing-state transitions.
+
+**New document → SEC EDGAR** checks the local API only while that source is open.
+Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
+reads fresh limits. A disabled route, browse-only configuration, unavailable delivery and
+a failed check have separate messages. Opening the panel does not contact EDGAR. When
+discovery is available, submit a ticker, company name or CIK and choose an issuer from up
+to 20 matches. The local API owns SEC access. Selecting the issuer requests 25 filings.
+Filter by any combination of the five supported forms and inclusive filing dates.
+An empty form selection means all supported forms. Apply changes to start a fresh search.
+**Load more filings** requests a normal next page. **Continue search** resumes interrupted
+history, even if the last response was empty. Restart an expired search with the same filters.
+Browsing does not submit imports, refresh the archive or change the research scope.
+See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
 Desktop uses independent, collapsible document and filter sidebars. On narrow screens
 the same controls open in drawers. The question and current result remain mounted while
@@ -241,6 +258,9 @@ and confirming a production build are separate verification steps, not implied b
 ```mermaid
 flowchart LR
     USER[User chooses source type] --> FORM[DocumentWorkflow]
+    FORM -->|SEC EDGAR| LIMITS[Read local SEC availability]
+    LIMITS -->|Submit query| COMPANY[Company matches]
+    COMPANY -->|Choose issuer| FILINGS[Filtered filing history]
     FORM -->|PDF multipart| PDF[PDF capture endpoint]
     FORM -->|Text JSON| TEXT[Pasted-text capture endpoint]
     PDF --> ACCEPTED[DocumentAccepted]

@@ -23,10 +23,11 @@ import { archiveCopy, fixtureDefaults } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
 import { monitorProcessingRun, shouldPollProcessing } from "./processing-state";
 import { getLocalPublicationDate } from "./publication-date";
+import { SecWorkspace } from "./sec-workspace";
 import { readSourceAttribution } from "./source-attribution";
 import { SourceAttributionFields } from "./source-attribution-fields";
 
-type SourceInputMode = "pdf" | "text";
+type SourceInputMode = "pdf" | "text" | "sec";
 
 // Read the browser clock after hydration; the static server page has no user timezone.
 function subscribeToLocalDate(): () => void {
@@ -77,11 +78,13 @@ function safeErrorMessage(error: unknown): string {
 }
 
 interface DocumentWorkflowProps {
+  readonly isOpen: boolean;
   readonly onArchiveChanged: () => void;
   readonly onClose: () => void;
 }
 
 export function DocumentWorkflow({
+  isOpen,
   onArchiveChanged,
   onClose,
 }: DocumentWorkflowProps) {
@@ -127,6 +130,7 @@ export function DocumentWorkflow({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (inputMode === "sec") return;
     if (inputMode === "pdf" && file === undefined) {
       setErrorMessage(archiveCopy.errors.missingFile);
       return;
@@ -237,89 +241,96 @@ export function DocumentWorkflow({
           {archiveCopy.workspace.closeImport}
         </button>
       </div>
-      <div className="grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]">
+      <fieldset className="mb-5" disabled={isUploading}>
+        <legend className="text-sm font-semibold text-ink">
+          {archiveCopy.upload.modeLegend}
+        </legend>
+        <div className="mt-2 grid grid-cols-3 gap-2 rounded-2xl bg-surface-raised p-1">
+          {(
+            [
+              ["pdf", archiveCopy.upload.pdfMode],
+              ["text", archiveCopy.upload.textMode],
+              ["sec", archiveCopy.upload.secMode],
+            ] as const
+          ).map(([mode, label]) => (
+            <label className="cursor-pointer" key={mode}>
+              <input
+                checked={inputMode === mode}
+                className="peer sr-only"
+                name="source-type"
+                onChange={() => {
+                  setInputMode(mode);
+                  setErrorMessage(undefined);
+                }}
+                type="radio"
+                value={mode}
+              />
+              <span className="block rounded-xl px-1 py-2.5 @md:px-3 text-center text-sm font-semibold text-muted transition hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
+                {label}
+              </span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      {isOpen && inputMode === "sec" && <SecWorkspace />}
+      <div
+        className={
+          inputMode === "sec"
+            ? "hidden"
+            : "grid items-start gap-6 @3xl:grid-cols-[minmax(0,1fr)_18rem]"
+        }
+      >
         <form className="min-w-0" onSubmit={handleSubmit}>
           <div className="space-y-5">
-            <fieldset disabled={isUploading}>
-              <legend className="text-sm font-semibold text-ink">
-                {archiveCopy.upload.modeLegend}
-              </legend>
-              <div className="mt-2 grid grid-cols-2 gap-2 rounded-2xl bg-surface-raised p-1">
-                {(
-                  [
-                    ["pdf", archiveCopy.upload.pdfMode],
-                    ["text", archiveCopy.upload.textMode],
-                  ] as const
-                ).map(([mode, label]) => (
-                  <label className="cursor-pointer" key={mode}>
-                    <input
-                      checked={inputMode === mode}
-                      className="peer sr-only"
-                      name="source-type"
-                      onChange={() => {
-                        setInputMode(mode);
-                        setErrorMessage(undefined);
-                      }}
-                      type="radio"
-                      value={mode}
-                    />
-                    <span className="block rounded-xl px-4 py-2.5 text-center text-sm font-semibold text-muted transition hover:text-ink peer-checked:bg-surface peer-checked:text-ink peer-checked:shadow-sm peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
-                      {label}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-
-            {inputMode === "pdf" ? (
-              <div>
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor={fileInputId}
-                >
-                  {archiveCopy.upload.fileLabel}
-                </label>
-                <input
-                  accept=".pdf,application/pdf"
-                  className="mt-2 block w-full rounded-2xl border border-dashed border-line-strong bg-canvas px-4 py-4 text-sm text-muted file:mr-4 file:rounded-full file:border-0 file:bg-surface-raised file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
-                  id={fileInputId}
-                  name="document"
-                  onChange={(event) => {
-                    setFile(event.target.files?.[0]);
-                    setErrorMessage(undefined);
-                  }}
-                  required
-                  type="file"
-                />
-                <p className="mt-2 text-xs text-subtle">
-                  {archiveCopy.upload.fileHint}
-                </p>
-              </div>
-            ) : (
-              <div>
-                <label
-                  className="text-sm font-semibold text-ink"
-                  htmlFor={textInputId}
-                >
-                  {archiveCopy.upload.textLabel}
-                </label>
-                <textarea
-                  className="mt-2 block min-h-48 w-full resize-y rounded-2xl border border-line-strong bg-surface px-4 py-3 text-sm leading-6 text-ink shadow-xs outline-none placeholder:text-subtle focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
-                  id={textInputId}
-                  maxLength={100_000}
-                  onChange={(event) => {
-                    setText(event.target.value);
-                    setErrorMessage(undefined);
-                  }}
-                  placeholder={archiveCopy.upload.textPlaceholder}
-                  required
-                  value={text}
-                />
-                <p className="mt-2 text-xs text-subtle">
-                  {archiveCopy.upload.textHint}
-                </p>
-              </div>
-            )}
+            <div hidden={inputMode !== "pdf"}>
+              <label
+                className="text-sm font-semibold text-ink"
+                htmlFor={fileInputId}
+              >
+                {archiveCopy.upload.fileLabel}
+              </label>
+              <input
+                accept=".pdf,application/pdf"
+                className="mt-2 block w-full rounded-2xl border border-dashed border-line-strong bg-canvas px-4 py-4 text-sm text-muted file:mr-4 file:rounded-full file:border-0 file:bg-surface-raised file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                id={fileInputId}
+                name="document"
+                onChange={(event) => {
+                  setFile(event.target.files?.[0]);
+                  setErrorMessage(undefined);
+                }}
+                disabled={inputMode !== "pdf"}
+                required
+                type="file"
+              />
+              <p className="mt-2 text-xs text-subtle">
+                {archiveCopy.upload.fileHint}
+              </p>
+            </div>
+            <div hidden={inputMode !== "text"}>
+              <label
+                className="text-sm font-semibold text-ink"
+                htmlFor={textInputId}
+              >
+                {archiveCopy.upload.textLabel}
+              </label>
+              <textarea
+                className="mt-2 block min-h-48 w-full resize-y rounded-2xl border border-line-strong bg-surface px-4 py-3 text-sm leading-6 text-ink shadow-xs outline-none placeholder:text-subtle focus:border-accent-deep focus:ring-3 focus:ring-accent-tint"
+                id={textInputId}
+                maxLength={100_000}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setErrorMessage(undefined);
+                }}
+                placeholder={archiveCopy.upload.textPlaceholder}
+                disabled={inputMode !== "text"}
+                required
+                value={text}
+              />
+              <p className="mt-2 text-xs text-subtle">
+                {archiveCopy.upload.textHint}
+              </p>
+            </div>
 
             <div>
               <label

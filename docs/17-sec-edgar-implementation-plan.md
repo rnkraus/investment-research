@@ -1,26 +1,10 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4 covers read-only discovery, resumable filing searches and
-selection of multiple documents across filings. Block 4.12 verified the live
-metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
-HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
-delivery, transfer, reservation, PDF capture, worker execution, status reads,
-selective recovery, opt-in HTTP routes, purge fencing and the offline checks
-through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
-both transfers and the follow-up explained both new size differences.
-Block 5.13.2 verified byte identity for both pinned samples. Block 5.13.3
-specifies the HTML capture policy. Blocks 6.1.2–6.1.28 cover the offline
-prototype and isolated diagnostics. Blocks 6.1.29–33 evaluated the B+
-byte-range approach and stopped after insufficient coverage. Block 6.2
-supersedes that approach with an offline-tested Selectolax extractor.
-The 6.2.2 follow-up passed the three pinned HTML controls with v3.3.
-Blocks 6.3–6.7 verified isolated HTML capture, extraction and corpus replay.
-Step 7 exercised gated search and citation paths. The original 7.12 baseline
-missed its target. The separately labelled 7.12.1 replay passed. Step 8
-starts with the [website readiness review](#81--website-readiness-review).
-Block 8.2 adds optional local discovery and PDF delivery. Block 8.3 connects
-the isolated M1 HTML worker. The default stack remains unchanged. Product
-HTML processing, SEC research activation and UI are pending.
+**Status:** The [website discovery flow](#8789--website-discovery) supports
+opt-in issuer and filing searches. Document selection and import confirmation
+are pending. The isolated HTML capture, text extraction and research paths
+have separate activation gates. The standard runtime keeps SEC access off.
+See the [website gates](#implementation-order-and-gates) for remaining work.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -2300,6 +2284,20 @@ jobs, partial results, catalog download restrictions and removal after purge.
 Each worker application registers its own processing executor so the HTML
 test worker cannot inherit a PDF-only handler from an earlier application.
 
+### 8.7–8.9 — Website discovery
+
+The [typed client](../frontend/src/lib/api/sec.ts) reads runtime limits when
+**New document → SEC EDGAR** opens. Use the existing [browse overlay](04-security-and-operations.md#local-sec-website-capability)
+for local metadata access. No search runs automatically on startup or panel open.
+The [issuer search](../frontend/src/features/archive/sec-company-search.tsx)
+requires an explicit choice even for an exact match. Editing a query or changing
+issuer, filters or source invalidates pending responses. Preserve ordinary page
+boundaries and [interrupted history](#block-494--replayable-filing-search-continuations)
+as separate actions. Keep already displayed rows on a recoverable failure.
+An expired checkpoint requires a fresh search with the same filters.
+The [browser tests](../frontend/e2e/sec-workspace.spec.ts) use simulated metadata.
+Document selection and confirmation remain separate from discovery.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2309,7 +2307,8 @@ test worker cannot inherit a PDF-only handler from an earlier application.
 | 8.4 | Gated research, source and archive reads | Synthetic mixed search with simulated providers, scoped saved and temporary citations, stale-index rejection, safe catalog and deletion. |
 | 8.5 | Recoverable import status | Reload, lost response, partial failure, sparse positions and foreign-workspace denial. |
 | 8.6 | CI and API contract | Verify backend, PostgreSQL, disposable Docker and generated contracts without live dependencies. |
-| 8.7–8.10 | Typed client, workspace entry, company and filing search, document selection | Reject stale responses. Distinguish ordinary pages from incomplete history. Select primary documents and exhibits independently across filings. |
+| 8.7–8.9 | Typed client, workspace entry, company and filing search | Reject stale responses. Distinguish ordinary pages from incomplete history. |
+| 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
 | 8.11–8.14 | Confirmation, progress, recovery and archive integration | Prevent duplicate submission, preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 

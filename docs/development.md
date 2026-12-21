@@ -122,6 +122,20 @@ seed or reset commands below when deterministic synthetic workspaces are require
 `compose.yaml` remains the credential-free foundation for isolated tests; by itself it does not
 configure a working M1 indexing worker.
 
+For **New document → SEC EDGAR** discovery, use the following full start instead.
+Set the project contact as described in [local SEC website capability](04-security-and-operations.md#local-sec-website-capability).
+Keep both overlays on subsequent recreations to preserve the provider profile and SEC browsing.
+Do not skip the migration dependency when updating an older stack. The API checks the exact
+database revision before the website can start.
+
+```shell
+docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-website.yaml up --build --detach --wait
+```
+
+This enables metadata search only. Opening the panel reads local availability.
+Submitting a search or selecting a company can contact EDGAR through the backend.
+The website cannot import SEC documents in this mode.
+
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this
 dependency; a full `up` starts it normally. Every thirty seconds it sends a content-free wake-up
 signal and the worker checks canonical outbox intent. After an ordinary Redis outage, eligible
