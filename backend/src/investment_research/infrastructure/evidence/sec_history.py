@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
@@ -26,12 +27,14 @@ from investment_research.modules.evidence.application import (
 )
 from investment_research.modules.evidence.domain import EvidenceSpan
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_publication import verify_manifest_block
-from investment_research.modules.processing.persistence import ProcessingRunRow
+from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
     PARSER,
     RUN_PARSER,
+    ExtractBlock,
     ExtractRequest,
 )
 from investment_research.modules.sec.html_transfer import MAX_HTML
@@ -46,6 +49,48 @@ class SecCitation:
     version_number: int
     is_current_version: bool
     answer_id: UUID | None
+    document_title: str
+    accession_number: str
+    document_type: str
+    block: ExtractBlock
+    before: ExtractBlock | None
+    after: ExtractBlock | None
+    omitted_images: int
+    withheld_blocks: int
+    gap_before: bool
+    gap_after: bool
+
+
+def _window(
+    db: Session, block: StructureBlock, record: SecHtmlExtractionRow
+) -> tuple[ExtractBlock | None, ExtractBlock, ExtractBlock | None]:
+    """Resolve only consecutive published ordinals from this immutable extraction."""
+    center = block.ordinal
+    entries = {
+        ordinal: item
+        for item in record.block_manifest
+        if isinstance(ordinal := item["ordinal"], int) and abs(ordinal - center) <= 1
+    }
+    if center not in entries:
+        raise SecSourceUnavailableError
+    verified = {center: verify_manifest_block(block, entries[center])}
+    neighbors = set(entries) - {center}
+    if neighbors:
+        rows = db.scalars(
+            select(StructureBlockRow).where(
+                StructureBlockRow.workspace_id == block.workspace_id,
+                StructureBlockRow.document_version_id == block.document_version_id,
+                StructureBlockRow.processing_run_id == block.processing_run_id,
+                StructureBlockRow.source_locator_kind == SourceLocatorKind.HTML_BLOCK,
+                StructureBlockRow.ordinal.in_(neighbors),
+            )
+        )
+        for row in rows:
+            adjacent = StructureBlock.model_validate(row, from_attributes=True)
+            verified[row.ordinal] = verify_manifest_block(adjacent, entries[row.ordinal])
+    if verified.keys() != entries.keys():
+        raise SecSourceUnavailableError
+    return verified.get(center - 1), verified[center], verified.get(center + 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -110,7 +155,13 @@ class SecCitationHistory:
 
             # A retained extraction is anchored to its run, never to today's chunk set.
             row = db.execute(
-                select(OriginalArtifactRow, DocumentVersionRow.version_number, SecHtmlExtractionRow)
+                select(
+                    OriginalArtifactRow,
+                    DocumentVersionRow.version_number,
+                    SecHtmlExtractionRow,
+                    SecDocumentSourceRow.accession_number,
+                    SecDocumentSourceRow.document_type,
+                )
                 .join_from(
                     OriginalArtifactRow,
                     DocumentVersionRow,
@@ -152,15 +203,26 @@ class SecCitationHistory:
             ).one_or_none()
             if row is None:
                 raise SecSourceUnavailableError
-            artifact, number, record = row
-            if ExtractionSummary.from_record(record).status == "REVIEW_REQUIRED":
+            artifact, number, record, accession, document_type = row
+            summary = ExtractionSummary.from_record(record)
+            if summary.status == "REVIEW_REQUIRED":
                 raise SecSourceUnavailableError
-            entry = next(
-                (item for item in record.block_manifest if item["ordinal"] == block.ordinal), None
-            )
-            if entry is None:
-                raise SecSourceUnavailableError
-            verify_manifest_block(block, entry)
+            before, cited, after = _window(db, block, record)
+            total = summary.block_count + summary.withheld_blocks
             return SecCitation(
-                span, source.document_id, number, current, answer_id
+                span=span,
+                document_id=source.document_id,
+                version_number=number,
+                is_current_version=current,
+                answer_id=answer_id,
+                document_title=source.document_title,
+                accession_number=accession,
+                document_type=document_type,
+                block=cited,
+                before=before,
+                after=after,
+                omitted_images=summary.omitted_images,
+                withheld_blocks=summary.withheld_blocks,
+                gap_before=block.ordinal > 0 and before is None,
+                gap_after=block.ordinal + 1 < total and after is None,
             ), artifact.to_domain()

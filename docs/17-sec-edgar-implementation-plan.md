@@ -1958,12 +1958,60 @@ cover a non-leading block, stale retrieval after reprocessing, version promotion
 temporary expiry, same-size original corruption, deletion during a read and
 the removed turn after purge. Product generation and source routes remain gated.
 
+#### 7.9 — Typed SEC citation view
+
+The [FastAPI router](../backend/src/investment_research/api/routes/sec_evidence.py)
+is mounted only by isolated acceptance tests. The product application keeps
+its existing PDF and pasted-text routes. Both test routes use the 7.8 checks.
+
+- `GET /api/v1/answers/{answer_id}/evidence-spans/{span_id}` returns the
+  retained version and its current-version flag.
+- `GET /api/v1/incognito/evidence-spans/{reference}` echoes only the temporary
+  reference as the citation ID and in the application-owned viewer path.
+
+Return private, non-cacheable JSON. The citation uses the existing
+`HTML_BLOCK` locator and half-open Unicode code-point offsets into `block.text`.
+Render all strings as text. Keep `before` and `after` separate from evidence.
+Each is at most one immediately adjacent block from the same run and version.
+The extraction limit of 4,000 code points per block bounds the three-block
+window to 12,000. Recheck each block against the manifest. Never skip over
+withheld ordinals. Report adjacent gaps, document-wide withheld block and
+omitted image counts, accession number and SEC document type. No HTML
+original route, link, markup rendering or image fetch is authorized.
+
+The [HTTP tests](../backend/tests/integration/test_sec_history_postgresql.py)
+cover historical and temporary views, literal markup, Unicode selection,
+context limits, omitted content, foreign references and direct original denial.
+Browser rendering remains a separate 7.11 gate.
+
+#### 7.10 — Offline SEC research lifecycle in CI
+
+The [PostgreSQL lifecycle test](../backend/tests/integration/test_sec_history_postgresql.py)
+follows one synthetic SEC HTML import through isolated admission and extraction,
+chunk publication, indexing with retry, hybrid retrieval, reranking and
+member-level evidence checks. It opens the saved and temporary citation URLs
+against the same non-leading block. A deletion during original verification
+must immediately deny both URLs and stale selection replay. After purge,
+verify the removed turn, missing object, scoped database cleanup and both
+vector IDs. Retrying purge must not repeat external deletion.
+
+The [citation budget test](../backend/tests/integration/test_sec_citations_postgresql.py)
+ranks a single 257-unit cell before and after a two-unit prose candidate.
+Under the 256-unit ceiling, retain only the complete fitting prefix or
+reject an oversized first candidate. Reject even an exact chunk slice across
+the paragraph separator before evaluating support.
+
+The existing [CI workflow](../.github/workflows/ci.yml) runs both tests via
+`scripts.verify_postgres` and independently exercises the containerized
+import with `scripts.verify_sec_html_import --offline`. The PostgreSQL test
+uses synthetic transfer bytes, simulated providers, a saved answer fixture
+and test-only routes. It verifies the vector deletion request, not a live
+index. No product activation, external calls or browser evaluation.
+
 #### Remaining sequence and gates
 
 | Block | Deliverable and check |
 | --- | --- |
-| 7.9 | Resolve authorized sources as typed text with bounded context and omissions. Deny direct HTML access. |
-| 7.10 | Exercise synthetic import through citation and deletion in PostgreSQL and CI. |
 | 7.11 | Render inert text and exact highlights. Test saved answers and absence of source-driven requests or execution. |
 | 7.12 | Replay the local corpus separately from CI. Record quality targets before evaluation and require explicit approval for provider calls and product activation. |
 

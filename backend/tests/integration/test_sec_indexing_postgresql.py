@@ -105,10 +105,17 @@ def test_sec_dense_indexing(
 
 
 def index_synthetic_html(
-    engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, blocked: bool = False
+    engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    blocked: bool = False,
+    *,
+    cell_text: str = "12%",
 ) -> tuple[WorkspaceContext, tuple[ChunkRow, ...]] | None:
     """Return only fully indexed HTML chunks for downstream retrieval probes."""
-    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "dense")
+    context, capture, _, storage, _ = _capture(
+        engine, tmp_path, monkeypatch, "dense", cell_text=cell_text
+    )
     sessions = create_session_factory(engine)
     service = SecHtmlExtractionService(sessions, storage, RestrictedParser())
     run = capture.processing_run_id
@@ -122,7 +129,10 @@ def index_synthetic_html(
         chunks = db.scalars(
             select(ChunkRow).where(ChunkRow.chunk_set_id == batch).order_by(ChunkRow.ordinal)
         ).all()
-    assert [item.text for item in chunks] == ["Revenue & profit\n📊 Operating margins grew.", "12%"]
+    assert [item.text for item in chunks] == [
+        "Revenue & profit\n📊 Operating margins grew.",
+        cell_text,
+    ]
     expected = tuple(
         dense_vector_id(
             context,
@@ -136,6 +146,10 @@ def index_synthetic_html(
         with Session(engine) as db:
             return SqlAlchemyProviderOperationRepository(db).list_by_correlation_id(context, run)
 
+    # The fake tariff charges one micro-dollar per UTF-8 byte. Budget for
+    # the initial failure, retry and visibility recovery even for large cells.
+    attempt_cost = sum(len(c.text.encode()) for c in chunks)
+
     class Embeddings(RecordingEmbeddingProvider):
         def embed(self, request: EmbeddingRequest) -> EmbeddingResult:
             # A separate transaction must see the reservation before every attempt.
@@ -145,7 +159,7 @@ def index_synthetic_html(
             assert operation.state == ProviderOperationState.STARTED
             assert operation.processing_run_id == run
             assert operation.operation == ProviderOperationKind.DOCUMENT_EMBEDDING
-            assert operation.reserved_cost_micro_usd == sum(len(c.text.encode()) for c in chunks)
+            assert operation.reserved_cost_micro_usd == attempt_cost
             assert [(i.input_id, i.text) for i in request.inputs] == [
                 (c.id, c.text) for c in chunks
             ]
@@ -159,7 +173,8 @@ def index_synthetic_html(
     operations = create_provider_operation_unit_of_work_factory(sessions)
     executor = ExecuteProviderOperationService(
         reservation_service=ReserveProviderOperationService(
-            operations, ProviderBudgetPolicy(monthly_limit_micro_usd=0 if blocked else 1000)
+            operations,
+            ProviderBudgetPolicy(monthly_limit_micro_usd=0 if blocked else 3 * attempt_cost),
         ),
         finalization_service=FinalizeProviderOperationService(operations),
         tracer=create_operation_tracer(service_name="sec-index-test", service_version="1"),

@@ -2,14 +2,18 @@
 
 from dataclasses import replace
 from datetime import UTC, datetime
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import Engine, select, update
 
+from investment_research.api.dependencies import get_workspace_context
+from investment_research.api.routes.sec_evidence import SecSourceResult, create_sec_evidence_router
 from investment_research.infrastructure.database.document_deletion import (
     create_document_deletion_unit_of_work_factory,
 )
@@ -22,13 +26,22 @@ from investment_research.infrastructure.database.unit_of_work import (
 from investment_research.infrastructure.evidence.sec_history import SecCitationHistory
 from investment_research.infrastructure.evidence.sec_members import MemberCitationProbe
 from investment_research.infrastructure.object_storage.local import LocalObjectStorage
+from investment_research.main import create_app
 from investment_research.modules.documents.deletion import (
     PurgeDocumentService,
     RequestDocumentDeletionService,
 )
-from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
-from investment_research.modules.documents.domain import StorageKey
-from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
+from investment_research.modules.documents.deletion_contracts import (
+    DeleteDocumentsCommand,
+    DocumentDeletionState,
+)
+from investment_research.modules.documents.domain import SourceLocatorKind, StorageKey
+from investment_research.modules.documents.persistence import (
+    DocumentRow,
+    DocumentVersionRow,
+    OriginalArtifactRow,
+)
+from investment_research.modules.documents.ports import ObjectNotFoundError
 from investment_research.modules.evidence.application import (
     EvidenceSpanUnavailableError,
     ResolveEvidenceSpanService,
@@ -49,8 +62,11 @@ from investment_research.modules.evidence.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ProviderUsage
+from investment_research.modules.processing.application import M1_PROCESSING_PROFILE
 from investment_research.modules.processing.domain import ProcessingRun, StructureBlock
 from investment_research.modules.processing.persistence import (
+    ChunkRow,
+    ChunkSetRow,
     ChunkSourceRangeRow,
     ProcessingRunRow,
     StructureBlockRow,
@@ -60,9 +76,11 @@ from investment_research.modules.research.contracts import ResearchRetrievalInpu
 from investment_research.modules.research.conversation_history import ConversationTurnOutcome
 from investment_research.modules.research.conversation_persistence import ConversationTurnRow
 from investment_research.modules.research.persistence import AnswerRow, ResearchRequestRow
+from investment_research.modules.search.application import dense_vector_id
 from investment_research.modules.search.contracts import DenseRetrievalHit
 from investment_research.modules.search.persistence import RetrievalRunRow
-from investment_research.modules.sec.persistence import SecHtmlExtractionRow
+from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.settings import ApiSettings
 from tests.integration.factories import (
     RetrievalResultFixture,
     make_answer_result,
@@ -72,16 +90,20 @@ from tests.integration.factories import (
 from tests.integration.test_conversation_history_postgresql import reader
 from tests.integration.test_conversations_postgresql import admission, finish
 from tests.integration.test_document_deletion_postgresql import RecordingVectorPurger
-from tests.integration.test_rrf_retrieval_postgresql import make_service
+from tests.integration.test_rrf_retrieval_postgresql import RecordingReranker, make_service
 from tests.integration.test_sec_confirmation_postgresql import workspace
-from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser
+from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser, _capture
 from tests.integration.test_sec_hybrid_postgresql import mixed_repositories
 from tests.integration.test_sec_indexing_postgresql import index_synthetic_html
 
 
 @pytest.mark.parametrize("case", ["reprocess", "purge", "incognito"])
 def test_sec_history(
-    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+    integration_api_settings: ApiSettings,
+    integration_database_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
 ) -> None:
     engine = integration_database_engine
     indexed = index_synthetic_html(engine, tmp_path, monkeypatch)
@@ -91,10 +113,12 @@ def test_sec_history(
     storage = LocalObjectStorage(tmp_path / "objects")
     tokens = ResolveEvidenceSpanService(create_evidence_read_unit_of_work_factory(sessions))
     history = SecCitationHistory(sessions, storage, tokens)
+    reranker = RecordingReranker() if case == "purge" else None
     service = make_service(
         engine,
         tuple(DenseRetrievalHit(chunk_id=x.id, raw_score=0.8) for x in (prose, cell)),
         repositories=mixed_repositories(engine),
+        reranker=reranker,
     )
     turn = admission(uuid4(), 0)
     private = case == "incognito"
@@ -104,6 +128,9 @@ def test_sec_history(
             question="revenue", incognito=private, conversation_turn=None if private else turn
         ),
     )
+    if reranker:
+        assert len(reranker.requests) == 1
+        assert [s.chunk_id for s in result.sources] == [cell.id, prose.id]
     probe = MemberCitationProbe(sessions)
     catalog = probe.load(context, result)
     handle = next(u.id for u in catalog.units if u.proposal.exact_text.startswith("📊"))
@@ -242,10 +269,64 @@ def test_sec_history(
             )
         assert history.saved(context, answer, span.id) == replace(first, is_current_version=False)
         assert reader(engine).read(context, turn.conversation_id).turns[0].answer == restored.answer
+        app = create_app(
+            integration_api_settings.model_copy(
+                update={"object_storage_root": tmp_path / "objects"}
+            )
+        )
+        app.dependency_overrides[get_workspace_context] = lambda: context
+        app.include_router(create_sec_evidence_router(history))
+        with TestClient(app) as client:
+            path = f"/api/v1/answers/{answer}/evidence-spans/{span.id}"
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.headers["cache-control"] == "private, no-store"
+            view = SecSourceResult.model_validate(response.json())
+            assert view.answer_id == answer and not view.is_current_version
+            assert view.version_number == 1 and view.citation.evidence_span_id == span.id
+            assert view.citation.document_version_id == span.document_version_id
+            assert view.before and view.before.text == "Revenue & profit"
+            assert view.block.text == "📊 Operating margins grew."
+            assert view.after and view.after.kind == "TABLE" and view.after.text == "12%"
+            assert client.get(path + "/original").status_code == 404
+            assert client.get(path.replace(str(answer), str(uuid4()))).status_code == 404
+            assert client.get(f"/api/v1/incognito/evidence-spans/{reference}").status_code == 404
         with pytest.raises(EvidenceSpanUnavailableError):
             history.incognito(context, reference)
         return
 
+    # Follow the same imported artifact and both citation URLs through deletion.
+    with sessions() as db:
+        original = (
+            db.scalars(
+                select(OriginalArtifactRow).where(
+                    OriginalArtifactRow.workspace_id == context.workspace_id,
+                    OriginalArtifactRow.document_version_id == span.document_version_id,
+                )
+            )
+            .one()
+            .to_domain()
+        )
+    app = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    app.dependency_overrides[get_workspace_context] = lambda: context
+    app.include_router(create_sec_evidence_router(history))
+    saved_url = f"/api/v1/answers/{answer}/evidence-spans/{span.id}"
+    temporary_url = f"/api/v1/incognito/evidence-spans/{reference}"
+    with TestClient(app) as client:
+        for url in (saved_url, temporary_url):
+            response = client.get(url)
+            assert response.status_code == 200
+            view = SecSourceResult.model_validate(response.json())
+            assert view.citation.document_version_id == original.document_version_id
+            assert view.citation.locator.kind == "HTML_BLOCK"
+            assert view.citation.locator.structure_block_id == block.id
+            assert (
+                view.citation.exact_text == saved.statements[0].text == "📊 Operating margins grew."
+            )
+            assert view.before and view.before.text == "Revenue & profit"
+            assert view.after and view.after.text == "12%"
     uow = create_document_deletion_unit_of_work_factory(sessions)
 
     def delete_during_read(owner: WorkspaceContext, key: StorageKey) -> BytesIO:
@@ -263,9 +344,29 @@ def test_sec_history(
     racing.open.assert_called_once()
     for expected in (ConversationTurnOutcome.ANSWER_UNAVAILABLE, ConversationTurnOutcome.REMOVED):
         if expected == ConversationTurnOutcome.REMOVED:
-            PurgeDocumentService(uow, storage, RecordingVectorPurger()).purge(
-                context, ref.document_id
-            )
+            vectors = RecordingVectorPurger()
+            purge = PurgeDocumentService(uow, storage, vectors)
+            receipt = purge.purge(context, ref.document_id)
+            assert receipt.state == DocumentDeletionState.COMPLETED
+            assert purge.purge(context, ref.document_id) == receipt
+            ((scope, deleted_ids),) = vectors.calls
+            assert scope == context.workspace_id and len(deleted_ids) == 2
+            assert set(deleted_ids) == {
+                dense_vector_id(
+                    context,
+                    chunk_id=item.id,
+                    embedding_config_version=M1_PROCESSING_PROFILE.embedding_config_version,
+                )
+                for item in (prose, cell)
+            }
+            with pytest.raises(ObjectNotFoundError), storage.open(context, original.storage_key):
+                pytest.fail("purged SEC original is still readable")
+        with TestClient(app) as client:
+            for url in (saved_url, temporary_url):
+                denied = client.get(url)
+                assert denied.status_code == 404
+                assert denied.json()["error"]["code"] == "NOT_FOUND"
+                assert span.exact_text not in denied.text
         deleted = reader(engine).read(context, turn.conversation_id).turns[0]
         assert deleted.outcome == expected and deleted.answer is None
         with pytest.raises(EvidenceSpanUnavailableError):
@@ -276,6 +377,14 @@ def test_sec_history(
             probe.load(context, result)
     with sessions() as db:
         for record in (
+            SecDocumentSourceRow,
+            OriginalArtifactRow,
+            DocumentVersionRow,
+            ProcessingRunRow,
+            ChunkSetRow,
+            ChunkRow,
+            AnswerRow,
+            StatementEvidenceRow,
             EvidenceSpanRow,
             StructureBlockRow,
             ChunkSourceRangeRow,
@@ -284,3 +393,102 @@ def test_sec_history(
             assert (
                 db.scalar(select(record).where(record.workspace_id == context.workspace_id)) is None
             )
+
+
+def test_sec_source_window(
+    integration_api_settings: ApiSettings,
+    integration_database_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "source_view")
+    sessions = create_session_factory(engine)
+    SecHtmlExtractionService(sessions, storage, RestrictedParser()).extract(
+        context, capture.processing_run_id
+    )
+    tokens = ResolveEvidenceSpanService(create_evidence_read_unit_of_work_factory(sessions))
+    history = SecCitationHistory(sessions, storage, tokens)
+    quote = "Revenue"
+    with sessions.begin() as db:
+        block = db.scalar(
+            select(StructureBlockRow).where(
+                StructureBlockRow.processing_run_id == capture.processing_run_id,
+                StructureBlockRow.ordinal == 2,
+            )
+        )
+        assert block and block.text == "📊 <b>Revenue</b> & profit"
+        start = block.text.index(quote)
+        span = SqlAlchemyEvidenceRepository(db).get_or_add_span(
+            context,
+            EvidenceSpan(
+                id=uuid4(),
+                workspace_id=context.workspace_id,
+                created_at=datetime.now(UTC),
+                document_version_id=capture.document_version_id,
+                structure_block_id=block.id,
+                source_locator_kind=SourceLocatorKind.HTML_BLOCK,
+                page_number=None,
+                source_start_character=None,
+                source_end_character=None,
+                start_character=start,
+                end_character=start + len(quote),
+                exact_text=quote,
+                text_sha256=sha256(quote.encode()).hexdigest(),
+            ),
+        )
+    reference = tokens.issue_incognito_reference(context, span.id)
+    path = f"/api/v1/incognito/evidence-spans/{reference}"
+    original = (
+        f"/api/v1/documents/{capture.document_id}/versions/{capture.document_version_id}/original"
+    )
+    app = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    app.dependency_overrides[get_workspace_context] = lambda: context
+    assert "/api/v1/incognito/evidence-spans/{reference}" not in app.openapi()["paths"]
+    app.include_router(create_sec_evidence_router(history))
+    with TestClient(app) as client:
+        response = client.get(path)
+        assert response.status_code == 200
+        assert response.headers["content-type"] == "application/json"
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["cache-control"] == "private, no-store"
+        view = SecSourceResult.model_validate(response.json())
+        assert view.answer_id is None and view.is_current_version
+        citation = view.citation
+        assert (
+            citation.evidence_span_id == reference
+            and citation.viewer_url == f"/sources/{reference}"
+        )
+        assert citation.locator.kind == "HTML_BLOCK"
+        assert (
+            view.block.text[citation.start_character : citation.end_character]
+            == quote
+            == citation.exact_text
+        )
+        assert view.block.text == "📊 <b>Revenue</b> & profit"
+        assert view.before is None and view.gap_before and not view.gap_after
+        assert view.after and view.after.text == "Next paragraph"
+        assert view.omitted_images == view.withheld_blocks == 1
+        for forbidden in (
+            str(span.id),
+            "withheld value",
+            "Revenue & profit",
+            "Outside the window",
+            "chart.jpg",
+            "image-only fact",
+            "<html",
+            "storage_key",
+            "original_url",
+        ):
+            assert forbidden not in response.text
+        assert client.get(original).status_code == 404
+        assert client.get(f"/api/v1/evidence-spans/{span.id}").status_code == 404
+        unknown = client.get(f"/api/v1/incognito/evidence-spans/{span.id}")
+        other = workspace(engine)
+        app.dependency_overrides[get_workspace_context] = lambda: other
+        foreign = client.get(path)
+        assert foreign.status_code == unknown.status_code == 404
+        assert foreign.json()["error"]["message"] == unknown.json()["error"]["message"]
+        assert foreign.headers["cache-control"] == "private, no-store"

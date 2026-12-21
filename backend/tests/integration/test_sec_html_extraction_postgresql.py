@@ -113,6 +113,8 @@ def _capture(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
+    *,
+    cell_text: str = "12%",
 ) -> tuple[
     WorkspaceContext, CaptureDocumentResult, fixture.SyntheticHtml, LocalObjectStorage, bytes
 ]:
@@ -138,10 +140,17 @@ def _capture(
         else ""
     )
     extra = "<p>📊 Operating margins grew.</p>" if scenario in ("lexical", "dense") else ""
+    if scenario == "source_view":
+        extra = (
+            '<p style="text-indent:-9pt">withheld value</p>'
+            "<p>📊 &lt;b&gt;Revenue&lt;/b&gt; &amp; profit</p>"
+            '<img src="chart.jpg" alt="image-only fact">'
+            "<p>Next paragraph</p><p>Outside the window</p>"
+        )
     body = (
         (
             f"<html><body><p{style}>Revenue &amp; profit</p><p hidden>omitted</p>"
-            f"{extra}{images}<table><tr><td></td><td>12%</td></tr></table></body></html>"
+            f"{extra}{images}<table><tr><td></td><td>{cell_text}</td></tr></table></body></html>"
         )
         .encode()
         .ljust(2048, b" ")

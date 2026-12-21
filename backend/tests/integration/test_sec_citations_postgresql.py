@@ -16,10 +16,13 @@ from investment_research.modules.evidence.contracts import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.persistence import ChunkSetRow, ChunkSourceRangeRow
-from investment_research.modules.research.citable_unit_contracts import CitableUnitError
+from investment_research.modules.research.citable_unit_contracts import (
+    CitableUnitError,
+    CitableUnitLimitError,
+)
 from investment_research.modules.research.contracts import ResearchRetrievalInput
 from investment_research.modules.search.contracts import DenseRetrievalHit
-from tests.integration.test_rrf_retrieval_postgresql import make_service
+from tests.integration.test_rrf_retrieval_postgresql import RecordingReranker, make_service
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_hybrid_postgresql import _legacy, mixed_repositories
 from tests.integration.test_sec_indexing_postgresql import index_synthetic_html
@@ -138,3 +141,46 @@ def test_sec_citation_replay(
         )
     with pytest.raises(CitableUnitError):
         probe.load(context, result)
+
+
+def test_sec_citation_budget_and_separator_after_ranking(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real oversized candidate must never become partial evidence."""
+    engine = integration_database_engine
+    indexed = index_synthetic_html(engine, tmp_path, monkeypatch, cell_text="A! " * 256 + "12%")
+    assert indexed
+    context, (prose, cell) = indexed
+    hits = tuple(DenseRetrievalHit(chunk_id=x.id, raw_score=0.8) for x in (prose, cell))
+    repositories = mixed_repositories(engine)
+    query = ResearchRetrievalInput(question="revenue")
+    result = make_service(engine, hits, repositories=repositories).retrieve(context, query)
+    assert [s.chunk_id for s in result.sources] == [prose.id, cell.id]
+    probe = MemberCitationProbe(create_session_factory(engine))
+    catalog = probe.load(context, result)
+    assert catalog.reduced_coverage
+    assert [c.source.chunk_id for c in catalog.candidates] == [prose.id]
+    first, second = catalog.units
+    assert [u.proposal.exact_text for u in (first, second)] == [
+        "Revenue & profit",
+        "📊 Operating margins grew.",
+    ]
+    # Even an exact slice of the selected chunk is invalid across its newline.
+    crossing = first.proposal.model_copy(
+        update={"exact_text": prose.text, "end_character": len(prose.text)}
+    )
+    with pytest.raises(CitableUnitError, match="crosses a source boundary"):
+        catalog.candidates[0].replay(crossing)
+    forged = replace(catalog, units=(replace(first, proposal=crossing), second))
+    evaluator = Mock()
+    with pytest.raises(CitableUnitError):
+        probe.check_statement(context, result, forged, "Claim", (first.id,), evaluator)
+    evaluator.evaluate.assert_not_called()
+
+    # Reverse the actual ranking. No complete leading candidate now fits.
+    ranked = make_service(
+        engine, hits, repositories=repositories, reranker=RecordingReranker()
+    ).retrieve(context, query)
+    assert [s.chunk_id for s in ranked.sources] == [cell.id, prose.id]
+    with pytest.raises(CitableUnitLimitError, match="first candidate"):
+        probe.load(context, ranked)
