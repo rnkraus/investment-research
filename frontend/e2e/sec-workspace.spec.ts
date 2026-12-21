@@ -214,6 +214,213 @@ test.describe("SEC discovery", () => {
     await page.getByLabel("Company name, ticker or CIK").fill("EX");
   });
 
+  const documents = "**/api/v1/sec/filings/documents";
+  const report = {
+    cik,
+    archive_cik: "0000000077",
+    accession_number: first.accession_number,
+    primary: true,
+    document_type: first.form,
+    sequence: 1,
+    filename: first.primary_document,
+    importable: true,
+    size_bytes: 1500,
+  };
+  const exhibit = {
+    ...report,
+    primary: false,
+    document_type: "EX-99.2",
+    sequence: 3,
+    filename: "slides.htm",
+    description: "Quarterly presentation",
+  };
+  const attachments = [
+    report,
+    {
+      ...exhibit,
+      document_type: "EX-99.1",
+      sequence: 2,
+      filename: "results.htm",
+      description: "Results",
+    },
+    exhibit,
+  ];
+
+  test("select independent exhibits and reports across pages, filters and issuers before any import", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    const writes: string[] = [];
+    const requests: unknown[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (
+        path.startsWith("/api/v1/") &&
+        request.method() !== "GET" &&
+        ![
+          "/api/v1/sec/companies/search",
+          "/api/v1/sec/filings/search",
+          "/api/v1/sec/filings/documents",
+        ].includes(path)
+      )
+        writes.push(path);
+    });
+    await page.route("**" + limits, (route) =>
+      route.fulfill({
+        json: {
+          ...ready,
+          max_items: 2,
+          enabled_formats: ["pdf", "html"],
+          html_max_bytes: 4194304,
+        },
+      }),
+    );
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await expect(panel.getByText("Import service ready")).toBeVisible();
+    const older = {
+      ...second,
+      primary_document: "quarter.htm",
+      is_selectable_for_discovery: true,
+    };
+    await page.route(search, (route) => {
+      const query = route.request().postDataJSON();
+      return route.fulfill({
+        json:
+          query.cik !== cik
+            ? { status: "complete", items: [] }
+            : query.after
+              ? { status: "complete", items: [older] }
+              : { status: "more_available", items: [first], next_cursor: next },
+      });
+    });
+    await page.route(documents, (route) => {
+      const ref = route.request().postDataJSON();
+      requests.push(ref);
+      return route.fulfill({
+        json:
+          ref.accession_number === first.accession_number
+            ? attachments
+            : [
+                {
+                  ...report,
+                  accession_number: older.accession_number,
+                  filename: older.primary_document,
+                  document_type: older.form,
+                },
+              ],
+      });
+    });
+    await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const annual = panel.getByRole("button", { name: /Documents.*10-K/ });
+    await expect(annual).toBeVisible();
+    expect(requests).toEqual([]);
+    await annual.click();
+    const slides = panel.getByRole("checkbox", { name: /EX-99.2/ });
+    await slides.check();
+    await expect(
+      panel.getByRole("checkbox", { name: /EX-99.1/ }),
+    ).not.toBeChecked();
+    const cover = panel.getByRole("checkbox", { name: /annual.htm/ });
+    await expect(cover).not.toBeChecked();
+    await annual.click();
+    await panel.getByRole("button", { name: "Load more filings" }).click();
+    await panel.getByRole("button", { name: /Documents.*10-Q/ }).click();
+    await panel.getByRole("checkbox", { name: /quarter.htm/ }).check();
+    await annual.click();
+    await expect(slides).toBeChecked();
+    await expect(cover).toBeDisabled();
+    expect(requests).toEqual(
+      [first, older].map(({ cik, accession_number, filing_date }) => ({
+        cik,
+        accession_number,
+        filing_date,
+      })),
+    );
+    await panel.getByLabel("Filed from").fill("2026-01-01");
+    await panel.getByRole("button", { name: "Apply filters" }).click();
+    await annual.click();
+    await expect(slides).toBeChecked();
+    const summary = panel.getByText("Selected documents · 2", { exact: true });
+    await summary.click();
+    await panel.getByRole("button", { name: /Remove.*quarter.htm/ }).click();
+    await expect(cover).toBeEnabled();
+    await cover.check();
+    await panel.getByRole("button", { name: "Change company" }).click();
+    await panel.getByText("Example Services").click();
+    await expect(panel.getByText(/No filings match/)).toBeVisible();
+    await expect(summary).toBeVisible();
+    await panel.getByRole("button", { name: "Clear selection" }).click();
+    await expect(panel.getByText(/Selected documents/)).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
+  test("read-only indexes recover from throttling and keep non-importable rows disabled", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route(search, (route) =>
+      route.fulfill({ json: { status: "complete", items: [first, second] } }),
+    );
+    const responses = [
+      { status: 429 },
+      { json: attachments.map((doc) => ({ ...doc, importable: false })) },
+    ];
+    await page.route(documents, (route) => route.fulfill(responses.shift()!));
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const expand = panel.getByRole("button", { name: /Documents/ });
+    await expect(expand).toHaveCount(1);
+    await expand.click();
+    await expect(panel.getByText(/too many requests/)).toBeVisible();
+    await panel.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      panel.getByRole("checkbox", { name: /EX-99.2/ }),
+    ).toBeDisabled();
+    await expect(panel.getByText("Browsing only", { exact: true })).toHaveCount(
+      3,
+    );
+    await expect(panel.getByText(/Selected documents/)).toHaveCount(0);
+  });
+
+  test("collapsing an index cancels the request and a late response cannot replace a new one", async ({
+    page,
+  }) => {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route(search, (route) =>
+      route.fulfill({ json: { status: "complete", items: [first] } }),
+    );
+    let calls = 0;
+    await page.route(documents, async (route) => {
+      if (++calls === 1) {
+        await wait;
+        return route.fulfill({ json: attachments });
+      }
+      return route.fulfill({ json: [] });
+    });
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const button = panel.getByRole("button", { name: /Documents/ });
+    const pending = page.waitForRequest(documents);
+    await button.click();
+    const request = await pending;
+    const cancelled = page.waitForEvent(
+      "requestfailed",
+      (value) => value === request,
+    );
+    await button.click();
+    await button.click();
+    await expect(panel.getByText(/No primary document/)).toBeVisible();
+    release();
+    await cancelled;
+    await expect(panel.getByText(/Quarterly presentation/)).toHaveCount(0);
+  });
+
   test("confirm the issuer before browsing, apply inclusive dates and continue across both cursor types", async ({
     page,
   }) => {

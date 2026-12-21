@@ -1,4 +1,6 @@
 import { archiveCopy } from "./copy";
+import { SecDocuments } from "./sec-documents";
+import type { DocumentSelection } from "./sec-selection";
 import {
   formTypes,
   type Filters,
@@ -13,6 +15,8 @@ const button =
   "rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-ink hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 interface Props {
+  readonly company: string;
+  readonly selection: DocumentSelection;
   readonly filters: Filters;
   readonly onChange: (filters: Filters) => void;
   readonly onSearch: (previous?: Page) => void;
@@ -22,6 +26,8 @@ interface Props {
 }
 
 export function SecFilings({
+  company,
+  selection,
   filters,
   onChange,
   onSearch,
@@ -135,7 +141,7 @@ export function SecFilings({
                   <span className="min-w-14 rounded-md bg-surface-raised px-2 py-1 text-center text-xs font-bold text-ink">
                     {item.form}
                   </span>
-                  <div className="min-w-0 space-y-1">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <p className="flex flex-wrap gap-x-4 text-sm font-medium text-ink">
                       <span>
                         {copy.filed}{" "}
@@ -160,7 +166,13 @@ export function SecFilings({
                       <span className="sr-only">{copy.accession} </span>
                       {item.accession_number}
                     </p>
-                    {!item.is_selectable_for_discovery && (
+                    {item.is_selectable_for_discovery ? (
+                      <SecDocuments
+                        filing={item}
+                        company={company}
+                        selection={selection}
+                      />
+                    ) : (
                       <p className="text-xs text-warning">{copy.missing}</p>
                     )}
                   </div>

@@ -1,12 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { apiClient, type SecSchema } from "@/lib/api/client";
+import { apiClient } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
 import { SecCompanySearch } from "./sec-company-search";
+import { SecSelectedDocuments } from "./sec-documents";
+import { documentSelection, type Draft, type Limits } from "./sec-selection";
 
 const copy = archiveCopy.sec;
-type Limits = SecSchema["SecImportLimits"];
 type Availability = "checking" | "error" | Limits | null;
 
 function ServiceStatus({ result }: { readonly result: Availability }) {
@@ -55,6 +56,7 @@ function ServiceStatus({ result }: { readonly result: Availability }) {
 }
 
 export function SecWorkspace() {
+  const [selected, setSelected] = useState<Draft>([]);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Availability>("checking");
 
@@ -98,7 +100,12 @@ export function SecWorkspace() {
       >
         <ServiceStatus result={result} />
       </div>
-      {result !== null && typeof result === "object" && <SecCompanySearch />}
+      <SecSelectedDocuments items={selected} onChange={setSelected} />
+      {result !== null && typeof result === "object" && (
+        <SecCompanySearch
+          selection={documentSelection(selected, result, setSelected)}
+        />
+      )}
     </section>
   );
 }

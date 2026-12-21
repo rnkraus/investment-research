@@ -22,6 +22,8 @@ PostgreSQL, or parse document content.
 | `sec-workspace.tsx`             | Shows SEC EDGAR availability and the formats and limits reported by the API.           |
 | `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
 | `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
+| `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
+| `sec-selection.ts`              | Derives checkbox state and selection limits from the current draft and API hints.      |
 | `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
 | `processing-state.ts`           | Defines polling completion and fail-closed research admission.                         |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
@@ -59,6 +61,10 @@ Filter by any combination of the five supported forms and inclusive filing dates
 An empty form selection means all supported forms. Apply changes to start a fresh search.
 **Load more filings** requests a normal next page. **Continue search** resumes interrupted
 history, even if the last response was empty. Restart an expired search with the same filters.
+Expand **Documents** to read an individual filing index. In ready mode select eligible
+primary reports and exhibits independently. **Selected documents** lists the draft in
+selection order across companies, filters and pages. Remove individual entries or clear
+the draft there. Closing the panel or switching sources discards this unsubmitted draft.
 Browsing does not submit imports, refresh the archive or change the research scope.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 

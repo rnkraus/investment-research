@@ -1,8 +1,8 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
 **Status:** The [website discovery flow](#8789--website-discovery) supports
-opt-in issuer and filing searches. Document selection and import confirmation
-are pending. The isolated HTML capture, text extraction and research paths
+opt-in issuer and filing searches and [document selection](#810--document-selection).
+Import confirmation is pending. The isolated HTML capture, text extraction and research paths
 have separate activation gates. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
@@ -2297,6 +2297,28 @@ as separate actions. Keep already displayed rows on a recoverable failure.
 An expired checkpoint requires a fresh search with the same filters.
 The [browser tests](../frontend/e2e/sec-workspace.spec.ts) use simulated metadata.
 Document selection and confirmation remain separate from discovery.
+
+### 8.10 — Document selection
+
+Opening **Documents** loads the index for that issuer, accession and filing
+date only. Filings without a primary filename remain unavailable. Collapse,
+filter changes and issuer changes cancel pending index reads. Reopening a
+loaded row reuses its metadata while the row remains mounted. Errors are
+local to that filing and require an explicit retry.
+
+The [selection](../frontend/src/features/archive/sec-selection.ts) belongs
+to the open SEC panel. Keep one ordered draft across pages, filters and
+issuers. Derive checkboxes and per-filing counts from it. Keep the requested
+CIK for joint filers. Project only the six selection fields for later
+confirmation. Reject conflicting dates, sequences or filenames within the
+same issuer and filing. Reserve room for the request UUID when checking
+the manifest byte limit. Removal remains available at either limit.
+
+Require ready delivery, an affirmative server hint and a supported format
+before adding a row. Respect the advertised HTML size limit. Browse-only
+and unavailable workers still allow metadata reads. Closing or switching
+sources discards the draft. No selection event submits an import or changes
+chat scope. Block 8.11 must recheck eligibility before confirmation.
 
 ### Implementation order and gates
 
