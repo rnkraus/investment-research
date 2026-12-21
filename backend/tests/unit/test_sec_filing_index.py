@@ -271,3 +271,20 @@ def test_filing_title_must_agree_with_document_paths() -> None:
     assert len(parse_filing_index(FILING, title + index(PRIMARY))) == 1
     with pytest.raises(SecAccessError, match="accession mismatch"):
         parse_filing_index(FILING, title.replace(b"000001", b"000002") + index(PRIMARY))
+
+
+def test_parenthesized_exhibits_preserve_complete_index_and_selection() -> None:
+    labels = ["EX-10.8(A)", "EX-10.(III)(A3)", "EX-10.(III)(F3)", "EX-10.(III)(F4)"]
+    entries = [row(i, f"exhibit{i}.htm", kind) for i, kind in enumerate(labels, 3)]
+    documents = parse_filing_index(FILING, index(PRIMARY, FIRST, *entries))
+    assert [doc.document_type for doc in documents] == ["6-K", "EX-99.1", *labels]
+    assert all(doc.is_selectable for doc in documents)
+
+
+@pytest.mark.parametrize(
+    "kind",
+    ["EX-10.8(", "EX-10.()", "EX-10.((A))", "EX-10.(A)/B", "EX-10.(A) B", "EX-10.(A)."],
+)
+def test_malformed_exhibit_still_invalidates_index(kind: str) -> None:
+    with pytest.raises(SecAccessError, match="Invalid SEC filing index"):
+        parse_filing_index(FILING, index(PRIMARY, row(2, "exhibit.htm", kind)))

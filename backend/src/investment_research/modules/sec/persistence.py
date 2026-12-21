@@ -17,6 +17,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from investment_research.infrastructure.database.base import Base
+from investment_research.modules.sec.contracts import EXHIBIT_PATTERN
 from investment_research.modules.sec.import_contracts import SecImportError, SecImportItemStatus
 from investment_research.modules.sec.import_limits import (
     MAX_AUTOMATIC_ATTEMPTS,
@@ -36,7 +37,7 @@ def _selection_checks() -> tuple[CheckConstraint, ...]:
         CheckConstraint("sequence > 0", name="sequence"),
         CheckConstraint("filename ~ '^[A-Za-z0-9_-]+([.][A-Za-z0-9_-]+)*$'", name="filename"),
         CheckConstraint(
-            f"document_type IN {_FORMS} OR document_type ~ '^EX-[0-9]+([.-][A-Za-z0-9]+)*$'",
+            f"document_type IN {_FORMS} OR document_type ~ '{EXHIBIT_PATTERN}'",
             name="document_type",
         ),
     )

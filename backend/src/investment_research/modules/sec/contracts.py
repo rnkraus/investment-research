@@ -115,12 +115,15 @@ class SecFiling(SecFilingReference):
         return self.primary_document is not None
 
 
+# Keep the grammar portable between Pydantic and PostgreSQL. Exhibit
+# designators may end in balanced labels such as EX-10.8(A) or EX-10.(III)(A3).
+EXHIBIT_PATTERN = r"^EX-[0-9]+([.-][A-Za-z0-9]+)*([.]?([(][A-Za-z0-9]+[)])+)?$"
+
+
 class SecDocumentIdentity(SecFilingIdentity):
     sequence: int = Field(gt=0)
     filename: SecFilename
-    document_type: (
-        SecForm | Annotated[str, Field(max_length=64, pattern=r"^EX-[0-9]+(?:[.-][A-Za-z0-9]+)*$")]
-    )
+    document_type: SecForm | Annotated[str, Field(max_length=64, pattern=EXHIBIT_PATTERN)]
 
 
 class SecDocumentSelection(SecDocumentIdentity):

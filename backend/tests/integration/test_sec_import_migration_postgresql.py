@@ -307,3 +307,50 @@ def test_upgrade_preserves_live_keys_and_downgrade_refuses_tombstones(
         command.downgrade(config, "0033_sec_execution")
     with Session(engine) as session:
         assert session.get(SecImportTombstoneRow, (scope, request)) is not None
+
+
+def test_parenthesized_exhibits_require_new_constraints(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "0034_sec_purge")
+    archive = make_research_source()
+    persist_research_source(engine, archive)
+    workspace = archive.workspace.id
+    original = job(workspace, uuid4())
+    job_id = original.id
+    with Session(engine) as session, session.begin():
+        session.add(original)
+        session.flush()
+        session.add(filing(workspace, job_id, CIK))
+        session.flush()
+        session.add(claim(workspace, job_id, CIK))
+        session.add(
+            SecImportItemRow(
+                workspace_id=workspace,
+                job_id=job_id,
+                position=0,
+                cik=CIK,
+                accession_number=ACCESSION,
+                filename="Report.pdf",
+                sequence=1,
+                document_type="EX-99.2",
+            )
+        )
+    command.upgrade(config, "head")
+    with Session(engine) as session, session.begin():
+        source = session.scalars(select(SecDocumentSourceRow)).one()
+        item = session.scalars(select(SecImportItemRow)).one()
+        assert source.document_type == item.document_type == "EX-99.2"
+        for record in (source, item):
+            with pytest.raises(IntegrityError), session.begin_nested():
+                record.document_type = "EX-10.(III"
+                session.flush()
+            for kind in ("EX-10.8(A)", "EX-10.(III)(A3)"):
+                record.document_type = kind
+                session.flush()
+    with pytest.raises(IntegrityError):
+        command.downgrade(config, "0034_sec_purge")
+    with Session(engine) as session:
+        assert session.scalar(select(SecImportItemRow.document_type)) == "EX-10.(III)(A3)"
+        assert session.scalar(select(SecDocumentSourceRow.document_type)) == "EX-10.(III)(A3)"
