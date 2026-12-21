@@ -11,6 +11,7 @@ import {
   type SecReceipt,
 } from "./sec-confirmation";
 import { SecSelectedDocuments } from "./sec-documents";
+import { SecImportHistory } from "./sec-import-history";
 import { SecImportProgress } from "./sec-import-progress";
 import {
   confirmationIssue,
@@ -80,6 +81,7 @@ export function SecWorkspace({
 }) {
   const [selected, setSelected] = useState<Draft>([]);
   const [review, setReview] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<
     ReturnType<typeof rejection> | "checkFailed"
@@ -90,6 +92,10 @@ export function SecWorkspace({
   const pending = receipt?.kind === "pending" ? receipt : undefined;
   const items = pending?.items ?? selected;
   const limits = typeof result === "object" ? result : null;
+  const delivery = {
+    ready: limits?.availability === "ready",
+    onUnavailable: refresh,
+  };
   const issue = confirmationIssue(items, limits);
   const reviewing = review || !!pending;
 
@@ -190,7 +196,20 @@ export function SecWorkspace({
       >
         <ServiceStatus result={result} />
       </div>
-      {receipt?.kind === "accepted" ? (
+      {(limits || historyOpen) && (
+        <button
+          type="button"
+          className="mt-3 rounded text-xs font-semibold text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
+          disabled={busy}
+          aria-expanded={historyOpen}
+          onClick={() => setHistoryOpen(!historyOpen)}
+        >
+          {historyOpen ? copy.history.back : copy.history.heading}
+        </button>
+      )}
+      {historyOpen ? (
+        <SecImportHistory {...delivery} />
+      ) : receipt?.kind === "accepted" ? (
         <div className="mt-4 space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
           <div role="status" className="space-y-1">
             <p className="font-semibold text-ink">
@@ -203,6 +222,7 @@ export function SecWorkspace({
           <SecImportProgress
             key={receipt.importId}
             importId={receipt.importId}
+            {...delivery}
           />
           <button
             type="button"
@@ -280,7 +300,7 @@ export function SecWorkspace({
         )
       )}
       {limits && (
-        <div hidden={reviewing || !!receipt}>
+        <div hidden={historyOpen || reviewing || !!receipt}>
           <SecCompanySearch
             selection={documentSelection(selected, limits, setSelected)}
           />

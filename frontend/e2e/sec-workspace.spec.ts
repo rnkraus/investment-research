@@ -348,6 +348,196 @@ test.describe("SEC discovery", () => {
     };
   }
 
+  const exhausted = {
+    ...baseItem,
+    position: 4,
+    attempts: 3,
+    status: "FAILED",
+    error: "ATTEMPTS_EXHAUSTED",
+    can_retry: true,
+  };
+  const recoverable = {
+    ...accepted,
+    status: "PARTIAL",
+    counts: { ...counts, already_present: 0, failed: 1 },
+    items: [saved, { ...exhausted, label: existing.label }],
+  };
+  const summary = {
+    ...accepted,
+    status: recoverable.status,
+    counts: recoverable.counts,
+    label: saved.label,
+    created_at: "2026-03-01T10:00:00Z",
+  };
+  const retryPath = statusPath + "/retry";
+
+  async function history(page: Page) {
+    await page
+      .getByRole("button", { name: "Recent imports", exact: true })
+      .click();
+    return page.getByRole("region", { name: "Recent imports" });
+  }
+
+  test("rediscover the accepted import after reload, retry one original position and refresh history", async ({
+    page,
+  }) => {
+    let retried = false;
+    const writes: unknown[] = [];
+    await page.route(statusPath, (route) =>
+      route.fulfill({ json: retried ? completed : recoverable }),
+    );
+    await page.route(retryPath, async (route) => {
+      writes.push([route.request().method(), route.request().postDataJSON()]);
+      retried = true;
+      await route.fulfill({ status: 202, json: accepted });
+    });
+    const admission = await confirm(page);
+    await expect(
+      admission.progress.getByText(/Automatic attempts exhausted/),
+    ).toBeVisible();
+    await page.route(imports, (route) => {
+      expect(route.request().method()).toBe("GET");
+      return route.fulfill({
+        json: [
+          retried ? { ...summary, status: completed.status, counts } : summary,
+        ],
+      });
+    });
+    await page.reload();
+    await page.getByRole("button", { name: "New document" }).click();
+    await page.getByText("SEC EDGAR", { exact: true }).click();
+    const recent = await history(page);
+    await recent.getByRole("button", { name: /Some documents failed/ }).click();
+    await expect(recent.getByRole("checkbox")).toHaveCount(1);
+    const retry = recent.getByRole("button", { name: /Retry selected/ });
+    await expect(retry).toBeDisabled();
+    await recent.getByRole("checkbox", { name: /Document 5/ }).check();
+    await retry.dblclick();
+    await expect(recent.getByText("Searchable · 2 / 2")).toBeVisible();
+    await expect(recent.getByRole("checkbox")).toHaveCount(0);
+    await recent
+      .getByRole("button", { name: "Back to recent imports" })
+      .click();
+    await expect(
+      recent.getByRole("button", { name: /Import complete/ }),
+    ).toBeVisible();
+    expect(admission.writes).toEqual(["POST"]);
+    expect(writes).toEqual([["POST", { positions: [4] }]]);
+  });
+
+  test("browse-only history handles unavailable jobs, list errors and an empty workspace without writes", async ({
+    page,
+  }) => {
+    const calls: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes("/api/v1/sec/imports"))
+        calls.push(request.method());
+    });
+    let mode = "error";
+    await page.route(imports, (route) => {
+      if (mode === "error") return route.fulfill({ status: 503, json: {} });
+      return route.fulfill({
+        json: mode === "empty" ? [] : [{ ...summary, label: null }],
+      });
+    });
+    await page.route(statusPath, (route) =>
+      route.fulfill(
+        mode === "removed" ? { status: 404, json: {} } : { json: recoverable },
+      ),
+    );
+    const recent = await history(page);
+    await expect(recent.getByRole("alert")).toContainText("Couldn’t load");
+    mode = "loaded";
+    await recent.getByRole("button", { name: "Refresh list" }).click();
+    await recent.getByRole("button", { name: /SEC import/ }).click();
+    await expect(
+      recent.getByText(/Automatic attempts exhausted/),
+    ).toBeVisible();
+    await expect(recent.getByRole("checkbox")).toHaveCount(0);
+    await expect(
+      recent.getByRole("button", { name: /Retry selected/ }),
+    ).toHaveCount(0);
+    mode = "removed";
+    await recent.getByRole("button", { name: "Refresh status" }).click();
+    await expect(recent.getByRole("alert")).toContainText(
+      "no longer available",
+    );
+    mode = "empty";
+    await recent
+      .getByRole("button", { name: "Back to recent imports" })
+      .click();
+    await expect(recent.getByText(/No recent SEC imports/)).toBeVisible();
+    expect(new Set(calls)).toEqual(new Set(["GET"]));
+  });
+
+  test("history preserves a reviewed draft and blocks retry if eligibility changes before submission", async ({
+    page,
+  }) => {
+    const panel = await review(page);
+    let stale = false;
+    let writes = 0;
+    await page.route(imports, (route) => route.fulfill({ json: [summary] }));
+    await page.route(statusPath, (route) =>
+      route.fulfill({ json: stale ? completed : recoverable }),
+    );
+    await page.route(retryPath, (route) => {
+      writes++;
+      return route.fulfill({ status: 409, json: {} });
+    });
+    const recent = await history(page);
+    await recent.getByRole("button", { name: /Some documents failed/ }).click();
+    await recent.getByRole("checkbox").check();
+    stale = true;
+    await recent.getByRole("button", { name: /Retry selected/ }).click();
+    await expect(recent.getByText(/no longer eligible/)).toBeVisible();
+    await expect(recent.getByText("Searchable · 2 / 2")).toBeVisible();
+    await panel
+      .getByRole("button", { name: "Back to import", exact: true })
+      .click();
+    await expect(
+      panel.getByRole("button", { name: "Confirm import" }),
+    ).toBeEnabled();
+    await expect(
+      panel.locator("details").getByText(/slides.htm/),
+    ).toBeVisible();
+    expect(writes).toBe(0);
+  });
+
+  test("a lost manual retry response resumes status reads and preserves the single manual allowance", async ({
+    page,
+  }) => {
+    let writes = 0;
+    await page.route(statusPath, (route) =>
+      route.fulfill({
+        json: writes
+          ? {
+              ...recoverable,
+              items: [
+                saved,
+                {
+                  ...exhausted,
+                  can_retry: false,
+                  attempts: 4,
+                  manual_recoveries: 1,
+                },
+              ],
+            }
+          : recoverable,
+      }),
+    );
+    await page.route(retryPath, (route) => {
+      writes++;
+      return route.abort("failed");
+    });
+    const { progress } = await confirm(page);
+    await progress.getByRole("checkbox").check();
+    await progress.getByRole("button", { name: /Retry selected/ }).click();
+    await expect(progress.getByText(/retry may have started/)).toBeVisible();
+    await expect(progress.getByText(/Attempts · 4/)).toBeVisible();
+    await expect(progress.getByRole("checkbox")).toHaveCount(0);
+    expect(writes).toBe(1);
+  });
+
   test("import progress keeps tracking processing after capture and distinguishes duplicates and indexing failures", async ({
     page,
   }) => {

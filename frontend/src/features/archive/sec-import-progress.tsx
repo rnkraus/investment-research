@@ -13,8 +13,10 @@ import {
   type ImportItem,
   type ImportStatus,
 } from "./sec-progress";
+import { eligiblePositions, retrySelection } from "./sec-recovery";
 
 const copy = archiveCopy.sec.progress;
+const recovery = archiveCopy.sec.recovery;
 const retryTime = new Intl.DateTimeFormat("en-US", {
   month: "short",
   day: "numeric",
@@ -25,7 +27,15 @@ const retryTime = new Intl.DateTimeFormat("en-US", {
   timeZoneName: "short",
 });
 
-function ItemStatus({ item }: { readonly item: ImportItem }) {
+function ItemStatus({
+  item,
+  selected,
+  onToggle,
+}: {
+  readonly item: ImportItem;
+  readonly selected: boolean;
+  readonly onToggle?: (position: number) => void;
+}) {
   const { label, status, processing_state: state } = item;
   const tone =
     status === "FAILED"
@@ -87,11 +97,45 @@ function ItemStatus({ item }: { readonly item: ImportItem }) {
           </time>
         </p>
       )}
+      {item.can_retry && onToggle && (
+        <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-ink">
+          <input
+            type="checkbox"
+            className="accent-accent-solid"
+            checked={selected}
+            onChange={() => onToggle(item.position)}
+          />
+          {recovery.select}
+          <span className="sr-only">
+            {copy.document} {item.position + 1}
+          </span>
+        </label>
+      )}
     </li>
   );
 }
 
-function Progress({ status }: { readonly status: ImportStatus }) {
+function Progress({
+  status,
+  ready,
+  onRetry,
+}: {
+  readonly status: ImportStatus;
+  readonly ready: boolean;
+  readonly onRetry: (positions: number[]) => void;
+}) {
+  const [selected, setSelected] = useState<number[]>([]);
+  const eligible = ready ? eligiblePositions(status) : [];
+  const positions = eligible.filter((position) => selected.includes(position));
+
+  function toggle(position: number) {
+    setSelected(
+      positions.includes(position)
+        ? positions.filter((other) => other !== position)
+        : [...positions, position],
+    );
+  }
+
   const { total, settled, saved, searchable, processingFailed } =
     importProgress(status);
   const tone =
@@ -143,14 +187,46 @@ function Progress({ status }: { readonly status: ImportStatus }) {
       </div>
       <ol className="max-h-80 divide-y divide-line overflow-y-auto border-y border-line">
         {status.items.map((item) => (
-          <ItemStatus key={item.position} item={item} />
+          <ItemStatus
+            key={item.position}
+            item={item}
+            selected={positions.includes(item.position)}
+            onToggle={ready ? toggle : undefined}
+          />
         ))}
       </ol>
+      {eligible.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs text-muted">{recovery.hint}</p>
+          <button
+            type="button"
+            disabled={!positions.length}
+            className="rounded-lg bg-accent-solid px-3 py-2 text-xs font-semibold text-on-accent hover:bg-accent-solid-hover disabled:cursor-not-allowed disabled:bg-disabled"
+            onClick={() => onRetry(positions)}
+          >
+            {recovery.submit} · {positions.length}
+          </button>
+        </div>
+      )}
     </>
   );
 }
 
-export function SecImportProgress({ importId }: { readonly importId: string }) {
+export type Delivery = {
+  readonly ready: boolean;
+  readonly onUnavailable: () => void;
+};
+
+export function SecImportProgress({
+  importId,
+  ready,
+  onUnavailable,
+}: Delivery & { readonly importId: string }) {
+  const [notice, setNotice] = useState<
+    "busy" | Awaited<ReturnType<typeof retrySelection>>
+  >();
+  const [revision, setRevision] = useState(0);
+  const retry = useRef<AbortController | null>(null);
   const [result, setResult] = useState<
     ImportStatus | "interrupted" | "unavailable"
   >();
@@ -174,22 +250,65 @@ export function SecImportProgress({ importId }: { readonly importId: string }) {
     );
     monitor.current = current;
     return () => {
+      retry.current?.abort();
       current.stop();
       monitor.current = null;
     };
-  }, [importId]);
+  }, [importId, revision]);
+
+  async function submit(positions: number[]) {
+    if (!ready || retry.current) return;
+    const controller = new AbortController();
+    retry.current = controller;
+    monitor.current?.stop();
+    setNotice("busy");
+    setResult(undefined);
+    try {
+      const outcome = await retrySelection(
+        apiClient.sec,
+        importId,
+        positions,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setNotice(outcome);
+      if (outcome === "unavailable") onUnavailable();
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
+    } finally {
+      retry.current = null;
+      if (!controller.signal.aborted) setRevision((value) => value + 1);
+    }
+  }
 
   return (
     <section
       aria-label={copy.heading}
       className="mt-3 space-y-3 border-t border-line pt-3"
     >
-      {typeof result === "string" ? (
+      {notice && (
+        <p
+          role="status"
+          className={
+            notice === "accepted" || notice === "busy"
+              ? "text-ink"
+              : "text-warning"
+          }
+        >
+          {recovery[notice]}
+        </p>
+      )}
+      {notice === "busy" ? null : typeof result === "string" ? (
         <p role="alert" className="text-danger">
           {copy[result]}
         </p>
       ) : result ? (
-        <Progress status={result} />
+        <Progress
+          key={ready ? eligiblePositions(result).join(",") : "disabled"}
+          status={result}
+          ready={ready}
+          onRetry={submit}
+        />
       ) : (
         <p role="status" className="text-muted">
           {copy.loading}

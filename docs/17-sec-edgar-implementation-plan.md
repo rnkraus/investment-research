@@ -2,8 +2,9 @@
 
 **Status:** The [website discovery flow](#8789--website-discovery) supports
 opt-in issuer and filing searches, [document selection](#810--document-selection),
-[explicit confirmation](#811--import-confirmation) and
-[import progress](#812--import-progress). The isolated HTML capture, text extraction and research paths
+[explicit confirmation](#811--import-confirmation),
+[import progress](#812--import-progress) and
+[selective recovery](#813--recent-imports-and-selective-recovery). The isolated HTML capture, text extraction and research paths
 have separate activation gates. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
@@ -2367,6 +2368,30 @@ Verify [timing and totals](../frontend/tests/sec-progress.test.mjs),
 [browser transitions](../frontend/e2e/sec-workspace.spec.ts) with simulated
 data. Existing runtime activation gates remain in force.
 
+### 8.13 — Recent imports and selective recovery
+
+Open **Recent imports** on demand. Preserve the server order and limit from
+[8.5](#85--recoverable-import-status). Opening a job reads current details by
+ID through the same progress view as a new confirmation. Returning to the
+list fetches it again. Keep the current draft or confirmation separate from
+history, including an uncertain request and its original replay key.
+After a page reload, only committed jobs can be rediscovered.
+
+Allow history reads during browse-only operation or worker unavailability.
+While delivery is ready, offer checkboxes only for items with `can_retry`.
+Clear selection when the eligible set changes. On **Retry selected**, stop
+polling, recheck readiness and read the job again. If any selected position
+is missing or ineligible, send nothing. Otherwise submit those original
+positions once to the same job. The server enforces the
+[manual allowance](#block-59--read-import-progress-and-retry-selected-failures)
+and capacity transactionally. Resume status reads after submission, including
+an uncertain response. Never replay a retry automatically.
+
+The [recovery tests](../frontend/tests/sec-recovery.test.mjs) cover sparse
+positions, cancellation, stale selection and response errors. The
+[browser suite](../frontend/e2e/sec-workspace.spec.ts) covers reload, read-only
+history, draft preservation, selective retry and lost responses.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2380,7 +2405,8 @@ data. Existing runtime activation gates remain in force.
 | 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
 | 8.11 | Import confirmation | Recheck readiness, prevent duplicate submissions and replay uncertain requests with identical identifiers. |
 | 8.12 | Import progress | Show per-item outcomes and distinguish archive capture from search readiness. Prevent overlapping or stale status reads. |
-| 8.13–8.14 | Recovery and archive integration | Recover recent imports, retry only eligible failures and preserve chat scope when refreshing the archive. |
+| 8.13 | Recent imports and selective recovery | Reopen jobs after reload and retry only eligible failures by original position. |
+| 8.14 | Archive integration | Refresh the archive while preserving chat scope. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

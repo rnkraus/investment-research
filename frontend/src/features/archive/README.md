@@ -22,6 +22,8 @@ PostgreSQL, or parse document content.
 | `sec-workspace.tsx`             | Checks availability and manages SEC review and confirmation.                           |
 | `sec-confirmation.ts`           | Preserves ordered request identities and distinguishes rejection from lost responses.  |
 | `sec-import-progress.tsx`       | Shows the accepted job, individual outcomes and processing readiness.                  |
+| `sec-import-history.tsx`        | Lists recent workspace imports and opens the selected job in the progress view.        |
+| `sec-recovery.ts`               | Rechecks availability and retry eligibility for the selected original positions.       |
 | `sec-progress.ts`               | Derives progress totals and the next status check from a validated snapshot.           |
 | `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
 | `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
@@ -80,6 +82,15 @@ An accepted job continues on the server and may still fail individual file check
 While the panel is open, it tracks both stages and shows scheduled retries in UTC.
 Closing it stops updates. Reopening it reads the accepted job again. After a read
 error, **Refresh status** resumes tracking without resubmitting the import.
+
+Open **Recent imports** to find up to 20 jobs after a reload, with active jobs first.
+Select a job to read current file outcomes. **Back to recent imports** updates the list.
+**Back to import** returns to the current draft, pending confirmation or accepted job.
+History reads also work in browse-only mode and while delivery is unavailable.
+When delivery is ready, check eligible failed files and choose **Retry selected**.
+The client rechecks delivery and the complete selection before submitting positions.
+Each file has one manual attempt. After an uncertain response the panel reads status
+again and leaves any further action to the user.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
 Desktop uses independent, collapsible document and filter sidebars. On narrow screens

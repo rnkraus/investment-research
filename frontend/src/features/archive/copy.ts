@@ -149,6 +149,35 @@ export const archiveCopy = {
     limitsChanged:
       "The current import settings no longer allow this selection.",
     accepted: "Import accepted",
+    history: {
+      heading: "Recent imports",
+      back: "Back to import",
+      list: "Back to recent imports",
+      loading: "Loading recent imports…",
+      refresh: "Refresh list",
+      empty: "No recent SEC imports in this workspace.",
+      error: "Couldn’t load recent imports. Try again.",
+      hint: "Up to 20 imports, with active jobs first.",
+      documents: "Documents",
+      fallback: "SEC import",
+    },
+    recovery: {
+      select: "Select for retry",
+      submit: "Retry selected",
+      busy: "Checking and requesting retry…",
+      hint: "Each selected document gets one additional import attempt.",
+      accepted: "Retry request accepted. Check the updated file status below.",
+      checkFailed: "Couldn’t verify retry eligibility. No retry was sent.",
+      changed:
+        "The selection is no longer eligible. Review the current file status.",
+      unavailable:
+        "Import delivery is unavailable. Check availability before retrying.",
+      capacity:
+        "Too many imports are open. Wait for one to finish before retrying.",
+      rejected: "The server rejected this retry. Review the selected files.",
+      uncertain:
+        "The retry may have started. Check the current status before trying again.",
+    },
     progress: {
       heading: "Import progress",
       loading: "Checking import status…",
