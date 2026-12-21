@@ -3,9 +3,10 @@
 import re
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from hashlib import sha256
+from io import BytesIO
 from logging import getLogger
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO, Final, cast
@@ -24,6 +25,7 @@ from investment_research.modules.documents.domain import (
     DocumentVersion,
     OriginalArtifact,
     OriginalMediaType,
+    StoredMediaType,
 )
 from investment_research.modules.documents.ports import (
     BinaryReadable,
@@ -47,6 +49,7 @@ from investment_research.modules.processing.ports import (
     ProcessingDispatchError,
     ProcessingOriginal,
 )
+from investment_research.modules.sec.html_extraction import NORMALIZATION, RUN_PARSER
 
 PDF_HEADER_PATTERN: Final = re.compile(rb"%PDF-(?:1\.[0-9]|2\.0)")
 PDF_HEADER_LENGTH: Final = 8
@@ -116,11 +119,11 @@ class OriginalDownload:
 class PreparedOriginal:
     """Validated immutable bytes plus the metadata required by common capture."""
 
-    media_type: OriginalMediaType
+    media_type: StoredMediaType
     filename_extension: str
     byte_size: int
     checksum_sha256: str
-    content: SpooledTemporaryFile[bytes]
+    content: SpooledTemporaryFile[bytes] | BytesIO
 
 
 class OpenOriginalService:
@@ -149,7 +152,7 @@ class OpenOriginalService:
                 document_id,
                 version_id,
             )
-        if original is None:
+        if original is None or not isinstance(original.media_type, OriginalMediaType):
             raise OriginalUnavailableError("original is unavailable")
 
         return self._prepare_download(
@@ -171,7 +174,7 @@ class OpenOriginalService:
                 context,
                 document_version_id,
             )
-        if original is None:
+        if original is None or not isinstance(original.media_type, OriginalMediaType):
             raise OriginalUnavailableError("original is unavailable")
 
         download = self._prepare_download(
@@ -186,7 +189,9 @@ class OpenOriginalService:
         try:
             yield ProcessingOriginal(
                 content=cast(BinaryIO, download._content),
-                media_type=original.media_type.value,
+                media_type="application/pdf"
+                if original.media_type is OriginalMediaType.PDF
+                else "text/plain",
             )
         finally:
             download.close()
@@ -229,7 +234,7 @@ class OpenOriginalService:
 
         prepared.seek(0)
         return OriginalDownload(
-            media_type=original.media_type,
+            media_type=OriginalMediaType(original.media_type),
             byte_size=original.byte_size,
             filename=filename,
             _content=prepared,
@@ -298,6 +303,31 @@ class CaptureDocumentService:
                     byte_size=byte_size,
                     checksum_sha256=checksum,
                     content=validated_content,
+                ),
+                transaction=transaction,
+            )
+
+    def capture_sec_html(
+        self,
+        context: WorkspaceContext,
+        capture_input: DocumentCaptureMetadata,
+        content: bytes,
+        *,
+        transaction: CaptureTransaction,
+    ) -> CaptureDocumentResult:
+        """Internal SEC capture only. The mandatory transaction binds the parser receipt."""
+        if not content or len(content) > min(4 * 1024 * 1024, self._max_upload_bytes):
+            raise UploadTooLargeError("invalid SEC HTML size")
+        with BytesIO(content) as stream:
+            return self._capture_prepared(
+                context,
+                capture_input,
+                PreparedOriginal(
+                    media_type="text/html",
+                    filename_extension="html",
+                    byte_size=len(content),
+                    checksum_sha256=sha256(content).hexdigest(),
+                    content=stream,
                 ),
                 transaction=transaction,
             )
@@ -435,7 +465,7 @@ class CaptureDocumentService:
         original_artifact_id: UUID,
         processing_run_id: UUID,
         storage_key: str,
-        media_type: OriginalMediaType,
+        media_type: StoredMediaType,
         byte_size: int,
         checksum: str,
         transaction: CaptureTransaction | None,
@@ -479,7 +509,13 @@ class CaptureDocumentService:
             document_version_id=document_version_id,
             processing_run_id=processing_run_id,
             created_at=captured_at,
-            profile=self._processing_profile,
+            profile=replace(
+                self._processing_profile,
+                parser_version=RUN_PARSER,
+                parser_config_version=NORMALIZATION,
+            )
+            if media_type == "text/html"
+            else self._processing_profile,
         )
 
         result = CaptureDocumentResult(

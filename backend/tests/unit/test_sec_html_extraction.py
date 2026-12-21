@@ -1,0 +1,150 @@
+"""Offline v3 extraction, independent worker validation and framing."""
+
+from hashlib import sha256
+from time import monotonic
+from unittest.mock import MagicMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from investment_research.infrastructure.parsing import client as transport
+from investment_research.infrastructure.parsing.http_protocol import (
+    PARSER_REQUEST_METADATA_HEADER as HEADER,
+)
+from investment_research.infrastructure.parsing.http_protocol import (
+    PARSER_V3_HTTP_PATH,
+)
+from investment_research.infrastructure.parsing.sec_html import extract_original
+from investment_research.modules.processing.ports import ParserProtocolError
+from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+from investment_research.parser_app import create_parser_app
+from tests.unit.test_parser_app import make_settings
+
+BODY = (
+    "<html><body><h2>Q2</h2><p>📊 &amp; $<span>50</span></p>"
+    "<table><tr><td></td><td>12%</td><td>\u22122</td></tr></table></body></html>"
+).encode()
+
+
+def request_for(body: bytes, characters: int = 2000000) -> ExtractRequest:
+    return ExtractRequest.create(len(body), sha256(body).hexdigest(), len(body), characters)
+
+
+def test_unicode_cells_and_private_endpoint() -> None:
+    request = request_for(BODY)
+    with TestClient(create_parser_app(make_settings())) as client:
+        headers = {"content-type": "text/html", HEADER: request.model_dump_json()}
+        result = client.post(PARSER_V3_HTTP_PATH, headers=headers, content=BODY)
+        assert result.status_code == 200
+        parsed = ExtractionResult.checked(result.content, request)
+        assert [b.text for b in parsed.blocks] == ["Q2", "📊 & $50", "12%", "\u22122"]
+        assert [b.cell for b in parsed.blocks] == [None, None, [1, 1, 2], [1, 1, 3]]
+        assert [b.start_character for b in parsed.blocks] == [0, 3, 11, 15]
+        assert parsed.status == "SUCCESS"
+        assert (
+            client.post(PARSER_V3_HTTP_PATH, headers=headers, content=BODY.lower()).status_code
+            == 422
+        )
+        headers[HEADER] = headers[HEADER].replace("{", '{"operation":"extract",', 1)
+        assert client.post(PARSER_V3_HTTP_PATH, headers=headers, content=BODY).status_code == 400
+
+
+def test_continuations_and_wire_bound() -> None:
+    paragraph = "one " * 1000 + "two"
+    body = f"<html><body><p>{paragraph}</p></body></html>".encode()
+    request = request_for(body, len(paragraph))
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.continues_paragraph for b in parsed.blocks] == [False, True]
+    assert " ".join(b.text for b in parsed.blocks) == paragraph
+    with pytest.raises(ValueError):
+        ExtractionResult.checked(b"x" * (request.response_limit + 1), request)
+    with pytest.raises(ValueError):
+        extract_original(body, request_for(body, len(paragraph) - 1))
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("digest", "a" * 64),
+        ("ordinal", 1),
+        ("start_character", 1),
+        ("end_character", 12),
+        ("continues_paragraph", True),
+        ("cell", [1, 1, 1]),
+        ("text", "Q3"),
+        ("kind", "TABLE"),
+    ],
+)
+def test_bad_block(key: str, value: object) -> None:
+    request = request_for(BODY)
+    data = ExtractionResult.checked(extract_original(BODY, request), request).model_dump()
+    data["blocks"][0][key] = value
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "key", ["output_characters", "output_blocks", "input_bytes", "included_nodes"]
+)
+def test_bad_diagnostics(key: str) -> None:
+    request = request_for(BODY)
+    data = ExtractionResult.checked(extract_original(BODY, request), request).model_dump()
+    data["diagnostics"][key] += 1
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(data)
+
+
+@pytest.mark.parametrize(
+    "attack", ["table", "row", "column", "omissions", "nodes", "omitted_status"]
+)
+def test_impossible_coverage_or_coordinates(attack: str) -> None:
+    request = request_for(BODY)
+    data = ExtractionResult.checked(extract_original(BODY, request), request).model_dump()
+    diagnostics = data["diagnostics"]
+    if attack in {"table", "row", "column"}:
+        data["blocks"][-1]["cell"][("table", "row", "column").index(attack)] = 100
+    elif attack == "nodes":
+        diagnostics["nodes"] = diagnostics["text_nodes"]
+    else:
+        diagnostics["warnings"]["image_omitted"] = 1
+        if attack == "omissions":
+            data["status"] = "SUCCESS_WITH_WARNINGS"
+            diagnostics["warnings"]["image_omitted"] = diagnostics["nodes"]
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(data)
+
+
+def test_cell_fragments_and_empty_positions_are_preserved() -> None:
+    body = (
+        b"<html><body><table><tr><td></td><td>12<img src='chart.jpg'>"
+        b"34</td></tr></table></body></html>"
+    )
+    request = request_for(body)
+    result = ExtractionResult.checked(extract_original(body, request), request)
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert result.diagnostics.warnings == {"image_omitted": 1}
+    assert [(b.cell, b.text) for b in result.blocks] == [([1, 1, 2], "12"), ([1, 1, 2], "34")]
+
+
+def test_review_diagnostics_and_stale_worker_response(monkeypatch: pytest.MonkeyPatch) -> None:
+    body = b'<html><body><p style="transform:rotate(30deg)">Check me</p></body></html>'
+    request = request_for(body)
+    raw = extract_original(body, request)
+    parsed = ExtractionResult.checked(raw, request)
+    assert parsed.status == "REVIEW_REQUIRED"
+    with pytest.raises(ValueError):
+        ExtractionResult.checked(raw.replace(b"REVIEW_REQUIRED", b"SUCCESS_WITH_WARNINGS"), request)
+    connection = MagicMock()
+    monkeypatch.setattr(transport, "HTTPConnection", MagicMock(return_value=connection))
+    response = connection.getresponse.return_value.__enter__.return_value
+    response.chunked = False
+    response.status = 200
+    response.getheader.side_effect = lambda name, default=None: {
+        "Content-Length": str(len(raw)),
+        "Content-Type": "application/json",
+    }.get(name, default)
+    response.read.return_value = raw
+    client = transport.HttpDocumentParser("http://parser", "pdf", "config", 30, 1024)
+    assert client.extract(body, request, deadline=monotonic() + 10) == parsed
+    with pytest.raises(ParserProtocolError):
+        client.extract(BODY, request_for(BODY), deadline=monotonic() + 10)

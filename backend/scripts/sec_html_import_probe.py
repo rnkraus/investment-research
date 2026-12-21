@@ -1,0 +1,348 @@
+"""Internal worker probe for the disposable SEC HTML acceptance project."""
+
+import json
+import os
+import signal
+import sys
+from contextlib import closing
+from hashlib import sha256
+from time import monotonic
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+from sqlalchemy import select
+
+from investment_research.bootstrap import WorkerContainer, build_worker_container
+from investment_research.infrastructure import sec
+from investment_research.infrastructure.database.document_deletion import (
+    create_document_deletion_unit_of_work_factory,
+)
+from investment_research.infrastructure.database.outbox_unit_of_work import (
+    create_outbox_delivery_unit_of_work_factory,
+)
+from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
+from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
+from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
+from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
+from investment_research.infrastructure.database.sec_sources import SecSourceReservations
+from investment_research.infrastructure.database.unit_of_work import (
+    create_capture_unit_of_work_factory,
+)
+from investment_research.infrastructure.parsing.client import HttpDocumentParser
+from investment_research.infrastructure.sec_download import SecOriginalDownloader
+from investment_research.modules.delivery.application import DrainOutboxService
+from investment_research.modules.documents.application import CaptureDocumentService
+from investment_research.modules.documents.deletion import RequestDocumentDeletionService
+from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
+from investment_research.modules.documents.domain import DocumentCategory
+from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
+from investment_research.modules.documents.ports import ObjectNotFoundError
+from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
+from investment_research.modules.processing.persistence import (
+    ChunkRow,
+    ProcessingRunRow,
+    StructureBlockRow,
+)
+from investment_research.modules.sec.application import SecFilingService
+from investment_research.modules.sec.confirmation import ConfirmSecImportService
+from investment_research.modules.sec.contracts import SecDocumentSelection, SecResolvedDocument
+from investment_research.modules.sec.downloads import SecTransferBudget
+from investment_research.modules.sec.execution import ExecuteSecFilingService
+from investment_research.modules.sec.html_extraction import ExtractRequest
+from investment_research.modules.sec.html_transfer import MAX_HTML
+from investment_research.modules.sec.import_contracts import SecImportRequest
+from investment_research.modules.sec.persistence import (
+    SecDocumentSourceRow,
+    SecHtmlExtractionRow,
+    SecImportItemRow,
+    SecSourceIssuerRow,
+)
+from investment_research.modules.sec.sources import SecDownloadLimits
+from investment_research.settings import (
+    SecClientSettings,
+    load_sec_client_settings,
+    load_worker_settings,
+)
+from scripts.sec_import_probe import ACCESSION, CIK, INDEX, ROOT, SUBMISSIONS, OfflineEdgar
+
+SYNTHETIC = (
+    b"<DOCUMENT><TYPE>EX-99.2\n<SEQUENCE>2\n<FILENAME>letter.htm\n<TEXT>"
+    b"<html><body><p>Revenue &amp; profit</p><p hidden>omitted</p>"
+    b'<img src="page.jpg"><table><tr><td>12%</td></tr></table></body></html>'
+    b"</TEXT></DOCUMENT>"
+).ljust(2048, b" ")
+
+
+class Exhibit(OfflineEdgar):
+    def _reply(self, path: str) -> tuple[int, str, bytes]:
+        if path == ROOT + "letter.htm":
+            return (
+                200,
+                "text/html",
+                self.pdf.replace(b"</body>", b'<script src="/abc/xyz"></script></body>'),
+            )
+        assert path in (SUBMISSIONS, INDEX)
+        code, media, body = super()._reply(path)
+        return code, media, body.replace(b"letter.pdf", b"letter.htm")
+
+
+class Metadata(sec.SecHttpClient):
+    """Reuse only this run's two fresh metadata responses during confirmation and replay."""
+
+    def bind(self, cik: str, accession: str) -> None:
+        self.allowed = {
+            f"/submissions/CIK{cik}.json",
+            f"/Archives/edgar/data/{int(cik)}/{accession.replace('-', '')}/{accession}-index.htm",
+        }
+        self.responses: dict[str, bytes] = {}
+
+    def _request(self, host: str, path: str, deadline: float, accept: str) -> bytes:
+        assert path in self.allowed
+        if path not in self.responses:
+            self.responses[path] = super()._request(host, path, deadline, accept)
+        return self.responses[path]
+
+
+class Transfer(SecOriginalDownloader):
+    expected: SecResolvedDocument
+    raw: bytes | None = None
+
+    def stage_html(
+        self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
+    ) -> bytes:
+        assert resolved == self.expected and self.raw is None
+        self.raw = super().stage_html(
+            resolved, budget=budget, execution_deadline=execution_deadline
+        )
+        return self.raw
+
+
+def verify(container: WorkerContainer, live: bool) -> None:
+    context = container.identity_context_provider.resolve()
+    sessions = container.session_factory
+    storage = container.object_storage
+    assert container.embedding_provider is None and container.dense_index_writer is None
+    with sessions() as db:
+        assert db.scalar(select(DocumentRow)) is None
+    parser = HttpDocumentParser(
+        container.settings.require_parser_endpoint_url(),
+        M0_0_PROCESSING_PROFILE.parser_version,
+        M0_0_PROCESSING_PROFILE.parser_config_version,
+        30,
+        MAX_HTML,
+    )
+    client = (
+        load_sec_client_settings(env_file=None).model_copy(update={"max_retries": 0})
+        if live
+        else SecClientSettings(contact_email="research@example.test", max_retries=0)
+    )
+    cik, accession, sequence = (
+        ("0001513845", "0001104659-26-126238", 3) if live else (CIK, ACCESSION, 2)
+    )
+    with sec.open_sec_redis(container.settings) as redis:
+        metadata = Metadata(client, redis=redis)
+        metadata.bind(cik, accession)
+        with metadata.operation() as reader:
+            (filing,) = (
+                f
+                for f in reader.submissions(cik).recent
+                if f.accession_number == accession and f.form == "6-K" and f.is_selectable
+            )
+            (doc,) = (
+                d
+                for d in reader.filing_documents(filing)
+                if d.sequence == sequence
+                and d.document_type == "EX-99.2"
+                and d.is_selectable
+                and d.filename.lower().endswith((".htm", ".html"))
+            )
+        assert metadata.responses.keys() == metadata.allowed
+        selection = SecDocumentSelection(
+            cik=cik,
+            accession_number=accession,
+            filing_date=filing.filing_date,
+            sequence=sequence,
+            filename=doc.filename,
+            document_type=doc.document_type,
+        )
+        transfer = Transfer(client, redis=redis)
+        transfer.expected = SecResolvedDocument(filing=filing, document=doc)
+        archive = CaptureDocumentService(
+            object_storage=storage,
+            unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
+            max_upload_bytes=MAX_HTML,
+            processing_dispatcher=Mock(),
+        )
+        executor = ExecuteSecFilingService(
+            PostgresFilingExecution(sessions),
+            SecFilingService(metadata),
+            SecSourceReservations(sessions, SecDownloadLimits(MAX_HTML, MAX_HTML)),
+            SecArchiveCapture(sessions, transfer, archive, stager=transfer, admitter=parser),
+            DocumentCategory.EARNINGS_BRIEF,
+            allow_html=True,
+        )
+        confirmation = ConfirmSecImportService(create_sec_admission_factory(sessions))
+        for expected in ("CAPTURED", "ALREADY_PRESENT"):
+            job = confirmation.confirm(
+                context, SecImportRequest(request_id=uuid4(), selections=(selection,))
+            )
+            publisher = Mock(publish_sec_filing=Mock())
+            publisher.is_ready.return_value = True
+            drain = DrainOutboxService(
+                create_outbox_delivery_unit_of_work_factory(sessions, enable_sec_delivery=True),
+                publisher,
+            )
+            drain.drain(context)
+            publisher.publish_sec_filing.assert_called_once()
+            delivery = publisher.publish_sec_filing.call_args.args[0]
+            executor.execute(context, delivery)
+            with sessions() as db:
+                item = db.scalars(
+                    select(SecImportItemRow).where(
+                        SecImportItemRow.job_id == job,
+                        SecImportItemRow.workspace_id == context.workspace_id,
+                    )
+                ).one()
+                if item.status != expected:
+                    print(json.dumps({"stage": "capture", "error": item.error}), flush=True)
+                    raise AssertionError
+            executor.execute(context, delivery)
+    assert transfer.raw is not None
+    with sessions() as db:
+        source = db.scalars(select(SecDocumentSourceRow)).one()
+        issuer = db.scalars(select(SecSourceIssuerRow)).one()
+        artifact = db.scalars(select(OriginalArtifactRow)).one()
+        document = db.scalars(select(DocumentRow)).one().id
+        run = db.scalars(select(ProcessingRunRow)).one().id
+        assert (
+            context.workspace_id
+            == source.workspace_id
+            == issuer.workspace_id
+            == artifact.workspace_id
+        )
+        assert (
+            source.document_id == document
+            and source.document_version_id
+            == issuer.document_version_id
+            == artifact.document_version_id
+        )
+        assert (
+            issuer.cik == cik and issuer.form == "6-K" and issuer.filing_date == filing.filing_date
+        )
+        assert (
+            source.accession_number == accession
+            and source.filename == doc.filename
+            and source.sequence == sequence
+            and source.document_type == "EX-99.2"
+        )
+        assert source.transfer_sha256 == sha256(
+            transfer.raw
+        ).hexdigest() and source.transfer_bytes == len(transfer.raw)
+        key = artifact.storage_key
+        with storage.open(context, key) as stream:
+            body = stream.read(MAX_HTML + 1)
+        assert len(body) == source.size_bytes == doc.size_bytes == artifact.byte_size
+        digest = sha256(body).hexdigest()
+        assert digest == source.original_sha256 == artifact.checksum_sha256
+        if source.exclusion_start is None:
+            assert body == transfer.raw
+        else:
+            assert source.exclusion_end is not None
+            assert (
+                body
+                == transfer.raw[: source.exclusion_start] + transfer.raw[source.exclusion_end :]
+            )
+    extract = SecHtmlExtractionService(sessions, storage, parser).extract
+    result = extract(context, run)
+    assert result == extract(context, run) and result.block_count > 0
+    replay = parser.extract(
+        body, ExtractRequest.create(len(body), digest, MAX_HTML, 2000000), deadline=monotonic() + 30
+    )
+    text = "\n".join(b.text for b in replay.blocks)
+    with sessions() as db:
+        record = db.scalars(select(SecHtmlExtractionRow)).one()
+        assert record.original_sha256 == digest and record.processing_run_id == run
+        blocks = db.scalars(select(StructureBlockRow).order_by(StructureBlockRow.ordinal)).all()
+        assert len(blocks) == result.block_count and db.scalar(select(ChunkRow)) is None
+        for block, entry, original in zip(
+            blocks, record.block_manifest, replay.blocks, strict=True
+        ):
+            assert block.processing_run_id == run and entry["id"] == str(block.id)
+            assert block.text == original.text == text[block.start_character : block.end_character]
+            assert entry["digest"] == sha256(block.text.encode()).hexdigest()
+        assert any(b.block_type == "PARAGRAPH" and b.text.strip() for b in blocks)
+        if not live:
+            assert (
+                body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
+            )
+    deletion = create_document_deletion_unit_of_work_factory(sessions)
+    RequestDocumentDeletionService(deletion).request(
+        context, DeleteDocumentsCommand(document_ids=(document,))
+    )
+    container.purge_document_service.purge(context, document)
+    with sessions() as db:
+        for model in (
+            SecHtmlExtractionRow,
+            StructureBlockRow,
+            SecDocumentSourceRow,
+            SecSourceIssuerRow,
+            OriginalArtifactRow,
+        ):
+            assert db.scalar(select(model)) is None
+    try:
+        with storage.open(context, key):
+            raise AssertionError
+    except ObjectNotFoundError:
+        pass
+    print(
+        json.dumps(
+            dict(
+                status=result.status,
+                transfer_bytes=len(transfer.raw),
+                original_bytes=len(body),
+                blocks=result.block_count,
+                omitted_images=result.omitted_images,
+                purged=True,
+            )
+        )
+    )
+
+
+def main() -> None:
+    if not __debug__ or sys.argv[1:] not in (["--live"], ["--offline"]):
+        raise SystemExit(2)
+    signal.alarm(150)
+    settings = load_worker_settings(env_file=None)
+    assert settings.environment == "test" and settings.processing_profile == "m0-regression"
+    assert settings.s3 and settings.s3.bucket.startswith("sec-html-")
+    with closing(build_worker_container(settings)) as container:
+        if sys.argv[1] == "--live":
+            assert not os.environ.get("CI")
+            verify(container, True)
+        else:
+            fixture = Exhibit(SYNTHETIC)
+            with patch.object(sec, "HTTPSConnection", fixture.connection):
+                verify(container, False)
+            assert fixture.calls == {SUBMISSIONS: 1, INDEX: 1, ROOT + "letter.htm": 1}
+            fixture.verify_closed()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        import traceback
+
+        print(
+            json.dumps(
+                {
+                    "failure": type(error).__name__,
+                    "lines": [
+                        frame.lineno
+                        for frame in traceback.extract_tb(error.__traceback__)
+                        if frame.filename == __file__
+                    ],
+                }
+            )
+        )
+        sys.exit(1)

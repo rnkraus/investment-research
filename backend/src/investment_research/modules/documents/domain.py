@@ -127,6 +127,9 @@ class OriginalMediaType(StrEnum):
     PLAIN_TEXT = "text/plain"
 
 
+type StoredMediaType = OriginalMediaType | Literal["text/html"]
+
+
 class SourceLocatorKind(StrEnum):
     """Stable ways to locate exact content inside an immutable original."""
 
@@ -197,7 +200,7 @@ class OriginalArtifact(ImmutableDocumentModel):
     workspace_id: UUID
     document_version_id: UUID
     storage_key: StorageKey
-    media_type: OriginalMediaType
+    media_type: StoredMediaType
     byte_size: int = Field(gt=0)
     checksum_sha256: Sha256Hex
     captured_at: AwareDatetime

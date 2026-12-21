@@ -159,7 +159,7 @@ of HTML5 tree repair, including discarded nodes and malformed input.
 #### Private v3 operations
 
 Extend the [existing transport](./0006-credential-free-parser-runtime.md)
-with a proposed private `POST /internal/v3/parse` for `text/html` bytes only.
+with private `POST /internal/v3/parse` for `text/html` bytes only.
 Keep v1/v2 routes, schemas and media checks unchanged. Use a strict ASCII
 JSON metadata header with protocol, operation, parser, configuration, policy
 versions, effective limits and input size and SHA-256. Include index size
@@ -169,7 +169,27 @@ paths. Reject duplicate or unknown fields and mismatched versions or hashes.
 | Operation | Input | Successful bounded JSON result |
 | --- | --- | --- |
 | `admit` (6.3) | Staged transfer | Validate under `sec-html-v1`. Return both size/hash pairs, action and optional transfer exclusion range only. |
-| `extract` (6.3–6.4) | Integrity-checked original | Return ordered blocks, diagnostics and the versioned binding below. |
+| `extract` (6.4) | Integrity-checked original | Return ordered blocks, diagnostics and the versioned binding below. |
+
+Block 6.3 implements only `admit` with configuration `sec-admit-v1`.
+The receipt echoes the exact request metadata and is limited to 4,096 bytes.
+Admission shares the v2 child capacity. Structural checks and an extraction
+preflight run in the child. Require a nonempty result and reject failed
+extraction. Admission alone never authorizes indexing or evidence use.
+Keep the execution toggle off and the HTML dependencies unwired in the
+product runtime until the activation gates pass.
+
+Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
+The parser receives the retained original without transfer metadata or
+archive identifiers. Use `sec-text-v3.3:selectolax-1.0.2` in the processing
+profile, whose version grammar excludes slashes. The protocol and manifest
+retain the exact parser string `sec-text-v3.3/selectolax-1.0.2`.
+Return fixed diagnostic counters, warning and exclusion categories. Keep
+detailed CSS and directive inventories in the QA tools. A rejected operation
+returns a safe error. Review results persist diagnostics without any blocks.
+Successful results commit a manifest and immutable HTML blocks together.
+Only the offline service can stage these results on captured runs. This
+does not advance the run to lexical readiness or dispatch an indexing job.
 
 Require complete results bound to operation, fingerprints and versions.
 The worker validates status, counts, cell positions, monotonic ranges and

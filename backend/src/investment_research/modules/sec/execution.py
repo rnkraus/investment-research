@@ -131,6 +131,7 @@ class ExecuteSecFilingService:
     reservations: SourceReservations
     archive: ArchiveCapture
     category: DocumentCategory
+    allow_html: bool = False
 
     def execute(self, context: WorkspaceContext, job: SecFilingJobV1) -> None:
         if job.workspace_id != context.workspace_id:
@@ -159,7 +160,12 @@ class ExecuteSecFilingService:
                     break
                 self.store.start(lease, position)
             work = SecSourceWork(
-                lease.job.filing_id, lease.job.generation, lease.token, position, resolved
+                lease.job.filing_id,
+                lease.job.generation,
+                lease.token,
+                position,
+                resolved,
+                allow_html=self.allow_html,
             )
             claim = None
             try:

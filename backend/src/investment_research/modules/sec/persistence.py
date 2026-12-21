@@ -14,6 +14,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from investment_research.infrastructure.database.base import Base
@@ -131,6 +132,23 @@ class SecDocumentSourceRow(Base):
         CheckConstraint(_ACCESSION, name="accession"),
         *_selection_checks(),
         CheckConstraint("size_bytes > 0", name="size"),
+        CheckConstraint(
+            """
+CASE WHEN document_version_id IS NOT NULL AND lower(filename) ~ '[.]html?$' THEN
+ (html_policy = 'sec-html-v1' AND size_bytes BETWEEN 1 AND 4194304
+ AND transfer_bytes BETWEEN size_bytes AND 4194304
+ AND transfer_sha256 ~ '^[0-9a-f]{64}$' AND original_sha256 ~ '^[0-9a-f]{64}$'
+ AND ((html_action = 'unchanged' AND transfer_bytes = size_bytes
+       AND transfer_sha256 = original_sha256 AND exclusion_start IS NULL AND exclusion_end IS NULL)
+ OR (html_action = 'delivery_removed' AND exclusion_start >= greatest(0, transfer_bytes - 4096)
+     AND exclusion_end > exclusion_start AND exclusion_end <= transfer_bytes
+     AND exclusion_end - exclusion_start = transfer_bytes - size_bytes))) IS TRUE
+ ELSE html_policy IS NULL AND transfer_bytes IS NULL AND transfer_sha256 IS NULL
+ AND original_sha256 IS NULL AND html_action IS NULL AND exclusion_start IS NULL
+ AND exclusion_end IS NULL END
+""",
+            name="html_provenance",
+        ),
         CheckConstraint("generation >= 1", name="generation"),
         CheckConstraint(
             "(document_id IS NULL) = (document_version_id IS NULL) AND "
@@ -152,10 +170,55 @@ class SecDocumentSourceRow(Base):
     generation: Mapped[int] = mapped_column(default=1)
     owner_job_id: Mapped[UUID | None]
     owner_cik: Mapped[str | None] = mapped_column(String(10))
+    html_policy: Mapped[str | None] = mapped_column(String(32))
+    transfer_bytes: Mapped[int | None]
+    transfer_sha256: Mapped[str | None] = mapped_column(String(64))
+    original_sha256: Mapped[str | None] = mapped_column(String(64))
+    html_action: Mapped[str | None] = mapped_column(String(32))
+    exclusion_start: Mapped[int | None]
+    exclusion_end: Mapped[int | None]
     claim_token: Mapped[UUID | None]
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     document_id: Mapped[UUID | None]
     document_version_id: Mapped[UUID | None]
+
+
+class SecHtmlExtractionRow(Base):
+    """One immutable manifest per processing run. Text lives only in structure_blocks."""
+
+    __tablename__ = "sec_html_extractions"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_version_id", "processing_run_id"],
+            [
+                "processing_runs.workspace_id",
+                "processing_runs.document_version_id",
+                "processing_runs.id",
+            ],
+            ondelete="CASCADE",
+            name="fk_sec_html_extraction_run",
+        ),
+        CheckConstraint(
+            """
+status IN ('SUCCESS','SUCCESS_WITH_WARNINGS','REVIEW_REQUIRED')
+AND original_sha256 ~ '^[0-9a-f]{64}$'
+AND jsonb_typeof(diagnostics) = 'object'
+AND jsonb_typeof(block_manifest) = 'array'
+AND jsonb_array_length(block_manifest) BETWEEN 0 AND 20000
+AND (status = 'REVIEW_REQUIRED') = (jsonb_array_length(block_manifest) = 0)
+""",
+            name="valid_manifest",
+        ),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    processing_run_id: Mapped[UUID] = mapped_column(primary_key=True)
+    document_version_id: Mapped[UUID]
+    original_sha256: Mapped[str] = mapped_column(String(64))
+    parser_version: Mapped[str] = mapped_column(String(128))
+    normalization_version: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    diagnostics: Mapped[dict[str, object]] = mapped_column(JSONB)
+    block_manifest: Mapped[list[dict[str, object]]] = mapped_column(JSONB)
 
 
 class SecSourceIssuerRow(Base):

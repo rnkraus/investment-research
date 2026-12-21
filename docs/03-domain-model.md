@@ -238,7 +238,14 @@ An answer may be `complete`, `partial`, `insufficient`, or `conflicting`. Covera
 
 Evidence relationships initially use `supports` and `conflicts`. Later structured knowledge may add `updates`, `supersedes`, or `answers` where their meanings are explicitly reviewed.
 
-### 3.7 Planned SEC HTML evidence
+### 3.7 SEC HTML provenance, extraction and planned evidence
+
+For an admitted HTML version, the scoped SEC source retains the index size,
+successful transfer size and SHA-256, original SHA-256, policy, action and
+optional half-open exclusion range in transfer bytes. The original artifact
+holds the verified byte size and digest. Its size must equal the index size.
+Pending reservations and PDF bindings have no HTML provenance. Reuse preserves
+the first capture. Purging the source also removes these fields.
 
 Under the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification),
 bind each immutable extraction to the workspace, document version, original
@@ -249,6 +256,16 @@ that this LF represents a single normalized source space. The continuation
 retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
 the existing TABLE kind and one-based table, row and cell ordinals. These
 positions describe literal source order only.
+
+The internal `sec_html_extractions` record is unique per workspace and
+processing run, with a composite reference including the document version.
+For accepted results, `structure_blocks` stores the text, kind and range.
+The ordered manifest binds each block ID and ordinal to the UTF-8 SHA-256
+of its text, optional cell coordinates and paragraph continuation flag.
+The run-level record also stores the original digest, parser and normalization
+versions, status and content-free diagnostics. A review record has an empty
+manifest and no published text even when the candidate count is positive.
+Technical failures create no extraction record.
 
 An `HTML_BLOCK` span has no page number. Require the exact quoted text at
 the specified half-open code-point range within the cited block. Reject

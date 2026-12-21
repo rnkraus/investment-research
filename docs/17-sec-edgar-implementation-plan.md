@@ -1414,6 +1414,82 @@ images or stylesheets.
 
 The synthetic controls cover hidden facts, Unicode, literal cells and review outcomes.
 
+**6.3 offline verification.** The private [admission contract](adr/0024-sec-html-isolation.md#private-v3-operations)
+and migration `0036_sec_html_capture` bind the staged transfer to one immutable
+original. Synthetic tests covered both admission actions, invalid suffixes,
+forged receipts, transfer accounting, joint-filer reuse, expired ownership,
+lost acknowledgements and rollback cleanup. PostgreSQL tests used local
+object storage and a recording dispatcher. Upgrade, downgrade on an empty
+archive, refusal to downgrade with HTML, and schema comparison passed.
+The backend suite passed 5,268 unit and 601 integration tests with seven
+separately gated SeaweedFS cases skipped. The 21 admission tests also passed
+in the network-disabled verification container. No live SEC requests,
+production activation, stored extraction, indexing or AI calls were part
+of this gate. Full runtime confinement and live import remain in 6.6.
+
+**6.4 offline verification.** The [extraction service](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+binds the private v3 result to the active version, original and processing
+run. Migration `0037_sec_html_extractions` stores the ordered block manifest
+and diagnostics alongside the existing structure blocks. Tests covered
+Unicode offsets, split paragraphs, cells, invalid counts and digests,
+foreign workspaces, modified originals, reordered responses, review
+without publication, update protection and replay without a second parse.
+The backend suite passed 5,283 unit and 605 integration tests. Seven
+separately gated SeaweedFS cases were skipped. The network-disabled
+verification container passed 36 admission and extraction tests.
+The internal service runs explicitly on captured HTML runs. Product
+dispatch, lexical output, indexing and citation replay remain disabled.
+No live requests, image retrieval or model calls were performed.
+
+**6.5 offline verification.** The synthetic IREN-style exhibit retains two
+visible blocks and reports twelve omitted images on publication and replay.
+The image-only labels and hidden text are absent. An image between numbers
+in the same cell leaves two fragments. No image completeness claim follows.
+The worker rejects impossible node and candidate counts, cell coordinates
+and inconsistent warning status in addition to the 6.4 binding checks.
+
+PostgreSQL tests retry after a transient parser failure, race two attempts,
+and seed a second processing run for the same retained original. Each run
+owns distinct block IDs with matching text hashes. The test creates the
+second run explicitly and does not enable scheduled reprocessing. A pending
+deletion fences late publication. Purge removes accepted and review records,
+blocks, source bindings and originals while preserving the identical filing
+in a second workspace. The extraction and purge paths now share the SEC
+source lock order. No locks span parser or storage I/O.
+
+Verification passed 5,290 backend unit tests, 72 targeted SEC and deletion
+PostgreSQL tests and 43 admission and extraction tests in the network-disabled
+verification container. The full runtime and separately authorized live
+import remain in 6.6. No external filings, images or AI calls were used.
+
+**6.6 private import acceptance passed.** From `backend/`, run
+`uv run --locked python -m scripts.verify_sec_html_import --offline` for
+the synthetic Compose check in CI. The separately approved `--live` mode
+replaces `--offline` outside CI only. Each invocation uses a fresh database,
+Redis and SeaweedFS with disposable credentials and tears down its volumes.
+The probe exercises the private executor and parser with a recording
+publisher and no running queue consumer. It reuses the same fresh metadata
+for duplicate confirmation and delivery. A second original fetch is forbidden.
+
+The initial live attempt returned INVALID_ORIGINAL. A separate networkless
+parser diagnosis isolated the delivery element check. A synthetic regression
+reproduced the wrong HTML parent when parsing the SEC wrapper as markup.
+Admission now checks the script parent inside the same bounded envelope
+used by extraction. The full original retains the wrapper and byte offsets.
+The offline exhibit passed with two blocks and one explicitly omitted image.
+The real parser isolation check passed for HTML, PDF and plain text.
+
+The approved repeat for Nebius 6-K EX-99.2, accession
+`0001104659-26-126238`, sequence 3, returned SUCCESS_WITH_WARNINGS.
+Transfer size was 1,768,221 bytes. The single archived original matched the
+index at 1,768,107 bytes. Both digests, source identity, reuse and all
+3,108 retained blocks passed verification against a second extraction
+including paragraph text, offsets and block hashes. Zero images were
+reported omitted. This probe does not enumerate other warning reasons.
+Purge and teardown passed. No cover, siblings, images, AI calls, chunks or
+indexing were included. Product activation and chat citations remain gated
+by step 7.
+
 ### Additional HTML regression case: IREN Q2 FY26
 
 Deferred image and financial interpretation checks follow. They do not

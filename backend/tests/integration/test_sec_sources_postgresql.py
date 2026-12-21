@@ -50,9 +50,13 @@ def service(engine: Engine) -> SecSourceReservations:
     return SecSourceReservations(create_session_factory(engine), SecDownloadLimits(4096, 8192))
 
 
-def start(engine: Engine, context: WorkspaceContext, cik: str = SELECTION.cik) -> SecSourceWork:
+def start(
+    engine: Engine, context: WorkspaceContext, cik: str = SELECTION.cik, *, html: bool = False
+) -> SecSourceWork:
+    filename = "letter.htm" if html else SELECTION.filename
     manifest = SecImportRequest(
-        request_id=uuid4(), selections=(SELECTION.model_copy(update={"cik": cik}),)
+        request_id=uuid4(),
+        selections=(SELECTION.model_copy(update={"cik": cik, "filename": filename}),),
     )
     job = ConfirmSecImportService(
         create_sec_admission_factory(create_session_factory(engine))
@@ -74,9 +78,9 @@ def start(engine: Engine, context: WorkspaceContext, cik: str = SELECTION.cik) -
     row = target(size_bytes=2048)
     resolved = SecResolvedDocument(
         filing=row.filing.model_copy(update={"cik": cik}),
-        document=row.document.model_copy(update={"cik": cik}),
+        document=row.document.model_copy(update={"cik": cik, "filename": filename}),
     )
-    return SecSourceWork(filing_id, 1, token, 0, resolved)
+    return SecSourceWork(filing_id, 1, token, 0, resolved, allow_html=html)
 
 
 def test_concurrent_jobs_have_one_owner_and_scoped_settlement(

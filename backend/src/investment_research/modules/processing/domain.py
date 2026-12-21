@@ -2,7 +2,7 @@
 
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import Annotated, Self
+from typing import Annotated, Literal, Self
 from uuid import UUID
 
 from pydantic import (
@@ -444,14 +444,14 @@ class ProcessingRun(ImmutableProcessingModel):
         return value.astimezone(UTC)
 
 
-class StructureBlock(ImmutableProcessingModel):
+class _StructureBlock(ImmutableProcessingModel):
     """Canonical parsed text anchored to one media-appropriate source range."""
 
     id: UUID
     workspace_id: UUID
     processing_run_id: UUID
     document_version_id: UUID
-    source_locator_kind: SourceLocatorKind
+    source_locator_kind: SourceLocatorKind | Literal["HTML_BLOCK"]
     page_number: int | None = Field(ge=1)
     block_type: StructureBlockType
     ordinal: int = Field(ge=0)
@@ -488,8 +488,20 @@ class StructureBlock(ImmutableProcessingModel):
             if self.page_number is None:
                 raise ValueError("PDF_PAGE block requires page_number")
         elif self.page_number is not None:
-            raise ValueError("TEXT_PASSAGE block must not define page_number")
+            raise ValueError(f"{self.source_locator_kind} block must not define page_number")
         return self
+
+
+class StructureBlock(_StructureBlock):
+    """Block eligible for existing PDF and text workflows."""
+
+    source_locator_kind: SourceLocatorKind
+
+
+class HtmlStructureBlock(_StructureBlock):
+    """Internal, page-free block pending HTML evidence activation."""
+
+    source_locator_kind: Literal["HTML_BLOCK"] = "HTML_BLOCK"
 
 
 class ChunkSet(ImmutableProcessingModel):

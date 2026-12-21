@@ -2,7 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Self
+from typing import Literal, Self
 from uuid import UUID, uuid4
 
 from sqlalchemy import (
@@ -25,7 +25,9 @@ from sqlalchemy import (
 from sqlalchemy import Enum as SqlEnum
 from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.engine import Dialect
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.types import TypeDecorator
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.documents.domain import SourceLocatorKind
@@ -36,6 +38,7 @@ from investment_research.modules.processing.domain import (
     M0_DISABLED_EMBEDDING_CONFIG_VERSION,
     Chunk,
     ChunkSet,
+    HtmlStructureBlock,
     ProcessingRelationshipError,
     ProcessingRun,
     ProcessingScopeError,
@@ -229,6 +232,20 @@ class ProcessingRunRow(Base):
         )
 
 
+class _BlockLocator(TypeDecorator[SourceLocatorKind | Literal["HTML_BLOCK"]]):
+    """Keep internal HTML blocks outside the public source locator enum."""
+
+    impl = String(32)
+    cache_ok = True
+
+    def process_result_value(
+        self, value: object, dialect: Dialect
+    ) -> SourceLocatorKind | Literal["HTML_BLOCK"]:
+        if not isinstance(value, str):
+            raise ValueError("invalid stored locator")
+        return "HTML_BLOCK" if value == "HTML_BLOCK" else SourceLocatorKind(value)
+
+
 class StructureBlockRow(Base):
     """Persisted canonical parsed block anchored to source offsets."""
 
@@ -255,7 +272,7 @@ class StructureBlockRow(Base):
         ),
         CheckConstraint(
             "(source_locator_kind = 'PDF_PAGE' AND page_number > 0) OR "
-            "(source_locator_kind = 'TEXT_PASSAGE' AND page_number IS NULL)",
+            "(source_locator_kind IN ('TEXT_PASSAGE','HTML_BLOCK') AND page_number IS NULL)",
             name="valid_source_locator",
         ),
         CheckConstraint("ordinal >= 0", name="non_negative_ordinal"),
@@ -278,17 +295,8 @@ class StructureBlockRow(Base):
     workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     processing_run_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
-    source_locator_kind: Mapped[SourceLocatorKind] = mapped_column(
-        SqlEnum(
-            SourceLocatorKind,
-            name="source_locator_kind",
-            native_enum=False,
-            create_constraint=False,
-            validate_strings=True,
-            values_callable=lambda enum_type: [member.value for member in enum_type],
-            length=32,
-        ),
-        nullable=False,
+    source_locator_kind: Mapped[SourceLocatorKind | Literal["HTML_BLOCK"]] = mapped_column(
+        _BlockLocator(), nullable=False
     )
     page_number: Mapped[int | None] = mapped_column(Integer)
     block_type: Mapped[StructureBlockType] = mapped_column(
@@ -310,7 +318,7 @@ class StructureBlockRow(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     @classmethod
-    def from_domain(cls, block: StructureBlock) -> Self:
+    def from_domain(cls, block: StructureBlock | HtmlStructureBlock) -> Self:
         """Translate an immutable structure block into a pending row."""
 
         return cls(**block.model_dump())

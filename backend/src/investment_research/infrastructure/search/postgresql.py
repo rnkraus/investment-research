@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
+from typing import cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -279,7 +280,7 @@ class PostgresLexicalSearch:
                 DocumentVersionRow.document_id,
                 ChunkRow.document_version_id,
                 ChunkRow.structure_block_id,
-                StructureBlockRow.source_locator_kind,
+                cast(ColumnElement[SourceLocatorKind], StructureBlockRow.source_locator_kind),
                 StructureBlockRow.page_number,
                 ChunkRow.text,
             )
@@ -308,6 +309,7 @@ class PostgresLexicalSearch:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
+                    StructureBlockRow.source_locator_kind.in_(tuple(SourceLocatorKind)),
                 ),
             )
             .join(
@@ -1004,7 +1006,7 @@ class PostgresDenseCandidateQualifier:
                 DocumentVersionRow.document_id,
                 ChunkRow.document_version_id,
                 ChunkRow.structure_block_id,
-                StructureBlockRow.source_locator_kind,
+                cast(ColumnElement[SourceLocatorKind], StructureBlockRow.source_locator_kind),
                 StructureBlockRow.page_number,
                 ChunkRow.text,
             )
@@ -1033,6 +1035,7 @@ class PostgresDenseCandidateQualifier:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
+                    StructureBlockRow.source_locator_kind.in_(tuple(SourceLocatorKind)),
                 ),
             )
             .join(

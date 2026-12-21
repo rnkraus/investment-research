@@ -141,14 +141,25 @@ Required behavior:
 - Optional enrichment failure does not make successfully indexed content unavailable.
 - Exact duplicate detection preserves separate provenance rather than silently dropping an import.
 
-### Planned SEC HTML text import
+### Internal SEC HTML capture and text extraction
 
-For selected SEC HTML the planned worker stages a bounded transfer and verifies
-admission before immutable capture. The isolated Selectolax extractor produces
+The offline SEC capture path stages a bounded transfer and requests admission
+from the private v3 parser. The worker reconstructs and checks the admitted
+bytes before immutable storage. The isolated Selectolax extractor produces
 ordered text blocks and content-free diagnostics under the
 [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification).
-Validate response, original digest, processing identity and block offsets
-before publishing. Hold review results and failures out of retrieval.
+The [offline extraction service](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+reads the scoped original, verifies its digest and calls private v3 extraction.
+It rechecks the active document, source and run before committing eligible
+structure blocks and their manifest. Review results store diagnostics only.
+Extraction leaves the run captured without producing chunks or index work.
+The source check takes the same workspace fence as SEC purge before locking
+the run and its document. Release it during storage and parser I/O. Concurrent
+attempts can parse twice but commit at most one manifest per run. A retry
+after a transport failure reads the retained original. A separate processing
+run creates distinct block IDs while preserving earlier output. Summaries
+derive the count of omitted images from stored diagnostics on both first
+publication and replay. This count cannot quantify missing information.
 Production HTML remains disabled pending the
 [SEC rollout gates](17-sec-edgar-implementation-plan.md#steps).
 Existing PDF and pasted-text paths remain unchanged.

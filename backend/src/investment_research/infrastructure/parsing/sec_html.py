@@ -10,6 +10,7 @@ from selectolax import __version__
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from investment_research.modules.processing.domain import StructureBlockType as Kind
+from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
 
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
@@ -191,7 +192,8 @@ def _check(valid: bool, code: str) -> None:
         raise _RejectedError(code)
 
 
-def _payload(source: bytes) -> str:
+def _html_bytes(source: bytes) -> bytes:
+    """Unwrap only a complete, bounded SEC envelope before HTML interpretation."""
     _check(0 < len(source) <= MAX_BYTES, "size")
     _check(b"\x00" not in source, "encoding")
     header = _ENVELOPE.match(source, 0, 4096)
@@ -200,6 +202,11 @@ def _payload(source: bytes) -> str:
         if not trailer:
             raise _RejectedError("envelope")
         source = source[header.end() : trailer.start(1)]
+    return source
+
+
+def _payload(source: bytes) -> str:
+    source = _html_bytes(source)
     text = source.decode("utf-8-sig")
     _check(
         not re.search(
@@ -416,12 +423,13 @@ class _Reader:
         return "SUCCESS_WITH_WARNINGS" if self.warnings else "SUCCESS"
 
 
-def extract_html(source: bytes) -> Extraction:
+def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction:
     """Return candidate blocks for diagnostics. Never publish review or failed output."""
     reader = _Reader()
     failure = ""
     try:
         status = reader.parse(source)
+        _check(reader.characters <= character_limit, "characters")
     except _RejectedError as exc:
         failure = str(exc)
     except UnicodeError:
@@ -453,3 +461,48 @@ def extract_html(source: bytes) -> Extraction:
         tuple(reader.blocks),
         diagnostics,
     )
+
+
+def extract_original(source: bytes, request: ExtractRequest) -> bytes:
+    """Run on already admitted original bytes. Never repeat transfer normalization."""
+    request.verify(source)
+    if request.parser != VERSION:
+        raise ValueError("parser version")
+    result = extract_html(source, character_limit=request.character_limit)
+    d = result.diagnostics
+    if result.status == "FAILED" or result.original_sha256 != request.original_sha256:
+        raise ValueError("failed extraction")
+    wire = ExtractionResult.model_validate(
+        dict(
+            request=request,
+            status=result.status,
+            diagnostics=dict(
+                input_bytes=d.input_bytes,
+                nodes=d.nodes,
+                text_nodes=d.text_nodes,
+                included_nodes=d.included_nodes,
+                excluded=dict(d.excluded),
+                warnings=dict(d.warnings),
+                candidates=d.candidates,
+                output_characters=d.output_characters,
+                output_blocks=d.output_blocks,
+            ),
+            blocks=[
+                dict(
+                    ordinal=b.ordinal,
+                    kind=b.kind.value,
+                    text=b.text,
+                    digest=sha256(b.text.encode()).hexdigest(),
+                    start_character=b.start_character,
+                    end_character=b.end_character,
+                    cell=list(b.cell) if b.cell else None,
+                    continues_paragraph=b.continues_paragraph,
+                )
+                for b in result.blocks
+            ],
+        )
+    )
+    raw = wire.model_dump_json().encode()
+    if len(raw) > request.response_limit:
+        raise ValueError("extraction exceeds limit")
+    return raw

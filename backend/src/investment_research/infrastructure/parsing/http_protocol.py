@@ -5,6 +5,7 @@ from typing import Final
 PARSER_HEALTH_PATH: Final = "/internal/health"
 PARSER_HTTP_PATH: Final = "/internal/v1/parse"
 PARSER_V2_HTTP_PATH: Final = "/internal/v2/parse"
+PARSER_V3_HTTP_PATH: Final = "/internal/v3/parse"
 PARSER_REQUEST_CONTENT_TYPE: Final = "application/pdf"
 PARSER_TEXT_REQUEST_CONTENT_TYPE: Final = "text/plain"
 PARSER_V2_REQUEST_CONTENT_TYPES: Final = frozenset(

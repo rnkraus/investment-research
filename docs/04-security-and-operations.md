@@ -201,7 +201,21 @@ runner. ADR-0004 records the temporary synthetic-fixture exception and its remov
 implementation and negative-test sequence is maintained in
 [09-m0-implementation-plan.md](./09-m0-implementation-plan.md).
 
-### Planned SEC HTML exception
+### Internal SEC HTML admission and extraction
+
+Only the private parser accepts HTML for admission and extraction. The worker must match
+the receipt against the staged transfer before storage. Public uploads,
+catalog filters, original downloads and the existing PDF/text processor
+exclude HTML. The offline capture tests use synthetic originals and a
+recording dispatcher. Do not enable HTML in the product worker yet.
+
+The offline extraction service reads only the original associated with
+the current active workspace version and its SEC binding. Verify the
+original before parser I/O and check the same binding again under lock
+at publication. Reject unbound responses, invalid counts, noncanonical
+text, digests, offsets or cell order. Keep HTML out of both lexical
+retrieval and dense candidate qualification. Apply the existing controlled
+purge boundary to immutable HTML blocks and extraction manifests.
 
 [ADR-0024](adr/0024-sec-html-isolation.md#block-level-original-verification) governs
 future text evidence from selected, verified SEC originals. It grants no new

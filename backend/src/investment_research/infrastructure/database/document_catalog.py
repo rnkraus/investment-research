@@ -20,7 +20,7 @@ from investment_research.modules.documents.contracts import (
     SourceAttributionLookup,
     SourceAttributionPage,
 )
-from investment_research.modules.documents.domain import DocumentLifecycleState
+from investment_research.modules.documents.domain import DocumentLifecycleState, OriginalMediaType
 from investment_research.modules.documents.persistence import (
     DocumentCompanyRow,
     DocumentRow,
@@ -104,6 +104,7 @@ class PostgresDocumentCatalogReader:
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentVersionRow.workspace_id == context.workspace_id,
                 OriginalArtifactRow.workspace_id == context.workspace_id,
+                OriginalArtifactRow.media_type.in_(tuple(OriginalMediaType)),
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
                 *publication_date_predicates(query),
                 *document_selection_predicates(query),

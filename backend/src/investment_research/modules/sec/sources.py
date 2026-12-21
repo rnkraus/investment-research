@@ -12,6 +12,7 @@ from investment_research.modules.sec.downloads import (
     SecUnsupportedFormatError,
 )
 from investment_research.modules.sec.filing_index import original_path
+from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.import_limits import download_allowance
 
 
@@ -38,8 +39,18 @@ class SecSourceWork:
     lease_token: UUID
     position: int
     resolved: SecResolvedDocument
+    allow_html: bool = False
+
+    @property
+    def is_html(self) -> bool:
+        return original_path(self.resolved).lower().endswith((".htm", ".html"))
 
     def validate_target(self) -> None:
+        if self.allow_html and self.is_html:
+            size = self.resolved.document.size_bytes
+            if size is None or not 0 < size <= MAX_HTML:
+                raise SecOriginalSizeError("Invalid HTML index size")
+            return
         if not original_path(self.resolved).lower().endswith(".pdf"):
             raise SecUnsupportedFormatError("Only SEC PDF imports are enabled")
 

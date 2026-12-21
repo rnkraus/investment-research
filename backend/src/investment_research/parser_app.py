@@ -16,6 +16,7 @@ from investment_research.infrastructure.parsing.http_protocol import (
     PARSER_RESPONSE_CONTENT_TYPE,
     PARSER_V2_HTTP_PATH,
     PARSER_V2_REQUEST_CONTENT_TYPES,
+    PARSER_V3_HTTP_PATH,
 )
 from investment_research.infrastructure.parsing.isolation import (
     IsolatedParseRunner,
@@ -45,6 +46,8 @@ from investment_research.modules.processing.ports import (
     ParserLimitExceededError,
     ParserTransportError,
 )
+from investment_research.modules.sec.html_extraction import ExtractRequest
+from investment_research.modules.sec.html_transfer import HtmlAdmission
 from investment_research.settings import ParserSettings, get_parser_settings
 
 READ_CHUNK_BYTES = 64 * 1024
@@ -153,10 +156,11 @@ def create_parser_app(
     active_settings = settings or get_parser_settings()
     active_parser = parser or PypdfDocumentParser()
     active_v2_parser = MediaAwareDocumentParser()
-    active_v2_runner = v2_runner or IsolatedParseRunner(
+    isolated = IsolatedParseRunner(
         timeout_seconds=active_settings.child_timeout_seconds,
         max_concurrent_children=active_settings.max_concurrent_children,
     )
+    active_v2_runner = v2_runner or isolated
     application = FastAPI(
         title="Investment Research Internal Parser",
         docs_url=None,
@@ -233,6 +237,53 @@ def create_parser_app(
             status_code=200,
             media_type=PARSER_RESPONSE_CONTENT_TYPE,
         )
+
+    @application.post(PARSER_V3_HTTP_PATH, include_in_schema=False)
+    async def parse_sec_original(request: Request) -> Response:
+        if (
+            request.headers.getlist("content-type") != ["text/html"]
+            or "content-encoding" in request.headers
+        ):
+            return _failure_v2("invalid_request", status_code=415)
+        try:
+            [header] = request.headers.getlist(PARSER_REQUEST_METADATA_HEADER)
+            if len(header) > MAX_PARSER_REQUEST_METADATA_BYTES:
+                raise ValueError
+            raw = header.encode("ascii")
+            metadata: HtmlAdmission | ExtractRequest
+            try:
+                metadata = HtmlAdmission.decode(raw)
+            except ValueError:
+                metadata = ExtractRequest.decode(raw)
+        except ValueError, RecursionError:
+            return _failure_v2("invalid_request", status_code=400)
+        size = (
+            metadata.transfer_size
+            if isinstance(metadata, HtmlAdmission)
+            else metadata.original_size
+        )
+        if (
+            request.headers.getlist("content-length") != [str(size)]
+            or "transfer-encoding" in request.headers
+            or not size <= metadata.limit <= active_settings.max_request_bytes
+            or metadata.character_limit > active_settings.max_extracted_characters
+        ):
+            return _failure_v2("invalid_request", status_code=400)
+        body = await _read_request_body(request, maximum_bytes=size)
+        if body is None or len(body) != size:
+            return _failure_v2("invalid_request", status_code=400)
+        try:
+            if isinstance(metadata, ExtractRequest):
+                result_html = await run_in_threadpool(isolated.extract, body, metadata)
+                return Response(
+                    result_html.model_dump_json(), media_type=PARSER_RESPONSE_CONTENT_TYPE
+                )
+            result = await run_in_threadpool(isolated.admit, body, metadata)
+        except ParserTransportError, ParserCapacityError, ParserExecutionTimeoutError:
+            return _failure_v2("internal_error", status_code=503)
+        except DocumentParserError:
+            return _failure_v2("parse_failed", status_code=422)
+        return Response(result.model_dump_json(), media_type=PARSER_RESPONSE_CONTENT_TYPE)
 
     @application.post(PARSER_V2_HTTP_PATH, include_in_schema=False)
     async def parse_document_v2(request: Request) -> Response:

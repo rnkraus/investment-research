@@ -200,6 +200,35 @@ connection.close()
 """
 
 
+WORKER_PROTOCOL_PROBE += r"""
+from hashlib import sha256
+from time import monotonic
+from investment_research.modules.sec.html_transfer import HtmlAdmission, candidate
+from investment_research.modules.sec.html_extraction import ExtractRequest
+from investment_research.modules.processing.ports import ParserProtocolError
+
+html = (b"<html><body><p>Revenue &amp; profit</p><p hidden>omitted</p>"
+        b"<img src='https://invalid.example/never.jpg'></body></html>")
+raw = html.replace(b"</body>", b'<script src="/abc/xyz"></script></body>')
+admission = HtmlAdmission.create(raw, len(html), len(raw), 1000)
+receipt = client.admit(raw, admission, deadline=monotonic()+10)
+assert candidate(raw, admission) == (html, receipt)
+request = ExtractRequest.create(len(html), sha256(html).hexdigest(), len(html), 1000)
+parsed = client.extract(html, request, deadline=monotonic()+10)
+assert parsed.status == "SUCCESS_WITH_WARNINGS"
+assert parsed.diagnostics.warnings == {"image_omitted": 1}
+assert [block.text for block in parsed.blocks] == ["Revenue & profit"]
+for invalid in (html.replace(b"<p>", b"<p onclick='x'>"),
+                html.replace(b"</body>",b"<iframe></iframe></body>")):
+    try:
+        client.admit(invalid, HtmlAdmission.create(invalid,len(invalid),len(invalid),1000),
+                     deadline=monotonic()+10)
+    except ParserProtocolError:
+        continue
+    raise AssertionError("active HTML accepted")
+"""
+
+
 class ParserIsolationVerificationError(RuntimeError):
     """Report one failed parser-boundary invariant without exposing credentials."""
 
