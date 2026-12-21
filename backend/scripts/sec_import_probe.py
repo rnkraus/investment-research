@@ -187,6 +187,23 @@ class LocalApi:
         assert isinstance(result, dict)
         return result
 
+    def recent(self) -> dict[str, dict[str, Any]]:
+        summaries = json.loads(self.request(IMPORTS))
+        assert isinstance(summaries, list) and len(summaries) <= 20
+        jobs = {entry["import_id"]: entry for entry in summaries}
+        assert len(jobs) == len(summaries)
+        for summary in summaries:
+            assert set(summary) == {"import_id", "label", "counts", "status", "created_at"}
+            if summary["label"] is not None:
+                assert set(summary["label"]) == {
+                    "cik",
+                    "accession_number",
+                    "filing_date",
+                    "document_type",
+                    "sequence",
+                }
+        return jobs
+
     def wait(self, path: str, field: str, expected: str) -> dict[str, Any]:
         deadline = monotonic() + 60
         while monotonic() < deadline:
@@ -240,9 +257,13 @@ def verify(
     assert not edgar.calls
     path = IMPORTS + "/" + first["import_id"]
     assert api.read(path)["counts"]["pending"] == 2
+    assert api.recent()[first["import_id"]]["counts"]["pending"] == 2
     repair()
     result = api.wait(path, "status", "PARTIAL")
     html, captured = result["items"]
+    summary = api.recent()[first["import_id"]]
+    assert summary["status"] == "PARTIAL" and summary["counts"] == result["counts"]
+    assert summary["label"] == html["label"] and captured["label"] is not None
     assert html["position"] == 0 and html["status"] == "FAILED"
     assert html["error"] == "UNSUPPORTED_FORMAT" and html["document_id"] is None
     assert captured["status"] == "CAPTURED" and captured["attempts"] == 1
@@ -301,6 +322,7 @@ def verify(
     remaining = api.read(path)
     assert remaining["import_id"] == first["import_id"]
     assert remaining["items"] == [html]
+    assert api.recent()[first["import_id"]]["counts"] == remaining["counts"]
     assert remaining["status"] == "FAILED"
     assert remaining["counts"] == {
         "pending": 0,
@@ -380,12 +402,21 @@ def verify_mixed(
             api.request(
                 f"/api/v1/documents/{item['document_id']}/versions/{version}/original", expected=404
             )
+    catalog = {entry["document_id"]: entry for entry in api.read("/api/v1/documents")["items"]}
+    for item in items:
+        entry = catalog[item["document_id"]]
+        if item["position"] < 2:
+            assert entry["media_type"] == "text/html" and entry["original_url"] is None
+        else:
+            assert entry["media_type"] == "application/pdf" and entry["original_url"]
+    assert api.recent()[accepted["import_id"]]["counts"]["captured"] == 3
     edgar.verify_closed()
     ids = [item["document_id"] for item in items]
     api.read("/api/v1/documents/deletions", {"document_ids": ids, "confirm_permanent": True}, 202)
     for doc in ids:
         api.wait(f"/api/v1/documents/{doc}/deletion", "state", "COMPLETED")
     api.request(path, expected=404)
+    assert accepted["import_id"] not in api.recent()
     print("SEC offline: mixed processing, review exclusion and purge verified.", flush=True)
 
 

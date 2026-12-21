@@ -50,7 +50,22 @@ def test_confirm_poll_and_recover_with_scoped_replay(
         ready = True
         accepted = client.post(path, json=manifest)
         assert accepted.status_code == 202
-        job = UUID(accepted.json()["import_id"])
+        # Reopen using only the workspace after losing the confirmation response.
+        ready = False
+        recent = client.get(path)
+        assert recent.status_code == 200 and recent.headers["cache-control"] == "private, no-store"
+        (summary,) = recent.json()
+        job = UUID(summary["import_id"])
+        assert summary["import_id"] == accepted.json()["import_id"]
+        assert summary["status"] == "PENDING" and summary["counts"]["pending"] == 1
+        assert summary["label"] == {
+            **{k: v for k, v in manifest["selections"][0].items() if k != "filename"},
+            "sequence": str(manifest["selections"][0]["sequence"]),
+        }
+        assert "request_id" not in recent.text and "workspace_id" not in recent.text
+        assert "filename" not in recent.text and "fingerprint" not in recent.text
+        assert client.get(path).json() == [summary]
+        ready = True
         assert client.post(path, json=manifest).json() == accepted.json()
         changed = request().model_dump(mode="json")
         changed["request_id"] = manifest["request_id"]
@@ -66,8 +81,12 @@ def test_confirm_poll_and_recover_with_scoped_replay(
             item.status = "FAILED"
             item.attempts = 3
             item.error = "ATTEMPTS_EXHAUSTED"
-        assert client.get(status).json()["items"][0]["can_retry"]
+        detail = client.get(status).json()
+        assert detail["items"][0]["can_retry"]
+        assert detail["items"][0]["label"] == summary["label"]
+        assert client.get(path).json()[0]["counts"] == detail["counts"]
         app.dependency_overrides[get_workspace_context] = lambda: foreign
+        assert client.get(path).json() == []
         assert client.get(status).status_code == 404
         assert client.post(retry, json={"positions": [0]}).status_code == 404
         app.dependency_overrides[get_workspace_context] = lambda: owner

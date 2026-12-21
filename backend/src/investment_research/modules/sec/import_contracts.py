@@ -8,7 +8,11 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 from investment_research.modules.processing.domain import ProcessingState
-from investment_research.modules.sec.contracts import SecDocumentSelection, SecFilingReference
+from investment_research.modules.sec.contracts import (
+    SecDocumentSelection,
+    SecDocumentType,
+    SecFilingReference,
+)
 from investment_research.modules.sec.import_limits import (
     MAX_AUTOMATIC_ATTEMPTS,
     MAX_IMPORT_ITEMS,
@@ -208,9 +212,17 @@ class SecImportRetry(_ImportRecord):
         return self
 
 
+class SecImportLabel(SecFilingReference):
+    """Public filing coordinates only. Decimal text preserves BIGINT precision in browsers."""
+
+    sequence: str = Field(pattern=r"^[1-9][0-9]{0,18}$")
+    document_type: SecDocumentType
+
+
 class SecImportStatusItem(SecImportItem):
     """Read model only. Archive capture and downstream processing are independent."""
 
+    label: SecImportLabel | None
     position: int = Field(ge=0, lt=MAX_IMPORT_ITEMS)
     attempts: int = Field(ge=0, le=MAX_AUTOMATIC_ATTEMPTS + MAX_MANUAL_RECOVERIES)
     manual_recoveries: int = Field(ge=0, le=MAX_MANUAL_RECOVERIES)
@@ -239,3 +251,24 @@ class SecImportSnapshot(SecImportResult):
         if positions != tuple(sorted(set(positions))):
             raise ValueError("Invalid SEC import position order")
         return self
+
+
+class SecImportSummary(_ImportRecord):
+    """A bounded recovery list exposes neither manifests nor confirmation keys."""
+
+    import_id: UUID
+    created_at: AwareDatetime
+    label: SecImportLabel | None
+    counts: SecImportProgress
+    status: SecImportStatus
+
+    @classmethod
+    def from_snapshot(cls, created_at: AwareDatetime, snapshot: SecImportSnapshot) -> Self:
+        counts = snapshot.progress
+        return cls(
+            import_id=snapshot.import_id,
+            created_at=created_at,
+            label=next((item.label for item in snapshot.items if item.label is not None), None),
+            counts=counts,
+            status=counts.status,
+        )

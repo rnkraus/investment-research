@@ -95,6 +95,11 @@ sequenceDiagram
         end
         Worker->>DB: Persist progress or bounded retry
     end
+    opt Reopen after reload
+        UI->>API: List recent imports
+        API->>DB: Read open jobs first within the workspace
+        API-->>UI: Import IDs, labels, timestamps and counts
+    end
     UI->>API: Poll import status by ID
     API->>DB: Read workspace-scoped progress
     API-->>UI: Ordered item outcomes and processing status
@@ -1040,7 +1045,8 @@ recovery can enqueue work.
 | POST `/filings/search` | Send CIK, optional forms, inclusive filing dates, limit and at most one cursor. Preserve paging semantics and the original filters when resuming. |
 | POST `/filings/documents` | Send CIK, accession number and filing date. Return index rows with primary and importable flags. HTML remains visible but disabled. |
 | POST `/imports` | Send a request UUID and ordered selections. Return HTTP 202 with `import_id` after commit or identical replay. |
-| GET `/imports/{import_id}` | Return ordered positions, counts, overall status and separate processing states. |
+| GET `/imports` | Rediscover up to 20 workspace imports, open jobs first. See [8.5](#85--recoverable-import-status). |
+| GET `/imports/{import_id}` | Return original positions, safe labels, counts, overall status, retry eligibility and separate processing states. |
 | POST `/imports/{import_id}/retry` | Send explicit zero-based `positions`. Return HTTP 202 with the same import ID on acceptance or replay. |
 
 The middleware enforces 128 KiB for the manifest, including streamed bodies.
@@ -2181,7 +2187,7 @@ remain SEC-free when disabled. Export the opt-in contract in 8.6.
 | GET /api/v1/sec/limits | Interpretation |
 | --- | --- |
 | Route absent (404) | SEC disabled. Do not treat other HTTP failures as disabled. |
-| `browse_only` | Read discovery metadata and known import status. No import formats. |
+| `browse_only` | Read discovery metadata, recent imports and individual status. No import formats. |
 | `worker_unavailable` | PDF mode without a matching recent delivery signal. No import formats. |
 | `ready` | PDF candidates only. Recheck at confirmation and retry. |
 
@@ -2250,6 +2256,31 @@ use synthetic HTML, PDF and pasted text with simulated providers.
    direct uploads and ordinary runtime HTML reads disabled. The generated
    catalog schema reflects the nullable link. Client handling and external
    model integration are outside this isolated check.
+
+### 8.5 — Recoverable import status
+
+The [monitor](../backend/src/investment_research/infrastructure/database/sec_status.py)
+selects at most 20 jobs before expanding their items in one PostgreSQL
+statement. Pending, running and deferred imports precede settled imports.
+Within each group sort by creation time and then import UUID, both descending.
+Older imports remain readable by ID. Both reads work without worker readiness
+and never contact EDGAR, enqueue work or consume a retry.
+
+- Use the first available item label for a summary. Labels identify the
+  selected CIK, accession, filing date, document type and decimal sequence
+  string. They describe the selection even before worker verification.
+  Suppress unavailable source labels. Exclude filenames, confirmation keys,
+  fingerprints and storage locations.
+- Derive summary counts and status from the same surviving items as the
+  detail view. Use original positions for retries even after partial purge.
+  A fully purged job disappears. A foreign workspace sees no entry.
+- After a lost response, replay only the same request UUID and identical
+  ordered selections. Never reconstruct a confirmation from summary labels.
+  Closing the panel leaves committed work intact.
+
+See the PostgreSQL tests for [reload and replay](../backend/tests/integration/test_sec_routes_postgresql.py),
+[ordering](../backend/tests/integration/test_sec_import_status_postgresql.py) and
+[purge](../backend/tests/integration/test_sec_purge_postgresql.py).
 
 ### Implementation order and gates
 

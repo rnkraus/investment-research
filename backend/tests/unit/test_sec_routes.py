@@ -18,6 +18,7 @@ from investment_research.modules.sec.confirmation import (
 )
 from investment_research.modules.sec.contracts import SecCompanyPage, SecFilingPage, UnknownIssuer
 from investment_research.modules.sec.import_contracts import (
+    SecImportLabel,
     SecImportRequest,
     SecImportRetry,
     SecImportSnapshot,
@@ -68,6 +69,7 @@ def test_defaults_hide_sec_and_openapi_declares_opt_in_contract(
     assert len([p for p in paths if p.startswith(ROOT + "/")]) == 8
     schema = paths[IMPORTS]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("/SecImportRequest")
+    assert "200" in paths[IMPORTS]["get"]["responses"]
     assert "202" in paths[IMPORTS]["post"]["responses"]
 
 
@@ -175,6 +177,11 @@ def test_confirmation_status_retry_use_trusted_scope(api: tuple[TestClient, Mock
         import_id=ID,
         items=(
             SecImportStatusItem(
+                label=SecImportLabel(
+                    **REFERENCE.model_dump(),
+                    sequence=str(SELECTION.sequence),
+                    document_type=SELECTION.document_type,
+                ),
                 position=0,
                 status="FAILED",
                 error="ATTEMPTS_EXHAUSTED",
@@ -192,6 +199,7 @@ def test_confirmation_status_retry_use_trusted_scope(api: tuple[TestClient, Mock
         assert response.json()["counts"]["failed"] == 1
         assert response.json()["status"] == "FAILED"
         assert response.json()["items"][0]["can_retry"]
+        assert response.json()["items"][0]["label"]["sequence"] == str(SELECTION.sequence)
         assert "workspace_id" not in response.text and SELECTION.filename not in response.text
     s.imports.status.assert_called_with(CONTEXT, ID)
     s.imports.retry.assert_not_called()

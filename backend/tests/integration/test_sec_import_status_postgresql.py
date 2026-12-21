@@ -173,3 +173,21 @@ def test_failed_successor_insert_rolls_back_recovery(integration_database_engine
     finally:
         event.remove(Session, "before_flush", interrupt)
     assert service.status(context, job) == before
+
+
+def test_recent_retains_older_open_job_before_newer_terminal_jobs(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    context = workspace(engine)
+    sessions = create_session_factory(engine)
+    monitor = SecImportStatusService(PostgresSecImportMonitor(sessions))
+    open_job = ConfirmSecImportService(create_sec_admission_factory(sessions)).confirm(
+        context, request()
+    )
+    closed = [exhausted(engine, context) for _ in range(20)]
+    summaries = monitor.recent(context)
+    assert [s.import_id for s in summaries] == [open_job, *reversed(closed[1:])]
+    assert summaries[0].status == "PENDING"
+    assert all(s.status == "FAILED" and s.counts.failed == 4 for s in summaries[1:])
+    assert monitor.status(context, closed[0]).progress.failed == 4

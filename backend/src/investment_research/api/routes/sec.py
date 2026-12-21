@@ -42,7 +42,11 @@ from investment_research.modules.sec.contracts import (
     SecFilingReference,
     SecResolution,
 )
-from investment_research.modules.sec.import_contracts import SecImportRequest, SecImportRetry
+from investment_research.modules.sec.import_contracts import (
+    SecImportRequest,
+    SecImportRetry,
+    SecImportSummary,
+)
 from investment_research.modules.sec.import_status import (
     SecImportNotFoundError,
     SecImportRetryError,
@@ -185,6 +189,15 @@ def confirm_import(
     _require_delivery(services)
     with _translate_errors():
         return SecImportAccepted(import_id=services.confirmation.confirm(context, command))
+
+
+@router.get("/imports")
+def recent_imports(
+    services: SecServicesDependency, context: WorkspaceContextDependency
+) -> tuple[SecImportSummary, ...]:
+    """Rediscover open and recent jobs without submitting work or requiring delivery."""
+    with _translate_errors():
+        return services.imports.recent(context)
 
 
 @router.get("/imports/{import_id}")

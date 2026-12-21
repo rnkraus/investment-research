@@ -7,7 +7,11 @@ from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.sec.confirmation import SecImportCapacityError
-from investment_research.modules.sec.import_contracts import SecImportRetry, SecImportSnapshot
+from investment_research.modules.sec.import_contracts import (
+    SecImportRetry,
+    SecImportSnapshot,
+    SecImportSummary,
+)
 from investment_research.modules.sec.import_limits import (
     MAX_MANUAL_RECOVERIES,
     MAX_OPEN_IMPORTS_PER_WORKSPACE,
@@ -38,6 +42,7 @@ class RecoveryTransaction(Protocol):
 
 
 class SecImportMonitor(Protocol):
+    def recent(self, context: WorkspaceContext) -> tuple[SecImportSummary, ...]: ...
     def read(self, context: WorkspaceContext, import_id: UUID) -> SecImportSnapshot: ...
     def recovery(
         self, context: WorkspaceContext, import_id: UUID
@@ -47,6 +52,9 @@ class SecImportMonitor(Protocol):
 @dataclass(frozen=True, slots=True)
 class SecImportStatusService:
     store: SecImportMonitor
+
+    def recent(self, context: WorkspaceContext) -> tuple[SecImportSummary, ...]:
+        return self.store.recent(context)
 
     def status(self, context: WorkspaceContext, import_id: UUID) -> SecImportSnapshot:
         return self.store.read(context, import_id)

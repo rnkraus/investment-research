@@ -141,6 +141,13 @@ Required behavior:
 - Optional enrichment failure does not make successfully indexed content unavailable.
 - Exact duplicate detection preserves separate provenance rather than silently dropping an import.
 
+### SEC import recovery
+
+The opt-in SEC API reads recent jobs and individual progress from the same
+workspace-scoped PostgreSQL records. Recovery reads remain available without
+worker readiness. Only confirmation and explicit retry submit work. See the
+[recovery contract](17-sec-edgar-implementation-plan.md#85--recoverable-import-status).
+
 ### Internal SEC HTML capture and text extraction
 
 The offline SEC capture path stages a bounded transfer and requests admission

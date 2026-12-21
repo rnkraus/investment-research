@@ -120,10 +120,13 @@ class SecFiling(SecFilingReference):
 EXHIBIT_PATTERN = r"^EX-[0-9]+([.-][A-Za-z0-9]+)*([.]?([(][A-Za-z0-9]+[)])+)?$"
 
 
+SecDocumentType = SecForm | Annotated[str, Field(max_length=64, pattern=EXHIBIT_PATTERN)]
+
+
 class SecDocumentIdentity(SecFilingIdentity):
     sequence: int = Field(gt=0)
     filename: SecFilename
-    document_type: SecForm | Annotated[str, Field(max_length=64, pattern=EXHIBIT_PATTERN)]
+    document_type: SecDocumentType
 
 
 class SecDocumentSelection(SecDocumentIdentity):

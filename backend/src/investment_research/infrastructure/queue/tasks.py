@@ -76,6 +76,7 @@ def register_processing_tasks(
         autoretry_for=(ProcessingRetryableError,),
         bind=True,
         name=PROCESS_DOCUMENT_TASK_NAME,
+        shared=False,
         ignore_result=True,
         max_retries=PROCESSING_TASK_MAX_RETRIES,
         retry_backoff=True,

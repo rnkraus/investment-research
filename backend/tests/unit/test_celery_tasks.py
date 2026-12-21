@@ -179,3 +179,19 @@ def test_registration_uses_the_publisher_task_name_and_ignores_results() -> None
 
     assert retry_result.failed()
     assert len(executor.jobs) == 3
+
+
+def test_processing_registration_is_local_to_each_worker_application() -> None:
+    """A later HTML worker must never inherit the PDF-only executor."""
+    first = RecordingProcessingJobExecutor()
+    second = RecordingProcessingJobExecutor()
+    with Celery("pdf-worker", broker="memory://", set_as_current=False) as pdf:
+        register_processing_tasks(pdf, first)
+        pdf.finalize()
+        with Celery("html-worker", broker="memory://", set_as_current=False) as html:
+            html.finalize()
+            assert PROCESS_DOCUMENT_TASK_NAME not in html.tasks
+            register_processing_tasks(html, second)
+            html.tasks[PROCESS_DOCUMENT_TASK_NAME].run(payload=make_job().model_dump(mode="json"))
+            assert first.jobs == []
+            assert second.jobs == [make_job()]
