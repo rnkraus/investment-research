@@ -794,7 +794,10 @@ def _assemble_api_container(
     html = settings.sec is not None and settings.sec.permits_html(settings)
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
-            database.session_factory, lexical_strategy=lexical_strategy, include_sec_html=html
+            database.session_factory,
+            lexical_strategy=lexical_strategy,
+            include_sec_html=settings.sec is not None
+            and settings.sec.permits_html_research(settings),
         ),
         search_profile=LexicalSearchProfile(
             lexical_config_version=processing_profile.lexical_config_version,
@@ -842,7 +845,7 @@ def _assemble_api_container(
                     redis,
                     sec,
                     settings.max_upload_bytes,
-                    html=settings.sec is not None and settings.sec.permits_html(settings),
+                    html=html,
                 )
             ),
         )

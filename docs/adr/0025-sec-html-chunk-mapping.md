@@ -1,6 +1,8 @@
 # ADR-0025 — Map SEC HTML retrieval chunks to ordered source blocks
 
-**Status** — Accepted for gated implementation in P3.1. Product activation remains pending.
+**Status** — Accepted for gated implementation in P3.1. [Block 8.14.1](../17-sec-edgar-implementation-plan.md#8141--local-html-archive-import)
+enables local archive indexing and text search only. Provider-backed HTML
+answer generation and citations remain pending.
 
 ## Context and alternatives
 

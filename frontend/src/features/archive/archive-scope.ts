@@ -16,6 +16,7 @@ import {
   setDocumentGroupSelected,
   usesFilterSelection,
   isDocumentSelectable,
+  isChatSource,
   type DocumentSelection,
 } from "./document-selection.ts";
 
@@ -76,7 +77,7 @@ function hasSources(state: ArchiveScope) {
 function canFocus(state: ArchiveScope, doc: DocumentCatalogEntry) {
   return (
     state.focus.length < 3 &&
-    doc.processing?.state === "SEARCHABLE" &&
+    isChatSource(doc) &&
     (state.selection.scope === "ALL" ||
       state.selection.documents.some(
         (item) => item.document_id === doc.document_id,
@@ -111,7 +112,7 @@ export function archiveScopeView(
         (doc) =>
           doc.document_id === item.document_id &&
           doc.document_version_id === item.document_version_id &&
-          doc.processing?.state === "SEARCHABLE",
+          isChatSource(doc),
       ) ||
       (selection.scope === "SELECTED" &&
         !documentIds?.includes(item.document_id)),
@@ -215,7 +216,7 @@ export function acceptsRestoredDocument(
   saved: PendingScope,
   doc: DocumentCatalogEntry,
 ) {
-  if (!saved.localSelection) return doc.processing?.state === "SEARCHABLE";
+  if (!saved.localSelection) return isChatSource(doc);
   return (
     (saved.importRefresh || isDocumentSelectable(doc)) &&
     saved.localSelection.some(

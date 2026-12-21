@@ -116,6 +116,7 @@ test("SEC distinguishes unavailable delivery, disabled routes, temporary errors 
   await refresh.click();
   await expect(panel.getByText("PDF · HTML")).toBeVisible();
   await expect(panel.getByText("4,194,304 bytes")).toBeVisible();
+  await expect(panel.getByText(/may incur indexing costs/)).toBeVisible();
 });
 
 test("closing the panel cancels the pending check and reopening reads fresh limits", async ({
@@ -491,6 +492,15 @@ test.describe("SEC discovery", () => {
     await expandDocumentGroup(page);
     const list = page.getByTestId("documents-scroll");
     await expect(list.getByText("Prior note")).toHaveCount(0);
+    await expect(
+      list.getByRole("button", { name: "Focus: Synthetic filing" }),
+    ).toBeDisabled();
+    const select = list.getByRole("checkbox", {
+      name: "Select document: Synthetic filing",
+    });
+    await select.check();
+    await expect(page.getByText(/Deselect HTML documents/)).toBeVisible();
+    await select.uncheck();
     await list
       .getByRole("button", { name: "Actions for Synthetic filing" })
       .click();

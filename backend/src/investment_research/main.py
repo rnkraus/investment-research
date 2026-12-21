@@ -84,7 +84,7 @@ def create_app(
     application.include_router(health_router)
     if sec is not None:
         application.include_router(sec_router)
-        if resolved_settings.sec is not None and resolved_settings.sec.permits_html(
+        if resolved_settings.sec is not None and resolved_settings.sec.permits_html_research(
             resolved_settings
         ):
             application.include_router(create_sec_evidence_router())

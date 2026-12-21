@@ -136,6 +136,25 @@ This enables metadata search only. Opening the panel reads local availability.
 Submitting a search or selecting a company can contact EDGAR through the backend.
 The website cannot import SEC documents in this mode.
 
+### Local SEC HTML import
+
+Use the HTML overlay in place of the discovery or PDF overlay. Keep it on
+subsequent starts. This example assigns **Earnings brief** to new imports.
+The SEC form is preserved separately.
+
+```shell
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml up --build --detach --wait
+```
+
+Open **New document → SEC EDGAR**. If the worker has just started, wait for
+the next 30-second delivery check and choose **Check again**. Verify **PDF · HTML**
+and the HTML limit (at most 4 MiB) before selecting documents. **Confirm import**
+authorizes retrieval and budgeted indexing, which may incur provider charges.
+After processing, use **Search archive** for HTML passages. Chat still uses
+PDF and pasted text. Local HTML originals cannot be opened in the browser.
+
+### Background repair
+
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this
 dependency; a full `up` starts it normally. Every thirty seconds it sends a content-free wake-up
 signal and the worker checks canonical outbox intent. After an ordinary Redis outage, eligible

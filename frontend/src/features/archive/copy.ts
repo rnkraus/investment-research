@@ -90,6 +90,8 @@ export const archiveCopy = {
     formats: "Supported formats",
     maxItems: "Documents per import",
     htmlLimit: "HTML size limit",
+    htmlImportNotice:
+      "HTML is available in Search archive only. Confirming an import may incur indexing costs.",
     refresh: "Check again",
     retry: "Try again",
     company: "Company name, ticker or CIK",
@@ -278,7 +280,9 @@ export const archiveCopy = {
     metadataDetails: "Document details",
     html: "SEC HTML",
     htmlNotice:
-      "The original HTML stays in the archive. Open a citation in a research answer to read the verified passage.",
+      "The original HTML stays in the archive. Use Search archive to find passages in this filing.",
+    htmlSelection:
+      "Use Search archive for SEC HTML. Deselect HTML documents to ask a chat question.",
     editSourceAttribution: "Edit source attribution",
     saveSourceAttribution: "Save source attribution",
     savingSourceAttribution: "Saving…",

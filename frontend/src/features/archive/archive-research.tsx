@@ -1073,6 +1073,10 @@ export function ArchiveResearch({
                 )}
                 {notice === "reset" ? (
                   <p>{archiveCopy.catalog.selectionReset}</p>
+                ) : selection.documents.some(
+                    (doc) => doc.media_type === "text/html",
+                  ) ? (
+                  <p>{archiveCopy.catalog.htmlSelection}</p>
                 ) : documentIds === undefined ? (
                   <p>{archiveCopy.catalog.selectionRequired}</p>
                 ) : null}

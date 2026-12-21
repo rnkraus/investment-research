@@ -94,7 +94,7 @@ def create_worker_application(
             raise ValueError("Invalid SEC worker configuration")
         if settings.sec.mode == "pdf" or settings.sec.permits_html(settings):
             if settings.sec_category is None:
-                raise ValueError("An explicit SEC archive category is required for PDF imports")
+                raise ValueError("An explicit SEC archive category is required for imports")
             sec = SecWorkerOptions(
                 settings.sec.client,
                 DocumentCategory(settings.sec_category),

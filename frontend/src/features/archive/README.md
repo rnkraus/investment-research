@@ -106,6 +106,9 @@ Its menu offers a separate tab and a central editor for category, attribution an
 An HTML title opens document details directly. The sidebar labels the format and hides
 original-file actions. The **SEC HTML** list filter is available when the API advertises
 it, independently of the current page contents. This does not enable HTML uploads.
+In the local import mode, use **Search archive** for HTML. HTML remains selectable
+for deletion. It cannot be focused or sent to chat. An explicit selection containing
+HTML blocks submission until the user changes the scope, including mixed selections.
 
 The [archive scope reducer](./archive-scope.ts) owns applied filters, explicit selection,
 focus and the manual visibility preference. The document list, checkboxes, focus

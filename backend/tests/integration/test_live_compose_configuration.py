@@ -81,7 +81,7 @@ def render_configuration(
     return cast(dict[str, Any], json.loads(result.stdout))
 
 
-@pytest.mark.parametrize("sec", [None, "website", "pdf"])
+@pytest.mark.parametrize("sec", [None, "website", "pdf", "html"])
 def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None) -> None:
     config = render_configuration(tmp_path, live=True, profile=None, sec=sec)
     services = config["services"]
@@ -90,13 +90,13 @@ def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None)
     assert not services["api"].get("ports")
     for name, service in services.items():
         env = service.get("environment", {})
-        enabled = (name == "api" and sec is not None) or (name == "worker" and sec == "pdf")
-        mode = "pdf" if sec == "pdf" else "browse"
+        worker_delivery = name == "worker" and sec in ("pdf", "html")
+        enabled = (name == "api" and sec is not None) or worker_delivery
+        mode = {"website": "browse", "pdf": "pdf", "html": "local_html"}.get(sec or "")
         assert env.get("INVESTMENT_RESEARCH_SEC_MODE") == (mode if enabled else None)
         assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
-        worker_pdf = name == "worker" and sec == "pdf"
-        assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_pdf
-        assert ("sec-egress" in service.get("networks", {})) == worker_pdf
+        assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_delivery
+        assert ("sec-egress" in service.get("networks", {})) == worker_delivery
 
 
 @pytest.mark.parametrize("langsmith", [False, True])

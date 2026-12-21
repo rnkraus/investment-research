@@ -383,10 +383,33 @@ class SecRuntimeSettings(BaseModel):
     """Local website opt-in, independent from the standalone SEC diagnostics."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-    mode: Literal["browse", "pdf", "test_html"]
+    mode: Literal["browse", "pdf", "local_html", "test_html"]
     client: SecClientSettings = Field(repr=False)
 
     def permits_html(self, settings: ApiSettings | WorkerSettings) -> bool:
+        """Allow local archive import separately from the isolated research path."""
+        if self.mode != "local_html":
+            return self.permits_html_research(settings)
+        if (
+            settings.environment != "development"
+            or settings.runtime_location != "container"
+            or settings.processing_profile != "m1"
+            or settings.acceptance_dense_index_path is not None
+            or settings.provider_monthly_budget_micro_usd is None
+        ):
+            raise ValueError("Local SEC HTML requires budgeted M1 development containers")
+        if isinstance(settings, WorkerSettings):
+            if (
+                settings.indexing_providers is None
+                or settings.parser_endpoint_url != "http://parser:8100"
+                or settings.sec_category is None
+            ):
+                raise ValueError("Local SEC HTML requires indexing, isolated parser and category")
+        elif settings.query_providers is None or settings.generation_provider is None:
+            raise ValueError("Local SEC HTML requires the live M1 API configuration")
+        return True
+
+    def permits_html_research(self, settings: ApiSettings | WorkerSettings) -> bool:
         """Only explicit in-process composition with the isolated M1 index."""
         if self.mode != "test_html":
             return False

@@ -1,0 +1,16 @@
+# Use with compose.m1-live.yaml for local SEC archive imports and text search.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: local_html
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
+  worker:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: local_html
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
+      INVESTMENT_RESEARCH_SEC_CATEGORY: ${INVESTMENT_RESEARCH_SEC_CATEGORY:?Choose an archive category}
+    networks:
+      - sec-egress
+
+networks:
+  sec-egress: {}

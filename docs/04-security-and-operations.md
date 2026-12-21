@@ -210,11 +210,12 @@ M1 deployment use **one** additional overlay with the existing M1 configuration:
 | --- | --- |
 | [compose.sec-website.yaml](../compose.sec-website.yaml) | API discovery only. No additional worker network or SEC task. |
 | [compose.sec-pdf.yaml](../compose.sec-pdf.yaml) | API discovery and gated PDF confirmation. Adds worker egress for verified SEC downloads. |
+| [compose.sec-html.yaml](../compose.sec-html.yaml) | Local M1 PDF and SEC HTML import, indexing and archive search. Requires the isolated parser. |
 
 These overlays set the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
-`browse` or `pdf`. The default is `off`. Both require a valid
+`browse`, `pdf` or `local_html`. The default is `off`. All three require a valid
 `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` for identification. A configured
-address alone never enables SEC. PDF mode also requires an explicit
+address alone never enables SEC. Both import modes require an explicit
 `INVESTMENT_RESEARCH_SEC_CATEGORY` of `earnings_brief` or `transcript`.
 This is the worker's archive category, not an inferred SEC form type.
 Keep one consistent worker configuration per local broker. Drain pending
@@ -225,10 +226,13 @@ firewall. The SEC client constructs permitted targets and enforces the
 shared Redis admission and retry budgets. No SEC requests occur on startup.
 The parser receives no contact settings or external network. The browser
 uses the local API behind the existing Host, Origin and CSRF checks.
-Do not expose a new host port. No overlay authorizes HTML imports.
+Do not expose a new host port. The [local HTML launch](development.md#local-sec-html-import)
+requires the provider-backed M1 development containers, their monthly budget
+and the private parser endpoint. A confirmed import can incur embedding costs.
+Keep raw HTML, external image loading and HTML chat sources disabled.
 
-After a successful delivery sweep the PDF worker refreshes a 60-second
-Redis lease. The API checks the matching contact and upload limit before
+After a successful delivery sweep the import worker refreshes a 60-second
+Redis lease. The API checks the matching formats, contact and upload limit before
 confirmation and selective retry. Loss of Redis or an absent or mismatched
 signal denies new work. This is a recent observation, not a guarantee of
 continuous liveness or SEC availability. A stopped worker may appear ready
@@ -241,7 +245,7 @@ request ID and ordered selection after an uncertain confirmation.
 Only the private parser accepts HTML for admission and extraction. The worker must match
 the receipt against the staged transfer before storage. Public uploads,
 original downloads and the existing PDF/text processor exclude HTML.
-The catalog accepts an HTML format filter only under the same isolated
+The catalog accepts an HTML format filter only under the same
 HTML gate as its database reader. Disabled runtimes reject the filter
 before querying the catalog. HTML entries have no original URL. Archive
 search exposes inert titles and passage text without raw file links.
@@ -249,7 +253,8 @@ Standalone capture tests use a recording dispatcher.
 The [mixed queue test](../backend/scripts/sec_import_probe.py) instead
 dispatches synthetic filings through Celery, the private parser and the
 local acceptance index. Only explicit in-process `test_html` composition in
-the M1 test environment with that index permits the handoff. The process
+the M1 test environment with that index enables mixed HTML research and
+its citation routes. The process
 mode loader rejects this value. A PDF delivery signal cannot authorize HTML.
 Never enable HTML in a production worker through this test path.
 

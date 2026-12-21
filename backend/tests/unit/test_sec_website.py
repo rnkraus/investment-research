@@ -56,6 +56,53 @@ def test_invalid_opt_in_fails_closed(
             load(env_file=None)
 
 
+def test_local_html_requires_live_containers_and_keeps_chat_separate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(MODE, "local_html")
+    monkeypatch.setenv(EMAIL, CONTACT)
+    for name, value in {
+        "ENVIRONMENT": "development",
+        "RUNTIME_LOCATION": "container",
+        "API_HOST": "0.0.0.0",
+        "SEC_CATEGORY": "earnings_brief",
+        "PARSER_ENDPOINT_URL": "http://parser:8100",
+        "PROVIDER_MONTHLY_BUDGET_MICRO_USD": "5000000",
+        "PINECONE_INDEX_HOST": "synthetic-index.example.svc.pinecone.io",
+        "OPENAI_QUERY_API_KEY": "synthetic",
+        "OPENAI_GENERATION_API_KEY": "synthetic",
+        "OPENAI_DOCUMENT_API_KEY": "synthetic",
+        "PINECONE_QUERY_API_KEY": "synthetic",
+        "PINECONE_INDEX_API_KEY": "synthetic",
+    }.items():
+        monkeypatch.setenv(f"INVESTMENT_RESEARCH_{name}", value)
+    api = load_api_settings(env_file=None)
+    worker = load_worker_settings(env_file=None)
+    runtime = api.sec
+    assert runtime is not None and runtime == worker.sec
+    assert worker.sec_category == "earnings_brief"
+    for settings in (api, worker):
+        assert runtime.permits_html(settings)
+        assert not runtime.permits_html_research(settings)
+        for override in (
+            {"runtime_location": "host"},
+            {"environment": "test"},
+            {"processing_profile": "m0-regression"},
+            {"provider_monthly_budget_micro_usd": None},
+            {"acceptance_dense_index_path": Path("test-only")},
+        ):
+            with pytest.raises(ValueError, match="Local SEC HTML"):
+                runtime.permits_html(settings.model_copy(update=override))
+    for field in ("indexing_providers", "sec_category", "parser_endpoint_url"):
+        with pytest.raises(ValueError, match="Local SEC HTML"):
+            runtime.permits_html(worker.model_copy(update={field: None}))
+    paths = create_app(api).openapi()["paths"]
+    assert "/api/v1/sec/limits" in paths
+    assert "/api/v1/evidence-spans/{evidence_span_id}" in paths
+    assert "/api/v1/answers/{answer_id}/evidence-spans/{span_id}" not in paths
+    assert "/api/v1/incognito/evidence-spans/{reference}" not in paths
+
+
 def test_programmatic_html_requires_isolated_index() -> None:
     client = SecClientSettings(contact_email=CONTACT)
     runtime = SecRuntimeSettings(mode="test_html", client=client)

@@ -442,7 +442,7 @@ def _sec_runtime(file_values: dict[str, str | None]) -> SecRuntimeSettings | Non
     mode = environ.get("INVESTMENT_RESEARCH_SEC_MODE", "off")
     if mode == "off":
         return None
-    if mode not in ("browse", "pdf"):
+    if mode not in ("browse", "pdf", "local_html"):
         raise ValueError("Invalid SEC mode")
     if _configuration_value("INVESTMENT_RESEARCH_PROCESSING_PROFILE", file_values, "m1") != "m1":
         raise ValueError("SEC requires the M1 profile")
@@ -574,7 +574,9 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
     values = {
         "sec": sec,
         "sec_category": (
-            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY") if sec and sec.mode == "pdf" else None
+            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY")
+            if sec and sec.mode in ("pdf", "local_html")
+            else None
         ),
         **database_values,
         **_queue_runtime_values(file_values, database_values.get("runtime_location")),

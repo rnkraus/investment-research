@@ -5,8 +5,8 @@ opt-in issuer and filing searches, [document selection](#810--document-selection
 [explicit confirmation](#811--import-confirmation),
 [import progress](#812--import-progress),
 [selective recovery](#813--recent-imports-and-selective-recovery) and
-[archive integration](#814--archive-integration). The isolated HTML capture, text extraction and research paths
-have separate activation gates. The standard runtime keeps SEC access off.
+[archive integration](#814--archive-integration). [Local HTML import](#8141--local-html-archive-import)
+is opt-in. HTML chat remains isolated to acceptance tests. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -2175,8 +2175,8 @@ omit SEC routes when disabled. See the [optional contract](#86--offline-contract
 | --- | --- |
 | Route absent (404) | SEC disabled. Do not treat other HTTP failures as disabled. |
 | `browse_only` | Read discovery metadata, recent imports and individual status. No import formats. |
-| `worker_unavailable` | PDF mode without a matching recent delivery signal. No import formats. |
-| `ready` | PDF candidates only. Recheck at confirmation and retry. |
+| `worker_unavailable` | Import mode without a matching recent delivery signal. No import formats. |
+| `ready` | Only the advertised formats. Recheck at confirmation and retry. |
 
 Use the server's document hint and refresh availability after a 503.
 The [routes](../backend/src/investment_research/api/routes/sec.py) reject
@@ -2199,8 +2199,8 @@ The [queue verifier](../backend/scripts/verify_queue_recovery.py) first checks
 PDF-only delivery and unsupported HTML rejection. A second application and
 worker pair uses the same queue and local acceptance index with an explicit
 test-only capability. The [probe](../backend/scripts/sec_import_probe.py)
-replaces HTTPS with synthetic responses. Neither Compose overlay nor the
-process mode loader enables HTML. The API reports `html_max_bytes` only for
+replaces HTTPS with synthetic responses. The process loader never enables the test-only
+capability. See [8.14.1](#8141--local-html-archive-import) for local delivery. The API reports `html_max_bytes` only for
 the matching ready HTML worker (otherwise null). Require a known, positive
 index size within the smaller of the configured upload bound and 4 MiB.
 The worker independently verifies the selected filing, transfer and receipt.
@@ -2224,7 +2224,7 @@ The worker independently verifies the selected filing, transfer and receipt.
 ### 8.4 — Isolated mixed research
 
 Only explicit `test_html` composition with the local M1 acceptance index
-enables these reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
+enables mixed answer generation and evidence reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
 use synthetic HTML, PDF and pasted text with simulated providers.
 
 1. Requalify lexical and dense hits against canonical workspace, filters,
@@ -2240,7 +2240,7 @@ use synthetic HTML, PDF and pasted text with simulated providers.
    Verify the original and return inert text only. Keep the existing
    [history and purge checks](../backend/tests/integration/test_sec_history_postgresql.py).
 4. List stored HTML metadata with `original_url: null`. Keep raw downloads,
-   direct uploads and ordinary runtime HTML reads disabled. The generated
+   direct uploads and external HTML answer generation disabled. The generated
    catalog schema reflects the nullable link. Client handling and external
    model integration are outside this isolated check.
 
@@ -2406,9 +2406,9 @@ across pages. Preserve the active chat, question and filters. Never add an
 import to an explicit selection. Keep the existing all-documents and
 filter-based scopes dynamic. Missing versions cannot widen a selection.
 
-The catalog advertises `html_filter_enabled` only under the existing isolated
-HTML gate. Filter by stored format before pagination. Keep the regular
-runtime rejection of `media_type=text/html`, PDF/text upload constraints
+The catalog advertises `html_filter_enabled` only when HTML archive reads
+are enabled. Filter by stored format before pagination. Keep disabled
+runtimes’ rejection of `media_type=text/html`, PDF/text upload constraints
 and raw HTML download prohibition. Display HTML details for entries with
 `original_url: null`. Suppress original actions for HTML passages and title
 hits with `original_available: false`, even when catalog rows are absent.
@@ -2419,6 +2419,24 @@ Verify the [route](../backend/tests/unit/test_document_listing_routes.py),
 [mixed PostgreSQL reads](../backend/tests/integration/test_sec_research_postgresql.py),
 [scope restoration](../frontend/tests/document-catalog.test.mjs) and
 [desktop behavior](../frontend/e2e/sec-workspace.spec.ts) with synthetic data.
+
+### 8.14.1 — Local HTML archive import
+
+The [local opt-in](development.md#local-sec-html-import) enables selected SEC HTML
+and PDF delivery in the provider-backed M1 development containers. Enforce
+the [local runtime requirements](04-security-and-operations.md#local-sec-website-capability)
+and recheck the matching delivery lease. Preserve the 4 MiB transfer and
+original ceilings, private admission, extraction, scoped chunking and budgeted indexing.
+Keep the default, discovery, PDF and isolated test configurations separate.
+
+Expose only inert HTML catalog entries and archive search results. Preserve
+PDF and text chat retrieval, generation and verification for every model pair.
+Prevent unsupported explicit chat selections from silently broadening scope.
+External HTML answers need a compatible generation and citation path before activation.
+
+Verify the overlay, startup guards, model composition, synthetic Docker import,
+scope and browser flows. After local activation, check readiness and the model
+list through the web port without submitting a live import or model request.
 
 ### Implementation order and gates
 
@@ -2435,6 +2453,7 @@ Verify the [route](../backend/tests/unit/test_document_listing_routes.py),
 | 8.12 | Import progress | Show per-item outcomes and distinguish archive capture from search readiness. Prevent overlapping or stale status reads. |
 | 8.13 | Recent imports and selective recovery | Reopen jobs after reload and retry only eligible failures by original position. |
 | 8.14 | Archive integration | Refresh the archive while preserving chat scope. |
+| 8.14.1 | Local HTML archive import | Opt in to bounded delivery and searchable text while preserving PDF and text chat. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

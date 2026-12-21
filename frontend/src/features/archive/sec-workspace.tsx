@@ -68,6 +68,11 @@ function ServiceStatus({ result }: { readonly result: Availability }) {
           </div>
         )}
       </dl>
+      {result.html_max_bytes != null && (
+        <p className="mt-3 text-xs leading-5 text-muted">
+          {copy.htmlImportNotice}
+        </p>
+      )}
     </>
   );
 }

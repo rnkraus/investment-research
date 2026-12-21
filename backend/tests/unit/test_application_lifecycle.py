@@ -746,7 +746,9 @@ def test_build_api_container_applies_local_rag_tuning(
         container.close()
 
 
+@pytest.mark.parametrize("local_html", [False, True])
 def test_build_api_container_wires_citable_units_for_all_model_pairs(
+    local_html: bool,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -759,9 +761,34 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
     monkeypatch.setattr(
         bootstrap_module, "create_research_retrieval_unit_of_work_factory", retrieval_factory
     )
-    container = build_api_container(make_m1_api_settings(tmp_path / "objects", citable_units=True))
+    settings = make_m1_api_settings(tmp_path / "objects", citable_units=True)
+    if local_html:
+        from contextlib import nullcontext
+
+        from investment_research.settings import SecClientSettings, SecRuntimeSettings
+        from tests.unit.test_sec_http import CONTACT
+
+        monkeypatch.setattr(bootstrap_module, "open_sec_redis", lambda _: nullcontext(Mock()))
+        runtime = SecRuntimeSettings(
+            mode="local_html", client=SecClientSettings(contact_email=CONTACT)
+        )
+        settings = ApiSettings.model_validate(
+            {
+                **settings.model_dump(),
+                "environment": "development",
+                "runtime_location": "container",
+                "api_host": "0.0.0.0",
+                "redis_url": LOCAL_REDIS_URL.replace("127.0.0.1", "redis"),
+                "database_url": LOCAL_DATABASE_URL.replace("127.0.0.1", "postgres"),
+                "sec": runtime,
+            }
+        )
+    container = build_api_container(settings, sec=settings.sec.client if settings.sec else None)
 
     try:
+        if local_html:
+            assert container.sec is not None and container.sec.delivery is not None
+            assert container.sec.delivery.html_max_bytes == 4 * 1024 * 1024
         retrieval_factory.assert_called_once_with(
             container.session_factory, lexical_strategy="weighted_or", include_sec_html=False
         )

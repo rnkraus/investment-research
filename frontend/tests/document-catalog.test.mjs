@@ -372,6 +372,27 @@ test("all-source scope is explicit; empty focused scope never expands to all sou
   });
 });
 
+test("HTML stays selectable for deletion without widening an explicit chat scope", () => {
+  const html = entry({ media_type: "text/html", original_url: null });
+  const selected = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, html);
+  assert.deepEqual(getDeletionDocumentIds(selected), [DOCUMENT_ID]);
+  assert.equal(getResearchDocumentIds(selected), undefined);
+  const mixed = toggleDocumentSelection(
+    selected,
+    entry({ document_id: VERSION_ID }),
+  );
+  assert.equal(getResearchDocumentIds(mixed), undefined);
+  assert.equal(view(initialScope, [html]).canAddFocus(html), false);
+  assert.equal(
+    reduceScope(initialScope, { type: "focus", document: html }),
+    initialScope,
+  );
+  assert.deepEqual(
+    getResearchDocumentIds(toggleDocumentSelection(mixed, html)),
+    [VERSION_ID],
+  );
+});
+
 test("multiple selected sources preserve their exact IDs independently of the visible page", () => {
   const first = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, entry());
   const second = toggleDocumentSelection(first, entry({ document_id: RUN_ID }));
