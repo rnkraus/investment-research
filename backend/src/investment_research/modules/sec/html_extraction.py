@@ -7,9 +7,9 @@ from typing import Annotated, Final, Literal, Protocol, Self
 
 from pydantic import Field, model_validator
 
-from .html_transfer import Digest, Size, _unique, _Wire
+from .html_transfer import PARSER as PARSER
+from .html_transfer import Digest, ParserVersion, Size, _unique, _Wire
 
-PARSER: Final = "sec-text-v3.3/selectolax-1.0.2"
 NORMALIZATION: Final = "sec-text-normalization-v1"
 RUN_PARSER: Final = PARSER.replace("/", ":")
 type Count = Annotated[int, Field(ge=0, le=100000)]
@@ -22,6 +22,8 @@ type Warning = Literal[
     "external_stylesheet",
     "translated_text",
     "unsupported_css",
+    "withheld_indent",
+    "text_free_indent",
     "empty",
     "mostly_excluded",
     "sparse_text",
@@ -55,7 +57,7 @@ type Exclusion = Literal[
 class ExtractRequest(_Wire):
     protocol: Literal["v3"]
     operation: Literal["extract"]
-    parser: Literal["sec-text-v3.3/selectolax-1.0.2"]
+    parser: ParserVersion
     configuration: Literal["sec-text-normalization-v1"]
     policy: Literal["sec-html-v1"]
     limit: Size
@@ -131,6 +133,32 @@ class ExtractDiagnostics(_Wire):
     candidates: Annotated[int, Field(ge=0, le=20000)]
     output_characters: CountOffset
     output_blocks: Annotated[int, Field(ge=0, le=20000)]
+    withheld_ordinals: Annotated[list[Count], Field(max_length=20000)]
+
+    @model_validator(mode="after")
+    def check_withheld(self) -> Self:
+        indices = self.withheld_ordinals
+        if (
+            bool(indices) != ("withheld_indent" in self.warnings)
+            or indices != sorted(set(indices))
+            or (indices and indices[-1] >= self.output_blocks)
+            or (indices and len(indices) == self.output_blocks)
+        ):
+            raise ValueError("invalid withheld block set")
+        return self
+
+    @property
+    def expected_status(self) -> str:
+        review = set(self.warnings) - {
+            "unknown_tag",
+            "image_omitted",
+            "text_free_translation",
+            "withheld_indent",
+            "text_free_indent",
+        }
+        if review:
+            return "REVIEW_REQUIRED"
+        return "SUCCESS_WITH_WARNINGS" if self.warnings else "SUCCESS"
 
 
 class ExtractionResult(_Wire):
@@ -142,12 +170,10 @@ class ExtractionResult(_Wire):
     @model_validator(mode="after")
     def verify_result(self) -> Self:
         d = self.diagnostics
-        review = set(d.warnings) - {"unknown_tag", "image_omitted", "text_free_translation"}
-        expected = (
-            "REVIEW_REQUIRED" if review else "SUCCESS_WITH_WARNINGS" if d.warnings else "SUCCESS"
-        )
+        withheld = set(d.withheld_ordinals)
         if (
-            self.status != expected
+            self.status != d.expected_status
+            or (withheld and self.status == "REVIEW_REQUIRED")
             or d.input_bytes != self.request.original_size
             or d.text_nodes > d.nodes
             or d.included_nodes + sum(d.excluded.values()) != d.text_nodes
@@ -164,6 +190,11 @@ class ExtractionResult(_Wire):
         last_cell = None
         minimum_cells = 0
         for index, block in enumerate(self.blocks):
+            same_unit = block.continues_paragraph or (
+                block.cell is not None and block.cell == last_cell
+            )
+            if index and same_unit and (index in withheld) != (index - 1 in withheld):
+                raise ValueError("partial paragraph or cell")
             if (
                 block.ordinal != index
                 or block.start_character != offset
@@ -203,6 +234,13 @@ class ExtractionResult(_Wire):
         if sum(len(b.text) for b in self.blocks) != d.output_characters:
             raise ValueError("invalid text count")
         return self
+
+    @property
+    def publishable_blocks(self) -> list[ExtractBlock]:
+        if self.status == "REVIEW_REQUIRED":
+            return []
+        withheld = set(self.diagnostics.withheld_ordinals)
+        return [block for block in self.blocks if block.ordinal not in withheld]
 
     @classmethod
     def checked(cls, raw: bytes, request: ExtractRequest) -> Self:

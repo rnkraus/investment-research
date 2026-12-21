@@ -267,6 +267,16 @@ versions, status and content-free diagnostics. A review record has an empty
 manifest and no published text even when the candidate count is positive.
 Technical failures create no extraction record.
 
+From SEC text v3.5, a partially usable run has `SUCCESS_WITH_WARNINGS`,
+a `withheld_indent` warning and nonempty `withheld_ordinals`. The latter
+lists the omitted candidate positions in ascending order. Candidate counts
+and document character offsets include those positions. Only eligible
+blocks receive persistent IDs and manifest entries. Never compact the
+ordinals or use a manifest array index as the source ordinal. No chunk,
+quotation or context window may bridge a withheld interval. Treat an
+empty cell warning (`text_free_indent`) separately from omitted text.
+Whole-document review and partial publication are mutually exclusive.
+
 An `HTML_BLOCK` span has no page number. Require the exact quoted text at
 the specified half-open code-point range within the cited block. Reject
 invalid bounds and mismatched bindings. Never retarget a span to a newer

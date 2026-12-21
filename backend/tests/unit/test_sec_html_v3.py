@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.3/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.5/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -198,6 +198,47 @@ def test_unresolved_indent(style: str) -> None:
     assert result.diagnostics.css_reasons == (("text-indent", 1),)
 
 
+def test_symmetric_centered_indents_require_exact_compensation() -> None:
+    for pair, indent in (("4.5", "9"), ("13.87", "27.74")):
+        style = (
+            f"text-indent:-{indent}pt;padding-left:{pair}pt;"
+            f"padding-right:{pair}pt;text-align:center"
+        )
+        assert extract_html(f'<div style="{style}">Visible</div>'.encode()).status == "SUCCESS"
+        for bad in (
+            style.replace("center", "left"),
+            style + ";text-align:left",
+            style + ";overflow:hidden",
+            style + ";padding:0",
+            style.replace("right:", "right:1"),
+            style.replace("pt", "px", 1),
+            style.replace("pt;", "1pt;", 1),
+        ):
+            result = extract_html(f'<div style="{bad}">Visible</div>'.encode())
+            assert result.status == "REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        b"<style>p{display:none}</style>",
+        b"<p style='opacity:var(--v)'>x</p>",
+        b"<span style='text-indent:-9pt'>x</span>",
+    ],
+)
+def test_local_indent_never_clears_global_review(other: bytes) -> None:
+    result = extract_html(b"<p>clean</p><p style='text-indent:-9pt'>ambiguous</p>" + other)
+    assert result.status == "REVIEW_REQUIRED"
+    assert not result.withheld_ordinals
+    assert "withheld_indent" not in dict(result.diagnostics.warnings)
+
+
+def test_expanded_slot_limit_is_inclusive() -> None:
+    source = b"<table>" + b"<td colspan=50 rowspan=60>x" * 10
+    assert extract_html(source).status == "SUCCESS"
+    assert extract_html(source + b"<td>y").diagnostics.failure == "cells"
+
+
 def test_css_reasons_count_each_affected_element_once_per_reason() -> None:
     result = extract_html(b"""
         <p style="TEXT-INDENT:4pt;text-indent:2pt;font:12pt private-font">Visible</p>
@@ -302,7 +343,7 @@ def test_review_diagnostics(html: bytes, reason: str) -> None:
         (b"<div>" * 65, "depth"),
         (b"<p style='" + b" " * 1025 + b"'>x", "style"),
         (b"<table><td colspan=100>x", "span"),
-        (b"<table>" + b"<td colspan=99 rowspan=99>x" * 3, "cells"),
+        (b"<table>" + b"<td colspan=99 rowspan=99>x" * 4, "cells"),
         (b"<table></table>" * 257, "tables"),
         (b"<div hidden>" + b"<p>x" * 20001 + b"</div>", "candidates"),
         (b"<p hidden>" + b"x" * 2000001, "characters"),

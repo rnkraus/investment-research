@@ -1412,7 +1412,159 @@ Keep the 4 MiB limit. Oversized annual reports remain outside scope.
 Keep PDF and pasted text behavior unchanged. Do not fetch XBRL files,
 images or stylesheets.
 
-The synthetic controls cover hidden facts, Unicode, literal cells and review outcomes.
+**Offline evidence.** The [unit tests](../backend/tests/unit/test_sec_html_v3.py)
+cover literal cells, formatting, Unicode, hidden facts, review and failure.
+The pinned, isolated Chromium reference matched 59/59 narrative and 23/23
+table non-whitespace code points across three synthetic controls, without
+extra blocks. The second fixture contains no table. This is a smoke test,
+not an estimate of real coverage.
+
+The [comparison runner](../backend/scripts/verify_sec_pair.py) pins the
+Playwright 1.63.0 Noble image by digest and checks the local playwright-core
+version. It verifies the separately approved temporary profile at
+`tmp/sec-browser.json` against its digest. The profile derives from the
+[official profile](https://github.com/microsoft/playwright/blob/v1.63.0/utils/docker/seccomp_profile.json)
+with only the chroot rule unconditional for Chromium's internal jail.
+Both containers run without network, credentials, capabilities or host
+mounts. Parser and browser limits are 640 MiB and 1 GiB respectively,
+with one CPU and a 22-second outer timeout each. With those prerequisites
+present, run the synthetic check from the repository root.
+
+```sh
+docker build --target parser -f backend/Dockerfile -t investment-research-sec-62-check:local backend
+cd backend && uv run --offline --frozen --no-sync python -m scripts.verify_sec_pair --check-v3
+```
+
+**6.2.1 comparison tooling.** The offline check above now also sends a
+synthetic transfer through the single-filing path. It checks delivery-script
+removal, an actual visible 999, a hidden paragraph and a signed amount.
+The host validates the version, original digest, counters and reason codes
+before printing aggregate diagnostics. The parser and Chromium run in
+separate networkless containers. A blocked browser reports a fixed rule
+code without source text. Invalid encoding stops before rendering.
+
+The separate `--live-v3` mode requires explicit approval and a successful
+offline preflight. Only the transfer service in
+[the comparison overlay](../compose.sec-structure.yaml) contacts EDGAR. It uses only the three pinned cases in order, rejects
+subsets and CI, and stops at the first failure without retrying. It does
+not archive, index or call AI providers. Exit 0 means the selected check
+passed, 1 means a quality or review failure and 2 means the measurement
+was unavailable or invalid. Offline success never implies a live pass.
+
+**6.2.2 quality gate.** Compare v3 and Chromium on the same admitted bytes
+of NVDA, NBIS and IREN. Require at least 95% narrative coverage per case,
+no extra or hidden blocks, preserved signs and digits and separate cell
+metrics. Report aggregate reasons even when extraction fails. A blocked
+reference is inconclusive. Keep the guard, stop on failure and obtain
+separate approval for external access. Do not promote review results.
+Compare ordered numeric tokens separately for narrative and table text.
+For tables compare intact digit groups and separate tokens for signs,
+currencies, parentheses and percentages on both sides, including markers
+in adjacent cells. This does not interpret units, prove visual legibility
+or establish financial relationships.
+
+**6.2.2 first live observation (inconclusive).** At commit `bf96977`,
+the offline controls passed with Chromium 153.0.8010.12. The authorized
+single pass stopped at NVDA 10-Q, accession `0001045810-26-000101`,
+sequence 1. No retries, NBIS or IREN requests, image retrieval, archive
+writes or model calls occurred.
+
+| Observation | Result |
+| --- | --- |
+| Transfer / original bytes | 1,665,714 / 1,665,600 |
+| Original SHA-256 | `09d9f5be348132d9ace40504a0b98f7f3258fa8725159a838fce4b42af80e2d4` |
+| Extractor / status | `sec-text-v3/selectolax-1.0.2` / `REVIEW_REQUIRED` |
+| DOM nodes / text nodes / included text nodes | 22,768 / 6,071 / 4,545 |
+| Excluded text nodes | 1,524 display none and 2 head |
+| Warnings | 83 unsupported CSS decisions and 1 omitted image |
+| Candidates / output blocks / output characters | 8,209 / 3,057 / 231,322 |
+| Reference / exit | `unsafe`, `block_http_equiv` before rendering / 2 |
+
+The guard matches the raw attribute spelling without classifying the
+directive or its context. No directive value or individual CSS property
+was recorded. The coverage denominator, cell metrics and numeric agreement
+are unknown. Node and block counts are not coverage estimates. Even a
+valid browser result would not clear the extraction review status.
+Keep the gate closed pending a separately approved diagnostic.
+
+**6.2.2.1 offline diagnosis.** The isolated parser now reports two bounded
+histograms before the browser stage. Rebuild the parser image with the
+6.2 command above before using the extended diagnostic schema.
+
+- `http_equiv` counts visited DOM attributes by directive on meta elements.
+  Categories include content-type, refresh, other, empty and non_meta.
+  Never emit attribute values, redirect targets or meta content. The
+  unchanged browser guard scans raw markup. A raw match can have no DOM
+  counterpart, and incomplete traversal can yield partial counts. A known
+  directive does not authorize rendering.
+- `css_reasons` counts each fixed reason once per affected element. Multiple
+  reasons may contribute to a single `unsupported_css` warning. Preserve
+  existing exclusion, review and coverage rules. The host rejects unknown
+  codes, duplicates and inconsistent counts before printing diagnostics.
+
+An isolated synthetic control reported one content-type directive and one
+unsupported element with both font and text-indent. Chromium stopped at
+`block_http_equiv` before rendering as required. These observations concern
+the fixture only. The first NVIDIA run cannot be reclassified from its
+aggregates. No live requests were made in 6.2.2.1.
+
+**6.2.2.2–3 diagnosis and acceptance.** Each new external pass was
+separately approved. Stop at the first failure without automatic retries.
+
+- NVIDIA had 83 text-indent warnings and one content-type directive.
+  Version 3.1 recognized bounded indents and compensated hanging indents.
+  Requiring an explicit UTF-8 parameter still blocked the browser.
+  A parser-only diagnosis confirmed a two-attribute head meta declaring
+  text/html without a charset. After strict UTF-8 decoding the v3 browser
+  check accepts exactly one matching raw and DOM declaration in the head,
+  either bare text/html or explicitly UTF-8. Keep refresh, ambiguous
+  declarations and alternative charsets blocked. No navigation or egress.
+- NVIDIA then matched all text but failed the original table numeric check.
+  The synthetic separate-currency-cell regression reproduced a discrepancy
+  between browser and candidate tokenization. The symmetric check above
+  passed NVIDIA. Nebius then had 197 transform warnings, 30 missing
+  narrative characters and a narrative numeric mismatch.
+- Version 3.2 distinguished bounded translations with no output text.
+  The browser checks the full original before independently excluding
+  a complete bounded SEC DOCUMENT/TEXT envelope from rendering. This
+  removed 30 metadata characters from the Nebius reference. Both filings
+  passed. IREN exceeded 4,000 characters in a block and returned no text.
+- Version 3.3 added reversible paragraph continuations under the unchanged
+  limits in [ADR-0024](adr/0024-sec-html-isolation.md). The final run of
+  `uv run --offline --frozen --no-sync python -m scripts.verify_sec_pair --live-v3`
+  from `backend/` passed preflight and all three pinned cases in order
+  with exit 0. The offline uv flag controls dependency resolution only.
+  This command contacts EDGAR and requires separate approval for every run.
+
+| Filing | Narrative matched / reference | Table matched / reference | Output blocks | Extraction ms | Peak KiB | Warnings |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| NVDA 10-Q | 178,584 / 178,584 | 20,269 / 20,269 | 3,057 | 60 | 71,216 | 1 omitted image |
+| NBIS 6-K EX-99.2 | 83,108 / 83,108 | 29,608 / 29,608 | 3,108 | 81 | 70,992 | 197 text-free translations |
+| IREN 8-K EX-99.1 | 24,198 / 24,198 | No table text | 14 | 1 | 53,956 | 12 omitted images |
+
+All three returned SUCCESS_WITH_WARNINGS, zero extra blocks and matching
+numeric streams against Chromium 153.0.8010.12. Browser request attempts
+and responses were zero in each filing comparison. Counts are normalized
+non-whitespace code points. These are regression cases used during
+development, not an independent sample. No image content, archive import,
+retrieval, citation replay or general coverage claim is included. Retain
+the 4 MiB limit. Proceed to 6.3 only behind the existing activation gate.
+
+| Block | Scope and verification |
+| --- | --- |
+| 6.2 | Offline extractor and controls above. No HTML endpoint, storage or indexing. |
+| 6.2.1 | Offline comparison tooling and stop controls. No SEC access. |
+| 6.2.2 | Separately authorized live comparison before capture work. |
+| 6.2.2.1 | Offline diagnostic counters and unchanged browser guard verified. |
+| 6.2.2.2–3 | Approved diagnostics, bounded revisions and final three-case comparison passed. |
+| 6.3 | Offline capture verified below. Private v3 admission only. Existing v1 and v2 continue to reject HTML. |
+| 6.4 | Offline extraction verified below. Store validated blocks and diagnostics for one scoped, captured run without activating retrieval. |
+| 6.5 | Offline lifecycle and partial coverage verified below. |
+| 6.6 | Pass offline integration, real parser confinement and PDF/text regression checks. Then perform the separately approved isolated live import in 4.16 without AI or indexing. Verify a nonempty narrative block against the retained text version, check the original digest and clean up. |
+
+Step 7 integrates verified text with retrieval and inert citation replay.
+Step 8 adds website selection and progress. Step 9 verifies desktop acceptance.
+Keep product access disabled until the security and activation gates pass.
 
 **6.3 offline verification.** The private [admission contract](adr/0024-sec-html-isolation.md#private-v3-operations)
 and migration `0036_sec_html_capture` bind the staged transfer to one immutable
@@ -1489,6 +1641,103 @@ reported omitted. This probe does not enumerate other warning reasons.
 Purge and teardown passed. No cover, siblings, images, AI calls, chunks or
 indexing were included. Product activation and chat citations remain gated
 by step 7.
+
+### Block 6.7 — Local SEC test corpus
+
+The approved local retention exception covers 20–25 public SEC originals
+in ignored, disposable `tmp/sec-test-corpus/`. Keep admitted bytes as
+`.html.bin`, provenance and receipts in `manifest.json`. Treat files as
+untrusted. Never serve them as active HTML or include them in Git, CI or
+application dependencies. This test set is separate from the product archive.
+
+[`sec_corpus_fetch.py`](../backend/scripts/sec_corpus_fetch.py) fixes the
+issuer and form order, reads recent submissions and up to two indexes per
+form, and stops after 25 distinct original attempts. The 4 MiB limit, shared
+Redis admission, zero retries and separate networkless parser apply.
+Collection requires separate approval, an empty directory, SEC contact,
+running Redis and current parser and collector images. Build the collector
+from the root with `docker compose -f compose.yaml -f compose.sec-transfer.yaml -f compose.sec-corpus.yaml --profile sec-transfer build --quiet sec-transfer`.
+
+Run from `backend/`. Only collection contacts EDGAR.
+
+| Command | Purpose |
+| --- | --- |
+| `uv run --locked python -m scripts.verify_sec_corpus --live` | One approved collection. Never automatically repeat a partial collection. |
+| `uv run --locked python -m scripts.verify_sec_corpus --verify` | Check identity, paths, count, byte lengths and original hashes offline. |
+| `uv run --locked python -m scripts.verify_sec_corpus --recheck` | Re-evaluate retained originals with the current parser image. Preserve the transfer receipts and save the prior manifest by digest before updating expectations. |
+| `uv run --locked python -m scripts.verify_sec_html_import --corpus` | Replay each original with synthetic filing identity through the disposable 6.6 stack, verify reuse, re-extraction, review quarantine and purge. |
+| `uv run --locked python -m scripts.compare_sec_corpus --offline-chromium` | Requires separate approval for the 6.2 Chromium profile. Record measurements including failed cases in a new `chromium-<run-id>.jsonl`. Check individual results even on exit zero. |
+
+**First sample.** Six oversized candidates were screened out. Of 24
+transfers, the GOOGL and BA annual and quarterly reports failed admission.
+Their bodies were discarded. Twenty files from ten issuers passed admission
+(16,875,598 original bytes). All twenty completed isolated replay and purge.
+Seventeen produced 23,281 blocks during replay. Both AAPL reports and TSLA
+10-Q each reported one unsupported CSS decision and published zero blocks.
+No 20-F was retained. The 95% usable-text target remains unmet at 17/20
+admitted or 17/24 attempted.
+
+Nineteen completed browser comparisons matched all 1,478,287 narrative and
+236,851 table characters under the comparison normalization, with no extras
+and matching numeric streams. Three of these remained review-required.
+IREN 10-Q had a comparison runtime error. Sixteen of twenty therefore met
+both the extraction and reference checks. Investigate these exceptions
+before declaring general coverage. No retrieval or citation activation.
+
+#### 6.7.2–6.7.5 — One revision and final measurement
+
+The original AAPL and TSLA warnings came from centered blocks with equal
+side padding and exactly twice that amount of negative indentation.
+The [v3.4 rules](adr/0024-sec-html-isolation.md) cleared those three cases.
+The IREN 10-Q comparison stopped during browser partitioning. Use visible
+outer tables and require a unique ordered match in unmodified browser text
+if marker insertion cannot preserve the reference. IREN passed the rerun.
+
+The four rejected GOOGL and BA reports exceeded the original 20,000
+expanded table slots (20,760–28,398) with only 9,352–13,072 physical cells.
+After the approved increase to 30,000 slots, fresh pinned transfers passed
+admission. The local sample now holds 24 originals from 12 issuers. All
+24 passed offline capture, repeat delivery, extraction replay and purge
+with synthetic filing identities. No 20-F is included.
+
+| Final check | Observed |
+| --- | --- |
+| Text released in the disposable test archive | 21/24 (87.5%), 37,084 blocks |
+| Review without published blocks | GOOGL 10-K and 10-Q, BA 10-Q, all uncompensated negative indents |
+| Normalized Chromium characters matched | 2,369,630 narrative and 444,717 table characters, zero extras |
+| Numeric streams | 24/24 tables, 23/24 narrative |
+| Combined extraction and reference checks | 20/24 (83.3%) |
+
+BA 10-K had one narrative discrepancy. Chromium's tokenizer attached a
+line-final dash to the next line's number. The parser separated the blocks.
+All signs and digits were present in order and joining the blocks reproduced
+the browser tokens. This does not resolve the sign's meaning. Preserve the
+failed measurement. The production extractor does not apply the QA check.
+
+The v3.4 correction round stopped below the 95% usable-text target. The
+owner approved the block-level review decision below before step 7.
+
+#### 6.7.6 — Block-level review
+
+The [v3.5 policy](adr/0024-sec-html-isolation.md) preserves the full
+candidate sequence for private QA and withholds locally uncertain text
+from the archive. Keep the candidate ordinals and offsets as described
+in the [domain model](03-domain-model.md#37-sec-html-provenance-extraction-and-planned-evidence).
+Review remains document-wide for effects that cannot be safely localized.
+
+Rechecking the same 24 originals produced usable text for all 24. Of
+50,315 candidates, 96 were withheld (1,155 of 3,264,450 canonical text
+characters). GOOGL 10-K lost one block and BA 10-Q lost 95 blocks from
+one affected subtree. The GOOGL 10-Q indentation affected an empty cell.
+The browser comparison still evaluated all candidates. 23/24 (95.8%)
+passed the combined checks. BA 10-K retains the unresolved dash recorded
+above. The reference result is a QA observation, not an automatic veto in
+the production path. Do not treat that passage as verified evidence.
+
+This local sample clears the usable-text threshold. Step 7 still needs
+to enforce gap boundaries, surface missing coverage and verify exact
+citations before activation. No live downloads, provider calls, image
+fetches or search indexing were required for this revision.
 
 ### Additional HTML regression case: IREN Q2 FY26
 

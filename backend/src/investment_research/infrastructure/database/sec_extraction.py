@@ -45,14 +45,28 @@ class ExtractionSummary:
     status: str
     block_count: int
     omitted_images: int
+    withheld_blocks: int
 
     @classmethod
     def from_record(cls, record: SecHtmlExtractionRow) -> ExtractionSummary:
         diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
-        expected = 0 if record.status == "REVIEW_REQUIRED" else diagnostics.output_blocks
-        if len(record.block_manifest) != expected:
+        withheld = set(diagnostics.withheld_ordinals)
+        review = record.status == "REVIEW_REQUIRED"
+        expected = (
+            [] if review else [i for i in range(diagnostics.output_blocks) if i not in withheld]
+        )
+        if (
+            record.status != diagnostics.expected_status
+            or (review and withheld)
+            or [item.get("ordinal") for item in record.block_manifest] != expected
+        ):
             raise SecSourceUnavailableError
-        return cls(record.status, expected, diagnostics.warnings.get("image_omitted", 0))
+        return cls(
+            record.status,
+            len(expected),
+            diagnostics.warnings.get("image_omitted", 0),
+            diagnostics.output_blocks - len(expected),
+        )
 
 
 def _source(
@@ -164,7 +178,7 @@ def _publish(
     manifest: list[dict[str, object]] = []
     now = datetime.now(UTC)
     if result.status != "REVIEW_REQUIRED":
-        for data in result.blocks:
+        for data in result.publishable_blocks:
             block = HtmlStructureBlock(
                 id=uuid4(),
                 workspace_id=original.workspace_id,

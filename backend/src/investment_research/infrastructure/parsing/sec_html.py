@@ -14,7 +14,7 @@ from investment_research.modules.sec.html_extraction import ExtractionResult, Ex
 
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.3/selectolax-{__version__}"
+VERSION = f"sec-text-v3.5/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 MAX_BYTES = 4 * 1024 * 1024
 _META_DIRECTIVES = {
@@ -181,6 +181,7 @@ class Extraction:
     blocks: tuple[TextBlock, ...]
     diagnostics: Diagnostics
     version: str = VERSION
+    withheld_ordinals: tuple[int, ...] = ()
 
 
 class _RejectedError(Exception):
@@ -249,6 +250,8 @@ class _Reader:
         self.kind = Kind.PARAGRAPH
         self.cell: Position | None = None
         self.review = False
+        self.withheld: set[int] = set()
+        self.withheld_cells: set[Position] = set()
         self.visible_chars = 0
         self.excluded_chars = 0
 
@@ -313,7 +316,7 @@ class _Reader:
             self.cells += 1
             self.column += 1
             self.slots += _span(attrs.get("rowspan", "1")) * _span(attrs.get("colspan", "1"))
-            _check(self.cells <= 20000 and self.slots <= 20000, "cells")
+            _check(self.cells <= 20000 and self.slots <= 30000, "cells")
             self.cell = (self.tables, self.row, self.column)
             self.kind = Kind.TABLE
         elif tag in _HEADINGS:
@@ -375,6 +378,7 @@ class _Reader:
                 self.structure(tag, attrs, in_table)
             else:
                 self.parts.append(" ")
+        first = len(self.blocks)
         if tag in _HEADINGS or tag in {"li", "p", "td", "th", "div", "pre", "blockquote"}:
             self.candidates += 1
             _check(self.candidates <= 20000, "candidates")
@@ -395,15 +399,33 @@ class _Reader:
                 self.warn("text_free_translation", review=False)
             else:
                 self.warn("translated_text")
-        if reasons:
-            self.css_reasons.update(reasons)
-            self.warn("unsupported_css")
         if boundary:
             if old_cell:
                 self.parts.append(" ")
             else:
                 self.flush()
             self.kind, self.cell = old_kind, old_cell
+        if (
+            reasons == {"text-indent"}
+            and tag in {"td", "th"}
+            and old_cell is None
+            and first == len(self.blocks)
+            and self.visible_chars == before_children
+        ):
+            self.warn("text_free_indent", review=False)
+            return
+        if reasons:
+            self.css_reasons.update(reasons)
+            # Only a delimited subtree is local. Inside a cell even adjacent
+            # text can be part of the same block, including earlier fragments.
+            if reasons == {"text-indent"} and (tag in _HEADINGS or tag in {"p", "div", "td", "th"}):
+                self.warnings["withheld_indent"] += 1
+                if old_cell:
+                    self.withheld_cells.add(old_cell)
+                else:
+                    self.withheld.update(range(first, len(self.blocks)))
+            else:
+                self.warn("unsupported_css")
 
     def parse(self, source: bytes) -> Status:
         tree = LexborHTMLParser(_payload(source))
@@ -418,6 +440,12 @@ class _Reader:
             self.warn("mostly_excluded")
         elif len(source) >= 4096 and self.visible_chars * 1000 < len(source):
             self.warn("sparse_text")
+        if "withheld_indent" in self.warnings:
+            self.withheld.update(b.ordinal for b in self.blocks if b.cell in self.withheld_cells)
+            if self.review or not self.withheld or len(self.withheld) == len(self.blocks):
+                self.withheld.clear()
+                self.warnings["unsupported_css"] += self.warnings.pop("withheld_indent")
+                self.review = True
         if self.review:
             return "REVIEW_REQUIRED"
         return "SUCCESS_WITH_WARNINGS" if self.warnings else "SUCCESS"
@@ -439,6 +467,9 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
     if failure:
         status = "FAILED"
         reader.blocks.clear()
+        reader.withheld.clear()
+        if "withheld_indent" in reader.warnings:
+            reader.warnings["unsupported_css"] += reader.warnings.pop("withheld_indent")
     diagnostics = Diagnostics(
         len(source),
         reader.nodes,
@@ -460,6 +491,7 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
         sha256(source).hexdigest() if len(source) <= MAX_BYTES else "",
         tuple(reader.blocks),
         diagnostics,
+        withheld_ordinals=tuple(sorted(reader.withheld)),
     )
 
 
@@ -486,6 +518,7 @@ def extract_original(source: bytes, request: ExtractRequest) -> bytes:
                 candidates=d.candidates,
                 output_characters=d.output_characters,
                 output_blocks=d.output_blocks,
+                withheld_ordinals=list(result.withheld_ordinals),
             ),
             blocks=[
                 dict(

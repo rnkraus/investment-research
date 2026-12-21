@@ -30,6 +30,7 @@ from investment_research.infrastructure.database.unit_of_work import (
 )
 from investment_research.infrastructure.parsing.client import HttpDocumentParser
 from investment_research.infrastructure.sec_download import SecOriginalDownloader
+from investment_research.infrastructure.sec_issuer_cache import RedisIssuerCache
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.documents.application import CaptureDocumentService
 from investment_research.modules.documents.deletion import RequestDocumentDeletionService
@@ -86,6 +87,15 @@ class Exhibit(OfflineEdgar):
         return code, media, body.replace(b"letter.pdf", b"letter.htm")
 
 
+class CorpusExhibit(Exhibit):
+    """Keep the synthetic SEC identity, serve only the admitted original bytes."""
+
+    def _reply(self, path: str) -> tuple[int, str, bytes]:
+        if path == ROOT + "letter.htm":
+            return 200, "text/html", self.pdf
+        return super()._reply(path)
+
+
 class Metadata(sec.SecHttpClient):
     """Reuse only this run's two fresh metadata responses during confirmation and replay."""
 
@@ -117,7 +127,13 @@ class Transfer(SecOriginalDownloader):
         return self.raw
 
 
-def verify(container: WorkerContainer, live: bool) -> None:
+def verify(
+    container: WorkerContainer,
+    live: bool,
+    *,
+    sample: bytes | None = None,
+    expected_status: str | None = None,
+) -> None:
     context = container.identity_context_provider.resolve()
     sessions = container.session_factory
     storage = container.object_storage
@@ -141,6 +157,9 @@ def verify(container: WorkerContainer, live: bool) -> None:
     )
     with sec.open_sec_redis(container.settings) as redis:
         metadata = Metadata(client, redis=redis)
+        if sample is not None:
+            # Each independent fixture reuses the synthetic issuer identity.
+            metadata._issuers = RedisIssuerCache(None)
         metadata.bind(cik, accession)
         with metadata.operation() as reader:
             (filing,) = (
@@ -254,7 +273,11 @@ def verify(container: WorkerContainer, live: bool) -> None:
             )
     extract = SecHtmlExtractionService(sessions, storage, parser).extract
     result = extract(context, run)
-    assert result == extract(context, run) and result.block_count > 0
+    assert result == extract(context, run)
+    review = sample is not None and expected_status == "REVIEW_REQUIRED"
+    if sample is not None:
+        assert body == sample and result.status == expected_status
+    assert result.block_count == 0 if review else result.block_count > 0
     replay = parser.extract(
         body, ExtractRequest.create(len(body), digest, MAX_HTML, 2000000), deadline=monotonic() + 30
     )
@@ -264,14 +287,20 @@ def verify(container: WorkerContainer, live: bool) -> None:
         assert record.original_sha256 == digest and record.processing_run_id == run
         blocks = db.scalars(select(StructureBlockRow).order_by(StructureBlockRow.ordinal)).all()
         assert len(blocks) == result.block_count and db.scalar(select(ChunkRow)) is None
-        for block, entry, original in zip(
-            blocks, record.block_manifest, replay.blocks, strict=True
-        ):
+        assert replay.status == result.status
+        withheld = set(replay.diagnostics.withheld_ordinals)
+        assert record.diagnostics["withheld_ordinals"] == sorted(withheld)
+        eligible = [] if review else [b for b in replay.blocks if b.ordinal not in withheld]
+        assert result.withheld_blocks == len(replay.blocks) - len(eligible)
+        for block, entry, original in zip(blocks, record.block_manifest, eligible, strict=True):
+            assert block.ordinal == entry["ordinal"] == original.ordinal
+            assert block.ordinal not in withheld
             assert block.processing_run_id == run and entry["id"] == str(block.id)
             assert block.text == original.text == text[block.start_character : block.end_character]
             assert entry["digest"] == sha256(block.text.encode()).hexdigest()
-        assert any(b.block_type == "PARAGRAPH" and b.text.strip() for b in blocks)
-        if not live:
+        if sample is None:
+            assert any(b.block_type == "PARAGRAPH" and b.text.strip() for b in blocks)
+        if not live and sample is None:
             assert (
                 body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
             )
@@ -301,6 +330,7 @@ def verify(container: WorkerContainer, live: bool) -> None:
                 transfer_bytes=len(transfer.raw),
                 original_bytes=len(body),
                 blocks=result.block_count,
+                withheld=result.withheld_blocks,
                 omitted_images=result.omitted_images,
                 purged=True,
             )
@@ -308,15 +338,37 @@ def verify(container: WorkerContainer, live: bool) -> None:
     )
 
 
+def replay_corpus(container: WorkerContainer) -> None:
+    stream = sys.stdin.buffer
+    count = int.from_bytes(stream.read(1))
+    assert 20 <= count <= 25
+    for index in range(count):
+        size = int.from_bytes(stream.read(4))
+        assert 0 < size <= MAX_HTML
+        status = stream.readline(40).decode("ascii").strip()
+        assert status in {"SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED"}
+        sample = stream.read(size)
+        assert len(sample) == size
+        print("Offline original", index + 1, flush=True)
+        fixture = CorpusExhibit(sample)
+        with patch.object(sec, "HTTPSConnection", fixture.connection):
+            verify(container, False, sample=sample, expected_status=status)
+        assert fixture.calls == {SUBMISSIONS: 1, INDEX: 1, ROOT + "letter.htm": 1}
+        fixture.verify_closed()
+    assert not stream.read(1)
+
+
 def main() -> None:
-    if not __debug__ or sys.argv[1:] not in (["--live"], ["--offline"]):
+    if not __debug__ or sys.argv[1:] not in (["--live"], ["--offline"], ["--corpus"]):
         raise SystemExit(2)
     signal.alarm(150)
     settings = load_worker_settings(env_file=None)
     assert settings.environment == "test" and settings.processing_profile == "m0-regression"
     assert settings.s3 and settings.s3.bucket.startswith("sec-html-")
     with closing(build_worker_container(settings)) as container:
-        if sys.argv[1] == "--live":
+        if sys.argv[1] == "--corpus":
+            replay_corpus(container)
+        elif sys.argv[1] == "--live":
             assert not os.environ.get("CI")
             verify(container, True)
         else:

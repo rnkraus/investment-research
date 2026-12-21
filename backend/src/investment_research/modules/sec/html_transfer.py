@@ -10,6 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .downloads import SecInvalidOriginalError
 
 MAX_HTML = 4 * 1024 * 1024
+type ParserVersion = Literal["sec-text-v3.5/selectolax-1.0.2"]
+PARSER: ParserVersion = "sec-text-v3.5/selectolax-1.0.2"
 type Size = Annotated[int, Field(gt=0, le=MAX_HTML)]
 type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 _TERMINAL = re.compile(
@@ -37,7 +39,7 @@ class _Wire(BaseModel):
 class HtmlAdmission(_Wire):
     protocol: Literal["v3"]
     operation: Literal["admit"]
-    parser: Literal["sec-text-v3.3/selectolax-1.0.2"]
+    parser: ParserVersion
     configuration: Literal["sec-admit-v1"]
     policy: Literal["sec-html-v1"]
     limit: Size
@@ -57,7 +59,7 @@ class HtmlAdmission(_Wire):
         return cls(
             protocol="v3",
             operation="admit",
-            parser="sec-text-v3.3/selectolax-1.0.2",
+            parser=PARSER,
             configuration="sec-admit-v1",
             policy="sec-html-v1",
             limit=min(limit, MAX_HTML),

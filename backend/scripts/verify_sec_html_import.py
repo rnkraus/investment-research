@@ -14,7 +14,29 @@ from scripts.verify_parser_isolation import (
 )
 
 
-def verify(live: bool) -> None:
+def corpus_input() -> bytes:
+    from scripts.verify_sec_corpus import DIRECTORY
+    from scripts.verify_sec_corpus import verify as verify_files
+
+    verify_files(DIRECTORY)
+    entries = [
+        entry
+        for entry in json.loads((DIRECTORY / "manifest.json").read_bytes())["entries"]
+        if "path" in entry
+    ]
+    data = bytearray([len(entries)])
+    for entry in entries:
+        original = (DIRECTORY / entry["path"]).read_bytes()
+        data.extend(len(original).to_bytes(4))
+        data.extend(entry["status"].encode("ascii") + b"\n")
+        data.extend(original)
+    return bytes(data)
+
+
+def verify(live: bool, *, corpus: bool = False) -> None:
+    if corpus and live:
+        raise ValueError("Offline corpus only")
+    payload = corpus_input() if corpus else None
     if live and os.environ.get("CI"):
         raise SystemExit("Live SEC verification is disabled in CI")
     suffix = uuid4().hex[:12]
@@ -43,7 +65,7 @@ def verify(live: bool) -> None:
             options = compose.copy()
             config = env.copy()
             overlay = None
-            if probe or args[0] == "down":
+            if not corpus and (probe or args[0] == "down"):
                 # Only this one-shot worker can reach EDGAR. Contact interpolation
                 # is left to Compose. Database and storage secrets are disposable.
                 contact = "INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL"
@@ -71,8 +93,7 @@ def verify(live: bool) -> None:
                 [*options, *args],
                 cwd=REPOSITORY_ROOT,
                 env=config,
-                input=overlay,
-                text=True,
+                input=payload if probe and corpus else overlay.encode() if overlay else None,
                 check=True,
                 timeout=360,
                 stdout=None if probe else subprocess.DEVNULL,
@@ -99,7 +120,7 @@ def verify(live: bool) -> None:
                 "worker",
                 "-m",
                 "scripts.sec_html_import_probe",
-                "--live" if live else "--offline",
+                "--corpus" if corpus else "--live" if live else "--offline",
                 probe=True,
             )
         finally:
@@ -111,4 +132,6 @@ if __name__ == "__main__":
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--offline", action="store_true")
     mode.add_argument("--live", action="store_true")
-    verify(cli.parse_args().live)
+    mode.add_argument("--corpus", action="store_true")
+    args = cli.parse_args()
+    verify(args.live, corpus=args.corpus)

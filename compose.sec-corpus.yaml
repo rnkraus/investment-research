@@ -1,0 +1,9 @@
+# Only the collector may consume the binary pipe. No document mounts or logs.
+services:
+  sec-transfer:
+    image: investment-research-sec-corpus:local
+    logging:
+      driver: "none"
+    entrypoint: ["/app/.venv/bin/python", "-B", "/app/sec_corpus_fetch.py"]
+    volumes:
+      - ./backend/scripts/sec_corpus_fetch.py:/app/sec_corpus_fetch.py:ro

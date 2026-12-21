@@ -137,18 +137,40 @@ none and zero opacity. Track inherited visibility, transparent color and
 zero font size separately. Preserve visible inline XBRL, including ix:exclude
 and visible references to hidden facts, without following references.
 Record excluded nodes by reason and warnings without content. CSS heuristics
-cannot certify visibility. Stylesheet risks, unresolved style effects,
+cannot certify visibility. Stylesheet risks, non-local unresolved style effects,
 mostly excluded text, empty output or sparse output (under one visible
 character per 1,000 bytes for inputs of at least 4 KiB) require review.
 Unknown wrappers and omitted images warn. Failures return no blocks.
 Neither review nor failure qualifies for automatic indexing.
 
-The approved 6.2.2 revisions use `sec-text-v3.3/selectolax-1.0.2`.
+The 6.2.2 baseline used `sec-text-v3.3/selectolax-1.0.2`. The initial
+6.7 revision uses `sec-text-v3.4/selectolax-1.0.2`.
 Allow ordinary text indents up to 72 pt, 96 px, 1 in or 6 em/rem.
 Negative values require sufficient same-unit left padding or margin on
-the element. Ambiguous spacing requires review. A bounded two-axis
+the element. One approved exception covers a centered div with explicit,
+equal left and right point padding where their sum exactly compensates the
+negative point indent. Require a single center alignment, no competing
+horizontal spacing and no inline width, clipping or overflow override.
+Ambiguous spacing requires review. A bounded two-axis
 translation alone warns without requiring review only when its entire
 subtree contributes no non-whitespace text. Retain all other exclusions.
+
+The approved 6.7.6 revision uses `sec-text-v3.5/selectolax-1.0.2`.
+When the sole unresolved effect on a div, paragraph, heading or physical
+cell is indentation, withhold all its candidate blocks, including nested
+content, paragraph continuations and every fragment of an affected cell.
+An empty cell with no visible contribution and no output block can only
+warn about that indent. Keep full review for unbounded effects, global
+warnings or no remaining usable blocks. Admission and resource failures
+still reject the entire document.
+
+On partial success the private response retains complete candidates for
+validation. Diagnostics bind sorted unique withheld ordinals to a
+`withheld_indent` warning. Publish only eligible blocks with unchanged
+ordinals and offsets. Keep gaps explicit to avoid fabricating contiguous
+evidence. The browser comparison still measures all candidates. Report
+published coverage independently and disclose omissions before research
+or display. This change does not enable indexing.
 The [live evaluation](../17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate)
 uses a separate browser policy. Its metadata checks do not authorize import.
 
@@ -181,9 +203,9 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.3:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.5:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.3/selectolax-1.0.2`.
+retain the exact parser string `sec-text-v3.5/selectolax-1.0.2`.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
 returns a safe error. Review results persist diagnostics without any blocks.
@@ -205,7 +227,7 @@ budgets first. Never enlarge PDF/text limits to fit HTML.
 | --- | --- |
 | Transfer and original | 4 MiB each, additionally subject to ADR-0022. Count the delivery element against the transfer ceiling. Framing inspection is limited to 4 KiB at each end. |
 | Extraction traversal | 100,000 visited DOM nodes including excluded nodes, depth 64, 64 DOM attributes per tag, 1,024 bytes per inline style. The native DOM is built first, so process limits must also protect construction. |
-| Tables | 256 tables, 20,000 cells and 20,000 total expanded slots, span 1–99 per axis as in the probe. Bound products and sums before allocation. No grid expansion needed for literal text. |
+| Tables | 256 tables, 20,000 physical cells and 30,000 total expanded slots, span 1–99 per axis. The 6.7 sample measured up to 28,398 slots across 13,072 physical cells. Count products without materializing a grid. |
 | Text | 20,000 candidate blocks including exclusions, 4,000 Unicode code points per canonical block and 2,000,000 total per pass. Count candidate text before local exclusions. No clipping. |
 | Wire | 1,024 metadata bytes. Admission and safe errors at most 4 KiB. Extraction at most 64 KiB + 512 bytes per allowed block + 6 bytes per allowed code point using UTF-8 JSON with literal non-ASCII characters. Bound serialized bytes before sending and before decoding. |
 | Isolation | Existing local parser container, 1 CPU, 640 MiB and 64 processes. Share the existing two child slots across versions. At most 20 seconds per child and 30 seconds per worker call, shortened by applicable deadlines. Terminate and reap on timeout. |

@@ -30,6 +30,39 @@ def request_for(body: bytes, characters: int = 2000000) -> ExtractRequest:
     return ExtractRequest.create(len(body), sha256(body).hexdigest(), len(body), characters)
 
 
+def test_withhold_whole_paragraph_and_cell_without_retargeting_offsets() -> None:
+    body = (
+        b"<p>Before</p><div style='text-indent:-9pt'>"
+        + b"word " * 900
+        + b"</div><table><tr><td>first<img src='x'><div style='text-indent:-1pt'>second</div></td>"
+        b"<td>safe</td></tr></table><p>After</p>"
+    )
+    request = request_for(body)
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert parsed.status == "SUCCESS_WITH_WARNINGS"
+    assert parsed.diagnostics.withheld_ordinals == [1, 2, 3, 4]
+    assert [(b.ordinal, b.text) for b in parsed.publishable_blocks] == [
+        (0, "Before"),
+        (5, "safe"),
+        (6, "After"),
+    ]
+    assert parsed.publishable_blocks[1].start_character > 4500
+    for bad in ([], [1, 3, 4], [1, 2, 4], [1, 1], [2, 1], [7], list(range(7))):
+        data = parsed.model_dump()
+        data["diagnostics"]["withheld_ordinals"] = bad
+        with pytest.raises(ValueError):
+            ExtractionResult.model_validate(data)
+
+
+def test_empty_indented_cell_keeps_following_cell_at_its_original_position() -> None:
+    source = b"<table><tr><td style='text-indent:-27pt'>&nbsp;</td><td>12%</td></tr></table>"
+    request = request_for(source)
+    parsed = ExtractionResult.checked(extract_original(source, request), request)
+    assert parsed.diagnostics.warnings == {"text_free_indent": 1}
+    assert not parsed.diagnostics.withheld_ordinals
+    assert [b.cell for b in parsed.publishable_blocks] == [[1, 1, 2]]
+
+
 def test_unicode_cells_and_private_endpoint() -> None:
     request = request_for(BODY)
     with TestClient(create_parser_app(make_settings())) as client:

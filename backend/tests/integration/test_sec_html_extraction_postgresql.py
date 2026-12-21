@@ -122,6 +122,8 @@ def _capture(
     )
     staged = fixture.SyntheticHtml()
     style = ' style="transform:rotate(30deg)"' if scenario == "review" else ""
+    if scenario == "indent":
+        style = ' style="text-indent:-9pt"'
     images = (
         "".join(f'<img src="page{i}.jpg" alt="image-only fact">' for i in range(12))
         if scenario == "partial"
@@ -147,7 +149,7 @@ def _capture(
     return context, captured, staged, storage, body
 
 
-@pytest.mark.parametrize("scenario", ["success", "review", "tamper", "forged", "partial"])
+@pytest.mark.parametrize("scenario", ["success", "review", "tamper", "forged", "partial", "indent"])
 def test_scoped_sec_blocks(
     integration_database_engine: Engine,
     tmp_path: Path,
@@ -200,6 +202,13 @@ def test_scoped_sec_blocks(
         assert manifest.diagnostics["output_blocks"] == 2
         assert db.scalar(select(ChunkRow).where(ChunkRow.processing_run_id == run)) is None
         rows = list(db.scalars(blocks))
+        if scenario == "indent":
+            assert summary.status == "SUCCESS_WITH_WARNINGS"
+            assert summary.withheld_blocks == summary.block_count == 1
+            assert manifest.diagnostics["withheld_ordinals"] == [0]
+            assert [entry["ordinal"] for entry in manifest.block_manifest] == [1]
+            assert [(r.ordinal, r.text, r.start_character) for r in rows] == [(1, "12%", 17)]
+            return
         if scenario == "review":
             assert summary.status == "REVIEW_REQUIRED" and summary.block_count == 0
             assert not rows and not manifest.block_manifest

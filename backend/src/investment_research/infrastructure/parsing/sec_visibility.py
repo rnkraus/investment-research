@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 
 _TECHNICAL = {
     "head",
@@ -34,7 +35,37 @@ _LENGTH = re.compile(r"([+-]?(?:[0-9]{1,3}(?:\.[0-9]{1,6})?|\.[0-9]{1,6}))(pt|px
 _INDENT_LIMIT = {"pt": 72, "px": 96, "in": 1, "em": 6, "rem": 6}
 
 
-def _bounded_indent(style: str) -> bool:
+def _centered_indent(tag: str, style: str, spacing: dict[str, str]) -> bool:
+    """Only symmetric, explicitly centered blocks with exact point compensation."""
+    if tag != "div" or set(spacing) - {
+        "text-indent",
+        "padding-left",
+        "padding-right",
+        "margin-top",
+        "margin-bottom",
+    }:
+        return False
+    align = []
+    for rule in style.split(";"):
+        key, _, value = rule.partition(":")
+        key = key.strip()
+        if key == "text-align":
+            align.append(value.strip())
+        if key.startswith(
+            ("overflow", "clip", "width", "max-width", "text-align-last", "white-space")
+        ):
+            return False
+    if align != ["center"]:
+        return False
+    left = spacing.get("padding-left", "")
+    if not left.endswith("pt") or not _LENGTH.fullmatch(left):
+        return False
+    return left == spacing.get("padding-right") and Decimal(left[:-2]) * 2 == -Decimal(
+        spacing["text-indent"][:-2]
+    )
+
+
+def _bounded_indent(tag: str, style: str) -> bool:
     """Recognize simple indentation and same-unit hanging list indents only."""
     spacing: dict[str, str] = {}
     for rule in style.split(";"):
@@ -53,6 +84,8 @@ def _bounded_indent(style: str) -> bool:
     if not unit or abs(amount) > _INDENT_LIMIT[unit]:
         return False
     if amount > 0:
+        return True
+    if unit == "pt" and _centered_indent(tag, style, spacing):
         return True
     if any(key.startswith(("margin-inline", "padding-inline")) for key in spacing):
         return False
@@ -143,7 +176,7 @@ class Visibility:
             return Visibility("hidden_attribute"), set()
         style = _COMMENTS.sub("", (attrs.get("style") or "").lower())
         reasons = {match[1] for match in _INLINE_RISK.finditer(style)}
-        if "text-indent" in reasons and _bounded_indent(style):
+        if "text-indent" in reasons and _bounded_indent(tag, style):
             reasons.remove("text-indent")
         if "\\" in style:
             reasons.add("escape")
