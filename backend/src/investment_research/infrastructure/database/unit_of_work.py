@@ -181,22 +181,31 @@ class SqlAlchemyCitableSourceRepositories:
 @contextmanager
 def sqlalchemy_citable_source_unit_of_work(
     session_factory: SessionFactory,
+    *,
+    include_sec_html: bool = False,
 ) -> Iterator[CitableSourceUnitOfWork]:
     with session_factory() as session:
         yield SqlAlchemyCitableSourceRepositories(
             sources=PostgresCanonicalEvidenceSourceReader(
-                session, include_transcript_context=True, include_pdf_table_units=True
+                session,
+                include_transcript_context=True,
+                include_pdf_table_units=True,
+                include_sec_html=include_sec_html,
             )
         )
 
 
 def create_citable_source_unit_of_work_factory(
     session_factory: SessionFactory,
+    *,
+    include_sec_html: bool = False,
 ) -> CitableSourceUnitOfWorkFactory:
     """Bind the opt-in source catalog to short canonical reads, not provider calls."""
 
     def create_unit_of_work() -> AbstractContextManager[CitableSourceUnitOfWork]:
-        return sqlalchemy_citable_source_unit_of_work(session_factory)
+        return sqlalchemy_citable_source_unit_of_work(
+            session_factory, include_sec_html=include_sec_html
+        )
 
     return create_unit_of_work
 

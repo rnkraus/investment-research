@@ -102,7 +102,7 @@ def build_document_contextual_support_input(
             or not ValidateGeneratedAnswerService.is_source_eligible(
                 context, retrieval_run_id, source
             )
-            or not _matches_original_reference(reference, source)
+            or not _matches_document_reference(reference, source)
             or source.document_attribution_context is None
         ):
             return None
@@ -173,6 +173,35 @@ def original_attribution_disclosure_range(
             if end - start <= character_limit:
                 return start, end
     return None
+
+
+def _matches_document_reference(
+    reference: ValidatedEvidenceReference, source: CanonicalEvidenceSource
+) -> bool:
+    """Check HTML citations against the actual member instead of the chunk's first block."""
+    if source.source_locator_kind != SourceLocatorKind.HTML_BLOCK:
+        return _matches_original_reference(reference, source)
+    binding = source.html_binding
+    if binding is None or binding.source.text != source.chunk_text:
+        return False
+    for member in binding.members:
+        block = member.block
+        if block.id == reference.structure_block_id:
+            return (
+                block.workspace_id == source.workspace_id
+                and block.document_version_id == source.document_version_id
+                and block.processing_run_id == source.processing_run_id
+                and reference.document_id == source.document_id
+                and reference.document_version_id == source.document_version_id
+                and reference.source_locator_kind
+                == block.source_locator_kind
+                == SourceLocatorKind.HTML_BLOCK
+                and 0 <= reference.start_character < reference.end_character <= len(block.text)
+                and block.text[reference.start_character : reference.end_character]
+                == reference.exact_text
+                and sha256(reference.exact_text.encode()).hexdigest() == reference.text_sha256
+            )
+    return False
 
 
 def _matches_original_reference(

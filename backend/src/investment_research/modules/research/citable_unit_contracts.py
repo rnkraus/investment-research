@@ -1,6 +1,7 @@
 """Immutable, request-scoped source-unit contracts without persistence or provider access."""
 
 import json
+from collections.abc import Iterator
 from typing import Final, Literal, Self
 from uuid import UUID, uuid5
 
@@ -13,6 +14,7 @@ from investment_research.modules.documents.domain import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.html_chunking import MEMBERS
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
@@ -71,6 +73,7 @@ class CitableUnitKey(ImmutableCitableUnitContract):
     structure_block_id: UUID
     start_character: int = Field(ge=0, strict=True)
     end_character: int = Field(gt=0, strict=True)
+    html_member: tuple[UUID, int] | None = None
     unit_policy_version: Literal["m1-5-citable-units-en-v4"] = M1_5_CITABLE_UNIT_POLICY_VERSION
 
     @model_validator(mode="after")
@@ -92,6 +95,11 @@ class CitableUnitKey(ImmutableCitableUnitContract):
                 self.start_character,
                 self.end_character,
                 self.unit_policy_version,
+                *(
+                    ["sec-html-citable-v1", str(self.html_member[0]), self.html_member[1]]
+                    if self.html_member is not None
+                    else []
+                ),
             ],
             separators=(",", ":"),
         )
@@ -103,27 +111,52 @@ class CitableUnitSource(ImmutableCitableUnitContract):
 
     source: CanonicalCandidateSource = Field(repr=False)
     block: StructureBlock = Field(repr=False)
+    html_tail: tuple[StructureBlock, ...] = Field(default=(), max_length=MEMBERS - 1, repr=False)
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
+    def blocks(self) -> Iterator[tuple[int, StructureBlock]]:
+        """Only verified HTML mappings have one separator between consecutive blocks."""
+        offset = 0
+        for block in (self.block, *self.html_tail):
+            yield offset, block
+            offset += len(block.text) + 1
+
     @model_validator(mode="after")
     def require_exact_block_mapping(self) -> Self:
-        """The current profile accepts only complete single-block source mappings."""
+        """Keep single-block equality for legacy sources and lossless HTML member boundaries."""
 
         if (
             self.source.structure_block_id != self.block.id
             or self.source.document_version_id != self.block.document_version_id
             or self.source.source_locator_kind != self.block.source_locator_kind
             or self.source.page_number != self.block.page_number
-            or self.source.text != self.block.text
+            or (self.html_tail and self.source.source_locator_kind != SourceLocatorKind.HTML_BLOCK)
             or any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts)
             or (
                 self.table_unit_header is not None
                 and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
             )
         ):
+            raise ValueError("selected source does not match its complete canonical block")
+        end = 0
+        previous_ordinal = self.block.ordinal
+        for offset, block in self.blocks():
+            if (
+                block.workspace_id != self.block.workspace_id
+                or block.processing_run_id != self.block.processing_run_id
+                or block.document_version_id != self.block.document_version_id
+                or block.source_locator_kind != self.block.source_locator_kind
+                or (offset and block.ordinal != previous_ordinal + 1)
+                or (offset and self.source.text[end:offset] not in (" ", "\t", "\n"))
+                or not self.source.text.startswith(block.text, offset)
+            ):
+                raise ValueError("selected source does not match its complete canonical block")
+            previous_ordinal = block.ordinal
+            end = offset + len(block.text)
+        if end != len(self.source.text):
             raise ValueError("selected source does not match its complete canonical block")
         return self
 
@@ -135,6 +168,15 @@ class CitableSourceUnit(ImmutableCitableUnitContract):
     key: CitableUnitKey
     retrieval_candidate_id: UUID
     text: str = Field(min_length=1, max_length=M1_5_CITABLE_UNIT_CHARACTER_LIMIT, repr=False)
+    member_offset: int = Field(default=0, ge=0, strict=True)
+
+    @property
+    def chunk_start(self) -> int:
+        return self.member_offset + self.key.start_character
+
+    @property
+    def chunk_end(self) -> int:
+        return self.member_offset + self.key.end_character
 
     @model_validator(mode="after")
     def require_exact_range_length(self) -> Self:
@@ -162,48 +204,61 @@ class CitableUnitCatalog(ImmutableCitableUnitContract):
     def require_complete_canonical_catalog(self) -> Self:
         """Reject mismatched scope, handles, provenance, text, order, and omitted content."""
 
-        if sum(len(item.block.text) for item in self.sources) > M1_CONTEXT_CHARACTER_LIMIT:
+        if sum(len(item.source.text) for item in self.sources) > M1_CONTEXT_CHARACTER_LIMIT:
             raise ValueError("source-unit catalog exceeds the context character limit")
         candidates = [item.source.retrieval_candidate_id for item in self.sources]
         chunks = [item.source.chunk_id for item in self.sources]
-        blocks = [item.block.id for item in self.sources]
+        members = [
+            (item.source.retrieval_candidate_id, ordinal, offset, block)
+            for item in self.sources
+            for ordinal, (offset, block) in enumerate(item.blocks())
+        ]
+        blocks = [block.id for _, _, _, block in members]
         if any(len(values) != len(set(values)) for values in (candidates, chunks, blocks)):
             raise ValueError("source-unit catalog sources must be unique")
-        if any(item.block.workspace_id != self.workspace_id for item in self.sources):
+        if any(block.workspace_id != self.workspace_id for _, _, _, block in members):
             raise ValueError("source-unit catalog contains a foreign block")
-        by_candidate = {item.source.retrieval_candidate_id: item for item in self.sources}
-        source_order = {candidate: ordinal for ordinal, candidate in enumerate(candidates)}
+        by_block = {
+            block.id: (index, candidate, ordinal, offset, block)
+            for index, (candidate, ordinal, offset, block) in enumerate(members)
+        }
         previous_order = -1
-        ends: dict[UUID, int] = dict.fromkeys(candidates, 0)
+        ends: dict[UUID, int] = dict.fromkeys(blocks, 0)
         handles: set[UUID] = set()
         for unit in self.units:
-            item = by_candidate.get(unit.retrieval_candidate_id)
-            if item is None or (
+            member = by_block.get(unit.key.structure_block_id)
+            if member is None:
+                raise ValueError("source-unit catalog contains an invalid identity or provenance")
+            order, candidate, ordinal, offset, block = member
+            identity = (
+                (candidate, ordinal)
+                if block.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+                else None
+            )
+            if (
                 unit.key.workspace_id != self.workspace_id
-                or unit.key.document_version_id != item.block.document_version_id
-                or unit.key.structure_block_id != item.block.id
+                or unit.key.document_version_id != block.document_version_id
+                or unit.retrieval_candidate_id != candidate
+                or unit.member_offset != offset
+                or unit.key.html_member != identity
                 or unit.source_unit_id != unit.key.request_scoped_id(self.research_request_id)
                 or unit.source_unit_id in handles
             ):
                 raise ValueError("source-unit catalog contains an invalid identity or provenance")
-            order = source_order[unit.retrieval_candidate_id]
             start, end = unit.key.start_character, unit.key.end_character
-            previous_end = ends[unit.retrieval_candidate_id]
+            previous_end = ends[block.id]
             if (
                 order < previous_order
                 or start < previous_end
-                or end > len(item.block.text)
-                or item.block.text[previous_end:start].strip()
-                or unit.text != item.block.text[start:end]
+                or end > len(block.text)
+                or block.text[previous_end:start].strip()
+                or unit.text != block.text[start:end]
             ):
                 raise ValueError("source-unit catalog contains invalid ranges or source text")
             handles.add(unit.source_unit_id)
-            ends[unit.retrieval_candidate_id] = end
+            ends[block.id] = end
             previous_order = order
-        if any(
-            item.block.text[ends[item.source.retrieval_candidate_id] :].strip()
-            for item in self.sources
-        ):
+        if any(block.text[ends[block.id] :].strip() for _, _, _, block in members):
             raise ValueError("source-unit catalog must retain every visible source character")
         return self
 

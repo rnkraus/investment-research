@@ -54,6 +54,21 @@ from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSIO
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_SELECTOR_VERSIONS
 
 
+def eligible_dual_lane_origin(
+    origin: RetrievalOrigin, selector: str | None, locator: SourceLocatorKind
+) -> bool:
+    """Only legacy PDF and text hits may come from structured context expansion."""
+    if origin in (RetrievalOrigin.LEXICAL, RetrievalOrigin.DENSE):
+        return True
+    if origin != RetrievalOrigin.STRUCTURED or locator not in RESEARCH_LOCATORS:
+        return False
+    return selector in {
+        *PAGE_SELECTOR_VERSIONS,
+        *COMPANY_PAGE_RRF_SELECTOR_VERSIONS,
+        *LUNA_RERANK_SELECTOR_VERSIONS,
+    } or (selector in TEXT_NEIGHBOR_SELECTOR_VERSIONS and locator == SourceLocatorKind.TEXT_PASSAGE)
+
+
 class EvidenceSpanUnavailableError(Exception):
     """Hide whether a citation span is unknown, inaccessible, stale, or unlinked."""
 
@@ -504,20 +519,8 @@ class ValidateGeneratedAnswerService:
             )
 
         if source.retrieval_mode is RetrievalMode.DUAL_LANE:
-            eligible_origin = source.origin in {RetrievalOrigin.LEXICAL, RetrievalOrigin.DENSE} or (
-                source.origin is RetrievalOrigin.STRUCTURED
-                and (
-                    source.retrieval_selector_config_version
-                    in {
-                        *PAGE_SELECTOR_VERSIONS,
-                        *COMPANY_PAGE_RRF_SELECTOR_VERSIONS,
-                        *LUNA_RERANK_SELECTOR_VERSIONS,
-                    }
-                    or (
-                        source.retrieval_selector_config_version in TEXT_NEIGHBOR_SELECTOR_VERSIONS
-                        and source.source_locator_kind is SourceLocatorKind.TEXT_PASSAGE
-                    )
-                )
+            eligible_origin = eligible_dual_lane_origin(
+                source.origin, source.retrieval_selector_config_version, source.source_locator_kind
             )
             return (
                 eligible_origin

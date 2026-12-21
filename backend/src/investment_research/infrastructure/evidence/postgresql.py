@@ -512,6 +512,7 @@ class PostgresCanonicalEvidenceSourceReader:
             transcript_contexts=(
                 self._transcript_context(structure_block)
                 if self._include_transcript_context
+                and binding is None
                 and document.document_type == DocumentCategory.TRANSCRIPT
                 else ()
             ),

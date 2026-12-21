@@ -347,18 +347,18 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                     {
                         "id": alias_by_id[unit.source_unit_id],
                         "text": unit.text,
-                        "before": item.block.text[previous_end : unit.key.start_character],
+                        "before": item.source.text[previous_end : unit.chunk_start],
                     }
                 )
                 located_units.append(
                     (
                         alias_by_id[unit.source_unit_id],
-                        unit.key.start_character,
-                        unit.key.end_character,
+                        unit.chunk_start,
+                        unit.chunk_end,
                     )
                 )
-                previous_end = unit.key.end_character
-            source: dict[str, object] = {"units": units, "after": item.block.text[previous_end:]}
+                previous_end = unit.chunk_end
+            source: dict[str, object] = {"units": units, "after": item.source.text[previous_end:]}
             if item.report_title is not None:
                 source["report_title"] = item.report_title
             if item.text_source_author is not None:

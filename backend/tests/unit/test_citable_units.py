@@ -659,3 +659,54 @@ def test_pdf_short_forecast_tail_keeps_subject_and_exact_offsets() -> None:
     assert " ".join(unit.text for unit in catalog.units) == text
     assert all(len(unit.text) <= M1_5_CITABLE_UNIT_CHARACTER_LIMIT for unit in catalog.units)
     assert not make_catalog(make_source(text, pdf=False)).units[-1].text.endswith(forecast)
+
+
+@pytest.mark.parametrize("separator", [" ", "\t", "\n"])
+def test_html_units_preserve_repeated_text_and_reject_moved_boundaries(separator: str) -> None:
+    base = make_source("📊 42%")
+    kind = SourceLocatorKind.HTML_BLOCK
+    first = base.block.model_copy(update={"source_locator_kind": kind})
+    second = first.model_copy(update={"id": UUID(int=60), "ordinal": 1})
+    source = base.source.model_copy(
+        update={"source_locator_kind": kind, "text": first.text + separator + second.text}
+    )
+    item = CitableUnitSource(source=source, block=first, html_tail=(second,))
+    catalog = make_catalog(item)
+    a, b = catalog.units
+    assert a.text == b.text == first.text and a.source_unit_id != b.source_unit_id
+    assert b.key.start_character == 0 and b.key.structure_block_id == second.id
+    assert b.key.html_member == (source.retrieval_candidate_id, 1)
+    (quote,) = resolve_citable_unit_ids(
+        context=CONTEXT,
+        research_request_id=REQUEST_ID,
+        catalog=catalog,
+        source_unit_ids=(b.source_unit_id,),
+    )
+    assert quote.start_character == len(first.text) + 1
+    assert quote.end_character == len(source.text)
+    for mutation in ("offset", "ordinal", "scope", "gap", "separator"):
+        data = catalog.model_dump(mode="json")
+        if mutation == "offset":
+            data["units"][1]["member_offset"] = 0
+        elif mutation == "ordinal":
+            data["units"][1]["key"]["html_member"][1] = 0
+        elif mutation == "scope":
+            data["sources"][0]["html_tail"][0]["workspace_id"] = str(UUID(int=81))
+        elif mutation == "gap":
+            data["sources"][0]["html_tail"][0]["ordinal"] = 2
+        else:
+            data["sources"][0]["source"]["text"] = first.text + "|" + second.text
+        with pytest.raises(ValidationError):
+            CitableUnitCatalog.model_validate(data)
+
+
+def test_mixed_origin_check_preserves_legacy_expansion_without_accepting_structured_html() -> None:
+    from investment_research.modules.evidence.application import eligible_dual_lane_origin
+    from investment_research.modules.search.domain import RetrievalOrigin
+    from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSIONS
+
+    selector = next(iter(PAGE_SELECTOR_VERSIONS))
+    origin = RetrievalOrigin.STRUCTURED
+    assert eligible_dual_lane_origin(origin, selector, SourceLocatorKind.PDF_PAGE)
+    assert not eligible_dual_lane_origin(origin, selector, SourceLocatorKind.HTML_BLOCK)
+    assert not eligible_dual_lane_origin(origin, None, SourceLocatorKind.PDF_PAGE)
