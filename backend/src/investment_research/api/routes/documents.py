@@ -25,6 +25,7 @@ from investment_research.api.contracts import (
 )
 from investment_research.api.dependencies import (
     CaptureDocumentServiceDependency,
+    ContainerDependency,
     DocumentCategoryWriterDependency,
     ListDocumentsServiceDependency,
     OpenOriginalServiceDependency,
@@ -103,6 +104,12 @@ DocumentMetadataDependency = Annotated[
 ]
 
 
+def catalog_html_enabled(container: ContainerDependency) -> bool:
+    """Use the same gate as the scoped catalog reader, independent of delivery."""
+    settings = container.settings
+    return settings.sec is not None and settings.sec.permits_html(settings)
+
+
 @router.get(
     "",
     response_model=DocumentCatalogPage,
@@ -116,9 +123,16 @@ def list_documents(
     service: ListDocumentsServiceDependency,
     context: WorkspaceContextDependency,
     response: Response,
+    html_enabled: Annotated[bool, Depends(catalog_html_enabled)],
 ) -> DocumentCatalogPage:
     """Return current metadata and processing status from the same scoped catalog page."""
 
+    if query.media_type == "text/html" and not html_enabled:
+        raise ApiError(
+            status_code=422,
+            code=ErrorCode.INVALID_REQUEST,
+            message="HTML filtering is unavailable",
+        )
     cursor = (
         DocumentListCursor(created_at=query.after_created_at, document_id=query.after_document_id)
         if query.after_created_at is not None and query.after_document_id is not None
@@ -152,6 +166,7 @@ def list_documents(
 
     response.headers["cache-control"] = "private, no-store"
     return DocumentCatalogPage(
+        html_filter_enabled=html_enabled,
         items=tuple(
             DocumentCatalogEntry.model_validate(
                 {

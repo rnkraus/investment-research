@@ -662,6 +662,11 @@ export interface components {
              * Format: uuid
              */
             readonly document_version_id: string;
+            /**
+             * Original Available
+             * @default true
+             */
+            readonly original_available: boolean;
             /** Published At */
             readonly published_at: string | null;
             /** Title */
@@ -1178,6 +1183,11 @@ export interface components {
          * @description One bounded archive page; statuses are snapshots, not retrieval authorization.
          */
         readonly DocumentCatalogPage: {
+            /**
+             * Html Filter Enabled
+             * @default false
+             */
+            readonly html_filter_enabled: boolean;
             /** Items */
             readonly items: readonly components["schemas"]["DocumentCatalogEntry"][];
             readonly next_cursor?: components["schemas"]["DocumentListCursor"] | null;
@@ -3144,7 +3154,7 @@ export interface operations {
                 readonly published_to?: string | null;
                 readonly page_size?: number;
                 readonly document_type?: components["schemas"]["DocumentCategory"] | null;
-                readonly media_type?: components["schemas"]["OriginalMediaType"] | null;
+                readonly media_type?: components["schemas"]["StoredMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
                 readonly after_created_at?: string | null;
                 readonly after_document_id?: string | null;

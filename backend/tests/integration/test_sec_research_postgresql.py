@@ -77,6 +77,14 @@ def test_mixed_answer_transaction(
     )
     assert {s.source_locator_kind for s in result.sources} == set(SourceLocatorKind)
     catalog = PostgresDocumentCatalogReader(sessions, include_sec_html=True)
+    html_query = DocumentListQuery(media_type="text/html")
+    html_page = catalog.list_current_documents(context, html_query)
+    assert html_page.items and all(item.media_type == "text/html" for item in html_page.items)
+    assert (
+        not PostgresDocumentCatalogReader(sessions)
+        .list_current_documents(context, html_query)
+        .items
+    )
     assert any(
         item.media_type == "text/html"
         for item in catalog.list_current_documents(context, DocumentListQuery()).items
@@ -96,7 +104,12 @@ def test_mixed_answer_transaction(
             candidate_limit=10,
         ),
         request=None,
-        metadata_term=None,
+        metadata_term=html_page.items[0].title,
+    )
+    assert any(
+        hit.document_version_id == html_page.items[0].document_version_id
+        and not hit.original_available
+        for hit in archive.documents
     )
     assert prose.id in {entry.hit.chunk_id for entry in archive.lexical}
 

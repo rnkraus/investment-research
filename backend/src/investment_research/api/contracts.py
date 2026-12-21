@@ -28,10 +28,10 @@ from investment_research.modules.documents.deletion_contracts import (
 )
 from investment_research.modules.documents.domain import (
     DocumentCategory,
-    OriginalMediaType,
     SourceAttributionScope,
     SourceAuthorName,
     SourceUsername,
+    StoredMediaType,
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
@@ -157,7 +157,7 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
 
     page_size: int = Field(default=20, ge=1, le=100)
     document_type: DocumentCategory | None = None
-    media_type: OriginalMediaType | None = None
+    media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
     after_created_at: AwareDatetime | None = None
     after_document_id: UUID | None = None
@@ -201,6 +201,7 @@ class DocumentCatalogPage(StrictContract):
 
     items: tuple[DocumentCatalogEntry, ...] = Field(max_length=100)
     next_cursor: DocumentListCursor | None = None
+    html_filter_enabled: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
 
 
 class DocumentDeletionInput(DeleteDocumentsCommand):

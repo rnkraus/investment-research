@@ -20,7 +20,6 @@ from investment_research.modules.documents.domain import (
     DocumentTitle,
     DocumentType,
     LanguageCode,
-    OriginalMediaType,
     SourceAttributionKind,
     SourceAttributionScope,
     SourceAuthorName,
@@ -125,7 +124,7 @@ class DocumentListQuery(ImmutableContract, PublicationDateBounds, SourceAttribut
     page_size: int = Field(default=20, ge=1, le=100, strict=True)
     after: DocumentListCursor | None = None
     document_type: DocumentCategory | None = None
-    media_type: OriginalMediaType | None = None
+    media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
 
 

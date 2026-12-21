@@ -249,6 +249,11 @@
             "title": "Document Version Id",
             "type": "string"
           },
+          "original_available": {
+            "default": true,
+            "title": "Original Available",
+            "type": "boolean"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -1581,6 +1586,11 @@
         "additionalProperties": false,
         "description": "One bounded archive page; statuses are snapshots, not retrieval authorization.",
         "properties": {
+          "html_filter_enabled": {
+            "default": false,
+            "title": "Html Filter Enabled",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DocumentCatalogEntry"
@@ -5843,7 +5853,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/OriginalMediaType"
+                  "$ref": "#/components/schemas/StoredMediaType"
                 },
                 {
                   "type": "null"

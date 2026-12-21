@@ -893,6 +893,7 @@ class PostgresArchiveSearchReader:
                 DocumentVersionRow.id.label("document_version_id"),
                 DocumentVersionRow.title,
                 DocumentVersionRow.published_at,
+                (OriginalArtifactRow.media_type != "text/html").label("original_available"),
             )
             .select_from(DocumentRow)
             .join(

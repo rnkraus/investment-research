@@ -69,6 +69,7 @@ class ArchiveDocumentHit(ImmutableSearchContract):
     document_version_id: UUID
     title: DocumentTitle
     published_at: AwareDatetime | None
+    original_available: bool = Field(default=True, exclude_if=lambda available: available)
 
 
 class ArchiveSearchHit(ImmutableSearchContract):

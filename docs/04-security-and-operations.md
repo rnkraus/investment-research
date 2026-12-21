@@ -240,8 +240,12 @@ request ID and ordered selection after an uncertain confirmation.
 
 Only the private parser accepts HTML for admission and extraction. The worker must match
 the receipt against the staged transfer before storage. Public uploads,
-catalog filters, original downloads and the existing PDF/text processor
-exclude HTML. Standalone capture tests use a recording dispatcher.
+original downloads and the existing PDF/text processor exclude HTML.
+The catalog accepts an HTML format filter only under the same isolated
+HTML gate as its database reader. Disabled runtimes reject the filter
+before querying the catalog. HTML entries have no original URL. Archive
+search exposes inert titles and passage text without raw file links.
+Standalone capture tests use a recording dispatcher.
 The [mixed queue test](../backend/scripts/sec_import_probe.py) instead
 dispatches synthetic filings through Celery, the private parser and the
 local acceptance index. Only explicit in-process `test_html` composition in
@@ -253,8 +257,8 @@ The offline extraction service reads only the original associated with
 the current active workspace version and its SEC binding. Verify the
 original before parser I/O and check the same binding again under lock
 at publication. Reject unbound responses, invalid counts, noncanonical
-text, digests, offsets or cell order. Keep HTML out of both lexical
-retrieval and dense candidate qualification. Apply the existing controlled
+text, digests, offsets or cell order. Outside the isolated mixed research
+gate, keep HTML out of lexical retrieval and dense qualification. Apply the existing controlled
 purge boundary to immutable HTML blocks and extraction manifests.
 
 [ADR-0024](adr/0024-sec-html-isolation.md#block-level-original-verification) governs
