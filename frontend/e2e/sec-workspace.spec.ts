@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page, type Request } from "@playwright/test";
 
 const limits = "/api/v1/sec/limits";
 const ready = {
@@ -125,8 +125,10 @@ test("closing the panel cancels the pending check and reopening reads fresh limi
     unblock = resolve;
   });
   let pending = true;
+  const held: Request[] = [];
   await page.route("**" + limits, async (route) => {
     if (pending) {
+      held.push(route.request());
       await wait;
       return route.fulfill({ status: 404 });
     }
@@ -135,10 +137,13 @@ test("closing the panel cancels the pending check and reopening reads fresh limi
   await page.goto("/");
   const open = page.getByRole("button", { name: "New document" });
   await open.click();
-  const requested = page.waitForRequest("**" + limits);
   await page.getByText("SEC EDGAR", { exact: true }).click();
-  const request = await requested;
   await expect(page.getByText(/Checking SEC EDGAR/)).toBeVisible();
+  // Development mode may abort an initial effect before its request reaches
+  // the route. Observe the actual in-flight check that closing must cancel.
+  await expect.poll(() => held.some((r) => !r.failure())).toBe(true);
+  const request = held.filter((r) => !r.failure()).at(-1);
+  expect(request).toBeDefined();
   const cancelled = page.waitForEvent("requestfailed", (r) => r === request);
   await page.getByRole("button", { name: "Close import" }).click();
   pending = false;
@@ -245,6 +250,224 @@ test.describe("SEC discovery", () => {
     },
     exhibit,
   ];
+
+  const imports = "**/api/v1/sec/imports";
+  const accepted = { import_id: "10000000-0000-4000-8000-000000000001" };
+  const enabled = {
+    ...ready,
+    enabled_formats: ["pdf", "html"],
+    html_max_bytes: 4194304,
+  };
+
+  async function review(page: Page) {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route("**" + limits, (route) =>
+      route.fulfill({ json: enabled }),
+    );
+    await page.route(search, (route) =>
+      route.fulfill({ json: { status: "complete", items: [first] } }),
+    );
+    await page.route(documents, (route) =>
+      route.fulfill({ json: attachments }),
+    );
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await expect(panel.getByText("Import service ready")).toBeVisible();
+    await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    await panel.getByRole("button", { name: /Documents.*10-K/ }).click();
+    await panel.getByRole("checkbox", { name: /EX-99.2/ }).check();
+    await panel.getByRole("checkbox", { name: /annual.htm/ }).check();
+    await panel.getByRole("button", { name: "Review import" }).click();
+    await expect(
+      panel.locator("details").getByText(/slides.htm/),
+    ).toBeVisible();
+    return panel;
+  }
+
+  test("review and edit are read-only and a double click submits one ordered request", async ({
+    page,
+  }) => {
+    const bodies: string[] = [];
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(imports, async (route) => {
+      bodies.push(route.request().postData()!);
+      await wait;
+      await route.fulfill({ status: 202, json: accepted });
+    });
+    const panel = await review(page);
+    await panel.getByRole("button", { name: "Edit selection" }).click();
+    await expect(
+      panel.getByRole("checkbox", { name: /annual.htm/ }),
+    ).toBeChecked();
+    await panel.getByRole("button", { name: "Review import" }).click();
+    expect(bodies).toHaveLength(0);
+    const sent = page.waitForRequest(imports);
+    await panel.getByRole("button", { name: "Confirm import" }).dblclick();
+    await sent;
+    await expect(
+      panel.getByRole("button", { name: /Confirming import/ }),
+    ).toBeDisabled();
+    release();
+    await expect(panel.getByText("Import accepted · 2")).toBeVisible();
+    await expect(panel.getByText(accepted.import_id)).toBeVisible();
+    expect(bodies).toHaveLength(1);
+    expect(JSON.parse(bodies[0])).toEqual({
+      request_id: expect.stringMatching(
+        /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+      ),
+      selections: [exhibit, report].map(
+        ({ sequence, document_type, filename }) => ({
+          cik,
+          accession_number: first.accession_number,
+          filing_date: first.filing_date,
+          sequence,
+          document_type,
+          filename,
+        }),
+      ),
+    });
+    await page.getByRole("button", { name: "Close import" }).click();
+    await page.getByRole("button", { name: "New document" }).click();
+    await expect(panel.getByText(accepted.import_id)).toBeVisible();
+    await panel.getByRole("button", { name: "Choose more documents" }).click();
+    await expect(panel.getByText(/Selected documents/)).toHaveCount(0);
+    expect(bodies).toHaveLength(1);
+  });
+
+  test("lost admission survives closing and replays only the identical request after an explicit retry", async ({
+    page,
+  }) => {
+    const bodies: string[] = [];
+    await page.route(imports, async (route) => {
+      bodies.push(route.request().postData()!);
+      if (bodies.length === 1) return route.abort("connectionreset");
+      if (bodies.length === 2)
+        return route.fulfill({ status: 202, json: { import_id: "invalid" } });
+      await route.fulfill({ status: 202, json: accepted });
+    });
+    const panel = await review(page);
+    await panel.getByRole("button", { name: "Confirm import" }).click();
+    await expect(panel.getByText(/may already have started/)).toBeVisible();
+    await page.getByRole("button", { name: "Close import" }).click();
+    await page.getByRole("button", { name: "New document" }).click();
+    const retry = panel.getByRole("button", { name: "Retry confirmation" });
+    await expect(retry).toBeEnabled();
+    await expect(
+      panel.getByRole("button", { name: "Edit selection" }),
+    ).toHaveCount(0);
+    expect(bodies).toHaveLength(1);
+    await retry.click();
+    await expect.poll(() => bodies.length).toBe(2);
+    await expect(panel.getByText(/may already have started/)).toBeVisible();
+    await retry.click();
+    await expect(panel.getByText(accepted.import_id)).toBeVisible();
+    expect(bodies).toEqual([bodies[0], bodies[0], bodies[0]]);
+  });
+
+  test("closing after dispatch keeps the pending key without submitting on reopen", async ({
+    page,
+  }) => {
+    const bodies: string[] = [];
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await page.route(imports, async (route) => {
+      bodies.push(route.request().postData()!);
+      if (bodies.length === 1) await wait;
+      return route.fulfill({ status: 202, json: accepted });
+    });
+    const panel = await review(page);
+    await panel.getByRole("button", { name: "Confirm import" }).click();
+    await expect.poll(() => bodies.length).toBe(1);
+    await page.getByRole("button", { name: "Close import" }).click();
+    await page.getByRole("button", { name: "New document" }).click();
+    const retry = panel.getByRole("button", { name: "Retry confirmation" });
+    await expect(retry).toBeEnabled();
+    release();
+    expect(bodies).toHaveLength(1);
+    await retry.click();
+    await expect(panel.getByText(accepted.import_id)).toBeVisible();
+    expect(bodies).toEqual([bodies[0], bodies[0]]);
+  });
+
+  test("changed delivery limits and a failed recheck prevent admission and keep the draft editable", async ({
+    page,
+  }) => {
+    let calls = 0;
+    await page.route(imports, (route) => {
+      calls++;
+      return route.abort();
+    });
+    const panel = await review(page);
+    await page.route("**" + limits, (route) => route.fulfill({ json: ready }), {
+      times: 1,
+    });
+    const confirm = panel.getByRole("button", { name: "Confirm import" });
+    await confirm.click();
+    await expect(panel.getByText(/no longer allow/)).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await expect(confirm).toBeEnabled();
+    await page.route("**" + limits, (route) => route.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await confirm.click();
+    await expect(panel.getByText(/No new request was sent/)).toBeVisible();
+    await panel.getByRole("button", { name: "Edit selection" }).click();
+    await expect(panel.getByText("Selected documents · 2")).toBeVisible();
+    expect(calls).toBe(0);
+  });
+
+  test("capacity rejection allows editing while a 503 refreshes readiness and retains the replay key", async ({
+    page,
+  }) => {
+    const bodies: string[] = [];
+    const panel = await review(page);
+    await page.route(imports, async (route) => {
+      bodies.push(route.request().postData()!);
+      if (bodies.length === 1) return route.fulfill({ status: 429 });
+      if (bodies.length === 2) {
+        await page.route(
+          "**" + limits,
+          (r) =>
+            r.fulfill({
+              json: {
+                ...ready,
+                enabled_formats: [],
+                availability: "worker_unavailable",
+              },
+            }),
+          { times: 1 },
+        );
+        return route.fulfill({ status: 503 });
+      }
+      await route.fulfill({ status: 202, json: accepted });
+    });
+    const submit = panel.getByRole("button", { name: "Confirm import" });
+    await submit.click();
+    await expect(panel.getByText(/Too many imports/)).toBeVisible();
+    await panel.getByRole("button", { name: "Edit selection" }).click();
+    await panel.getByRole("checkbox", { name: /annual.htm/ }).uncheck();
+    await panel.getByRole("button", { name: "Review import" }).click();
+    await submit.click();
+    const retry = panel.getByRole("button", { name: "Retry confirmation" });
+    await expect(panel.getByText(/temporarily unavailable/)).toBeVisible();
+    await expect(retry).toBeDisabled();
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await retry.click();
+    await expect(panel.getByText(accepted.import_id)).toBeVisible();
+    expect(bodies).toHaveLength(3);
+    expect(JSON.parse(bodies[0]).request_id).not.toEqual(
+      JSON.parse(bodies[1]).request_id,
+    );
+    expect(JSON.parse(bodies[1]).selections).toHaveLength(1);
+    expect(bodies[1]).toEqual(bodies[2]);
+  });
 
   test("select independent exhibits and reports across pages, filters and issuers before any import", async ({
     page,

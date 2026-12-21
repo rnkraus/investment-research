@@ -1,8 +1,8 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
 **Status:** The [website discovery flow](#8789--website-discovery) supports
-opt-in issuer and filing searches and [document selection](#810--document-selection).
-Import confirmation is pending. The isolated HTML capture, text extraction and research paths
+opt-in issuer and filing searches, [document selection](#810--document-selection)
+and [explicit confirmation](#811--import-confirmation). The isolated HTML capture, text extraction and research paths
 have separate activation gates. The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
@@ -2318,7 +2318,31 @@ Require ready delivery, an affirmative server hint and a supported format
 before adding a row. Respect the advertised HTML size limit. Browse-only
 and unavailable workers still allow metadata reads. Closing or switching
 sources discards the draft. No selection event submits an import or changes
-chat scope. Block 8.11 must recheck eligibility before confirmation.
+chat scope.
+
+### 8.11 — Import confirmation
+
+Review the ordered documents before submission. Editing the selection and
+closing the review create no work. **Confirm import** checks fresh limits,
+delivery readiness, formats, HTML sizes, item count and request bytes before
+posting to `/api/v1/sec/imports`. Worker-side index verification remains
+mandatory. The [runtime modes](04-security-and-operations.md#local-sec-website-capability)
+still restrict local delivery to explicitly enabled PDF imports.
+
+The [confirmation snapshot](../frontend/src/features/archive/sec-confirmation.ts)
+binds one UUID to the ordered selection. Only the six identifiers per item
+enter the request. Block repeated clicks during both the readiness check
+and submission. A definitive first rejection leaves the draft available.
+Refresh availability after HTTP 503. On a lost or malformed response,
+keep the request locked for explicit identical replay. A rejected replay
+cannot by itself establish the outcome of an earlier request.
+
+Keep the pending snapshot or accepted job ID in page memory across panel
+closes and source changes. Never automatically resubmit. A full reload
+discards page state. Rediscover committed jobs using the scoped history
+in 8.13. Acceptance confirms job admission only. Progress and per-item
+outcomes follow in 8.12. Exercise these paths with simulated responses in
+the [browser suite](../frontend/e2e/sec-workspace.spec.ts).
 
 ### Implementation order and gates
 
@@ -2331,7 +2355,8 @@ chat scope. Block 8.11 must recheck eligibility before confirmation.
 | 8.6 | CI and API contract | Verify backend, PostgreSQL, disposable Docker and generated contracts without live dependencies. |
 | 8.7–8.9 | Typed client, workspace entry, company and filing search | Reject stale responses. Distinguish ordinary pages from incomplete history. |
 | 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
-| 8.11–8.14 | Confirmation, progress, recovery and archive integration | Prevent duplicate submission, preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
+| 8.11 | Import confirmation | Recheck readiness, prevent duplicate submissions and replay uncertain requests with identical identifiers. |
+| 8.12–8.14 | Progress, recovery and archive integration | Preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

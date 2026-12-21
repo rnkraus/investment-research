@@ -129,6 +129,30 @@ export const archiveCopy = {
     manifestLimit: "Selection size limit reached",
     selected: "Selected documents",
     selectedCount: "selected",
+    review: "Review import",
+    editSelection: "Edit selection",
+    confirm: "Confirm import",
+    submitting: "Confirming import…",
+    confirmHint:
+      "The selected documents will be added to your archive. Processing continues in the background if you close this panel.",
+    retryConfirmation: "Retry confirmation",
+    uncertain:
+      "The import may already have started. Retry here to check the same request without creating a second import.",
+    checkFailed:
+      "Couldn’t verify import availability. No new request was sent.",
+    capacity:
+      "Too many imports are open. Wait for one to finish, then try again.",
+    conflict:
+      "This request conflicts with an existing import or deletion. Review your selection.",
+    rejected:
+      "The server rejected this selection. Review the documents before trying again.",
+    limitsChanged:
+      "The current import settings no longer allow this selection.",
+    accepted: "Import accepted",
+    processingHint:
+      "Files are checked and processed in the background. They may not be searchable yet.",
+    importId: "Import ID",
+    another: "Choose more documents",
     remove: "Remove",
     clear: "Clear selection",
     noFilings: "No filings match these filters.",

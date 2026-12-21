@@ -1,14 +1,29 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { apiClient } from "@/lib/api/client";
+import { useEffect, useRef, useState } from "react";
+import { apiClient, ApiRequestError } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
 import { SecCompanySearch } from "./sec-company-search";
+import {
+  importRequest,
+  rejection,
+  snapshot,
+  type SecReceipt,
+} from "./sec-confirmation";
 import { SecSelectedDocuments } from "./sec-documents";
-import { documentSelection, type Draft, type Limits } from "./sec-selection";
+import {
+  confirmationIssue,
+  documentSelection,
+  type Draft,
+  type Limits,
+} from "./sec-selection";
 
 const copy = archiveCopy.sec;
 type Availability = "checking" | "error" | Limits | null;
+const primary =
+  "rounded-lg bg-accent-solid px-4 py-2 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-disabled";
+const secondary =
+  "rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-50";
 
 function ServiceStatus({ result }: { readonly result: Availability }) {
   if (result === "checking") return <p>{copy.checking}</p>;
@@ -55,10 +70,34 @@ function ServiceStatus({ result }: { readonly result: Availability }) {
   );
 }
 
-export function SecWorkspace() {
+export function SecWorkspace({
+  receipt,
+  onReceipt,
+}: {
+  readonly receipt?: SecReceipt;
+  readonly onReceipt: (receipt: SecReceipt | undefined) => void;
+}) {
   const [selected, setSelected] = useState<Draft>([]);
+  const [review, setReview] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<
+    ReturnType<typeof rejection> | "checkFailed"
+  >();
+  const active = useRef<AbortController | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [result, setResult] = useState<Availability>("checking");
+  const pending = receipt?.kind === "pending" ? receipt : undefined;
+  const items = pending?.items ?? selected;
+  const limits = typeof result === "object" ? result : null;
+  const issue = confirmationIssue(items, limits);
+  const reviewing = review || !!pending;
+
+  useEffect(() => () => active.current?.abort(), []);
+
+  function refresh() {
+    setResult("checking");
+    setAttempt((current) => current + 1);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,6 +113,56 @@ export function SecWorkspace() {
     return () => controller.abort();
   }, [attempt]);
 
+  async function confirm() {
+    if (active.current || !reviewing || issue || receipt?.kind === "accepted")
+      return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.current = controller;
+    setBusy(true);
+    setProblem(undefined);
+    let submitted = false;
+    try {
+      const current = await apiClient.sec.limits(signal);
+      if (signal.aborted) return;
+      setResult(current);
+      if (confirmationIssue(items, current)) return;
+
+      const command = pending ?? snapshot(items);
+      // Record the key before sending. Closing the panel can abort the response
+      // even after the server has committed the import.
+      onReceipt(command);
+      submitted = true;
+      const accepted = await apiClient.sec.confirmImport(
+        importRequest(command),
+        signal,
+      );
+      if (signal.aborted) return;
+      onReceipt({
+        kind: "accepted",
+        importId: accepted.import_id,
+        count: items.length,
+      });
+      setSelected([]);
+      setReview(false);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (!submitted) {
+        setProblem("checkFailed");
+        setResult("error");
+        return;
+      }
+      const reason = rejection(error);
+      // A refused replay alone cannot rule out a previous successful admission.
+      if (reason && !pending) onReceipt(undefined);
+      setProblem(reason);
+      if (error instanceof ApiRequestError && error.status === 503) refresh();
+    } finally {
+      active.current = null;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
   return (
     <section
       aria-label={copy.heading}
@@ -83,11 +172,11 @@ export function SecWorkspace() {
         <h3 className="text-sm font-semibold text-ink">{copy.heading}</h3>
         <button
           type="button"
-          className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-muted hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-50"
-          disabled={result === "checking"}
+          className={secondary}
+          disabled={busy || result === "checking"}
           onClick={() => {
-            setResult("checking");
-            setAttempt((current) => current + 1);
+            setProblem(undefined);
+            refresh();
           }}
         >
           {result === "error" ? copy.retry : copy.refresh}
@@ -100,11 +189,98 @@ export function SecWorkspace() {
       >
         <ServiceStatus result={result} />
       </div>
-      <SecSelectedDocuments items={selected} onChange={setSelected} />
-      {result !== null && typeof result === "object" && (
-        <SecCompanySearch
-          selection={documentSelection(selected, result, setSelected)}
-        />
+      {receipt?.kind === "accepted" ? (
+        <div className="mt-4 space-y-2 rounded-xl border border-line bg-surface p-4 text-sm">
+          <div role="status" className="space-y-1">
+            <p className="font-semibold text-success">
+              {copy.accepted} · {receipt.count}
+            </p>
+            <p className="text-muted">{copy.processingHint}</p>
+            <p className="break-all text-xs text-muted">
+              {copy.importId} · <code>{receipt.importId}</code>
+            </p>
+          </div>
+          <button
+            type="button"
+            className={secondary}
+            onClick={() => onReceipt(undefined)}
+          >
+            {copy.another}
+          </button>
+        </div>
+      ) : (
+        items.length > 0 && (
+          <>
+            <SecSelectedDocuments
+              items={items}
+              onChange={reviewing ? undefined : setSelected}
+            />
+            <div className="mt-3 space-y-3 text-sm text-muted">
+              {reviewing && !pending && !busy && <p>{copy.confirmHint}</p>}
+              {pending && !busy && (
+                <p role="alert" className="text-warning">
+                  {copy.uncertain}
+                </p>
+              )}
+              {problem && (
+                <p role="alert" className="text-danger">
+                  {copy[problem]}
+                </p>
+              )}
+              {limits?.availability === "ready" && issue && (
+                <p role="alert" className="text-warning">
+                  {copy.limitsChanged} {copy[issue]}
+                </p>
+              )}
+              <div className="flex flex-wrap justify-end gap-2">
+                {reviewing && !pending && (
+                  <button
+                    type="button"
+                    className={secondary}
+                    disabled={busy}
+                    onClick={() => {
+                      setReview(false);
+                      setProblem(undefined);
+                    }}
+                  >
+                    {copy.editSelection}
+                  </button>
+                )}
+                {reviewing ? (
+                  <button
+                    type="button"
+                    className={primary}
+                    disabled={busy || !!issue}
+                    onClick={confirm}
+                  >
+                    {busy
+                      ? copy.submitting
+                      : pending
+                        ? copy.retryConfirmation
+                        : copy.confirm}
+                  </button>
+                ) : (
+                  !issue && (
+                    <button
+                      type="button"
+                      className={primary}
+                      onClick={() => setReview(true)}
+                    >
+                      {copy.review}
+                    </button>
+                  )
+                )}
+              </div>
+            </div>
+          </>
+        )
+      )}
+      {limits && (
+        <div hidden={reviewing || !!receipt}>
+          <SecCompanySearch
+            selection={documentSelection(selected, limits, setSelected)}
+          />
+        </div>
       )}
     </section>
   );

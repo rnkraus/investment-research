@@ -13,11 +13,15 @@ export function SecSelectedDocuments({
   onChange,
 }: {
   readonly items: Draft;
-  readonly onChange: (items: Draft) => void;
+  readonly onChange?: (items: Draft) => void;
 }) {
   if (!items.length) return null;
   return (
-    <details className="mt-4 rounded-xl border border-accent-deep bg-accent-tint px-3 text-sm text-ink">
+    <details
+      key={onChange ? "edit" : "review"}
+      open={onChange ? undefined : true}
+      className="mt-4 rounded-xl border border-accent-deep bg-accent-tint px-3 text-sm text-ink"
+    >
       <summary className="cursor-pointer rounded py-3 font-semibold focus-visible:outline-2 focus-visible:outline-accent">
         {copy.selected} · {items.length}
       </summary>
@@ -40,32 +44,36 @@ export function SecSelectedDocuments({
                   {source.accession_number}
                 </p>
               </div>
-              <button
-                type="button"
-                className={action}
-                aria-label={[
-                  copy.remove,
-                  company,
-                  source.filename,
-                  source.accession_number,
-                ].join(" ")}
-                onClick={() =>
-                  onChange(items.filter((entry) => entry !== item))
-                }
-              >
-                {copy.remove}
-              </button>
+              {onChange && (
+                <button
+                  type="button"
+                  className={action}
+                  aria-label={[
+                    copy.remove,
+                    company,
+                    source.filename,
+                    source.accession_number,
+                  ].join(" ")}
+                  onClick={() =>
+                    onChange(items.filter((entry) => entry !== item))
+                  }
+                >
+                  {copy.remove}
+                </button>
+              )}
             </li>
           );
         })}
       </ol>
-      <button
-        type="button"
-        className={action + " my-3"}
-        onClick={() => onChange([])}
-      >
-        {copy.clear}
-      </button>
+      {onChange && (
+        <button
+          type="button"
+          className={action + " my-3"}
+          onClick={() => onChange([])}
+        >
+          {copy.clear}
+        </button>
+      )}
     </details>
   );
 }

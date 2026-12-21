@@ -23,6 +23,7 @@ import { archiveCopy, fixtureDefaults } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
 import { monitorProcessingRun, shouldPollProcessing } from "./processing-state";
 import { getLocalPublicationDate } from "./publication-date";
+import type { SecReceipt } from "./sec-confirmation";
 import { SecWorkspace } from "./sec-workspace";
 import { readSourceAttribution } from "./source-attribution";
 import { SourceAttributionFields } from "./source-attribution-fields";
@@ -95,6 +96,8 @@ export function DocumentWorkflow({
   const uploadController = useRef<AbortController | null>(null);
   const monitor = useRef<ReturnType<typeof monitorProcessingRun> | null>(null);
   const [inputMode, setInputMode] = useState<SourceInputMode>("pdf");
+  // Keep the replay key above the panel, which unmounts on close or source change.
+  const [secReceipt, setSecReceipt] = useState<SecReceipt>();
   const [file, setFile] = useState<File>();
   const [text, setText] = useState("");
   const [title, setTitle] = useState<string>(fixtureDefaults.title);
@@ -273,7 +276,9 @@ export function DocumentWorkflow({
         </div>
       </fieldset>
 
-      {isOpen && inputMode === "sec" && <SecWorkspace />}
+      {isOpen && inputMode === "sec" && (
+        <SecWorkspace receipt={secReceipt} onReceipt={setSecReceipt} />
+      )}
       <div
         className={
           inputMode === "sec"

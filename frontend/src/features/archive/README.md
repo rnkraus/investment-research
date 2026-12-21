@@ -19,7 +19,8 @@ PostgreSQL, or parse document content.
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
 | `document-deletion-panel.tsx`   | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
 | `document-workflow.tsx`         | Captures one PDF or pasted-text original and polls its background-processing status.   |
-| `sec-workspace.tsx`             | Shows SEC EDGAR availability and the formats and limits reported by the API.           |
+| `sec-workspace.tsx`             | Checks availability and manages SEC review and confirmation.                           |
+| `sec-confirmation.ts`           | Preserves ordered request identities and distinguishes rejection from lost responses.  |
 | `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
 | `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
 | `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
@@ -66,6 +67,12 @@ primary reports and exhibits independently. **Selected documents** lists the dra
 selection order across companies, filters and pages. Remove individual entries or clear
 the draft there. Closing the panel or switching sources discards this unsubmitted draft.
 Browsing does not submit imports, refresh the archive or change the research scope.
+**Review import** opens the ordered list without submitting it. **Edit selection**
+returns to the draft. **Confirm import** checks readiness and limits again before
+submitting. After an uncertain response, **Retry confirmation** sends the same
+request ID and document order. The page keeps this pending request or the accepted
+import ID across panel closes and source changes. A full reload clears page memory.
+An accepted job continues on the server and may still fail individual file checks.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
 Desktop uses independent, collapsible document and filter sidebars. On narrow screens

@@ -9,6 +9,7 @@ export interface SelectedDocument {
   readonly source: Source;
   readonly company: string;
   readonly form: Filing["form"];
+  readonly sizeBytes: FilingDocument["size_bytes"];
 }
 
 export type Draft = readonly SelectedDocument[];
@@ -22,15 +23,43 @@ const encoder = new TextEncoder();
 const jsonBytes = (value: unknown) =>
   encoder.encode(JSON.stringify(value)).length;
 
+function manifestBytes(items: Draft) {
+  return jsonBytes({
+    request_id: "00000000-0000-4000-8000-000000000000",
+    selections: items.map(({ source }) => source),
+  });
+}
+
+function formatIssue(
+  filename: string,
+  size: FilingDocument["size_bytes"],
+  limits: Limits,
+) {
+  if (/\.html?$/i.test(filename)) {
+    if (!limits.html_max_bytes) return "formatDisabled";
+    if (size == null) return "unknownSize";
+    if (size > limits.html_max_bytes) return "tooLarge";
+  } else if (!/\.pdf$/i.test(filename)) return "formatDisabled";
+  if (size === 0) return "notImportable";
+}
+
+// Only server-approved rows enter the draft. Recheck mutable limits before POST.
+export function confirmationIssue(items: Draft, limits: Limits | null) {
+  if (!items.length || limits?.availability !== "ready") return "readOnly";
+  if (items.length > limits.max_items) return "itemLimit";
+  if (manifestBytes(items) > limits.max_manifest_bytes) return "manifestLimit";
+  for (const { source, sizeBytes } of items) {
+    const issue = formatIssue(source.filename, sizeBytes, limits);
+    if (issue) return issue;
+  }
+}
+
 export function documentSelection(
   items: Draft,
   limits: Limits,
   onChange: (items: Draft) => void,
 ) {
-  const bytes = jsonBytes({
-    request_id: "00000000-0000-4000-8000-000000000000",
-    selections: items.map(({ source }) => source),
-  });
+  const bytes = manifestBytes(items);
 
   function choice(filing: Filing, doc: FilingDocument, company: string) {
     const { cik, accession_number, filing_date, form } = filing;
@@ -63,12 +92,9 @@ export function documentSelection(
           (document_type !== form || filename !== filing.primary_document))
       )
         return "indexChanged";
-      if (/\.html?$/i.test(filename)) {
-        if (!limits.html_max_bytes) return "formatDisabled";
-        if (doc.size_bytes == null) return "unknownSize";
-        if (doc.size_bytes > limits.html_max_bytes) return "tooLarge";
-      } else if (!/\.pdf$/i.test(filename)) return "formatDisabled";
-      if (!doc.importable || doc.size_bytes === 0) return "notImportable";
+      const issue = formatIssue(filename, doc.size_bytes, limits);
+      if (issue) return issue;
+      if (!doc.importable) return "notImportable";
       if (
         items.some(
           ({ source: s }) =>
@@ -96,7 +122,7 @@ export function documentSelection(
         onChange(
           selected
             ? items.filter((item) => item !== selected)
-            : [...items, { source, company, form }],
+            : [...items, { source, company, form, sizeBytes: doc.size_bytes }],
         );
       },
     } as const;

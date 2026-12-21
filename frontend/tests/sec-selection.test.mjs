@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { documentSelection } from "../src/features/archive/sec-selection.ts";
+import {
+  confirmationIssue,
+  documentSelection,
+} from "../src/features/archive/sec-selection.ts";
+import {
+  importRequest,
+  rejection,
+  snapshot,
+} from "../src/features/archive/sec-confirmation.ts";
+import { ApiRequestError } from "../src/lib/api/client.ts";
 
 const limits = {
   availability: "ready",
@@ -49,6 +58,68 @@ function draft(config = limits) {
     choice: (doc, parent = filing) => current().choice(parent, doc, "Example"),
   };
 }
+
+test("recheck the whole draft with the currently advertised limits", () => {
+  const d = draft();
+  d.choice(exhibit).toggle();
+  d.choice(primary).toggle();
+  assert.equal(confirmationIssue(d.items(), limits), undefined);
+  for (const [change, reason] of [
+    [{ availability: "browse_only" }, "readOnly"],
+    [{ availability: "worker_unavailable" }, "readOnly"],
+    [{ html_max_bytes: null }, "formatDisabled"],
+    [{ html_max_bytes: 1023 }, "tooLarge"],
+    [{ max_items: 1 }, "itemLimit"],
+    [{ max_manifest_bytes: 30 }, "manifestLimit"],
+  ]) {
+    assert.equal(
+      confirmationIssue(d.items(), { ...limits, ...change }),
+      reason,
+    );
+  }
+  assert.ok(confirmationIssue([], limits));
+  assert.ok(confirmationIssue(d.items(), null));
+});
+
+test("confirmation snapshots preserve the original order, key and source fields across edits", () => {
+  const d = draft();
+  d.choice(exhibit).toggle();
+  d.choice(primary).toggle();
+  assert.throws(() => snapshot([]));
+  const pending = snapshot(d.items());
+  const first = structuredClone(importRequest(pending));
+  assert.deepEqual(
+    first.selections.map((s) => s.sequence),
+    [3, 1],
+  );
+  assert.deepEqual(Object.keys(first.selections[0]).sort(), [
+    "accession_number",
+    "cik",
+    "document_type",
+    "filename",
+    "filing_date",
+    "sequence",
+  ]);
+  d.items()[0].source.filename = "changed.htm";
+  d.items().reverse();
+  assert.deepEqual(importRequest(pending), first);
+  assert.notEqual(snapshot(d.items()).requestId, first.request_id);
+});
+
+test("ambiguous confirmation outcomes must preserve the original request", () => {
+  const error = (status) => new ApiRequestError("ignored", { status });
+  for (const value of [
+    error(408),
+    error(500),
+    error(503),
+    new TypeError(),
+    new SyntaxError(),
+  ])
+    assert.equal(rejection(value), undefined);
+  assert.equal(rejection(error(409)), "conflict");
+  assert.equal(rejection(error(429)), "capacity");
+  assert.equal(rejection(error(422)), "rejected");
+});
 
 test("preserves order and uses the selected issuer, never the archive path or display metadata", () => {
   const d = draft();
