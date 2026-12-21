@@ -39,6 +39,7 @@ from investment_research.modules.evidence.ports import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.research.citable_unit_contracts import CitableUnitError
 from investment_research.modules.research.contracts import (
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
@@ -206,7 +207,9 @@ class ValidateGeneratedAnswerService:
             source.workspace_id == context.workspace_id
             and source.document_lifecycle_state is DocumentLifecycleState.ACTIVE
             and source.document_current_version_id == source.document_version_id
-            and source.chunk_text == source.structure_block_text
+            and (
+                source.html_binding is not None or source.chunk_text == source.structure_block_text
+            )
             and cls._is_retrieval_candidate_eligible(source, retrieval_run_id)
             and cls._is_temporally_eligible(source)
         )
@@ -479,7 +482,14 @@ class ValidateGeneratedAnswerService:
         """Accept only canonical candidates eligible for their recorded retrieval mode."""
 
         if (
-            source.source_locator_kind not in RESEARCH_LOCATORS
+            (
+                source.source_locator_kind not in RESEARCH_LOCATORS
+                and not (
+                    source.source_locator_kind is SourceLocatorKind.HTML_BLOCK
+                    and source.html_binding is not None
+                    and source.retrieval_mode is RetrievalMode.DUAL_LANE
+                )
+            )
             or source.retrieval_run_id != retrieval_run_id
             or not source.chunk_set_is_active
             or source.chunk_set_lexical_config_version != source.retrieval_lexical_config_version
@@ -530,7 +540,16 @@ class ValidateGeneratedAnswerService:
     ) -> ValidatedEvidenceReference | None:
         """Derive an exact immutable block range only from matching canonical text."""
 
-        if source is None or source.chunk_text != source.structure_block_text:
+        if source is None:
+            return None
+        if source.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
+            if source.html_binding is None:
+                return None
+            try:
+                return source.html_binding.replay(reference)
+            except CitableUnitError:
+                return None
+        if source.chunk_text != source.structure_block_text:
             return None
         if reference.end_character > len(source.chunk_text):
             return None

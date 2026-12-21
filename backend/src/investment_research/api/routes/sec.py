@@ -118,8 +118,21 @@ def _translate_errors() -> Iterator[None]:
 
 
 @router.get("/limits")
-def limits() -> SecImportLimits:
-    return SecImportLimits()
+def limits(services: SecServicesDependency) -> SecImportLimits:
+    if services.delivery is None:
+        return SecImportLimits(availability="browse_only")
+    if not services.delivery.ready():
+        return SecImportLimits(availability="worker_unavailable")
+    return SecImportLimits(availability="ready", html_max_bytes=services.delivery.html_max_bytes)
+
+
+def _require_delivery(services: SecServicesDependency) -> None:
+    if limits(services).availability != "ready":
+        raise ApiError(
+            status_code=503,
+            code=ErrorCode.PROVIDER_UNAVAILABLE,
+            message="SEC import delivery unavailable",
+        )
 
 
 @router.post("/companies/search")
@@ -154,9 +167,10 @@ def filing_documents(
     reference: Annotated[SecFilingReference, BeforeValidator(strict_json(SecFilingReference))],
     services: SecServicesDependency,
 ) -> tuple[SecDocumentView, ...]:
+    policy = limits(services)
     with _translate_errors():
         return tuple(
-            SecDocumentView.from_document(doc)
+            SecDocumentView.from_document(doc, limits=policy)
             for doc in services.filings.list_filing_documents(reference)
         )
 
@@ -168,6 +182,7 @@ def confirm_import(
     context: WorkspaceContextDependency,
 ) -> SecImportAccepted:
     """Commit a confirmed selection. Reuse the same request ID after a lost response."""
+    _require_delivery(services)
     with _translate_errors():
         return SecImportAccepted(import_id=services.confirmation.confirm(context, command))
 
@@ -187,5 +202,6 @@ def retry_import(
     services: SecServicesDependency,
     context: WorkspaceContextDependency,
 ) -> SecImportAccepted:
+    _require_delivery(services)
     with _translate_errors():
         return SecImportAccepted(import_id=services.imports.retry(context, import_id, command))

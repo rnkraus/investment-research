@@ -289,9 +289,10 @@ The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
 The block ID identifies its immutable processing run. Evidence must match
 the block's workspace, version and locator kind. The API locator contains
 the block ID. The enclosing span carries the block-relative range.
-Both page number and absolute plain-text offsets must be null. Retrieval
-and citation access remain restricted to PDF and pasted text pending
-[Step 7 acceptance](17-sec-edgar-implementation-plan.md#block-71--shared-source-locators).
+Both page number and absolute plain-text offsets must be null. The
+[isolated research path](17-sec-edgar-implementation-plan.md#84--isolated-mixed-research)
+accepts a quotation only inside one verified member of a selected chunk.
+The default runtime still restricts retrieval and citations to PDF and pasted text.
 
 Require the exact quoted text at
 the specified half-open code-point range within the cited block. Reject

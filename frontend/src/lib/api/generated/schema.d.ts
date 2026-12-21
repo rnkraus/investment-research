@@ -1162,9 +1162,9 @@ export interface components {
              * @default en
              */
             readonly language: string;
-            readonly media_type: components["schemas"]["OriginalMediaType"];
+            readonly media_type: components["schemas"]["StoredMediaType"];
             /** Original Url */
-            readonly original_url: string;
+            readonly original_url: string | null;
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
             /** Published At */
             readonly published_at?: string | null;
@@ -2455,6 +2455,7 @@ export interface components {
          * @enum {string}
          */
         readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK";
+        readonly StoredMediaType: components["schemas"]["OriginalMediaType"] | "text/html";
         /** SupportWarning[WarningPassage] */
         readonly SupportWarning_WarningPassage_: {
             /** Ordinal */

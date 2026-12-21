@@ -27,6 +27,7 @@ from investment_research.infrastructure.search.postgresql import (
     PostgresDenseCandidateQualifier,
     PostgresLexicalSearch,
 )
+from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
 from investment_research.modules.delivery.ports import OutboxRepository
 from investment_research.modules.documents.persistence import SqlAlchemyDocumentRepository
 from investment_research.modules.documents.ports import (
@@ -289,15 +290,19 @@ def sqlalchemy_provider_operation_unit_of_work(
 def sqlalchemy_research_retrieval_unit_of_work(
     session_factory: SessionFactory,
     *,
+    include_sec_html: bool = False,
     lexical_strategy: Literal["websearch", "weighted_or"] = "websearch",
 ) -> Iterator[ResearchRetrievalUnitOfWork]:
     """Commit one request and its canonically qualified retrieval result atomically."""
 
     with transactional_session(session_factory) as session:
+        mixed = (
+            MixedRetrievalProbe(session, strategy=lexical_strategy) if include_sec_html else None
+        )
         yield SqlAlchemyResearchRetrievalRepositories(
             research=SqlAlchemyResearchRepository(session),
-            lexical_search=PostgresLexicalSearch(session, strategy=lexical_strategy),
-            dense_qualifier=PostgresDenseCandidateQualifier(session),
+            lexical_search=mixed or PostgresLexicalSearch(session, strategy=lexical_strategy),
+            dense_qualifier=mixed or PostgresDenseCandidateQualifier(session),
             retrieval=SqlAlchemyRetrievalRepository(session),
         )
 
@@ -306,6 +311,7 @@ def sqlalchemy_research_retrieval_unit_of_work(
 def sqlalchemy_answer_validation_unit_of_work(
     session_factory: SessionFactory,
     *,
+    include_sec_html: bool = False,
     include_document_attribution: bool = False,
 ) -> Iterator[AnswerValidationUnitOfWork]:
     """Validate canonical evidence and commit its complete answer aggregate atomically."""
@@ -317,6 +323,7 @@ def sqlalchemy_answer_validation_unit_of_work(
             evidence_sources=PostgresCanonicalEvidenceSourceReader(
                 session,
                 include_document_attribution=include_document_attribution,
+                include_sec_html=include_sec_html,
             ),
             _session=session,
         )
@@ -391,13 +398,14 @@ def create_provider_operation_unit_of_work_factory(
 def create_research_retrieval_unit_of_work_factory(
     session_factory: SessionFactory,
     *,
+    include_sec_html: bool = False,
     lexical_strategy: Literal["websearch", "weighted_or"] = "websearch",
 ) -> ResearchRetrievalUnitOfWorkFactory:
     """Bind research-retrieval transaction creation to one process-wide session factory."""
 
     def create_unit_of_work() -> AbstractContextManager[ResearchRetrievalUnitOfWork]:
         return sqlalchemy_research_retrieval_unit_of_work(
-            session_factory, lexical_strategy=lexical_strategy
+            session_factory, lexical_strategy=lexical_strategy, include_sec_html=include_sec_html
         )
 
     return create_unit_of_work
@@ -406,6 +414,7 @@ def create_research_retrieval_unit_of_work_factory(
 def create_answer_validation_unit_of_work_factory(
     session_factory: SessionFactory,
     *,
+    include_sec_html: bool = False,
     include_document_attribution: bool = False,
 ) -> AnswerValidationUnitOfWorkFactory:
     """Bind answer-validation transaction creation to one process-wide session factory."""
@@ -414,6 +423,7 @@ def create_answer_validation_unit_of_work_factory(
         return sqlalchemy_answer_validation_unit_of_work(
             session_factory,
             include_document_attribution=include_document_attribution,
+            include_sec_html=include_sec_html,
         )
 
     return create_unit_of_work

@@ -41,7 +41,12 @@ from investment_research.modules.processing.persistence import (
 class PostgresDocumentCatalogReader:
     """Read one scoped catalog page and its status in a short-lived session."""
 
-    def __init__(self, session_factory: Callable[[], Session]) -> None:
+    def __init__(
+        self, session_factory: Callable[[], Session], *, include_sec_html: bool = False
+    ) -> None:
+        self._media_types = (
+            (*OriginalMediaType, "text/html") if include_sec_html else tuple(OriginalMediaType)
+        )
         self._session_factory = session_factory
 
     def list_current_documents(
@@ -104,7 +109,7 @@ class PostgresDocumentCatalogReader:
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentVersionRow.workspace_id == context.workspace_id,
                 OriginalArtifactRow.workspace_id == context.workspace_id,
-                OriginalArtifactRow.media_type.in_(tuple(OriginalMediaType)),
+                OriginalArtifactRow.media_type.in_(self._media_types),
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
                 *publication_date_predicates(query),
                 *document_selection_predicates(query),

@@ -1,5 +1,6 @@
 """Private SEC chunk publication from committed extraction records."""
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -11,7 +12,7 @@ from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
 )
-from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.html_chunking import (
     HTML_CHUNK_CONFIG,
     HTML_CHUNKER,
@@ -64,6 +65,21 @@ def _verify(db: Session, batch: ChunkSetRow, expected: tuple[HtmlChunk, ...]) ->
         raise SecSourceUnavailableError
 
 
+def process_claimed_html(
+    service: SecHtmlExtractionService, context: WorkspaceContext, run: ProcessingRun
+) -> ProcessingRun | None:
+    """Keep the original job lease through extraction, publication and dense handoff."""
+    if not run.dense_indexing_enabled or run.lease_id is None:
+        raise SecSourceUnavailableError
+    owned = replace(service, claim=run)
+    summary = owned.extract(context, run.id)
+    if summary.status == "REVIEW_REQUIRED":
+        return None
+    if _publish(owned, context, run.id, indexing_lease=run.lease_id) is None:
+        raise SecSourceUnavailableError
+    return run.mark_lexical_ready_for_indexing(lease_id=run.lease_id)
+
+
 def publish_html_chunks(
     service: SecHtmlExtractionService, context: WorkspaceContext, run_id: UUID
 ) -> UUID | None:
@@ -78,7 +94,7 @@ def _publish(
     *,
     indexing_lease: UUID | None,
 ) -> UUID | None:
-    """Only the isolated M1 test harness supplies a lease for the dense handoff."""
+    """Validate the source and atomically publish a complete chunk set."""
     scope = context.workspace_id
     policy = M1_PROCESSING_PROFILE if indexing_lease is not None else M0_0_PROCESSING_PROFILE
     with transactional_session(service.sessions) as db:
@@ -135,15 +151,20 @@ def _publish(
             _verify(db, active, plans)
             return active.id
 
-        # The source lock covers this entire short local attempt. Rollback restores CAPTURED.
+        # Offline callers claim here. A queued job already owns the locked PARSING run.
         now = datetime.now(UTC)
         lease = indexing_lease or uuid4()
-        owned = run.claim_for_processing(
-            lease_id=lease,
-            claimed_at=now,
-            lease_expires_at=now + policy.lease_duration,
-            maximum_attempts=policy.maximum_attempts,
-        )
+        if service.claim is not None:
+            if run != service.claim or run.lease_id != indexing_lease:
+                raise SecSourceUnavailableError
+            owned = run
+        else:
+            owned = run.claim_for_processing(
+                lease_id=lease,
+                claimed_at=now,
+                lease_expires_at=now + policy.lease_duration,
+                maximum_attempts=policy.maximum_attempts,
+            )
         if active is not None:
             if active.processing_run_id == run_id:
                 raise SecSourceUnavailableError

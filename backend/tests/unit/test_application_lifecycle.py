@@ -511,7 +511,7 @@ def test_build_api_container_wires_m1_query_resources(
 
     try:
         retrieval_factory.assert_called_once_with(
-            container.session_factory, lexical_strategy="websearch"
+            container.session_factory, lexical_strategy="websearch", include_sec_html=False
         )
         dependencies = container.retrieve_research_service._m1_query_retrieval
         assert container.query_embedding_provider is fakes.embedding_provider
@@ -763,7 +763,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
 
     try:
         retrieval_factory.assert_called_once_with(
-            container.session_factory, lexical_strategy="weighted_or"
+            container.session_factory, lexical_strategy="weighted_or", include_sec_html=False
         )
         dependencies = container.retrieve_research_service._m1_query_retrieval
         assert dependencies is not None
@@ -771,7 +771,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         assert dependencies.provider_operation_executor is container.provider_operation_executor
         assert_provider_budget(container, reranking_limit=5000)
         factory.assert_called_once_with(
-            container.session_factory, include_document_attribution=True
+            container.session_factory, include_document_attribution=True, include_sec_html=False
         )
         services = container.answer_research_request_service.model_services
         assert services is not None and len(services) == len(ResearchModel) ** 2
@@ -1469,7 +1469,9 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         make_m1_api_settings(tmp_path / "objects", citable_units=True), options=options
     )
     try:
-        factory.assert_called_once_with(container.session_factory, lexical_strategy="websearch")
+        factory.assert_called_once_with(
+            container.session_factory, lexical_strategy="websearch", include_sec_html=False
+        )
         service = container.retrieve_research_service
         selector = service._context_selector
         assert not selector.expand_text_neighbors and not selector.expand_page_context

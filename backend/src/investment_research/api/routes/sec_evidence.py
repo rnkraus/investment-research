@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Response
+from fastapi import APIRouter, Request, Response
 from pydantic import Field
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -14,7 +14,7 @@ from investment_research.api.contracts import (
     EvidenceSpanResult,
     StrictContract,
 )
-from investment_research.api.dependencies import WorkspaceContextDependency
+from investment_research.api.dependencies import WorkspaceContextDependency, get_container
 from investment_research.api.errors import ApiError
 from investment_research.infrastructure.evidence.sec_history import SecCitation, SecCitationHistory
 from investment_research.modules.evidence.application import EvidenceSpanUnavailableError
@@ -89,20 +89,32 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
     )
 
 
-def create_sec_evidence_router(history: SecCitationHistory) -> APIRouter:
+def create_sec_evidence_router(history: SecCitationHistory | None = None) -> APIRouter:
     """Keep the product router closed until SEC HTML activation is approved."""
     router = APIRouter(
         prefix="/api/v1", tags=["evidence"], responses={404: {"model": ErrorResponse}}
     )
 
     def resolve(
-        context: WorkspaceContext, response: Response, reference: UUID, answer_id: UUID | None
+        request: Request,
+        context: WorkspaceContext,
+        response: Response,
+        reference: UUID,
+        answer_id: UUID | None,
     ) -> SecSourceResult:
         try:
+            reader = history
+            if reader is None:
+                container = get_container(request)
+                reader = SecCitationHistory(
+                    container.session_factory,
+                    container.object_storage,
+                    container.resolve_evidence_span_service,
+                )
             source = (
-                history.saved(context, answer_id, reference)
+                reader.saved(context, answer_id, reference)
                 if answer_id is not None
-                else history.incognito(context, reference)
+                else reader.incognito(context, reference)
             )
             response.headers["cache-control"] = "private, no-store"
             response.headers["x-content-type-options"] = "nosniff"
@@ -120,14 +132,18 @@ def create_sec_evidence_router(history: SecCitationHistory) -> APIRouter:
 
     @router.get("/answers/{answer_id}/evidence-spans/{span_id}")
     def saved(
-        answer_id: UUID, span_id: UUID, context: WorkspaceContextDependency, response: Response
+        answer_id: UUID,
+        span_id: UUID,
+        context: WorkspaceContextDependency,
+        response: Response,
+        request: Request,
     ) -> SecSourceResult:
-        return resolve(context, response, span_id, answer_id)
+        return resolve(request, context, response, span_id, answer_id)
 
     @router.get("/incognito/evidence-spans/{reference}")
     def incognito(
-        reference: UUID, context: WorkspaceContextDependency, response: Response
+        reference: UUID, context: WorkspaceContextDependency, response: Response, request: Request
     ) -> SecSourceResult:
-        return resolve(context, response, reference, None)
+        return resolve(request, context, response, reference, None)
 
     return router

@@ -1,4 +1,4 @@
-"""Private, read-only replay of selected mixed retrieval results. No runtime registration."""
+"""Canonical replay of selected mixed retrieval results."""
 
 from collections import defaultdict
 from dataclasses import dataclass
@@ -32,12 +32,20 @@ from investment_research.modules.processing.persistence import (
     ChunkSourceRangeRow,
     StructureBlockRow,
 )
-from investment_research.modules.research.citable_unit_contracts import CitableUnitError
+from investment_research.modules.research.citable_unit_contracts import (
+    M1_5_CITABLE_UNIT_LIMIT,
+    CitableUnitError,
+    CitableUnitLimitDetails,
+    CitableUnitLimitError,
+)
 from investment_research.modules.research.contracts import (
+    AnswerGenerationInput,
+    AnswerGenerationSource,
     CanonicalCandidateSource,
     ResearchRetrievalResult,
     UnvalidatedGeneratedStatement,
 )
+from investment_research.modules.research.focus_selection import trim_for_budget
 from investment_research.modules.research.member_citations import (
     BoundCandidate,
     BoundMember,
@@ -55,25 +63,24 @@ from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 
-def _selected(db: Session, context: WorkspaceContext, result: ResearchRetrievalResult) -> None:
+def selected_members(
+    db: Session, context: WorkspaceContext, run_id: UUID, request_id: UUID
+) -> tuple[BoundCandidate, ...]:
     """Bind the entire selection to persisted rank, request, filters and active versions."""
-    run_id = result.retrieval_run.id
     row = db.scalar(
         select(RetrievalRunRow).where(
             RetrievalRunRow.workspace_id == context.workspace_id,
             RetrievalRunRow.id == run_id,
-            RetrievalRunRow.research_request_id == result.request.id,
+            RetrievalRunRow.research_request_id == request_id,
         )
     )
-    if row is None or result.request.workspace_id != context.workspace_id:
+    if row is None:
         raise CitableUnitError("foreign retrieval")
     run = row.to_domain()
     if (
         run.mode != RetrievalMode.DUAL_LANE
         or not run.embedding_config_version
         or not run.dense_index_config_version
-        or not 0 < len(result.sources) <= (run.context_chunk_limit or 0)
-        or sum(len(s.text) for s in result.sources) > (run.context_character_limit or 0)
     ):
         raise CitableUnitError("invalid retrieval bounds")
     c = RetrievalCandidateRow
@@ -87,7 +94,7 @@ def _selected(db: Session, context: WorkspaceContext, result: ResearchRetrievalR
         .order_by(c.selection_rank)
         .limit(MAX_CONTEXT_CHUNKS + 1)
     ).all()
-    if len(selected) != len(result.sources):
+    if not 0 < len(selected) <= min(MAX_CONTEXT_CHUNKS, run.context_chunk_limit or 0):
         raise CitableUnitError("incomplete retrieval")
     request = DenseQualificationRequest(
         provider_hits=tuple(
@@ -99,17 +106,23 @@ def _selected(db: Session, context: WorkspaceContext, result: ResearchRetrievalR
         dense_index_config_version=run.dense_index_config_version,
     )
     current = MixedRetrievalProbe(db).qualify(context, request)
-    for rank, (candidate, hit, source) in enumerate(
-        zip(selected, current, result.sources, strict=True), 1
+    if len(current) != len(selected) or sum(len(hit.text) for hit in current) > (
+        run.context_character_limit or 0
     ):
-        if (
-            candidate.selection_rank != rank
-            or candidate.id != source.retrieval_candidate_id
-            or candidate.origin not in (RetrievalOrigin.LEXICAL, RetrievalOrigin.DENSE)
-            or hit.model_dump(exclude={"raw_score"})
-            != source.model_dump(exclude={"retrieval_candidate_id"})
+        raise CitableUnitError("incomplete retrieval")
+    sources = []
+    for rank, (candidate, hit) in enumerate(zip(selected, current, strict=True), 1):
+        if candidate.selection_rank != rank or candidate.origin not in (
+            RetrievalOrigin.LEXICAL,
+            RetrievalOrigin.DENSE,
         ):
             raise CitableUnitError("changed candidate")
+        sources.append(
+            CanonicalCandidateSource(
+                retrieval_candidate_id=candidate.id, **hit.model_dump(exclude={"raw_score"})
+            )
+        )
+    return _members(db, context, tuple(sources))
 
 
 def _bind_html(
@@ -153,14 +166,14 @@ def _bind_html(
 
 
 def _members(
-    db: Session, context: WorkspaceContext, result: ResearchRetrievalResult
+    db: Session, context: WorkspaceContext, sources: tuple[CanonicalCandidateSource, ...]
 ) -> tuple[BoundCandidate, ...]:
     r = ChunkSourceRangeRow
     b = StructureBlockRow
     scope = context.workspace_id
     legacy = {
         s.structure_block_id
-        for s in result.sources
+        for s in sources
         if s.source_locator_kind != SourceLocatorKind.HTML_BLOCK
     }
     singles = {
@@ -179,7 +192,7 @@ def _members(
                 b.document_version_id == r.document_version_id,
             ),
         )
-        .where(r.workspace_id == scope, r.chunk_id.in_(s.chunk_id for s in result.sources))
+        .where(r.workspace_id == scope, r.chunk_id.in_(s.chunk_id for s in sources))
         .order_by(r.chunk_id, r.ordinal)
     ):
         grouped[mapping.chunk_id].append(
@@ -187,7 +200,7 @@ def _members(
         )
     by_run: dict[UUID, list[CanonicalCandidateSource]] = defaultdict(list)
     bound: dict[UUID, BoundCandidate] = {}
-    for source in result.sources:
+    for source in sources:
         if source.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
             rows = grouped[source.chunk_id]
             if not rows:
@@ -216,24 +229,62 @@ def _members(
             manifest[ordinal] = entry
         for source in by_run[record.processing_run_id]:
             bound[source.chunk_id] = _bind_html(source, grouped[source.chunk_id], record, manifest)
-    return tuple(bound[s.chunk_id] for s in result.sources)
+    return tuple(bound[s.chunk_id] for s in sources)
 
 
 @dataclass(frozen=True, slots=True)
 class MemberCitationProbe:
     sessions: SessionFactory
 
-    def load(self, context: WorkspaceContext, result: ResearchRetrievalResult) -> MemberCatalog:
+    def build(
+        self, context: WorkspaceContext, retrieval_result: ResearchRetrievalResult
+    ) -> AnswerGenerationInput:
+        """Check the selected batch before handing any HTML to the simulated generator."""
+        sources = retrieval_result.sources
+        if any(s.source_locator_kind == SourceLocatorKind.HTML_BLOCK for s in sources):
+            catalog = self.load(context, retrieval_result, allow_budget_trim=True)
+            if catalog.reduced_coverage:
+                raise CitableUnitLimitError(
+                    "mixed unit budget exceeded",
+                    details=CitableUnitLimitDetails(
+                        kind="unit_count",
+                        observed=M1_5_CITABLE_UNIT_LIMIT + 1,
+                        limit=M1_5_CITABLE_UNIT_LIMIT,
+                    ),
+                )
+        return AnswerGenerationInput(
+            research_request_id=retrieval_result.request.id,
+            question=retrieval_result.request.search_question,
+            sources=tuple(AnswerGenerationSource.model_validate(s.model_dump()) for s in sources),
+        )
+
+    def load(
+        self,
+        context: WorkspaceContext,
+        result: ResearchRetrievalResult,
+        *,
+        allow_budget_trim: bool = False,
+    ) -> MemberCatalog:
         """Read a consistent bounded batch and detach it before support evaluation."""
         try:
             with self.sessions() as db:
                 db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
-                _selected(db, context, result)
+                if result.request.workspace_id != context.workspace_id:
+                    raise CitableUnitError("foreign retrieval")
+                members = selected_members(db, context, result.retrieval_run.id, result.request.id)
+                retained = tuple(m.source for m in members)
+                if allow_budget_trim:
+                    while len(retained) > len(result.sources):
+                        retained = trim_for_budget(
+                            retained, result.retrieval_run.filters.focus_versions
+                        )
+                if retained != result.sources:
+                    raise CitableUnitError("changed candidate")
                 return build_member_catalog(
                     context.workspace_id,
                     result.request.id,
                     result.retrieval_run.id,
-                    _members(db, context, result),
+                    tuple(m for m in members if m.source in retained),
                 )
         except CitableUnitError:
             raise

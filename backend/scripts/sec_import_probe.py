@@ -20,21 +20,22 @@ from celery.contrib.testing.worker import start_worker  # type: ignore[import-un
 from sqlalchemy import select
 from uvicorn import Config, Server
 
-from investment_research.bootstrap import ApiContainer, SecWorkerOptions
+from investment_research.bootstrap import ApiContainer
 from investment_research.infrastructure import sec
 from investment_research.main import create_app
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
 from investment_research.modules.documents.ports import ObjectNotFoundError
-from investment_research.modules.processing.persistence import ProcessingRunRow
+from investment_research.modules.processing.persistence import ChunkRow, ProcessingRunRow
 from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
+    SecHtmlExtractionRow,
     SecImportJobRow,
     SecSourceIssuerRow,
 )
 from investment_research.settings import (
     ApiSettings,
     SecClientSettings,
+    SecRuntimeSettings,
     load_api_settings,
     load_worker_settings,
 )
@@ -51,6 +52,15 @@ PRIMARY = {**REFERENCE, "filename": "report.htm", "sequence": 1, "document_type"
 EXHIBIT = {**REFERENCE, "filename": "letter.pdf", "sequence": 2, "document_type": "EX-99.2"}
 IMPORTS = "/api/v1/sec/imports"
 CLIENT = SecClientSettings(contact_email="research@example.test", max_retries=1)
+GOOD = (
+    b"<html><body><p>Revenue &amp; profit</p><p hidden>omitted</p>"
+    b"<table><tr><td>12%</td></tr></table></body></html>"
+)
+REVIEW = b'<html><body><p style="transform:rotate(30deg)">Check me</p></body></html>'
+MIXED = (
+    ("release.htm", "EX-99.1", GOOD),
+    ("review.htm", "EX-99.3", REVIEW),
+)
 
 
 class OfflineEdgar:
@@ -128,6 +138,26 @@ class OfflineEdgar:
         assert all(response.closed for response in self.responses)
 
 
+class MixedEdgar(OfflineEdgar):
+    def _reply(self, path: str) -> tuple[int, str, bytes]:
+        if path == ROOT + "appendix.pdf":
+            return 200, "application/pdf", self.pdf
+        for name, _, data in MIXED:
+            if path == ROOT + name:
+                return 200, "text/html", data
+        status, media, body = super()._reply(path)
+        if path == INDEX:
+            rows = "".join(
+                f"<tr><td>{seq}</td><td>Test</td><td><a href='{ROOT}{name}'>"
+                f"{name}</a></td><td>{kind}</td><td>{len(data)}</td></tr>"
+                for seq, (name, kind, data) in enumerate(
+                    (*MIXED, ("appendix.pdf", "EX-99.4", self.pdf)), 3
+                )
+            )
+            body = body.replace(b"</table>", rows.encode() + b"</table>")
+        return status, media, body
+
+
 class LocalApi:
     def __init__(self, port: int) -> None:
         self.port = port
@@ -169,7 +199,7 @@ class LocalApi:
 
 @contextmanager
 def local_api(settings: ApiSettings) -> Iterator[tuple[LocalApi, ApiContainer]]:
-    app = create_app(settings, sec=CLIENT)
+    app = create_app(settings)
     server = Server(
         Config(app, host="127.0.0.1", port=0, access_log=False, log_config=None, ws="none")
     )
@@ -200,6 +230,11 @@ def verify(
         baseline = set(session.scalars(documents))
     print("SEC offline: confirming mixed selection and replay", flush=True)
     manifest = {"request_id": str(uuid4()), "selections": [PRIMARY, EXHIBIT]}
+    limits = "/api/v1/sec/limits"
+    assert api.read(limits)["availability"] == "worker_unavailable"
+    api.request(IMPORTS, manifest, 503)
+    repair()
+    assert api.read(limits)["availability"] == "ready"
     first = api.read(IMPORTS, manifest, 202)
     assert api.read(IMPORTS, manifest, 202) == first
     assert not edgar.calls
@@ -291,6 +326,69 @@ def verify(
     assert edgar.calls[HTML] == 0 and edgar.calls[PDF] == 2
 
 
+def verify_mixed(
+    api: LocalApi, container: ApiContainer, edgar: OfflineEdgar, repair: Callable[[], None]
+) -> None:
+    print("SEC offline: mixed HTML and PDF through worker dispatch", flush=True)
+    repair()
+    assert api.read("/api/v1/sec/limits")["enabled_formats"] == ["pdf", "html"]
+    selections = [
+        {**REFERENCE, "filename": name, "sequence": seq, "document_type": kind}
+        for seq, (name, kind, _) in enumerate((*MIXED, ("appendix.pdf", "EX-99.4", edgar.pdf)), 3)
+    ]
+    manifest = {"request_id": str(uuid4()), "selections": selections}
+    accepted = api.read(IMPORTS, manifest, 202)
+    assert api.read(IMPORTS, manifest, 202) == accepted
+    path = IMPORTS + "/" + accepted["import_id"]
+    repair()
+    items = api.wait(path, "status", "COMPLETED")["items"]
+    assert [item["status"] for item in items] == ["CAPTURED"] * 3
+    deadline = monotonic() + 60
+    while True:
+        states = [item["processing_state"] for item in api.read(path)["items"]]
+        if states == ["SEARCHABLE", "FAILED", "SEARCHABLE"]:
+            break
+        if monotonic() >= deadline:
+            raise TimeoutError("Mixed SEC processing did not finish")
+        sleep(0.25)
+    scope = container.identity_context_provider.resolve().workspace_id
+    for selected, item in zip(selections, items, strict=True):
+        assert edgar.calls[ROOT + str(selected["filename"])] == 1
+        version = UUID(item["document_version_id"])
+        with container.session_factory() as session:
+            run = session.scalars(
+                select(ProcessingRunRow).where(
+                    ProcessingRunRow.workspace_id == scope,
+                    ProcessingRunRow.document_version_id == version,
+                )
+            ).one()
+            extraction = session.get(SecHtmlExtractionRow, (scope, run.id))
+            chunks = session.scalars(
+                select(ChunkRow)
+                .where(ChunkRow.processing_run_id == run.id, ChunkRow.workspace_id == scope)
+                .order_by(ChunkRow.ordinal)
+            ).all()
+            if item["position"] == 0:
+                assert extraction and extraction.status.startswith("SUCCESS")
+                assert [c.text for c in chunks] == ["Revenue & profit", "12%"]
+            elif item["position"] == 1:
+                assert extraction and extraction.status == "REVIEW_REQUIRED"
+                assert not chunks and run.error_summary == "SEC HTML requires review"
+            else:
+                assert chunks and extraction is None
+        if item["position"] < 2:
+            api.request(
+                f"/api/v1/documents/{item['document_id']}/versions/{version}/original", expected=404
+            )
+    edgar.verify_closed()
+    ids = [item["document_id"] for item in items]
+    api.read("/api/v1/documents/deletions", {"document_ids": ids, "confirm_permanent": True}, 202)
+    for doc in ids:
+        api.wait(f"/api/v1/documents/{doc}/deletion", "state", "COMPLETED")
+    api.request(path, expected=404)
+    print("SEC offline: mixed processing, review exclusion and purge verified.", flush=True)
+
+
 def main() -> int:
     if os.environ.get("INVESTMENT_RESEARCH_QUEUE_RECOVERY_VERIFICATION") != "1" or not __debug__:
         return 2
@@ -308,22 +406,25 @@ def main() -> int:
     from investment_research.worker import create_worker_application
 
     signal.alarm(180)
-    edgar = OfflineEdgar(Path("/verification-fixture.pdf").read_bytes())
-    options = SecWorkerOptions(CLIENT, DocumentCategory.EARNINGS_BRIEF, api.max_upload_bytes)
-    app, executor = create_worker_application(worker, sec=options)
-    try:
-        with (
-            # A prior queue check deliberately leaves its own cooldown in Redis.
-            patch.object(sec, "_ADMISSION_KEY", "probe:sec:import"),
-            patch.object(sec, "HTTPSConnection", edgar.connection),
-            local_api(api) as (client, container),
-            start_worker(app, pool="solo", perform_ping_check=False, loglevel="ERROR"),
-        ):
-            verify(client, container, edgar, executor.execute_repair)
-    finally:
-        executor.close()
-        app.close()
-        signal.alarm(0)
+    pdf = Path("/verification-fixture.pdf").read_bytes()
+    for runtime, edgar, check in (
+        (SecRuntimeSettings(mode="pdf", client=CLIENT), OfflineEdgar(pdf), verify),
+        (SecRuntimeSettings(mode="test_html", client=CLIENT), MixedEdgar(pdf), verify_mixed),
+    ):
+        configured = worker.model_copy(update={"sec": runtime, "sec_category": "earnings_brief"})
+        app, executor = create_worker_application(configured)
+        try:
+            with (
+                patch.object(sec, "_ADMISSION_KEY", "probe:sec:import"),
+                patch.object(sec, "HTTPSConnection", edgar.connection),
+                local_api(api.model_copy(update={"sec": runtime})) as (client, container),
+                start_worker(app, pool="solo", perform_ping_check=False, loglevel="ERROR"),
+            ):
+                check(client, container, edgar, executor.execute_repair)
+        finally:
+            executor.close()
+            app.close()
+    signal.alarm(0)
     print("SEC offline import, retry, deduplication and purge verified.")
     return 0
 

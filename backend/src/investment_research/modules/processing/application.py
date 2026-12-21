@@ -40,6 +40,7 @@ from investment_research.modules.processing.ports import (
     ProcessingRunIndexer,
     ProcessingUnitOfWorkFactory,
 )
+from investment_research.modules.sec.html_extraction import RUN_PARSER
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
@@ -335,6 +336,8 @@ class ProcessDocumentService:
         original_provider: ProcessingOriginalProvider,
         unit_of_work_factory: ProcessingUnitOfWorkFactory,
         parser_limits: ParserLimits,
+        html_processor: Callable[[WorkspaceContext, ProcessingRun], ProcessingRun | None]
+        | None = None,
         profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
@@ -344,6 +347,7 @@ class ProcessDocumentService:
         self._original_provider = original_provider
         self._unit_of_work_factory = unit_of_work_factory
         self._parser_limits = parser_limits
+        self._html_processor = html_processor
         self._profile = profile
         self._clock = clock
         self._identifier_factory = identifier_factory
@@ -376,6 +380,19 @@ class ProcessDocumentService:
         if lease_id is None:
             raise RuntimeError("claimed processing run has no lease identifier")
         try:
+            if parsing_run.parser_version == RUN_PARSER:
+                if self._html_processor is None:
+                    raise ProcessingParserVersionError
+                published = self._html_processor(context, parsing_run)
+                if published is None:
+                    failed = self._mark_failed(
+                        context,
+                        parsing_run,
+                        NoExtractableTextError(),
+                        error_summary="SEC HTML requires review",
+                    )
+                    return ProcessingAttemptResult(failed, None)
+                return ProcessingAttemptResult(published, lease_id)
             self._require_parser_version(parsing_run)
             with self._original_provider.open_for_processing(
                 context,
@@ -459,6 +476,9 @@ class ProcessDocumentService:
             if current_run is None:
                 raise ProcessingRunUnavailableError("processing run is unavailable")
 
+            if current_run.parser_version == RUN_PARSER and self._html_processor is None:
+                raise ProcessingRunUnavailableError("processing run is unavailable")
+
             if current_run.state in {
                 ProcessingState.LEXICAL_READY,
                 ProcessingState.INDEXING,
@@ -524,7 +544,7 @@ class ProcessDocumentService:
         error: Exception,
         *,
         error_summary: str | None = None,
-    ) -> None:
+    ) -> ProcessingRun:
         """Record a sanitized terminal failure in a fresh transaction."""
 
         lease_id = parsing_run.lease_id
@@ -543,6 +563,7 @@ class ProcessDocumentService:
             )
             if not unit_of_work.processing.update_run(context, failed_run):
                 raise ProcessingRunUnavailableError("processing run is unavailable")
+        return failed_run
 
     def _expire_lease_for_retry(
         self,

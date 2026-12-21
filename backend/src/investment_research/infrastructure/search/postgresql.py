@@ -724,35 +724,7 @@ class PostgresArchiveSearchReader:
         ):
             raise ValueError("hybrid archive lanes require identical eligibility scope")
         with self._session_factory() as session:
-            lexical = (
-                self._read_candidates(
-                    session,
-                    PostgresLexicalSearch(session).ranked_statement(context, query),
-                    LexicalSearchHit,
-                )
-                if query is not None
-                else ()
-            )
-            dense: tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...] = ()
-            if request is not None and request.provider_hits:
-                # Attach the validated provider scores without changing canonical eligibility.
-                loaded = self._read_candidates(
-                    session,
-                    PostgresDenseCandidateQualifier.build_statement(context, request).add_columns(
-                        case(
-                            {item.chunk_id: item.raw_score for item in request.provider_hits},
-                            value=ChunkRow.id,
-                            else_=0.0,
-                        ).label("raw_score")
-                    ),
-                    QualifiedDenseHit,
-                )
-                by_chunk = {item.hit.chunk_id: item for item in loaded}
-                dense = tuple(
-                    by_chunk[item.chunk_id]
-                    for item in request.provider_hits
-                    if item.chunk_id in by_chunk
-                )
+            lexical, dense = self._lanes(session, context, query, request)
             return ArchiveSearchCandidates(
                 lexical=lexical,
                 dense=dense,
@@ -767,6 +739,47 @@ class PostgresArchiveSearchReader:
                     else ()
                 ),
             )
+
+    def _lanes(
+        self,
+        session: Session,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery | None,
+        request: DenseQualificationRequest | None,
+    ) -> tuple[
+        tuple[ArchiveSearchCandidate[LexicalSearchHit], ...],
+        tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...],
+    ]:
+        lexical = (
+            self._read_candidates(
+                session,
+                PostgresLexicalSearch(session).ranked_statement(context, query),
+                LexicalSearchHit,
+            )
+            if query is not None
+            else ()
+        )
+        dense: tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...] = ()
+        if request is not None and request.provider_hits:
+            # Attach the validated provider scores without changing canonical eligibility.
+            loaded = self._read_candidates(
+                session,
+                PostgresDenseCandidateQualifier.build_statement(context, request).add_columns(
+                    case(
+                        {item.chunk_id: item.raw_score for item in request.provider_hits},
+                        value=ChunkRow.id,
+                        else_=0.0,
+                    ).label("raw_score")
+                ),
+                QualifiedDenseHit,
+            )
+            by_chunk = {item.hit.chunk_id: item for item in loaded}
+            dense = tuple(
+                by_chunk[item.chunk_id]
+                for item in request.provider_hits
+                if item.chunk_id in by_chunk
+            )
+        return lexical, dense
 
     @staticmethod
     def _read_candidates[Hit: LexicalSearchHit | QualifiedDenseHit](
@@ -867,9 +880,10 @@ class PostgresArchiveSearchReader:
             CompanySummary.from_company(row.to_domain()) for row in session.scalars(statement)
         )
 
-    @staticmethod
+    _include_sec_html = False
+
     def _find_documents(
-        session: Session, context: WorkspaceContext, filters: RetrievalFilters, term: str
+        self, session: Session, context: WorkspaceContext, filters: RetrievalFilters, term: str
     ) -> tuple[ArchiveDocumentHit, ...]:
         if not term:
             return ()
@@ -899,6 +913,7 @@ class PostgresArchiveSearchReader:
             .where(
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+                true() if self._include_sec_html else OriginalArtifactRow.media_type != "text/html",
                 DocumentVersionRow.title.icontains(term, autoescape=True),
                 *publication_date_predicates(filters),
             )

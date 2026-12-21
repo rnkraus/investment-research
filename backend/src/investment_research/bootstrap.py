@@ -51,7 +51,9 @@ from investment_research.infrastructure.database.outbox_unit_of_work import (
 )
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
+from investment_research.infrastructure.database.sec_chunks import process_claimed_html
 from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
+from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
 from investment_research.infrastructure.database.sec_sources import SecSourceReservations
 from investment_research.infrastructure.database.sec_status import PostgresSecImportMonitor
 from investment_research.infrastructure.database.session import (
@@ -130,9 +132,11 @@ from investment_research.infrastructure.search.pinecone import (
     create_pinecone_dense_retriever,
 )
 from investment_research.infrastructure.search.postgresql import PostgresArchiveSearchReader
+from investment_research.infrastructure.search.sec_lexical import MixedArchiveSearchReader
 from investment_research.infrastructure.sec import SecHttpClient, open_sec_redis
 from investment_research.infrastructure.sec_continuations import RedisSecContinuations
 from investment_research.infrastructure.sec_download import SecOriginalDownloader
+from investment_research.infrastructure.sec_readiness import SecDeliverySignal
 from investment_research.modules.companies.application import CompanyService
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.delivery.dispatch import DispatchCapturedProcessingService
@@ -339,6 +343,7 @@ class SecApiServices:
     filings: SecFilingService
     confirmation: ConfirmSecImportService
     imports: SecImportStatusService
+    delivery: SecDeliverySignal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -423,6 +428,7 @@ class WorkerContainer:
     _resources: ExitStack = field(repr=False, compare=False)
 
     sec_executor: ExecuteSecFilingService | None = None
+    sec_delivery: SecDeliverySignal | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -785,9 +791,10 @@ def _assemble_api_container(
         else "websearch"
     )
     company_reader = PostgresCompanyPriorityReader(database.session_factory)
+    html = settings.sec is not None and settings.sec.permits_html(settings)
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
-            database.session_factory, lexical_strategy=lexical_strategy
+            database.session_factory, lexical_strategy=lexical_strategy, include_sec_html=html
         ),
         search_profile=LexicalSearchProfile(
             lexical_config_version=processing_profile.lexical_config_version,
@@ -828,6 +835,16 @@ def _assemble_api_container(
                 create_sec_admission_factory(database.session_factory)
             ),
             imports=SecImportStatusService(PostgresSecImportMonitor(database.session_factory)),
+            delivery=(
+                None
+                if settings.sec is not None and settings.sec.mode == "browse"
+                else SecDeliverySignal(
+                    redis,
+                    sec,
+                    settings.max_upload_bytes,
+                    html=settings.sec is not None and settings.sec.permits_html(settings),
+                )
+            ),
         )
     return ApiContainer(
         sec=sec_services,
@@ -873,10 +890,12 @@ def _assemble_api_container(
         source_attribution_writer=PostgresDocumentSourceAttributionWriter(database.session_factory),
         document_category_writer=PostgresDocumentCategoryWriter(database.session_factory),
         list_documents_service=ListDocumentsService(
-            catalog=PostgresDocumentCatalogReader(database.session_factory),
+            catalog=PostgresDocumentCatalogReader(database.session_factory, include_sec_html=html),
         ),
         search_archive_service=SearchArchiveService(
-            reader=PostgresArchiveSearchReader(database.session_factory),
+            reader=(MixedArchiveSearchReader if html else PostgresArchiveSearchReader)(
+                database.session_factory
+            ),
             lexical_config_version=processing_profile.lexical_config_version,
             semantic=(
                 ArchiveSemanticRetrieval(
@@ -987,7 +1006,21 @@ def build_worker_container(
             timeout_seconds=settings.processing_timeout_seconds,
             max_request_bytes=settings.max_parser_request_bytes,
         )
+        html_parser = None
+        extraction = None
+        if settings.sec is not None and settings.sec.permits_html(settings):
+            if sec is None or not isinstance(active_parser, HttpDocumentParser):
+                raise ValueError("SEC HTML requires the isolated parser and filing executor")
+            html_parser = active_parser
+            extraction = SecHtmlExtractionService(
+                database.session_factory,
+                object_storage.adapter,
+                html_parser,
+                max_bytes=min(sec.upload_limit, settings.max_parser_request_bytes),
+                max_characters=settings.max_extracted_characters,
+            )
         process_document_service = ProcessDocumentService(
+            html_processor=partial(process_claimed_html, extraction) if extraction else None,
             parser=active_parser,
             original_provider=open_original_service,
             unit_of_work_factory=create_processing_unit_of_work_factory(database.session_factory),
@@ -1074,10 +1107,15 @@ def build_worker_container(
             else dense_index_writer,
         )
         sec_executor = None
+        sec_delivery = None
         if sec is not None:
             if settings.processing_profile != "m1" or sec.upload_limit <= 0:
                 raise ValueError("SEC imports require M1 and a positive upload limit")
             redis = resources.enter_context(open_sec_redis(settings))
+            sec_delivery = SecDeliverySignal(
+                redis, sec.client, sec.upload_limit, html=html_parser is not None
+            )
+            downloader = SecOriginalDownloader(sec.client, redis=redis)
             sessions = database.session_factory
             archive = CaptureDocumentService(
                 object_storage=object_storage.adapter,
@@ -1095,12 +1133,19 @@ def build_worker_container(
                     sessions, SecDownloadLimits(sec.upload_limit, settings.max_parser_request_bytes)
                 ),
                 SecArchiveCapture(
-                    sessions, SecOriginalDownloader(sec.client, redis=redis), archive
+                    sessions,
+                    downloader,
+                    archive,
+                    stager=downloader if html_parser is not None else None,
+                    admitter=html_parser,
+                    character_limit=settings.max_extracted_characters,
                 ),
                 sec.category,
+                allow_html=html_parser is not None,
             )
         return WorkerContainer(
             sec_executor=sec_executor,
+            sec_delivery=sec_delivery,
             _resources=resources,
             settings=settings,
             identity_context_provider=identity_context_provider,

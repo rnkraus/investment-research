@@ -1,10 +1,10 @@
-"""Private SEC and mixed retrieval verification. No runtime registration or evidence issuance."""
+"""SEC retrieval and mixed archive search for isolated acceptance."""
 
 from itertools import groupby
 from uuid import UUID
 
 from sqlalchemy import Select, and_, case, exists, or_, select
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import Session, aliased
 
 from investment_research.modules.documents.domain import RESEARCH_LOCATORS, SourceLocatorKind
 from investment_research.modules.documents.persistence import (
@@ -22,6 +22,7 @@ from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     StructureBlockRow,
 )
+from investment_research.modules.search.archive import ArchiveSearchCandidate
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     LexicalSearchHit,
@@ -33,6 +34,7 @@ from investment_research.modules.sec.persistence import SecDocumentSourceRow, Se
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 from .postgresql import (
+    PostgresArchiveSearchReader,
     PostgresDenseCandidateQualifier,
     PostgresLexicalSearch,
     _weighted_or_query_scope,
@@ -186,7 +188,7 @@ class SecLexicalProbe(PostgresLexicalSearch):
 
 
 class MixedRetrievalProbe(SecLexicalProbe):
-    """Private dual-lane reader. Never register in the runtime unit of work."""
+    """Dual-lane reader restricted to explicit HTML acceptance."""
 
     _locators = (*RESEARCH_LOCATORS, SourceLocatorKind.HTML_BLOCK)
 
@@ -217,3 +219,45 @@ class MixedRetrievalProbe(SecLexicalProbe):
         hits = self._read(statement, context, QualifiedDenseHit)
         by_id = {hit.chunk_id: hit for hit in hits}
         return tuple(by_id[key] for key in scores if key in by_id)
+
+
+class MixedArchiveSearchReader(PostgresArchiveSearchReader):
+    """Attach titles only after both lanes have checked complete HTML membership."""
+
+    _include_sec_html = True
+
+    def _lanes(
+        self,
+        session: Session,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery | None,
+        request: DenseQualificationRequest | None,
+    ) -> tuple[
+        tuple[ArchiveSearchCandidate[LexicalSearchHit], ...],
+        tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...],
+    ]:
+        reader = MixedRetrievalProbe(session)
+        lexical = reader.search(context, query) if query else ()
+        dense = reader.qualify(context, request) if request else ()
+        versions = {hit.document_version_id for hit in lexical} | {
+            hit.document_version_id for hit in dense
+        }
+        rows = {
+            v.id: v
+            for v in session.scalars(
+                select(DocumentVersionRow).where(
+                    DocumentVersionRow.workspace_id == context.workspace_id,
+                    DocumentVersionRow.id.in_(versions),
+                )
+            )
+        }
+
+        def attach[Hit: (LexicalSearchHit, QualifiedDenseHit)](
+            hit: Hit,
+        ) -> ArchiveSearchCandidate[Hit]:
+            version = rows[hit.document_version_id]
+            return ArchiveSearchCandidate(
+                hit=hit, title=version.title, published_at=version.published_at
+            )
+
+        return tuple(attach(hit) for hit in lexical), tuple(attach(hit) for hit in dense)

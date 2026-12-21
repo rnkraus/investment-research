@@ -201,13 +201,53 @@ runner. ADR-0004 records the temporary synthetic-fixture exception and its remov
 implementation and negative-test sequence is maintained in
 [09-m0-implementation-plan.md](./09-m0-implementation-plan.md).
 
+### Local SEC website capability
+
+The base Compose application omits SEC routes. For an explicitly enabled local
+M1 deployment use **one** additional overlay with the existing M1 configuration:
+
+| Overlay | Behavior |
+| --- | --- |
+| [compose.sec-website.yaml](../compose.sec-website.yaml) | API discovery only. No additional worker network or SEC task. |
+| [compose.sec-pdf.yaml](../compose.sec-pdf.yaml) | API discovery and gated PDF confirmation. Adds worker egress for verified SEC downloads. |
+
+These overlays set the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
+`browse` or `pdf`. The default is `off`. Both require a valid
+`INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` for identification. A configured
+address alone never enables SEC. PDF mode also requires an explicit
+`INVESTMENT_RESEARCH_SEC_CATEGORY` of `earnings_brief` or `transcript`.
+This is the worker's archive category, not an inferred SEC form type.
+Keep one consistent worker configuration per local broker. Drain pending
+imports before switching off delivery or changing its category.
+
+The API uses its existing network. Worker egress is not a destination
+firewall. The SEC client constructs permitted targets and enforces the
+shared Redis admission and retry budgets. No SEC requests occur on startup.
+The parser receives no contact settings or external network. The browser
+uses the local API behind the existing Host, Origin and CSRF checks.
+Do not expose a new host port. No overlay authorizes HTML imports.
+
+After a successful delivery sweep the PDF worker refreshes a 60-second
+Redis lease. The API checks the matching contact and upload limit before
+confirmation and selective retry. Loss of Redis or an absent or mismatched
+signal denies new work. This is a recent observation, not a guarantee of
+continuous liveness or SEC availability. A stopped worker may appear ready
+until expiry. PostgreSQL retains confirmed work for recovery. Investigate
+the scheduler, worker and Redis before resubmitting. Reuse the original
+request ID and ordered selection after an uncertain confirmation.
+
 ### Internal SEC HTML admission and extraction
 
 Only the private parser accepts HTML for admission and extraction. The worker must match
 the receipt against the staged transfer before storage. Public uploads,
 catalog filters, original downloads and the existing PDF/text processor
-exclude HTML. The offline capture tests use synthetic originals and a
-recording dispatcher. Do not enable HTML in the product worker yet.
+exclude HTML. Standalone capture tests use a recording dispatcher.
+The [mixed queue test](../backend/scripts/sec_import_probe.py) instead
+dispatches synthetic filings through Celery, the private parser and the
+local acceptance index. Only explicit in-process `test_html` composition in
+the M1 test environment with that index permits the handoff. The process
+mode loader rejects this value. A PDF delivery signal cannot authorize HTML.
+Never enable HTML in a production worker through this test path.
 
 The offline extraction service reads only the original associated with
 the current active workspace version and its SEC binding. Verify the

@@ -29,6 +29,7 @@ from investment_research.api.routes.health import router as health_router
 from investment_research.api.routes.processing import router as processing_router
 from investment_research.api.routes.research import router as research_router
 from investment_research.api.routes.sec import router as sec_router
+from investment_research.api.routes.sec_evidence import create_sec_evidence_router
 from investment_research.bootstrap import build_api_container
 from investment_research.infrastructure.logging import configure_logging
 from investment_research.settings import ApiSettings, SecClientSettings, get_api_settings
@@ -40,6 +41,10 @@ def create_app(
     """Create the API with explicit dependencies and no runtime schema mutation."""
 
     resolved_settings = settings or get_api_settings()
+    if resolved_settings.sec is not None:
+        if sec is not None or resolved_settings.processing_profile != "m1":
+            raise ValueError("Invalid SEC API configuration")
+        sec = resolved_settings.sec.client
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -79,6 +84,10 @@ def create_app(
     application.include_router(health_router)
     if sec is not None:
         application.include_router(sec_router)
+        if resolved_settings.sec is not None and resolved_settings.sec.permits_html(
+            resolved_settings
+        ):
+            application.include_router(create_sec_evidence_router())
     install_openapi(application)
     application.add_middleware(
         RequestBodyLimitMiddleware,

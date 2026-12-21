@@ -379,6 +379,26 @@ class SecClientSettings(BaseModel):
         return value
 
 
+class SecRuntimeSettings(BaseModel):
+    """Local website opt-in, independent from the standalone SEC diagnostics."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+    mode: Literal["browse", "pdf", "test_html"]
+    client: SecClientSettings = Field(repr=False)
+
+    def permits_html(self, settings: ApiSettings | WorkerSettings) -> bool:
+        """Only explicit in-process composition with the isolated M1 index."""
+        if self.mode != "test_html":
+            return False
+        if (
+            settings.environment != "test"
+            or settings.processing_profile != "m1"
+            or settings.acceptance_dense_index_path is None
+        ):
+            raise ValueError("SEC HTML requires isolated M1 acceptance")
+        return True
+
+
 class EmbeddingProviderSettings(BaseModel):
     """Fixed M1 embedding configuration plus one role-specific secret."""
 
@@ -514,6 +534,7 @@ class RerankingProviderSettings(BaseModel):
 class ApiSettings(ObjectStorageSettings):
     """Configuration available to the FastAPI process."""
 
+    sec: SecRuntimeSettings | None = Field(default=None, repr=False)
     processing_profile: ProcessingProfileName = "m1"
     research_profile: ResearchProfileName = "m1"
     rag: RagSettings = Field(default_factory=RagSettings)
@@ -661,6 +682,8 @@ class ApiSettings(ObjectStorageSettings):
 class WorkerSettings(ObjectStorageSettings):
     """Least-privilege configuration available to the Celery worker."""
 
+    sec: SecRuntimeSettings | None = Field(default=None, repr=False)
+    sec_category: Literal["earnings_brief", "transcript"] | None = None
     processing_profile: ProcessingProfileName = "m1"
     parser_endpoint_url: str | None = None
     max_parser_request_bytes: int = Field(

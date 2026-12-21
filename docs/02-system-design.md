@@ -152,13 +152,29 @@ The [offline extraction service](../backend/src/investment_research/infrastructu
 reads the scoped original, verifies its digest and calls private v3 extraction.
 It rechecks the active document, source and run before committing eligible
 structure blocks and their manifest. Review results store diagnostics only.
-Extraction leaves the run captured without producing chunks or index work.
+Standalone extraction leaves the run captured without producing chunks or index work.
 For lexical-only test runs, the separate [HTML publication service](../backend/src/investment_research/infrastructure/database/sec_chunks.py)
 rechecks the staged extraction under the source lock. It commits the new
 active set, [whole-block mappings](adr/0025-sec-html-chunk-mapping.md) and
 lexical-ready state together. Replays compare persisted text and membership
 against the original extraction. The product worker does not call this
-operation and both retrieval lanes continue to exclude HTML.
+operation and the default retrieval lanes continue to exclude HTML.
+
+The isolated M1 queue check also drives this service from a claimed
+`PARSING` run. The worker rechecks the owner and expiry on both sides of
+parser I/O. It publishes the verified blocks' chunk mappings under the
+same lease and hands it to the shared indexing service. The test index
+is local. Redelivery cannot inherit another invocation's lease.
+Review-required extraction stores diagnostics, terminates processing with
+a safe reason and creates no chunks. See [8.3](17-sec-edgar-implementation-plan.md#83--isolated-html-worker-integration).
+
+Only the isolated M1 acceptance configuration connects the mixed search
+readers to research and archive discovery. It checks the complete selected
+batch before simulated generation and reloads canonical mappings for
+validation and persistence. The two scoped source endpoints return inert
+text and verify the retained original. HTML catalog entries have no original
+download URL. See [8.4](17-sec-edgar-implementation-plan.md#84--isolated-mixed-research).
+
 The source check takes the same workspace fence as SEC purge before locking
 the run and its document. Release it during storage and parser I/O. Concurrent
 attempts can parse twice but commit at most one manifest per run. A retry

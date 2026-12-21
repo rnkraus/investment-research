@@ -1508,11 +1508,18 @@
             "type": "string"
           },
           "media_type": {
-            "$ref": "#/components/schemas/OriginalMediaType"
+            "$ref": "#/components/schemas/StoredMediaType"
           },
           "original_url": {
-            "title": "Original Url",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Url"
           },
           "processing": {
             "anyOf": [
@@ -4650,6 +4657,17 @@
         ],
         "title": "SourceLocatorKind",
         "type": "string"
+      },
+      "StoredMediaType": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/OriginalMediaType"
+          },
+          {
+            "const": "text/html",
+            "type": "string"
+          }
+        ]
       },
       "SupportWarning_WarningPassage_": {
         "additionalProperties": false,

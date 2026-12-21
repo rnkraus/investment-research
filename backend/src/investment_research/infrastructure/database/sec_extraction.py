@@ -21,6 +21,7 @@ from investment_research.modules.documents.persistence import (
 from investment_research.modules.documents.ports import ObjectStorage
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import (
+    ProcessingRun,
     ProcessingState,
     StructureBlock,
     StructureBlockType,
@@ -82,13 +83,23 @@ class ExtractionSummary:
 
 
 def _source(
-    session: Session, context: WorkspaceContext, run_id: UUID, *, allow_ready: bool = False
+    session: Session,
+    context: WorkspaceContext,
+    run_id: UUID,
+    *,
+    allow_ready: bool = False,
+    claim: ProcessingRun | None = None,
 ) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None]:
     """Lock the active source and run only for snapshot or publication."""
     scope = context.workspace_id
     # Purge takes the SEC source fence before document and processing rows.
     # Release it before reading storage or starting the parser.
     lock_source_workspace(session, scope)
+    states = [ProcessingState.CAPTURED]
+    if claim is not None:
+        states = [ProcessingState.PARSING]
+    elif allow_ready:
+        states.append(ProcessingState.LEXICAL_READY)
     run = session.scalar(
         select(ProcessingRunRow)
         .where(
@@ -96,15 +107,17 @@ def _source(
             ProcessingRunRow.id == run_id,
             ProcessingRunRow.parser_version == RUN_PARSER,
             ProcessingRunRow.parser_config_version == NORMALIZATION,
-            ProcessingRunRow.state.in_(
-                [ProcessingState.CAPTURED, ProcessingState.LEXICAL_READY]
-                if allow_ready
-                else [ProcessingState.CAPTURED]
-            ),
+            ProcessingRunRow.state.in_(states),
         )
         .with_for_update()
     )
     if run is None:
+        raise SecSourceUnavailableError
+    if claim is not None and (
+        run.to_domain() != claim
+        or claim.lease_expires_at is None
+        or claim.lease_expires_at <= datetime.now(UTC)
+    ):
         raise SecSourceUnavailableError
     version = run.document_version_id
     artifact = session.scalar(
@@ -153,6 +166,7 @@ class SecHtmlExtractionService:
     parser: HtmlExtractor
     max_bytes: int = MAX_HTML
     max_characters: int = 2000000
+    claim: ProcessingRun | None = None
 
     def prepare_for_chunking(
         self, context: WorkspaceContext, run_id: UUID
@@ -171,7 +185,9 @@ class SecHtmlExtractionService:
         allow_ready: bool = False,
     ) -> HtmlProcessingInput | None:
         """Hold source, run and deletion locks through the caller's publication transaction."""
-        original, record = _source(session, context, run_id, allow_ready=allow_ready)
+        original, record = _source(
+            session, context, run_id, allow_ready=allow_ready, claim=self.claim
+        )
         if record is None:
             raise SecSourceUnavailableError
         summary = ExtractionSummary.from_record(record)
@@ -208,7 +224,7 @@ class SecHtmlExtractionService:
 
     def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
         with transactional_session(self.sessions) as session:
-            original, existing = _source(session, context, run_id)
+            original, existing = _source(session, context, run_id, claim=self.claim)
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
         request = ExtractRequest.create(
@@ -232,7 +248,7 @@ class SecHtmlExtractionService:
         if monotonic() >= deadline:
             raise ParserTransportError("SEC extraction deadline exceeded")
         with transactional_session(self.sessions) as session:
-            current, existing = _source(session, context, run_id)
+            current, existing = _source(session, context, run_id, claim=self.claim)
             if current != original:
                 raise SecSourceUnavailableError
             if existing is not None:

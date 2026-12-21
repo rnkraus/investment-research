@@ -14,7 +14,13 @@ prototype and isolated diagnostics. Blocks 6.1.29–33 evaluated the B+
 byte-range approach and stopped after insufficient coverage. Block 6.2
 supersedes that approach with an offline-tested Selectolax extractor.
 The 6.2.2 follow-up passed the three pinned HTML controls with v3.3.
-Block 6.3 admission and capture, persistence and activation remain open.
+Blocks 6.3–6.7 verified isolated HTML capture, extraction and corpus replay.
+Step 7 exercised gated search and citation paths. The original 7.12 baseline
+missed its target. The separately labelled 7.12.1 replay passed. Step 8
+starts with the [website readiness review](#81--website-readiness-review).
+Block 8.2 adds optional local discovery and PDF delivery. Block 8.3 connects
+the isolated M1 HTML worker. The default stack remains unchanged. Product
+HTML processing, SEC research activation and UI are pending.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -34,7 +40,7 @@ before moving on.
 | 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
 | 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
 | 5. Manual import | Prove capture and provenance with synthetic PDFs and exercise bounded HTML transport separately. | Preserve CIK, accession, form, document identity, filing date and available period. Distinguish publication from import. Verify scoped retries without duplicate processing. Record live transport results separately under block 4.16. |
-| 6. HTML text | Verify text blocks against immutable originals under B+. | Prove isolation and exact block replay. Verify a real HTML import in a disposable stack under block 4.16. |
+| 6. HTML text | Bind versioned Selectolax text blocks to immutable originals under ADR-0024. | Prove isolation and exact block replay. Verify a real HTML import in a disposable stack under block 4.16. |
 | 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
 | 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
 | 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
@@ -2143,6 +2149,130 @@ with text. Complete equivalence of the images and text is unverified.
 - Check evidence replay against immutable HTML blocks under ADR-0024. Printed
   page numbers identify review cases only. An image-only fact must remain
   unavailable without a separately approved extraction path.
+
+## Step 8 — Website
+
+### 8.1 — Website readiness review
+
+Baseline before 8.2: trace the committed local application entry points, Compose definitions,
+API contract and UI against the isolated tests. This review changes no runtime
+settings. It does not attest to running containers, credentials or provider
+availability. The M2 reliability and local-only boundaries still apply.
+
+| Boundary | Existing behavior and evidence | Required handoff |
+| --- | --- | --- |
+| Startup and network | [FastAPI](../backend/src/investment_research/main.py) and [Celery](../backend/src/investment_research/worker.py) take explicit SEC options. Default startup supplies neither. [Bootstrap](../backend/src/investment_research/bootstrap.py) requires M1 for both. The base worker has only internal networks. The API also joins frontend. The M1 live overlay adds provider egress to the worker. SEC diagnostic overlays configure separate tools. | 8.2 must coordinate API, task registration, outbox delivery, Redis, contact configuration and bounded SEC connectivity. An API route, M1 profile or contact address alone proves no worker readiness. Keep the parser on its private network. |
+| Discovery and confirmation | [Eight opt-in routes](../backend/src/investment_research/api/routes/sec.py) implement limits, company search and resolution, filing search, document listing, confirmation, status and retry. The default OpenAPI snapshot omits them. [Limits and document hints](../backend/src/investment_research/api/sec_contracts.py) advertise PDF only. | 8.2 and 8.6 need consistent capabilities and an exportable contract without enabling live services during generation. Distinguish disabled, unavailable, browse-only and import-ready states. Do not offer confirmation when delivery is disabled. |
+| Worker and storage | [Execution](../backend/src/investment_research/modules/sec/execution.py) defaults to HTML disabled. Bootstrap supplies neither the staged transfer nor the admission adapter to [capture](../backend/src/investment_research/infrastructure/database/sec_capture.py). The offline path already verifies identity, archives HTML and records a processing intent. | 8.3 must connect admission, capture and actual job handling with the same format policy. Test duplicate delivery, interrupted capture, retries and purge. Keep the 4 MiB HTML bound and per-item rejection before unsupported downloads. |
+| Processing | [Extraction](../backend/src/investment_research/infrastructure/database/sec_extraction.py) and [publication](../backend/src/investment_research/infrastructure/database/sec_chunks.py) exist. The public helper is lexical-only. The lease-based dense handoff is exercised in isolation. | 8.3 must handle the SEC processing profile, withheld blocks, review outcomes, leases, durable indexing and recovery. Do not call the lexical-only helper for a dense run. Capture success alone never means searchable. |
+| Retrieval and evidence | [Default locators](../backend/src/investment_research/modules/documents/domain.py) exclude HTML. Mixed qualification, member-local evidence and saved/temporary reads are tested separately. The [SEC evidence router](../backend/src/investment_research/api/routes/sec_evidence.py) is absent from application startup. The existing [viewer](../frontend/src/features/archive/sec-source.ts) already requests its two paths. | 8.4 must use the scoped mixed candidate and member checks end to end, including answer creation, persistence, incognito expiry and deletion. Widening the locator tuple alone is unsafe. Reuse the inert viewer. Never expose source HTML. |
+| Archive and filters | [Catalog](../backend/src/investment_research/infrastructure/database/document_catalog.py) filters by the PDF/text upload enum. The frontend [guard](../frontend/src/lib/api/response-guards.ts), format filter and document label also assume two formats. | Prepare catalog responses and safe preview behavior **before** 8.6 contract generation. In 8.14 distinguish HTML from pasted text without enabling HTML uploads or raw downloads. Preserve separate filing, reporting and publication dates. Under ADR-0023, SEC issuer metadata alone must not create a reviewed local company assignment. |
+| Recovery | [Status](../backend/src/investment_research/modules/sec/import_contracts.py) needs an import ID. Surviving item positions may have gaps after purge. There is no recent-job list or selection label in the status item. | 8.5 needs scoped rediscovery and safe item labels after reload. Preserve original positions and server retry eligibility. A lost confirmation must reuse the same request ID and ordered selection. Closing the panel does not cancel a committed job. |
+| Workspace | [ResearchWorkspace](../frontend/src/features/archive/research-workspace.tsx) hosts [DocumentWorkflow](../frontend/src/features/archive/document-workflow.tsx) and an archive refresh callback. The import form currently offers PDF and pasted text. | 8.7–8.14 extend this panel through the existing same-origin client. Maintain one selection across filters and pages, independent of chat scope. Browsing and cancellation before confirmation create no archive or indexing work. |
+
+### 8.2 — Local discovery and PDF delivery readiness
+
+The [local runtime modes](04-security-and-operations.md#local-sec-website-capability)
+use the existing M1 API, worker, scheduler and Redis pool. No new service,
+HTML activation, provider request or live test is required. Startup validates
+explicit configuration. The regular application and its generated snapshot
+remain SEC-free when disabled. Export the opt-in contract in 8.6.
+
+| GET /api/v1/sec/limits | Interpretation |
+| --- | --- |
+| Route absent (404) | SEC disabled. Do not treat other HTTP failures as disabled. |
+| `browse_only` | Read discovery metadata and known import status. No import formats. |
+| `worker_unavailable` | PDF mode without a matching recent delivery signal. No import formats. |
+| `ready` | PDF candidates only. Recheck at confirmation and retry. |
+
+Use the server's document hint and refresh availability after a 503.
+The [routes](../backend/src/investment_research/api/routes/sec.py) reject
+unavailable confirmation and retry before calling the respective service.
+Never infer transfer eligibility from a browser filename. Keep independent
+worker verification and per-item rejection of unsupported formats.
+
+The [signal](../backend/src/investment_research/infrastructure/sec_readiness.py)
+expires after two scheduled repair intervals. Only a completed empty or
+target-limited sweep without rejected receipts renews it. A broker failure,
+invalid publication or deadline does not renew it. No import state is stored
+in the signal. The [queue probe](../backend/scripts/sec_import_probe.py)
+checks rejection before the first sweep and acceptance after it using
+synthetic SEC responses. PostgreSQL tests check that denial creates no
+outbox intent. These tests do not contact EDGAR or enable the website UI.
+
+### 8.3 — Isolated HTML worker integration
+
+The [queue verifier](../backend/scripts/verify_queue_recovery.py) first checks
+PDF-only delivery and unsupported HTML rejection. A second application and
+worker pair uses the same queue and local acceptance index with an explicit
+test-only capability. The [probe](../backend/scripts/sec_import_probe.py)
+replaces HTTPS with synthetic responses. Neither Compose overlay nor the
+process mode loader enables HTML. The API reports `html_max_bytes` only for
+the matching ready HTML worker (otherwise null). Require a known, positive
+index size within the smaller of the configured upload bound and 4 MiB.
+The worker independently verifies the selected filing, transfer and receipt.
+
+1. Reuse scoped capture, outbox dispatch and the normal processing claim.
+   The stored parser version selects the private HTML path. A worker without
+   it must refuse the job before claiming or resuming indexing.
+2. Verify active source, run and unexpired ownership before and after parser
+   I/O and at chunk publication. A transient parser failure uses normal
+   processing retries. A stale attempt cannot publish or fail its successor.
+3. Keep the claim through lexical publication and hand the lease to the
+   regular dense indexer. A duplicate delivery gets no ownership by replay.
+   A captured review case retains diagnostics and reports processing
+   `FAILED` with `SEC HTML requires review`, without chunks or vectors.
+4. Require the mixed PDF and HTML positives to reach `SEARCHABLE` in the
+   isolated index, the review case to stay excluded, one download per
+   selected file despite confirmation replay, direct HTML reads denied and
+   successful purge. [PostgreSQL coverage](../backend/tests/integration/test_sec_indexing_postgresql.py)
+   also exercises parser retry and ownership replacement during extraction.
+
+### 8.4 — Isolated mixed research
+
+Only explicit `test_html` composition with the local M1 acceptance index
+enables these reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
+use synthetic HTML, PDF and pasted text with simulated providers.
+
+1. Requalify lexical and dense hits against canonical workspace, filters,
+   version and index configuration. Check ranked membership and extraction
+   manifests together before generation. Apply the existing whole-candidate
+   budget policy if the mixed unit catalog overflows.
+2. The deterministic M1 generator proposes chunk ranges. Resolve each
+   exact quote within one block, rejecting separators and cross-block ranges.
+   Reload the selection before support and in the final answer transaction.
+   A deactivated set cannot produce a citation.
+3. Use the retained answer relationship or a live owner-bound temporary
+   reference for [source reads](../backend/src/investment_research/api/routes/sec_evidence.py).
+   Verify the original and return inert text only. Keep the existing
+   [history and purge checks](../backend/tests/integration/test_sec_history_postgresql.py).
+4. List stored HTML metadata with `original_url: null`. Keep raw downloads,
+   direct uploads and ordinary runtime HTML reads disabled. The generated
+   catalog schema reflects the nullable link. Client handling and external
+   model integration are outside this isolated check.
+
+### Implementation order and gates
+
+| Block | Deliverable | Exit check |
+| --- | --- | --- |
+| 8.2 | Explicit local configuration and capability reporting | Disabled startup remains usable. Inconsistent API/worker settings cannot accept work. No startup SEC requests. Check Host, Origin, CSRF and isolation. |
+| 8.3 | Gated worker and HTML processing integration | Synthetic HTML and PDF through actual dispatch, extraction, indexing and cleanup. Exercise unsupported siblings and review-required outcomes. |
+| 8.4 | Gated research, source and archive reads | Synthetic mixed search with simulated providers, scoped saved and temporary citations, stale-index rejection, safe catalog and deletion. |
+| 8.5 | Recoverable import status | Reload, lost response, partial failure, sparse positions and foreign-workspace denial. |
+| 8.6 | CI and API contract | Verify backend, PostgreSQL, disposable Docker and generated contracts without live dependencies. |
+| 8.7–8.10 | Typed client, workspace entry, company and filing search, document selection | Reject stale responses. Distinguish ordinary pages from incomplete history. Select primary documents and exhibits independently across filings. |
+| 8.11–8.14 | Confirmation, progress, recovery and archive integration | Prevent duplicate submission, preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
+| 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
+
+**8.1 exit.** The above inventory identifies the default exclusions and the
+owners of each missing connection. The focused offline checks cover route
+visibility, status, history, member citations, chunking and evaluation guards.
+The [7.10 lifecycle](#710--offline-sec-research-lifecycle-in-ci) uses simulated
+providers and test routes. The 24-document replay measures scoped lexical
+queries only. Neither authorizes activation. Keep all new paths gated until
+the [ADR-0024 conditions](adr/0024-sec-html-isolation.md#rollout-and-verification)
+and [ADR-0025 rollout](adr/0025-sec-html-chunk-mapping.md#rollout) are met.
+Live SEC access, paid evaluation and product activation require separate approval.
 
 ## Acceptance scenarios
 

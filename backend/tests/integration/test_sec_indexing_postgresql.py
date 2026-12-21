@@ -1,14 +1,20 @@
 """Private HTML handoff through real PostgreSQL accounting and fake vector I/O."""
 
 from collections.abc import Sequence
+from functools import partial
 from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Engine, select
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
-from investment_research.infrastructure.database.sec_chunks import _publish, publish_html_chunks
+from investment_research.infrastructure.database.sec_chunks import (
+    _publish,
+    process_claimed_html,
+    publish_html_chunks,
+)
 from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
 from investment_research.infrastructure.database.session import create_session_factory
 from investment_research.infrastructure.database.unit_of_work import (
@@ -34,12 +40,15 @@ from investment_research.modules.operations.domain import (
 from investment_research.modules.operations.persistence import SqlAlchemyProviderOperationRepository
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessDocumentService,
     ProcessingRetryableError,
     ProcessingRunUnavailableError,
 )
+from investment_research.modules.processing.contracts import ParserLimits
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.persistence import ChunkRow, ProcessingRunRow
+from investment_research.modules.processing.ports import ParserTransportError
 from investment_research.modules.search.application import dense_vector_id
 from investment_research.modules.search.contracts import (
     DenseIndexWriteRequest,
@@ -53,10 +62,79 @@ from investment_research.modules.search.indexing import (
     IndexActiveChunksService,
 )
 from investment_research.modules.search.ports import SearchProviderTransientError
+from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 from tests.integration.test_processing_service_postgresql import RecordingEmbeddingProvider
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser, _capture
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_html_job_rechecks_ownership_and_replays_once(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "dense")
+    run = capture.processing_run_id
+    sessions = create_session_factory(engine)
+    parser = Mock()
+    extraction = SecHtmlExtractionService(sessions, storage, parser)
+    fallback = Mock()
+    original = Mock()
+
+    def worker(enabled: bool) -> ProcessDocumentService:
+        return ProcessDocumentService(
+            parser=fallback,
+            original_provider=original,
+            unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+            parser_limits=ParserLimits(max_pages=10, max_extracted_characters=2000000),
+            profile=M1_PROCESSING_PROFILE,
+            html_processor=partial(process_claimed_html, extraction) if enabled else None,
+        )
+
+    with pytest.raises(ProcessingRunUnavailableError):
+        worker(False).process_attempt(context, run)
+    processor = worker(True)
+    parser.extract.side_effect = ParserTransportError("temporary")
+    with pytest.raises(ProcessingRetryableError):
+        processor.process_attempt(context, run)
+    replacement = uuid4()
+
+    def extract(body: bytes, request: ExtractRequest, *, deadline: float) -> ExtractionResult:
+        result = RestrictedParser().extract(body, request, deadline=deadline)
+        if lost:
+            with sessions.begin() as db:
+                db.execute(
+                    update(ProcessingRunRow)
+                    .where(
+                        ProcessingRunRow.workspace_id == context.workspace_id,
+                        ProcessingRunRow.id == run,
+                    )
+                    .values(lease_id=replacement)
+                )
+        return result
+
+    parser.extract.side_effect = extract
+    if lost:
+        with pytest.raises(SecSourceUnavailableError):
+            processor.process_attempt(context, run)
+        with sessions() as db:
+            assert db.get(SecHtmlExtractionRow, (context.workspace_id, run)) is None
+            assert (
+                db.scalar(select(ProcessingRunRow.lease_id).where(ProcessingRunRow.id == run))
+                == replacement
+            )
+            assert db.scalar(select(ChunkRow).where(ChunkRow.processing_run_id == run)) is None
+    else:
+        first = processor.process_attempt(context, run)
+        assert first.run.attempt_count == 2 and first.run.state == ProcessingState.LEXICAL_READY
+        assert first.owned_indexing_lease_id == first.run.lease_id is not None
+        repeated = processor.process_attempt(context, run)
+        assert repeated.run == first.run and repeated.owned_indexing_lease_id is None
+    assert parser.extract.call_count == 2
+    fallback.parse.assert_not_called()
+    original.open_for_processing.assert_not_called()
 
 
 class PartialIndex:

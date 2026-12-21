@@ -1,6 +1,8 @@
 """Typed application contracts for canonical server-side evidence validation."""
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from hashlib import sha256
 from typing import Final, Literal, Self
 from uuid import UUID
 
@@ -25,9 +27,12 @@ from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
+from investment_research.modules.research.citable_unit_contracts import CitableUnitError
 from investment_research.modules.research.contracts import (
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     M1_STATEMENT_EVIDENCE_LIMIT,
+    CanonicalCandidateSource,
+    UnvalidatedEvidenceReference,
 )
 from investment_research.modules.research.domain import CoverageStatus, QuestionText, StatementText
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
@@ -221,6 +226,56 @@ class OriginalSupportContext(OriginalSupportRange):
         return self
 
 
+@dataclass(frozen=True, slots=True)
+class BoundMember:
+    """One verified whole block, with its location inside a selected candidate."""
+
+    ordinal: int
+    start: int
+    block: StructureBlock = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class BoundCandidate:
+    source: CanonicalCandidateSource = field(repr=False)
+    members: tuple[BoundMember, ...] = field(repr=False)
+    original_sha256: str | None = None
+
+    def replay(self, proposal: UnvalidatedEvidenceReference) -> ValidatedEvidenceReference:
+        """Translate exactly one contained chunk interval into a block-local interval."""
+        left, right = proposal.start_character, proposal.end_character
+        if (
+            proposal.retrieval_candidate_id != self.source.retrieval_candidate_id
+            or not 0 <= left < right <= len(self.source.text)
+            or self.source.text[left:right] != proposal.exact_text
+            or not proposal.exact_text.strip()
+        ):
+            raise CitableUnitError("invalid candidate quote")
+        for member in self.members:
+            block = member.block
+            start, end = left - member.start, right - member.start
+            if not 0 <= start < end <= len(block.text):
+                continue
+            if block.text[start:end] != proposal.exact_text:
+                raise CitableUnitError("invalid block quote")
+            pasted = block.source_locator_kind == SourceLocatorKind.TEXT_PASSAGE
+            return ValidatedEvidenceReference(
+                retrieval_candidate_id=proposal.retrieval_candidate_id,
+                document_id=self.source.document_id,
+                document_version_id=block.document_version_id,
+                structure_block_id=block.id,
+                source_locator_kind=block.source_locator_kind,
+                page_number=block.page_number,
+                source_start_character=block.start_character + start if pasted else None,
+                source_end_character=block.start_character + end if pasted else None,
+                start_character=start,
+                end_character=end,
+                exact_text=proposal.exact_text,
+                text_sha256=sha256(proposal.exact_text.encode()).hexdigest(),
+            )
+        raise CitableUnitError("quote crosses a source boundary")
+
+
 class CanonicalEvidenceSource(ImmutableEvidenceContract):
     """Scoped canonical state needed to revalidate one retrieved candidate."""
 
@@ -232,6 +287,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     selection_rank: int | None = Field(default=None, ge=1)
     chunk_id: UUID
     chunk_text: str = Field(min_length=1, max_length=100_000)
+    html_binding: BoundCandidate | None = Field(default=None, exclude=True, repr=False)
     chunk_set_is_active: bool
     chunk_set_lexical_config_version: ConfigurationVersion
     processing_state: ProcessingState

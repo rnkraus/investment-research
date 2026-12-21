@@ -187,7 +187,13 @@ class DocumentCatalogEntry(DocumentListEntry):
     """Current metadata with a safe status snapshot and authorized original route."""
 
     processing: ProcessingRunResult | None
-    original_url: str
+    original_url: str | None
+
+    @model_validator(mode="after")
+    def require_safe_original_url(self) -> Self:
+        if (self.media_type == "text/html") != (self.original_url is None):
+            raise ValueError("only HTML documents must omit the original URL")
+        return self
 
 
 class DocumentCatalogPage(StrictContract):

@@ -89,5 +89,5 @@ class ExecuteOutboxRepairService:
     repair_service: RepairOutboxService
     identity_context_provider: IdentityContextProvider
 
-    def execute_repair(self) -> None:
-        self.repair_service.repair(self.identity_context_provider.resolve())
+    def execute_repair(self) -> OutboxRepairResult:
+        return self.repair_service.repair(self.identity_context_provider.resolve())
