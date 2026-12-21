@@ -184,8 +184,9 @@ class PostgresLexicalSearch:
                 return self.build_weighted_or_statement(context, query, terms)
         return self.build_statement(context, query, use_disjunction=strategy == "plain_or")
 
-    @staticmethod
+    @classmethod
     def build_statement(
+        cls,
         context: WorkspaceContext,
         query: LexicalSearchQuery,
         *,
@@ -202,16 +203,16 @@ class PostgresLexicalSearch:
         raw_score = func.ts_rank_cd(ChunkRow.search_vector, text_query).label("raw_score")
 
         return (
-            PostgresLexicalSearch._eligible_chunks(context, query)
+            cls._eligible_chunks(context, query)
             .add_columns(raw_score)
             .where(ChunkRow.search_vector.bool_op("@@")(text_query), raw_score > 0)
             .order_by(raw_score.desc(), ChunkRow.id.asc())
             .limit(query.candidate_limit)
         )
 
-    @staticmethod
+    @classmethod
     def build_weighted_or_statement(
-        context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
+        cls, context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
     ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
         """Rank partial chunk matches with IDF from the same eligible scope."""
         if not 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT or len(set(terms)) != len(terms):
@@ -224,7 +225,7 @@ class PostgresLexicalSearch:
             )
             for term in terms
         )
-        eligible = PostgresLexicalSearch._eligible_chunks(context, query)
+        eligible = cls._eligible_chunks(context, query)
         # Reuse the same eligible matches for frequencies and ranking, without materializing text.
         scoped_matches = (
             eligible.with_only_columns(
@@ -271,9 +272,11 @@ class PostgresLexicalSearch:
             order_weighted_or_joins=query.filters == RetrievalFilters()
         )
 
-    @staticmethod
+    _locators: tuple[SourceLocatorKind, ...] = RESEARCH_LOCATORS
+
+    @classmethod
     def _eligible_chunks(
-        context: WorkspaceContext, query: LexicalSearchQuery
+        cls, context: WorkspaceContext, query: LexicalSearchQuery | DenseQualificationRequest
     ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str]]:
         statement = (
             select(
@@ -310,7 +313,7 @@ class PostgresLexicalSearch:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
-                    StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
+                    StructureBlockRow.source_locator_kind.in_(cls._locators),
                 ),
             )
             .join(

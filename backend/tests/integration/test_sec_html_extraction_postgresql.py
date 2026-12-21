@@ -39,6 +39,10 @@ from investment_research.modules.documents.domain import DocumentCategory, Sourc
 from investment_research.modules.documents.persistence import OriginalArtifactRow
 from investment_research.modules.evidence.persistence import EvidenceSpanRow
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.application import (
+    M0_0_PROCESSING_PROFILE,
+    M1_PROCESSING_PROFILE,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ProcessingRunRow,
@@ -120,6 +124,9 @@ def _capture(
         unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
         max_upload_bytes=4096,
         processing_dispatcher=RecordingProcessingDispatcher(),
+        processing_profile=M1_PROCESSING_PROFILE
+        if scenario == "dense"
+        else M0_0_PROCESSING_PROFILE,
     )
     staged = fixture.SyntheticHtml()
     style = ' style="transform:rotate(30deg)"' if scenario == "review" else ""
@@ -130,10 +137,11 @@ def _capture(
         if scenario == "partial"
         else ""
     )
+    extra = "<p>📊 Operating margins grew.</p>" if scenario in ("lexical", "dense") else ""
     body = (
         (
             f"<html><body><p{style}>Revenue &amp; profit</p><p hidden>omitted</p>"
-            f"{images}<table><tr><td></td><td>12%</td></tr></table></body></html>"
+            f"{extra}{images}<table><tr><td></td><td>12%</td></tr></table></body></html>"
         )
         .encode()
         .ljust(2048, b" ")

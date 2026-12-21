@@ -1855,13 +1855,66 @@ offline CI probe also checks publication and purge. Live mode remains
 capture and extraction only. This gate establishes no retrieval quality
 or answer accuracy.
 
+#### Block 7.4 — Private PostgreSQL lexical verification
+
+The [SEC probe](../backend/src/investment_research/infrastructure/search/sec_lexical.py)
+uses the existing web search, plain OR and weighted OR ranking paths.
+It narrows eligibility to HTML with matching source, original, extraction
+and processing profiles before scoring. The candidate limit counts chunks.
+The same SQL snapshot expands only the ranked chunks and checks ordered
+membership, contiguous block ordinals and exact text slices. A missing or
+inconsistent mapping fails the read. The first pointer is never evidence.
+
+[PostgreSQL tests](../backend/tests/integration/test_sec_lexical_postgresql.py)
+cover workspace and filter boundaries, publication days, public availability,
+capture cutoffs, version replacement, deactivation, deletion and incomplete
+mappings. Known dates are synthetic. An unknown publication or availability
+time excludes a version when the corresponding filter is requested.
+The probe has no runtime registration. Production lexical and dense retrieval
+still exclude HTML. Member-level evidence and quote validation remain in 7.7.
+
+#### Block 7.5 — Private dense indexing verification
+
+Only the [synthetic PostgreSQL harness](../backend/tests/integration/test_sec_indexing_postgresql.py)
+supplies an indexing lease to the [publication transaction](../backend/src/investment_research/infrastructure/database/sec_chunks.py).
+It uses the M1 lexical, embedding and dense index versions with the HTML
+parser and chunker. The ordinary publication entry point stays lexical-only.
+No worker, external provider or product retrieval path is enabled for HTML.
+
+The existing indexing service embeds one input per canonical chunk.
+The fake provider checks the committed reservation from another transaction
+before each call, including retries. A zero budget prevents provider work.
+A lost write acknowledgement repeats the same upsert without re-embedding.
+If a vector remains missing at the visibility deadline, the run stays in
+indexing. A new execution reserves another embedding attempt, rebuilds the
+same vector IDs and checks visibility before marking the run searchable.
+Replaying a completed run issues no calls. This verifies recovery during
+indexing only. Ongoing drift detection after completion remains under
+[ADR-0010](adr/0010-transactional-outbox-and-reconciliation.md).
+
+#### Block 7.6 — Private mixed retrieval
+
+The [mixed reader](../backend/src/investment_research/infrastructure/search/sec_lexical.py)
+ranks PDF, pasted text and SEC HTML together under shared eligibility
+filters. Dense IDs require a searchable run and matching embedding and
+index versions. Both lanes check the ordered HTML mapping before returning
+text. Legacy chunks must equal their single block. Only the test unit of
+work installs this reader.
+
+The [PostgreSQL probe](../backend/tests/integration/test_sec_hybrid_postgresql.py)
+uses synthetic sources and fake providers. It exercises deduplication,
+reranking, Luna pointwise selection, rejection of a missing dense-only
+mapping and invalidation during reranking. A deterministic period
+follow-up inherits the selected HTML document and focus. Replacing the
+selection with a PDF clears the inherited focus and excludes stale HTML
+hits. A standalone table cell reaches ranking as literal text only.
+This checks retrieval inputs and selection, not financial interpretation,
+model accuracy, saved conversations or citation validity.
+
 #### Remaining sequence and gates
 
 | Block | Deliverable and check |
 | --- | --- |
-| 7.4 | Verify scoped lexical search, filters, version and time eligibility. |
-| 7.5 | Verify embedding reservations, deterministic index identities, retries and reconciliation with fake providers. |
-| 7.6 | Exercise mixed-format retrieval, reranking and follow-ups without inferring ambiguous table relationships. |
 | 7.7 | Verify manifest binding, exact quote replay, repeated text, Unicode, exclusions and independent support decisions. |
 | 7.8 | Cover saved and incognito answers, historical access, reprocessing, stale hits, deletion and purge. |
 | 7.9 | Resolve authorized sources as typed text with bounded context and omissions. Deny direct HTML access. |

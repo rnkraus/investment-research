@@ -1,4 +1,4 @@
-"""Private, lexical-only SEC publication from committed extraction records."""
+"""Private SEC chunk publication from committed extraction records."""
 
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -7,7 +7,10 @@ from sqlalchemy import insert, select
 from sqlalchemy.orm import Session
 
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
+from investment_research.modules.processing.application import (
+    M0_0_PROCESSING_PROFILE,
+    M1_PROCESSING_PROFILE,
+)
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.html_chunking import (
     HTML_CHUNK_CONFIG,
@@ -65,7 +68,19 @@ def publish_html_chunks(
     service: SecHtmlExtractionService, context: WorkspaceContext, run_id: UUID
 ) -> UUID | None:
     """Publish a staged run once. No external I/O, dispatch or dense indexing."""
+    return _publish(service, context, run_id, indexing_lease=None)
+
+
+def _publish(
+    service: SecHtmlExtractionService,
+    context: WorkspaceContext,
+    run_id: UUID,
+    *,
+    indexing_lease: UUID | None,
+) -> UUID | None:
+    """Only the isolated M1 test harness supplies a lease for the dense handoff."""
     scope = context.workspace_id
+    policy = M1_PROCESSING_PROFILE if indexing_lease is not None else M0_0_PROCESSING_PROFILE
     with transactional_session(service.sessions) as db:
         source = service.load_chunk_input(db, context, run_id, allow_ready=True)
         if source is None:
@@ -86,7 +101,15 @@ def publish_html_chunks(
         if (
             run.chunker_version != HTML_CHUNKER
             or run.chunking_config_version != HTML_CHUNK_CONFIG
-            or run.dense_indexing_enabled
+            or run.dense_indexing_enabled != (indexing_lease is not None)
+            or (
+                indexing_lease is not None
+                and (
+                    run.embedding_config_version != policy.embedding_config_version
+                    or run.dense_index_config_version != policy.dense_index_config_version
+                    or run.lexical_config_version != policy.lexical_config_version
+                )
+            )
         ):
             raise SecSourceUnavailableError
         plans = build_html_chunks(source)
@@ -102,7 +125,8 @@ def publish_html_chunks(
         ).one_or_none()
         if run.state == ProcessingState.LEXICAL_READY:
             if (
-                active is None
+                run.lease_id != indexing_lease
+                or active is None
                 or active.processing_run_id != run_id
                 or active.chunker_version != HTML_CHUNKER
                 or active.chunking_config_version != HTML_CHUNK_CONFIG
@@ -113,8 +137,7 @@ def publish_html_chunks(
 
         # The source lock covers this entire short local attempt. Rollback restores CAPTURED.
         now = datetime.now(UTC)
-        lease = uuid4()
-        policy = M0_0_PROCESSING_PROFILE
+        lease = indexing_lease or uuid4()
         owned = run.claim_for_processing(
             lease_id=lease,
             claimed_at=now,
@@ -177,5 +200,9 @@ def publish_html_chunks(
         completed = datetime.now(UTC)
         if owned.lease_expires_at is None or completed >= owned.lease_expires_at:
             raise SecSourceUnavailableError
-        row.apply_state(owned.mark_lexical_ready(lease_id=lease, completed_at=completed))
+        row.apply_state(
+            owned.mark_lexical_ready_for_indexing(lease_id=lease)
+            if indexing_lease is not None
+            else owned.mark_lexical_ready(lease_id=lease, completed_at=completed)
+        )
         return batch.id

@@ -1,0 +1,219 @@
+"""Private SEC and mixed retrieval verification. No runtime registration or evidence issuance."""
+
+from itertools import groupby
+from uuid import UUID
+
+from sqlalchemy import Select, and_, case, exists, or_, select
+from sqlalchemy.orm import aliased
+
+from investment_research.modules.documents.domain import RESEARCH_LOCATORS, SourceLocatorKind
+from investment_research.modules.documents.persistence import (
+    DocumentRow,
+    DocumentVersionRow,
+    OriginalArtifactRow,
+)
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
+from investment_research.modules.processing.persistence import (
+    ChunkRow,
+    ChunkSetRow,
+    ChunkSourceRangeRow,
+    ProcessingRunRow,
+    StructureBlockRow,
+)
+from investment_research.modules.search.contracts import (
+    DenseQualificationRequest,
+    LexicalSearchHit,
+    LexicalSearchQuery,
+    QualifiedDenseHit,
+)
+from investment_research.modules.sec.html_extraction import NORMALIZATION, PARSER, RUN_PARSER
+from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.modules.sec.sources import SecSourceUnavailableError
+
+from .postgresql import (
+    PostgresDenseCandidateQualifier,
+    PostgresLexicalSearch,
+    _weighted_or_query_scope,
+)
+
+
+class SecLexicalProbe(PostgresLexicalSearch):
+    """Apply the shared eligibility and ranking rules to staged HTML only."""
+
+    _locators: tuple[SourceLocatorKind, ...] = (SourceLocatorKind.HTML_BLOCK,)
+
+    @classmethod
+    def _eligible_chunks(
+        cls, context: WorkspaceContext, query: LexicalSearchQuery | DenseQualificationRequest
+    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str]]:
+        extraction = SecHtmlExtractionRow
+        original = OriginalArtifactRow
+        source = SecDocumentSourceRow
+        # Keep HTML-only joins out of the PDF/text branch and score one shared pool.
+        html_source = exists().where(
+            extraction.workspace_id == ChunkRow.workspace_id,
+            extraction.document_version_id == ChunkRow.document_version_id,
+            extraction.processing_run_id == ChunkRow.processing_run_id,
+            original.workspace_id == ChunkRow.workspace_id,
+            original.document_version_id == ChunkRow.document_version_id,
+            source.workspace_id == ChunkRow.workspace_id,
+            source.document_version_id == ChunkRow.document_version_id,
+            source.document_id == DocumentRow.id,
+            ProcessingRunRow.parser_version == RUN_PARSER,
+            ProcessingRunRow.parser_config_version == NORMALIZATION,
+            ProcessingRunRow.chunker_version == HTML_CHUNKER,
+            ProcessingRunRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            ChunkSetRow.chunker_version == HTML_CHUNKER,
+            ChunkSetRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            extraction.status.in_(("SUCCESS", "SUCCESS_WITH_WARNINGS")),
+            extraction.parser_version == PARSER,
+            extraction.normalization_version == NORMALIZATION,
+            extraction.original_sha256 == original.checksum_sha256,
+            original.media_type == "text/html",
+            original.checksum_sha256 == DocumentVersionRow.content_sha256,
+            source.html_policy == "sec-html-v1",
+            source.original_sha256 == original.checksum_sha256,
+            source.size_bytes == original.byte_size,
+        )
+        return (
+            super()
+            ._eligible_chunks(context, query)
+            .where(
+                or_(
+                    and_(
+                        StructureBlockRow.source_locator_kind == SourceLocatorKind.HTML_BLOCK,
+                        html_source,
+                    ),
+                    and_(
+                        StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
+                        ProcessingRunRow.chunker_version != HTML_CHUNKER,
+                        ChunkRow.text == StructureBlockRow.text,
+                    ),
+                )
+            )
+        )
+
+    def search(
+        self, context: WorkspaceContext, query: LexicalSearchQuery
+    ) -> tuple[LexicalSearchHit, ...]:
+        """Limit chunks before expanding ranges, all within one PostgreSQL snapshot."""
+        return self._read(self.ranked_statement(context, query), context, LexicalSearchHit)
+
+    def _read[Hit: (LexicalSearchHit, QualifiedDenseHit)](
+        self,
+        statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+        context: WorkspaceContext,
+        model: type[Hit],
+    ) -> tuple[Hit, ...]:
+        ranked = statement.subquery()
+        hit = ranked.c
+        member = ChunkSourceRangeRow
+        block = aliased(StructureBlockRow)
+        mapped = (
+            select(
+                ranked,
+                member.ordinal,
+                member.chunk_start,
+                member.chunk_end,
+                block.id,
+                block.ordinal.label("block_position"),
+                block.text,
+                block.source_locator_kind,
+            )
+            .select_from(ranked)
+            .outerjoin(
+                member,
+                and_(
+                    member.workspace_id == context.workspace_id,
+                    member.chunk_id == hit.id,
+                    member.document_version_id == hit.document_version_id,
+                ),
+            )
+            .outerjoin(
+                block,
+                and_(
+                    block.workspace_id == member.workspace_id,
+                    block.id == member.structure_block_id,
+                    block.processing_run_id == member.processing_run_id,
+                    block.document_version_id == member.document_version_id,
+                ),
+            )
+            .order_by(hit.raw_score.desc(), hit.id, member.ordinal)
+        )
+        with _weighted_or_query_scope(self._session, statement):
+            rows = self._session.execute(mapped).all()
+        results: list[Hit] = []
+        for _, group in groupby(rows, key=lambda row: row[0]):
+            parts = list(group)
+            key, doc, version, first, kind, page, text, score = parts[0][:8]
+            if kind != SourceLocatorKind.HTML_BLOCK:
+                if len(parts) != 1 or parts[0][8] is not None:
+                    raise SecSourceUnavailableError
+            else:
+                first_position = parts[0].block_position
+                end = 0
+                for index, row in enumerate(parts):
+                    ordinal, start, stop, identity, position, value, locator = row[8:]
+                    if (
+                        ordinal != index
+                        or locator != SourceLocatorKind.HTML_BLOCK
+                        or (index == 0 and identity != first)
+                        or position != first_position + index
+                        or start != end + bool(index)
+                        or (index and text[end:start] not in (" ", "\n", "\t"))
+                        or text[start:stop] != value
+                        or stop > len(text)
+                    ):
+                        raise SecSourceUnavailableError
+                    end = stop
+                if end != len(text):
+                    raise SecSourceUnavailableError
+            results.append(
+                model(
+                    chunk_id=key,
+                    document_id=doc,
+                    document_version_id=version,
+                    structure_block_id=first,
+                    source_locator_kind=kind,
+                    page_number=page,
+                    text=text,
+                    raw_score=float(score),
+                )
+            )
+        return tuple(results)
+
+
+class MixedRetrievalProbe(SecLexicalProbe):
+    """Private dual-lane reader. Never register in the runtime unit of work."""
+
+    _locators = (*RESEARCH_LOCATORS, SourceLocatorKind.HTML_BLOCK)
+
+    def current_document_version_ids(
+        self, context: WorkspaceContext, document_ids: tuple[UUID, ...]
+    ) -> tuple[UUID, ...]:
+        return PostgresDenseCandidateQualifier(self._session).current_document_version_ids(
+            context, document_ids
+        )
+
+    def qualify(
+        self, context: WorkspaceContext, request: DenseQualificationRequest
+    ) -> tuple[QualifiedDenseHit, ...]:
+        """Resolve only eligible returned IDs, preserving provider order and signed scores."""
+        if not request.provider_hits:
+            return ()
+        scores = {hit.chunk_id: hit.raw_score for hit in request.provider_hits}
+        statement = (
+            self._eligible_chunks(context, request)
+            .where(
+                ChunkRow.id.in_(scores.keys()),
+                ProcessingRunRow.state == ProcessingState.SEARCHABLE,
+                ProcessingRunRow.embedding_config_version == request.embedding_config_version,
+                ProcessingRunRow.dense_index_config_version == request.dense_index_config_version,
+            )
+            .add_columns(case(scores, value=ChunkRow.id).label("raw_score"))
+        )
+        hits = self._read(statement, context, QualifiedDenseHit)
+        by_id = {hit.chunk_id: hit for hit in hits}
+        return tuple(by_id[key] for key in scores if key in by_id)
