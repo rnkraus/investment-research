@@ -2182,7 +2182,7 @@ The [local runtime modes](04-security-and-operations.md#local-sec-website-capabi
 use the existing M1 API, worker, scheduler and Redis pool. No new service,
 HTML activation, provider request or live test is required. Startup validates
 explicit configuration. The regular application and its generated snapshot
-remain SEC-free when disabled. Export the opt-in contract in 8.6.
+omit SEC routes when disabled. See the [optional contract](#86--offline-contract-and-ci).
 
 | GET /api/v1/sec/limits | Interpretation |
 | --- | --- |
@@ -2281,6 +2281,24 @@ and never contact EDGAR, enqueue work or consume a retry.
 See the PostgreSQL tests for [reload and replay](../backend/tests/integration/test_sec_routes_postgresql.py),
 [ordering](../backend/tests/integration/test_sec_import_status_postgresql.py) and
 [purge](../backend/tests/integration/test_sec_purge_postgresql.py).
+
+### 8.6 — Offline contract and CI
+
+The [exporter](../backend/scripts/export_openapi.py) generates a separate
+`sec-openapi.json` from the SEC and evidence routers. It describes nine
+discovery and import operations plus two isolated HTML evidence reads.
+Generated types describe possible responses. Runtime limits and server
+authorization still determine which operations are available.
+
+The [contract test](../backend/tests/unit/test_openapi_contract.py) compares
+the optional paths and schemas with the actual application configurations.
+CI checks both snapshots and both TypeScript declarations using the
+[developer commands](development.md#update-api-contracts). PostgreSQL tests
+exercise scoped replay, retrieval, evidence and purge. The offline Docker
+[queue probe](../backend/scripts/sec_import_probe.py) also checks recent
+jobs, partial results, catalog download restrictions and removal after purge.
+Each worker application registers its own processing executor so the HTML
+test worker cannot inherit a PDF-only handler from an earlier application.
 
 ### Implementation order and gates
 

@@ -4,11 +4,31 @@ import argparse
 import json
 from pathlib import Path
 
+from fastapi.openapi.utils import get_openapi
+
+from investment_research import __version__
+from investment_research.api.routes.sec import router as sec_router
+from investment_research.api.routes.sec_evidence import create_sec_evidence_router
 from investment_research.main import create_app
 from investment_research.settings import ApiSettings
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_OUTPUT = REPOSITORY_ROOT / "frontend/src/lib/api/generated/openapi.json"
+SEC_OUTPUT = DEFAULT_OUTPUT.with_name("sec-openapi.json")
+
+
+def render_sec_openapi() -> str:
+    """Describe optional capabilities without constructing clients or starting a runtime."""
+    schema = get_openapi(
+        title="Investment Research Archive - optional SEC endpoints",
+        version=__version__,
+        description=(
+            "Discovery and import require SEC configuration. HTML evidence routes require "
+            "isolated HTML acceptance. Check runtime availability before submitting imports."
+        ),
+        routes=[*sec_router.routes, *create_sec_evidence_router().routes],
+    )
+    return f"{json.dumps(schema, indent=2, sort_keys=True)}\n"
 
 
 def render_openapi() -> str:
@@ -23,17 +43,19 @@ def main() -> int:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--sec", action="store_true", help="Export only optional SEC routes")
+    parser.add_argument("--output", type=Path)
     arguments = parser.parse_args()
 
-    rendered = render_openapi()
+    output = arguments.output or (SEC_OUTPUT if arguments.sec else DEFAULT_OUTPUT)
+    rendered = render_sec_openapi() if arguments.sec else render_openapi()
     if arguments.check:
-        if not arguments.output.is_file() or arguments.output.read_text() != rendered:
+        if not output.is_file() or output.read_text() != rendered:
             parser.error("the committed OpenAPI contract is missing or out of date")
         return 0
 
-    arguments.output.parent.mkdir(parents=True, exist_ok=True)
-    arguments.output.write_text(rendered)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(rendered)
     return 0
 
 

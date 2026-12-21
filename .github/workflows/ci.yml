@@ -125,6 +125,9 @@ jobs:
       - name: Check FastAPI OpenAPI contract
         run: uv run --locked python -m scripts.export_openapi --check
 
+      - name: Check optional SEC contract offline
+        run: uv run --locked python -m scripts.export_openapi --sec --check
+
       - name: Verify isolated PostgreSQL persistence and migrations
         run: uv run --locked python -m scripts.verify_postgres
 
