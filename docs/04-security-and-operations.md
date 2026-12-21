@@ -229,7 +229,14 @@ uses the local API behind the existing Host, Origin and CSRF checks.
 Do not expose a new host port. The [local HTML launch](development.md#local-sec-html-import)
 requires the provider-backed M1 development containers, their monthly budget
 and the private parser endpoint. A confirmed import can incur embedding costs.
-Keep raw HTML, external image loading and HTML chat sources disabled.
+Keep raw HTML and external image loading disabled.
+
+[Local SEC HTML chat](development.md#local-sec-html-chat) requires an additional
+[API overlay](../compose.sec-chat.yaml) after the HTML import overlay. It sets
+`local_html_chat` on the API only and requires `m1-5-citable-units`. The worker
+keeps `local_html`. Search, ranking, generation and support can use eligible
+filing text under the same approved provider and budget rules as PDF and text.
+Opening evidence requires a retained answer or an owner-bound temporary reference.
 
 After a successful delivery sweep the import worker refreshes a 60-second
 Redis lease. The API checks the matching formats, contact and upload limit before
@@ -252,9 +259,8 @@ search exposes inert titles and passage text without raw file links.
 Standalone capture tests use a recording dispatcher.
 The [mixed queue test](../backend/scripts/sec_import_probe.py) instead
 dispatches synthetic filings through Celery, the private parser and the
-local acceptance index. Only explicit in-process `test_html` composition in
-the M1 test environment with that index enables mixed HTML research and
-its citation routes. The process
+local acceptance index. Explicit in-process `test_html` composition with that index enables
+mixed HTML research in the M1 test environment. The process
 mode loader rejects this value. A PDF delivery signal cannot authorize HTML.
 Never enable HTML in a production worker through this test path.
 
@@ -262,12 +268,12 @@ The offline extraction service reads only the original associated with
 the current active workspace version and its SEC binding. Verify the
 original before parser I/O and check the same binding again under lock
 at publication. Reject unbound responses, invalid counts, noncanonical
-text, digests, offsets or cell order. Outside the isolated mixed research
-gate, keep HTML out of lexical retrieval and dense qualification. Apply the existing controlled
+text, digests, offsets or cell order. Outside the local and isolated research
+gates, keep HTML out of lexical retrieval and dense qualification. Apply the existing controlled
 purge boundary to immutable HTML blocks and extraction manifests.
 
 [ADR-0024](adr/0024-sec-html-isolation.md#block-level-original-verification) governs
-future text evidence from selected, verified SEC originals. It grants no new
+text evidence from selected, verified SEC originals. It grants no new
 upload type, network access or production activation. Keep native DOM
 construction and extraction inside the credential-free, resource-limited
 child. Tolerate unfamiliar formatting only during text extraction. Never

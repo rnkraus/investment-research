@@ -91,7 +91,7 @@ export const archiveCopy = {
     maxItems: "Documents per import",
     htmlLimit: "HTML size limit",
     htmlImportNotice:
-      "HTML is available in Search archive only. Confirming an import may incur indexing costs.",
+      "Confirming an import may incur indexing costs. Images are omitted from HTML.",
     refresh: "Check again",
     retry: "Try again",
     company: "Company name, ticker or CIK",
@@ -281,6 +281,8 @@ export const archiveCopy = {
     html: "SEC HTML",
     htmlNotice:
       "The original HTML stays in the archive. Use Search archive to find passages in this filing.",
+    htmlChatNotice:
+      "The original HTML stays in the archive. Once searchable, this filing can be used in chat. Open a citation to read its source passage.",
     htmlSelection:
       "Use Search archive for SEC HTML. Deselect HTML documents to ask a chat question.",
     editSourceAttribution: "Edit source attribution",

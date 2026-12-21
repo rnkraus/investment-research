@@ -1162,6 +1162,8 @@ export interface components {
              * Format: uuid
              */
             readonly document_version_id: string;
+            /** Html Chat Enabled */
+            readonly html_chat_enabled?: true | null;
             /**
              * Language
              * @default en

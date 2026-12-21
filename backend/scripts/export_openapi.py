@@ -24,7 +24,7 @@ def render_sec_openapi() -> str:
         version=__version__,
         description=(
             "Discovery and import require SEC configuration. HTML evidence routes require "
-            "isolated HTML acceptance. Check runtime availability before submitting imports."
+            "HTML research capability. Check runtime availability before submitting imports."
         ),
         routes=[*sec_router.routes, *create_sec_evidence_router().routes],
     )

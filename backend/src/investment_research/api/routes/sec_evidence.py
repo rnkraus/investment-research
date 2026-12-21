@@ -1,4 +1,4 @@
-"""Opt-in SEC source router for isolated acceptance tests only."""
+"""Opt-in SEC source router for retained answers and temporary references."""
 
 from typing import Literal
 from uuid import UUID
@@ -90,7 +90,7 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
 
 
 def create_sec_evidence_router(history: SecCitationHistory | None = None) -> APIRouter:
-    """Keep the product router closed until SEC HTML activation is approved."""
+    """Resolve HTML spans only in runtimes with explicit SEC research capability."""
     router = APIRouter(
         prefix="/api/v1", tags=["evidence"], responses={404: {"model": ErrorResponse}}
     )

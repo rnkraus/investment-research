@@ -440,6 +440,44 @@ test.describe("SEC discovery", () => {
     expect(pages).toEqual(["first", htmlEntry.document_id]);
   });
 
+  test("a searchable HTML filing with chat enabled can be selected and focused", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [{ ...htmlEntry, html_chat_enabled: true }],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.reload();
+    await expandDocumentGroup(page);
+    await page
+      .getByRole("checkbox", { name: "Select document: Synthetic filing" })
+      .check();
+    const focus = page.getByRole("button", { name: "Focus: Synthetic filing" });
+    await focus.click();
+    await expect(focus).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByText(/Deselect HTML documents/)).toHaveCount(0);
+    await page
+      .getByLabel("Research question")
+      .fill("What did the filing report?");
+    await expect(
+      page.getByRole("button", { name: "Ask the archive", exact: true }),
+    ).toBeEnabled();
+    await page
+      .getByRole("button", { name: "Synthetic filing", exact: true })
+      .click();
+    await expect(page.getByTestId("document-info")).toContainText(
+      "can be used in chat",
+    );
+    await expect(
+      page.getByRole("button", { name: "Open original" }),
+    ).toHaveCount(0);
+  });
+
   test("HTML has a gated server filter and inert archive details and matches without original links", async ({
     page,
   }) => {

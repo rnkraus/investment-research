@@ -51,6 +51,7 @@ import { DEFAULT_KEYWORD_STRATEGY } from "./keyword-strategy-select";
 import {
   DOCUMENT_SELECTION_LIMIT,
   isDocumentSelectable,
+  isArchiveOnly,
   documentGroupState,
 } from "./document-selection";
 import { ResearchWorkflow } from "./research-workflow";
@@ -1073,9 +1074,7 @@ export function ArchiveResearch({
                 )}
                 {notice === "reset" ? (
                   <p>{archiveCopy.catalog.selectionReset}</p>
-                ) : selection.documents.some(
-                    (doc) => doc.media_type === "text/html",
-                  ) ? (
+                ) : selection.documents.some(isArchiveOnly) ? (
                   <p>{archiveCopy.catalog.htmlSelection}</p>
                 ) : documentIds === undefined ? (
                   <p>{archiveCopy.catalog.selectionRequired}</p>

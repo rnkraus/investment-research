@@ -1,0 +1,5 @@
+# Add after compose.m1-live.yaml and compose.sec-html.yaml to allow SEC text in chat.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: local_html_chat

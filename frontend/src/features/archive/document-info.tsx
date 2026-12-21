@@ -50,7 +50,7 @@ export function DocumentInfo({
     <div className="space-y-5 text-sm" data-testid="document-info">
       {document.media_type === "text/html" && (
         <p className="rounded-lg bg-surface-raised p-3 text-muted">
-          {copy.htmlNotice}
+          {document.html_chat_enabled ? copy.htmlChatNotice : copy.htmlNotice}
         </p>
       )}
       <p

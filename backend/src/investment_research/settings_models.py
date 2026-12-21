@@ -383,13 +383,21 @@ class SecRuntimeSettings(BaseModel):
     """Local website opt-in, independent from the standalone SEC diagnostics."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-    mode: Literal["browse", "pdf", "local_html", "test_html"]
+    mode: Literal["browse", "pdf", "local_html", "local_html_chat", "test_html"]
     client: SecClientSettings = Field(repr=False)
 
     def permits_html(self, settings: ApiSettings | WorkerSettings) -> bool:
         """Allow local archive import separately from the isolated research path."""
-        if self.mode != "local_html":
-            return self.permits_html_research(settings)
+        if self.mode == "test_html":
+            if (
+                settings.environment != "test"
+                or settings.processing_profile != "m1"
+                or settings.acceptance_dense_index_path is None
+            ):
+                raise ValueError("SEC HTML requires isolated M1 acceptance")
+            return True
+        if self.mode not in ("local_html", "local_html_chat"):
+            return False
         if (
             settings.environment != "development"
             or settings.runtime_location != "container"
@@ -398,6 +406,11 @@ class SecRuntimeSettings(BaseModel):
             or settings.provider_monthly_budget_micro_usd is None
         ):
             raise ValueError("Local SEC HTML requires budgeted M1 development containers")
+        if self.mode == "local_html_chat" and (
+            not isinstance(settings, ApiSettings)
+            or settings.research_profile != "m1-5-citable-units"
+        ):
+            raise ValueError("Local SEC HTML chat requires the M1.5 citable API")
         if isinstance(settings, WorkerSettings):
             if (
                 settings.indexing_providers is None
@@ -410,16 +423,8 @@ class SecRuntimeSettings(BaseModel):
         return True
 
     def permits_html_research(self, settings: ApiSettings | WorkerSettings) -> bool:
-        """Only explicit in-process composition with the isolated M1 index."""
-        if self.mode != "test_html":
-            return False
-        if (
-            settings.environment != "test"
-            or settings.processing_profile != "m1"
-            or settings.acceptance_dense_index_path is None
-        ):
-            raise ValueError("SEC HTML requires isolated M1 acceptance")
-        return True
+        """Separate local provider-backed chat from the in-process acceptance index."""
+        return self.mode in ("test_html", "local_html_chat") and self.permits_html(settings)
 
 
 class EmbeddingProviderSettings(BaseModel):

@@ -390,6 +390,12 @@ test("source links open the original at its page and dates stay publication date
     ),
     `/documents/${DOCUMENT_ID}/versions/${VERSION_ID}`,
   );
+  assert.equal(
+    sourceLocationHref(
+      hit(1, { source_locator_kind: "HTML_BLOCK", page_number: null }),
+    ),
+    undefined,
+  );
   assert.equal(publishedLabel(hit(1)), "Published 2026-02-20");
   assert.equal(
     publishedLabel(hit(1, { published_at: null })),

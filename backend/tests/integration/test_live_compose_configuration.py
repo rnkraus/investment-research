@@ -43,6 +43,8 @@ def render_configuration(
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.m1-live.yaml")])
     if langsmith:
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.langsmith.yaml")])
+    if sec == "chat":
+        command.extend(["--file", str(REPOSITORY_ROOT / "compose.sec-html.yaml")])
     if sec:
         command.extend(["--file", str(REPOSITORY_ROOT / f"compose.sec-{sec}.yaml")])
     command.extend(["config", "--format", "json"])
@@ -81,7 +83,7 @@ def render_configuration(
     return cast(dict[str, Any], json.loads(result.stdout))
 
 
-@pytest.mark.parametrize("sec", [None, "website", "pdf", "html"])
+@pytest.mark.parametrize("sec", [None, "website", "pdf", "html", "chat"])
 def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None) -> None:
     config = render_configuration(tmp_path, live=True, profile=None, sec=sec)
     services = config["services"]
@@ -90,9 +92,11 @@ def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None)
     assert not services["api"].get("ports")
     for name, service in services.items():
         env = service.get("environment", {})
-        worker_delivery = name == "worker" and sec in ("pdf", "html")
+        worker_delivery = name == "worker" and sec in ("pdf", "html", "chat")
         enabled = (name == "api" and sec is not None) or worker_delivery
         mode = {"website": "browse", "pdf": "pdf", "html": "local_html"}.get(sec or "")
+        if sec == "chat":
+            mode = "local_html_chat" if name == "api" else "local_html"
         assert env.get("INVESTMENT_RESEARCH_SEC_MODE") == (mode if enabled else None)
         assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
         assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_delivery

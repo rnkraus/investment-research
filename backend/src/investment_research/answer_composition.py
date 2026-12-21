@@ -218,10 +218,10 @@ def build_answer_services(
     )
     generation_input_builder = (
         MemberCitationProbe(session_factory)
-        if html
+        if html and not citable_units_enabled
         else (
             CitableGenerationInputBuilder(
-                create_citable_source_unit_of_work_factory(session_factory),
+                create_citable_source_unit_of_work_factory(session_factory, include_sec_html=html),
                 company_reader=company_reader,
             )
             if citable_units_enabled

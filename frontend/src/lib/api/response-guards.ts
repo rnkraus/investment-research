@@ -424,6 +424,8 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&
+    (value.html_chat_enabled == null ||
+      (value.media_type === "text/html" && value.html_chat_enabled === true)) &&
     (value.media_type === "text/html"
       ? value.original_url === null
       : (value.media_type === "application/pdf" ||

@@ -50,7 +50,9 @@ export function RetrievalContext({
                     {" · "}
                     {source.source_locator_kind === "PDF_PAGE"
                       ? `${copy.page} ${source.page_number}`
-                      : copy.textSource}
+                      : source.source_locator_kind === "HTML_BLOCK"
+                        ? archiveCopy.catalog.html
+                        : copy.textSource}
                   </summary>
                   <dl className="mt-3 grid gap-1 break-all text-xs text-muted">
                     <div>
@@ -68,14 +70,16 @@ export function RetrievalContext({
                       <dd className="inline">{source.chunk_id}</dd>
                     </div>
                   </dl>
-                  <a
-                    className="mt-3 inline-block text-sm font-semibold text-accent underline underline-offset-4"
-                    href={`/documents/${source.document_id}/versions/${source.document_version_id}`}
-                    rel="noreferrer"
-                    target="_blank"
-                  >
-                    {copy.openOriginal}
-                  </a>
+                  {source.source_locator_kind !== "HTML_BLOCK" && (
+                    <a
+                      className="mt-3 inline-block text-sm font-semibold text-accent underline underline-offset-4"
+                      href={`/documents/${source.document_id}/versions/${source.document_version_id}`}
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      {copy.openOriginal}
+                    </a>
+                  )}
                   <p className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-sm leading-6 text-ink">
                     {source.text}
                   </p>

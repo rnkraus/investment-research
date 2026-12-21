@@ -153,6 +153,22 @@ authorizes retrieval and budgeted indexing, which may incur provider charges.
 After processing, use **Search archive** for HTML passages. Chat still uses
 PDF and pasted text. Local HTML originals cannot be opened in the browser.
 
+### Local SEC HTML chat
+
+For a local M1.5 workspace containing approved public material, add the chat
+overlay last. This allows selected text from SEC filings to reach the configured
+ranking, answer and support providers. Questions can incur charges.
+
+```shell
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml up --build --detach --wait
+```
+
+Wait for **Searchable**, then select or focus a filing in **Documents** and ask a
+question. All-document searches also include eligible filings. Citations open
+a text excerpt. Pictures and relationships inferred from table layout are outside
+this scope. Omit the final overlay and recreate the stack to return to archive-only
+access. HTML citation routes are unavailable while chat access is off.
+
 ### Background repair
 
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this

@@ -86,10 +86,11 @@ The client validates research-model options against the approved identifiers and
 or inconsistent availability data. The API advertises GPT-6.2 Sol as the default in provider mode,
 alongside GPT-5.6 Terra and GPT-6 Luna. The UI waits for the options before submitting research
 and sends the selected identifiers in the typed request body. Provider credentials stay server-side.
-Processing status URLs must stay under `/api/v1/`. The research workflow checks the viewer
-path against `/sources/{evidence_span_id}` before displaying a citation link. Evidence results
-must carry either a valid `PDF_PAGE` or `TEXT_PASSAGE` locator; unknown locator kinds fail before they
-reach the UI.
+Processing status URLs must stay under `/api/v1/`. The client checks viewer paths
+against the requested evidence ID. Regular citations require `PDF_PAGE` or `TEXT_PASSAGE`.
+An `HTML_BLOCK` citation requires the separate SEC response with a retained answer ID or
+an owner-bound temporary reference. HTML context hits cannot carry a page number.
+Unknown locator kinds fail before display.
 
 `listDocuments` requests 20 current documents at a time, with both continuation fields copied
 unchanged from the server cursor. Requests bypass the browser cache. Runtime checks reject

@@ -4,8 +4,9 @@
 [versioned text contract](#block-level-original-verification) supersedes
 the B+ byte-range design from 6.1.29–32. [Block 8.14.1](../17-sec-edgar-implementation-plan.md#8141--local-html-archive-import)
 authorizes local opt-in SEC HTML capture, isolated processing, indexing and
-archive text search. Raw reads, general HTML uploads and HTML in provider-backed
-chat remain disabled.
+archive text search. [Block 8.14.2](../17-sec-edgar-implementation-plan.md#8142--local-sec-html-chat)
+authorizes provider-backed research on eligible extracted text in the explicitly
+enabled local M1.5 API. General HTML uploads and raw reads remain disabled.
 
 ## Context
 

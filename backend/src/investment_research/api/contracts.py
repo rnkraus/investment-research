@@ -188,9 +188,14 @@ class DocumentCatalogEntry(DocumentListEntry):
 
     processing: ProcessingRunResult | None
     original_url: str | None
+    html_chat_enabled: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def require_safe_original_url(self) -> Self:
+        if self.html_chat_enabled and self.media_type != "text/html":
+            raise ValueError("only HTML documents may advertise HTML chat")
         if (self.media_type == "text/html") != (self.original_url is None):
             raise ValueError("only HTML documents must omit the original URL")
         return self

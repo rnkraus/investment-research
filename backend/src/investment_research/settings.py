@@ -442,7 +442,7 @@ def _sec_runtime(file_values: dict[str, str | None]) -> SecRuntimeSettings | Non
     mode = environ.get("INVESTMENT_RESEARCH_SEC_MODE", "off")
     if mode == "off":
         return None
-    if mode not in ("browse", "pdf", "local_html"):
+    if mode not in ("browse", "pdf", "local_html", "local_html_chat"):
         raise ValueError("Invalid SEC mode")
     if _configuration_value("INVESTMENT_RESEARCH_PROCESSING_PROFILE", file_values, "m1") != "m1":
         raise ValueError("SEC requires the M1 profile")

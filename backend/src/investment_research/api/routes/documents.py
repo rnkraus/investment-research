@@ -104,6 +104,11 @@ DocumentMetadataDependency = Annotated[
 ]
 
 
+def catalog_html_chat_enabled(container: ContainerDependency) -> bool:
+    settings = container.settings
+    return settings.sec is not None and settings.sec.permits_html_research(settings)
+
+
 def catalog_html_enabled(container: ContainerDependency) -> bool:
     """Use the same gate as the scoped catalog reader, independent of delivery."""
     settings = container.settings
@@ -124,6 +129,7 @@ def list_documents(
     context: WorkspaceContextDependency,
     response: Response,
     html_enabled: Annotated[bool, Depends(catalog_html_enabled)],
+    html_chat_enabled: Annotated[bool, Depends(catalog_html_chat_enabled)],
 ) -> DocumentCatalogPage:
     """Return current metadata and processing status from the same scoped catalog page."""
 
@@ -171,6 +177,9 @@ def list_documents(
             DocumentCatalogEntry.model_validate(
                 {
                     **entry.model_dump(),
+                    "html_chat_enabled": True
+                    if html_chat_enabled and entry.media_type == "text/html"
+                    else None,
                     "original_url": None
                     if entry.media_type == "text/html"
                     else (

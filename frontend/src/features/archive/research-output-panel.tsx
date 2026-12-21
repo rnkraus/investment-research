@@ -205,6 +205,7 @@ export function SourcesOnlyPanel({
       ) : (
         <ol className="mt-4 space-y-4">
           {context.sources.map((hit) => {
+            const href = sourceLocationHref(hit);
             const title =
               hit.document_title ??
               documents.find(
@@ -223,7 +224,9 @@ export function SourcesOnlyPanel({
                 <p className="mt-1 text-xs text-muted">
                   {hit.source_locator_kind === "PDF_PAGE"
                     ? `${labels.page} ${hit.page_number}`
-                    : labels.textSource}
+                    : hit.source_locator_kind === "HTML_BLOCK"
+                      ? archiveCopy.catalog.html
+                      : labels.textSource}
                   {" · "}
                   {publishedLabel(hit)}
                   {" · "}
@@ -232,14 +235,16 @@ export function SourcesOnlyPanel({
                 <p className="mt-3 max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-surface p-3 text-sm leading-6 text-ink">
                   {hit.text}
                 </p>
-                <a
-                  className="mt-3 inline-block text-sm font-semibold text-accent underline underline-offset-4"
-                  href={sourceLocationHref(hit)}
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  {labels.openSource}
-                </a>
+                {href && (
+                  <a
+                    className="mt-3 inline-block text-sm font-semibold text-accent underline underline-offset-4"
+                    href={href}
+                    rel="noreferrer"
+                    target="_blank"
+                  >
+                    {labels.openSource}
+                  </a>
+                )}
               </li>
             );
           })}

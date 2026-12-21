@@ -130,6 +130,8 @@ test("HTML metadata requires a null original link and a typed filter capability"
   assert.deepEqual(await clientWithPage(page).listDocuments(), page);
   for (const invalid of [
     { ...page, html_filter_enabled: "false" },
+    { items: [{ ...html, html_chat_enabled: "true" }] },
+    { items: [entry({ html_chat_enabled: true })] },
     { items: [{ ...html, original_url: undefined }] },
     { items: [{ ...html, original_url: "https://example.test/filing" }] },
     { items: [entry({ original_url: null })] },
@@ -370,6 +372,28 @@ test("all-source scope is explicit; empty focused scope never expands to all sou
     scope: "SELECTED",
     documents: [],
   });
+});
+
+test("HTML chat requires the server capability and a searchable version", async () => {
+  const html = entry({
+    media_type: "text/html",
+    original_url: null,
+    html_chat_enabled: true,
+  });
+  const result = await clientWithPage({ items: [html] }).listDocuments();
+  assert.deepEqual(result.items, [html]);
+  const selected = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, html);
+  assert.deepEqual(getResearchDocumentIds(selected), [DOCUMENT_ID]);
+  assert.equal(view(initialScope, [html]).canAddFocus(html), true);
+  const pending = {
+    ...html,
+    processing: { ...html.processing, state: "CAPTURED" },
+  };
+  assert.equal(view(initialScope, [pending]).canAddFocus(pending), false);
+  assert.equal(
+    getResearchDocumentIds({ scope: "SELECTED", documents: [pending] }),
+    undefined,
+  );
 });
 
 test("HTML stays selectable for deletion without widening an explicit chat scope", () => {

@@ -16,7 +16,7 @@ from investment_research.api.dependencies import (
     get_list_documents_service,
     get_workspace_context,
 )
-from investment_research.api.routes.documents import catalog_html_enabled
+from investment_research.api.routes.documents import catalog_html_chat_enabled, catalog_html_enabled
 from investment_research.main import create_app
 from investment_research.modules.documents.contracts import (
     DocumentListCursor,
@@ -188,11 +188,14 @@ def test_document_catalog_rejects_invalid_or_client_scoped_queries_before_servic
     documents.list_documents.assert_not_called()
 
 
+@pytest.mark.parametrize("chat", [False, True])
 def test_enabled_html_catalog_filters_metadata_without_an_original_link(
+    chat: bool,
     catalog_client: tuple[TestClient, MagicMock],
 ) -> None:
     client, documents = catalog_client
     cast(FastAPI, client.app).dependency_overrides[catalog_html_enabled] = lambda: True
+    cast(FastAPI, client.app).dependency_overrides[catalog_html_chat_enabled] = lambda: chat
     entry = make_entry().model_copy(update={"media_type": "text/html"})
     documents.list_documents.return_value = DocumentListPage(items=(entry,))
 
@@ -202,6 +205,7 @@ def test_enabled_html_catalog_filters_metadata_without_an_original_link(
     assert response.json()["html_filter_enabled"] is True
     assert response.json()["items"][0]["media_type"] == "text/html"
     assert response.json()["items"][0]["original_url"] is None
+    assert response.json()["items"][0].get("html_chat_enabled", False) is chat
     documents.list_documents.assert_called_once_with(
         CONTEXT, DocumentListQuery(media_type="text/html")
     )

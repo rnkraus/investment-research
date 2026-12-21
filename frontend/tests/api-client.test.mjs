@@ -306,6 +306,10 @@ test("streamResearch rejects malformed or misplaced rejection diagnostics", asyn
 test("streamResearch retains exact selected passages and accepts empty context", async () => {
   const event = contextEvent();
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
+  event.sources[0].source_locator_kind = "HTML_BLOCK";
+  await assert.rejects(collectResearch(contextClient(event)), ApiProtocolError);
+  event.sources[0].page_number = null;
+  assert.deepEqual(await collectResearch(contextClient(event)), [event]);
   event.sources = [];
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
 });

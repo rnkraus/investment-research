@@ -104,10 +104,15 @@ export function resetDocumentSelection(
   return { scope: selection.scope, documents: [] };
 }
 
+export function isArchiveOnly(document: DocumentCatalogEntry): boolean {
+  return (
+    document.media_type === "text/html" && document.html_chat_enabled !== true
+  );
+}
+
 export function isChatSource(document: DocumentCatalogEntry): boolean {
   return (
-    document.media_type !== "text/html" &&
-    document.processing?.state === "SEARCHABLE"
+    !isArchiveOnly(document) && document.processing?.state === "SEARCHABLE"
   );
 }
 

@@ -107,7 +107,8 @@ function isResearchSourceHit(value: unknown): value is ResearchSourceHit {
     ((value.source_locator_kind === "PDF_PAGE" &&
       isOptionalPositiveInteger(value.page_number) &&
       value.page_number != null) ||
-      (value.source_locator_kind === "TEXT_PASSAGE" &&
+      ((value.source_locator_kind === "TEXT_PASSAGE" ||
+        value.source_locator_kind === "HTML_BLOCK") &&
         value.page_number == null))
   );
 }
@@ -246,7 +247,8 @@ function isRetrievalContextSource(
     ((value.source_locator_kind === "PDF_PAGE" &&
       Number.isInteger(value.page_number) &&
       Number(value.page_number) >= 1) ||
-      (value.source_locator_kind === "TEXT_PASSAGE" &&
+      ((value.source_locator_kind === "TEXT_PASSAGE" ||
+        value.source_locator_kind === "HTML_BLOCK") &&
         (value.page_number === null || value.page_number === undefined)))
   );
 }

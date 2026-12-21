@@ -1574,7 +1574,7 @@
     }
   },
   "info": {
-    "description": "Discovery and import require SEC configuration. HTML evidence routes require isolated HTML acceptance. Check runtime availability before submitting imports.",
+    "description": "Discovery and import require SEC configuration. HTML evidence routes require HTML research capability. Check runtime availability before submitting imports.",
     "title": "Investment Research Archive - optional SEC endpoints",
     "version": "0.0.0"
   },

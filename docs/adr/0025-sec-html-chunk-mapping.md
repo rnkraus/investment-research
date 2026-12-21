@@ -1,8 +1,8 @@
 # ADR-0025 — Map SEC HTML retrieval chunks to ordered source blocks
 
 **Status** — Accepted for gated implementation in P3.1. [Block 8.14.1](../17-sec-edgar-implementation-plan.md#8141--local-html-archive-import)
-enables local archive indexing and text search only. Provider-backed HTML
-answer generation and citations remain pending.
+enables local archive indexing and text search. [Block 8.14.2](../17-sec-edgar-implementation-plan.md#8142--local-sec-html-chat)
+enables local M1.5 answers and citation replay under a separate opt-in.
 
 ## Context and alternatives
 
@@ -83,8 +83,8 @@ and report reduced coverage. Resolve the seven observed continuation breaks
 through optional separately eligible adjacent context within the same
 segment, subject to the same budget. Never join evidence across the break.
 
-The current candidate-keyed single-block catalog cannot represent these
-members. Use a versioned HTML catalog keyed by candidate and member ordinal.
+The M1.5 catalog uses `sec-html-citable-v1` for HTML handles. Extend the
+existing key with candidate ID and member ordinal for HTML only.
 Bind each server-issued unit ID to one canonical block and its local range.
 Validate the whole mapping and exact block slice before accepting a quote.
 A range touching a separator or two blocks is invalid. Claims requiring

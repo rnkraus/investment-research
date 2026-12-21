@@ -101,6 +101,17 @@ def test_local_html_requires_live_containers_and_keeps_chat_separate(
     assert "/api/v1/evidence-spans/{evidence_span_id}" in paths
     assert "/api/v1/answers/{answer_id}/evidence-spans/{span_id}" not in paths
     assert "/api/v1/incognito/evidence-spans/{reference}" not in paths
+    monkeypatch.setenv(MODE, "local_html_chat")
+    monkeypatch.setenv("INVESTMENT_RESEARCH_RESEARCH_PROFILE", "m1-5-citable-units")
+    chat = load_api_settings(env_file=None)
+    assert chat.sec and chat.sec.permits_html_research(chat)
+    with pytest.raises(ValueError, match=r"M1\.5"):
+        chat.sec.permits_html_research(chat.model_copy(update={"research_profile": "m1"}))
+    with pytest.raises(ValueError, match=r"M1\.5"):
+        chat.sec.permits_html_research(worker)
+    paths = create_app(chat).openapi()["paths"]
+    assert "/api/v1/incognito/evidence-spans/{reference}" in paths
+    assert "/api/v1/answers/{answer_id}/evidence-spans/{span_id}" in paths
 
 
 def test_programmatic_html_requires_isolated_index() -> None:

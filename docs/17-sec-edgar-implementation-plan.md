@@ -6,7 +6,8 @@ opt-in issuer and filing searches, [document selection](#810--document-selection
 [import progress](#812--import-progress),
 [selective recovery](#813--recent-imports-and-selective-recovery) and
 [archive integration](#814--archive-integration). [Local HTML import](#8141--local-html-archive-import)
-is opt-in. HTML chat remains isolated to acceptance tests. The standard runtime keeps SEC access off.
+and [HTML chat](#8142--local-sec-html-chat) are separate local opt-ins.
+The standard runtime keeps SEC access off.
 See the [website gates](#implementation-order-and-gates) for remaining work.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -2223,8 +2224,8 @@ The worker independently verifies the selected filing, transfer and receipt.
 
 ### 8.4 — Isolated mixed research
 
-Only explicit `test_html` composition with the local M1 acceptance index
-enables mixed answer generation and evidence reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
+The isolated test uses explicit `test_html` composition with the local M1 acceptance index.
+[8.14.2](#8142--local-sec-html-chat) covers the separate provider-backed path. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
 use synthetic HTML, PDF and pasted text with simulated providers.
 
 1. Requalify lexical and dense hits against canonical workspace, filters,
@@ -2438,6 +2439,26 @@ Verify the overlay, startup guards, model composition, synthetic Docker import,
 scope and browser flows. After local activation, check readiness and the model
 list through the web port without submitting a live import or model request.
 
+### 8.14.2 — Local SEC HTML chat
+
+The [optional chat overlay](development.md#local-sec-html-chat) enables mixed research
+on the local M1.5 API. It preserves the import worker, isolated parser and 4 MiB limit.
+The archive-only overlay keeps its previous behavior. Only eligible HTML catalog
+entries with `html_chat_enabled: true` and searchable status can be selected or
+focused for chat. Verify eligibility again on the server for every use.
+
+Requalify the selected candidates and their complete mappings in a short read scope.
+Split each original block into citable units before assigning request-local aliases.
+Keep separators in the model context only. Resolve selected aliases into candidate
+ranges and replay each against one source block for support and final persistence.
+Keep legacy PDF/text IDs, provider accounting and whole-candidate budget trimming.
+Reuse retained and temporary source routes. Never offer an original HTML link.
+
+Verify mixed generation, batch support, stale source rejection and citation replay
+with simulated providers and PostgreSQL. Exercise both website capabilities, malformed
+locators and saved chat citations in offline tests. Check local startup and routes
+without a paid question or a new filing download.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2454,6 +2475,7 @@ list through the web port without submitting a live import or model request.
 | 8.13 | Recent imports and selective recovery | Reopen jobs after reload and retry only eligible failures by original position. |
 | 8.14 | Archive integration | Refresh the archive while preserving chat scope. |
 | 8.14.1 | Local HTML archive import | Opt in to bounded delivery and searchable text while preserving PDF and text chat. |
+| 8.14.2 | Local SEC HTML chat | Explicit M1.5 opt-in, block-scoped quotes, support checks and inert saved and temporary citations. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
