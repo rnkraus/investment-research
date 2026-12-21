@@ -20,6 +20,7 @@ from investment_research.modules.documents.persistence import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingStatusQuery
 from investment_research.modules.processing.persistence import SqlAlchemyProcessingRepository
+from investment_research.modules.sec.html_transfer import HtmlReceipt
 from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
     SecImportFilingRow,
@@ -176,8 +177,13 @@ def _reuse(
     original = SqlAlchemyDocumentRepository(session).get_original_artifact(
         context, document_id, version_id
     )
-    if original is None or original.media_type is not OriginalMediaType.PDF:
+    expected = "text/html" if work.is_html else OriginalMediaType.PDF
+    if original is None or original.media_type != expected:
         raise SecSourceUnavailableError
+    if work.is_html and (
+        source.html_policy != "sec-html-v1" or source.original_sha256 != original.checksum_sha256
+    ):
+        raise SecSourceConflictError("SEC original provenance mismatch")
     _verify_metadata(source, work, original.byte_size)
     runs = SqlAlchemyProcessingRepository(session).list_latest_runs_for_versions(
         context, ProcessingStatusQuery(document_version_ids=(version_id,))
@@ -238,6 +244,18 @@ def _record_issuer(
         raise SecSourceConflictError("SEC issuer metadata conflict")
 
 
+def provenance(receipt: HtmlReceipt) -> dict[str, str | int | None]:
+    return dict(
+        html_policy=receipt.request.policy,
+        transfer_bytes=receipt.request.transfer_size,
+        transfer_sha256=receipt.request.transfer_sha256,
+        original_sha256=receipt.original_sha256,
+        html_action=receipt.action,
+        exclusion_start=receipt.start,
+        exclusion_end=receipt.end,
+    )
+
+
 def bind_captured_source(
     session: Session,
     context: WorkspaceContext,
@@ -246,10 +264,22 @@ def bind_captured_source(
     document_id: UUID,
     version_id: UUID,
     byte_size: int,
+    receipt: HtmlReceipt | None = None,
 ) -> None:
     """Finish an owned transfer inside the existing document capture transaction."""
     rows, source = lock_owned_source(session, context, claim)
     _verify_metadata(source, claim.work, byte_size)
+    if claim.work.is_html != (receipt is not None):
+        raise SecSourceConflictError("SEC receipt mismatch")
+    if receipt is not None:
+        if (
+            receipt.original_size != byte_size
+            or receipt.request.index_size != source.size_bytes
+            or receipt.request.transfer_size > claim.budget.charged_bytes
+        ):
+            raise SecSourceConflictError("SEC transfer mismatch")
+        for key, value in provenance(receipt).items():
+            setattr(source, key, value)
     if not 0 < byte_size <= claim.budget.charged_bytes:
         raise SecSourceConflictError("SEC download accounting mismatch")
     source.document_id = document_id

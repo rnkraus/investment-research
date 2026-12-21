@@ -216,7 +216,11 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
                 )
                 is None
             )
+    remaining = status.recent(context)
     if mixed:
+        (summary,) = remaining
+        assert summary.import_id == job and summary.counts.total == 1
+        assert summary.label and summary.label.sequence == str(sibling.sequence)
         assert [i.position for i in status.status(context, job).items] == [1]
         with pytest.raises(SecImportRetryError):
             status.retry(context, job, SecImportRetry(positions=(0,)))
@@ -225,6 +229,7 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
         assert successor and successor.pending == ((1, sibling),)
         worker.fail_resolution(successor, "SELECTION_INVALID", 0)
     else:
+        assert remaining == ()
         with pytest.raises(SecImportNotFoundError):
             status.status(context, job)
 

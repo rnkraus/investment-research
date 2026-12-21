@@ -107,6 +107,19 @@ def test_bad_target_never_contacts_provider(case: Scenario, changes: dict[str, o
     case.factory.assert_not_called()
 
 
+def test_html_stage_charges_entire_transfer(case: Scenario) -> None:
+    body = b'<html><body>Text<script src="/abc/xyz"></script></body></html>'
+    case.factory.return_value = response(body, b"Content-Type: text/html; charset=utf-8\r\n")
+    allowance = budget()
+    assert (
+        downloader(case).stage_html(
+            target(0, size_bytes=30), budget=allowance, execution_deadline=30
+        )
+        == body
+    )
+    assert allowance.charged_bytes == len(body)
+
+
 def test_product_rejects_html_before_admission_and_diagnostic_discards_it(
     case: Scenario,
     monkeypatch: pytest.MonkeyPatch,

@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "build": "next build",
-    "contracts:check": "openapi-typescript src/lib/api/generated/openapi.json --output src/lib/api/generated/schema.d.ts --immutable --check",
-    "contracts:generate": "openapi-typescript src/lib/api/generated/openapi.json --output src/lib/api/generated/schema.d.ts --immutable",
+    "contracts:check": "pnpm contracts:default --check && pnpm contracts:sec --check",
+    "contracts:generate": "pnpm contracts:default && pnpm contracts:sec",
+    "contracts:default": "openapi-typescript src/lib/api/generated/openapi.json --output src/lib/api/generated/schema.d.ts --immutable",
+    "contracts:sec": "openapi-typescript src/lib/api/generated/sec-openapi.json --output src/lib/api/generated/sec-schema.d.ts --immutable",
     "dev": "next dev --hostname 127.0.0.1",
     "format": "prettier --check .",
     "format:write": "prettier --write .",

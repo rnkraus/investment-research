@@ -1,0 +1,6 @@
+# Explicit local opt-in. No HTML activation and no changes to the private parser.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: browse
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}

@@ -815,3 +815,40 @@ test("history restores citation buttons without treating review warnings as cita
     [],
   );
 });
+
+test("streamed SEC references retain answer scope and reject another viewer", async () => {
+  for (const scope of [OTHER_REQUEST_ID, "incognito"]) {
+    const session = [
+      statementEvent(),
+      { ...citationEvent(), sec_source: scope },
+      completedEvent(),
+    ].reduce(applyResearchEvent, beginResearchSession());
+    const path = "/answers/" + scope + "/sources/" + SPAN_ID;
+    const calls = [];
+    let resolved = session;
+    for (const viewer_url of [
+      "/sources/" + SPAN_ID,
+      "/answers/" + REQUEST_ID + "/sources/" + SPAN_ID,
+      path,
+    ]) {
+      await resolveMissingCitations(
+        session,
+        async (id, signal, owner) => {
+          calls.push([id, owner]);
+          return {
+            evidence_span_id: id,
+            viewer_url,
+            locator: { kind: "HTML_BLOCK", structure_block_id: STATEMENT_ID },
+          };
+        },
+        new AbortController().signal,
+        (next) => {
+          resolved = next;
+        },
+      );
+      assert.equal(hasMissingCitations(resolved), viewer_url !== path);
+    }
+    assert.deepEqual(calls, Array(3).fill([SPAN_ID, scope]));
+    assert.equal(resolved.statements[0].citations[0].source.viewer_url, path);
+  }
+});

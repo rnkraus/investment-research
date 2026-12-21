@@ -215,6 +215,10 @@ export function isDocumentAccepted(value: unknown): value is DocumentAccepted {
   );
 }
 
+export function isProcessingState(value: unknown): boolean {
+  return typeof value === "string" && PROCESSING_STATES.has(value);
+}
+
 export function isProcessingRunResult(
   value: unknown,
 ): value is ProcessingRunResult {
@@ -222,15 +226,14 @@ export function isProcessingRunResult(
     isRecord(value) &&
     isUuid(value.processing_run_id) &&
     isUuid(value.document_version_id) &&
-    typeof value.state === "string" &&
-    PROCESSING_STATES.has(value.state) &&
+    isProcessingState(value.state) &&
     (value.error_summary === undefined ||
       value.error_summary === null ||
       isNonEmptyString(value.error_summary))
   );
 }
 
-function isTimestamp(value: unknown): value is string {
+export function isTimestamp(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
@@ -452,6 +455,20 @@ export function isDocumentCatalogPage(
 export function isEvidenceSpanResult(
   value: unknown,
 ): value is EvidenceSpanResult {
+  return validSpan(value) && isEvidenceLocator(value.locator);
+}
+
+export function isSecCitation(value: unknown): value is EvidenceSpanResult {
+  return (
+    validSpan(value) &&
+    isRecord(value.locator) &&
+    value.locator.kind === "HTML_BLOCK" &&
+    isUuid(value.locator.structure_block_id) &&
+    value.adjacency == null
+  );
+}
+
+function validSpan(value: unknown): value is JsonRecord {
   return (
     isRecord(value) &&
     isUuid(value.evidence_span_id) &&
@@ -469,7 +486,6 @@ export function isEvidenceSpanResult(
     typeof value.text_sha256 === "string" &&
     SHA256_PATTERN.test(value.text_sha256) &&
     isNonEmptyString(value.viewer_url) &&
-    isEvidenceLocator(value.locator) &&
     (value.adjacency == null || isEvidenceAdjacency(value.adjacency))
   );
 }

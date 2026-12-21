@@ -6,6 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
+from typing import cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -30,6 +31,7 @@ from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.domain import CompanyTicker
 from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.domain import (
+    RESEARCH_LOCATORS,
     DocumentCategory,
     DocumentLifecycleState,
     SourceLocatorKind,
@@ -182,8 +184,9 @@ class PostgresLexicalSearch:
                 return self.build_weighted_or_statement(context, query, terms)
         return self.build_statement(context, query, use_disjunction=strategy == "plain_or")
 
-    @staticmethod
+    @classmethod
     def build_statement(
+        cls,
         context: WorkspaceContext,
         query: LexicalSearchQuery,
         *,
@@ -200,16 +203,16 @@ class PostgresLexicalSearch:
         raw_score = func.ts_rank_cd(ChunkRow.search_vector, text_query).label("raw_score")
 
         return (
-            PostgresLexicalSearch._eligible_chunks(context, query)
+            cls._eligible_chunks(context, query)
             .add_columns(raw_score)
             .where(ChunkRow.search_vector.bool_op("@@")(text_query), raw_score > 0)
             .order_by(raw_score.desc(), ChunkRow.id.asc())
             .limit(query.candidate_limit)
         )
 
-    @staticmethod
+    @classmethod
     def build_weighted_or_statement(
-        context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
+        cls, context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
     ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
         """Rank partial chunk matches with IDF from the same eligible scope."""
         if not 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT or len(set(terms)) != len(terms):
@@ -222,7 +225,7 @@ class PostgresLexicalSearch:
             )
             for term in terms
         )
-        eligible = PostgresLexicalSearch._eligible_chunks(context, query)
+        eligible = cls._eligible_chunks(context, query)
         # Reuse the same eligible matches for frequencies and ranking, without materializing text.
         scoped_matches = (
             eligible.with_only_columns(
@@ -269,9 +272,11 @@ class PostgresLexicalSearch:
             order_weighted_or_joins=query.filters == RetrievalFilters()
         )
 
-    @staticmethod
+    _locators: tuple[SourceLocatorKind, ...] = RESEARCH_LOCATORS
+
+    @classmethod
     def _eligible_chunks(
-        context: WorkspaceContext, query: LexicalSearchQuery
+        cls, context: WorkspaceContext, query: LexicalSearchQuery | DenseQualificationRequest
     ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str]]:
         statement = (
             select(
@@ -279,7 +284,7 @@ class PostgresLexicalSearch:
                 DocumentVersionRow.document_id,
                 ChunkRow.document_version_id,
                 ChunkRow.structure_block_id,
-                StructureBlockRow.source_locator_kind,
+                cast(ColumnElement[SourceLocatorKind], StructureBlockRow.source_locator_kind),
                 StructureBlockRow.page_number,
                 ChunkRow.text,
             )
@@ -308,6 +313,7 @@ class PostgresLexicalSearch:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
+                    StructureBlockRow.source_locator_kind.in_(cls._locators),
                 ),
             )
             .join(
@@ -718,35 +724,7 @@ class PostgresArchiveSearchReader:
         ):
             raise ValueError("hybrid archive lanes require identical eligibility scope")
         with self._session_factory() as session:
-            lexical = (
-                self._read_candidates(
-                    session,
-                    PostgresLexicalSearch(session).ranked_statement(context, query),
-                    LexicalSearchHit,
-                )
-                if query is not None
-                else ()
-            )
-            dense: tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...] = ()
-            if request is not None and request.provider_hits:
-                # Attach the validated provider scores without changing canonical eligibility.
-                loaded = self._read_candidates(
-                    session,
-                    PostgresDenseCandidateQualifier.build_statement(context, request).add_columns(
-                        case(
-                            {item.chunk_id: item.raw_score for item in request.provider_hits},
-                            value=ChunkRow.id,
-                            else_=0.0,
-                        ).label("raw_score")
-                    ),
-                    QualifiedDenseHit,
-                )
-                by_chunk = {item.hit.chunk_id: item for item in loaded}
-                dense = tuple(
-                    by_chunk[item.chunk_id]
-                    for item in request.provider_hits
-                    if item.chunk_id in by_chunk
-                )
+            lexical, dense = self._lanes(session, context, query, request)
             return ArchiveSearchCandidates(
                 lexical=lexical,
                 dense=dense,
@@ -761,6 +739,47 @@ class PostgresArchiveSearchReader:
                     else ()
                 ),
             )
+
+    def _lanes(
+        self,
+        session: Session,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery | None,
+        request: DenseQualificationRequest | None,
+    ) -> tuple[
+        tuple[ArchiveSearchCandidate[LexicalSearchHit], ...],
+        tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...],
+    ]:
+        lexical = (
+            self._read_candidates(
+                session,
+                PostgresLexicalSearch(session).ranked_statement(context, query),
+                LexicalSearchHit,
+            )
+            if query is not None
+            else ()
+        )
+        dense: tuple[ArchiveSearchCandidate[QualifiedDenseHit], ...] = ()
+        if request is not None and request.provider_hits:
+            # Attach the validated provider scores without changing canonical eligibility.
+            loaded = self._read_candidates(
+                session,
+                PostgresDenseCandidateQualifier.build_statement(context, request).add_columns(
+                    case(
+                        {item.chunk_id: item.raw_score for item in request.provider_hits},
+                        value=ChunkRow.id,
+                        else_=0.0,
+                    ).label("raw_score")
+                ),
+                QualifiedDenseHit,
+            )
+            by_chunk = {item.hit.chunk_id: item for item in loaded}
+            dense = tuple(
+                by_chunk[item.chunk_id]
+                for item in request.provider_hits
+                if item.chunk_id in by_chunk
+            )
+        return lexical, dense
 
     @staticmethod
     def _read_candidates[Hit: LexicalSearchHit | QualifiedDenseHit](
@@ -861,9 +880,10 @@ class PostgresArchiveSearchReader:
             CompanySummary.from_company(row.to_domain()) for row in session.scalars(statement)
         )
 
-    @staticmethod
+    _include_sec_html = False
+
     def _find_documents(
-        session: Session, context: WorkspaceContext, filters: RetrievalFilters, term: str
+        self, session: Session, context: WorkspaceContext, filters: RetrievalFilters, term: str
     ) -> tuple[ArchiveDocumentHit, ...]:
         if not term:
             return ()
@@ -893,6 +913,7 @@ class PostgresArchiveSearchReader:
             .where(
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+                true() if self._include_sec_html else OriginalArtifactRow.media_type != "text/html",
                 DocumentVersionRow.title.icontains(term, autoescape=True),
                 *publication_date_predicates(filters),
             )
@@ -1004,7 +1025,7 @@ class PostgresDenseCandidateQualifier:
                 DocumentVersionRow.document_id,
                 ChunkRow.document_version_id,
                 ChunkRow.structure_block_id,
-                StructureBlockRow.source_locator_kind,
+                cast(ColumnElement[SourceLocatorKind], StructureBlockRow.source_locator_kind),
                 StructureBlockRow.page_number,
                 ChunkRow.text,
             )
@@ -1033,6 +1054,7 @@ class PostgresDenseCandidateQualifier:
                     StructureBlockRow.id == ChunkRow.structure_block_id,
                     StructureBlockRow.processing_run_id == ChunkRow.processing_run_id,
                     StructureBlockRow.document_version_id == ChunkRow.document_version_id,
+                    StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
                 ),
             )
             .join(

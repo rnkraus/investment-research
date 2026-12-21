@@ -36,6 +36,8 @@ from investment_research.modules.processing.persistence import ChunkSetRow
 from investment_research.modules.research.contracts import ResearchRetrievalInput
 from investment_research.modules.research.domain import TemporalMode
 from investment_research.modules.research.errors import ResearchProviderUnavailableError
+from investment_research.modules.research.luna_reranking import AccountedLunaReranker
+from investment_research.modules.research.ports import ResearchRetrievalUnitOfWorkFactory
 from investment_research.modules.research.reranking import (
     AccountedRerankingService,
     RerankingAccountingProfile,
@@ -139,6 +141,8 @@ def make_service(
     quota_limit: int | None = 1,
     monthly_budget: int = 5_000_000,
     rag: RagSettings | None = None,
+    repositories: ResearchRetrievalUnitOfWorkFactory | None = None,
+    luna_factory: Callable[[ExecuteProviderOperationService], AccountedLunaReranker] | None = None,
 ) -> RetrieveResearchService:
     """Inject RRF explicitly while retaining real transactions and provider accounting."""
 
@@ -151,7 +155,7 @@ def make_service(
             budget_policy=ProviderBudgetPolicy(monthly_limit_micro_usd=monthly_budget),
             reranking_quota_policy=(
                 RerankingRequestQuotaPolicy(quota_limit)
-                if reranker is not None and quota_limit is not None
+                if (reranker is not None or luna_factory is not None) and quota_limit is not None
                 else None
             ),
         ),
@@ -161,7 +165,10 @@ def make_service(
         tracer=NoopOperationTracer(),
     )
     return RetrieveResearchService(
-        unit_of_work_factory=create_research_retrieval_unit_of_work_factory(session_factory),
+        expand_page_context=luna_factory is not None,
+        luna_reranker=luna_factory(executor) if luna_factory else None,
+        unit_of_work_factory=repositories
+        or create_research_retrieval_unit_of_work_factory(session_factory),
         search_profile=LexicalSearchProfile(
             lexical_config_version=M1_PROCESSING_PROFILE.lexical_config_version,
             candidate_limit=tuning.retrieval.lexical_candidate_limit,

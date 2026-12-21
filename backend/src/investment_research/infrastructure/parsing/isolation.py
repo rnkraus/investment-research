@@ -26,6 +26,8 @@ from investment_research.modules.processing.ports import (
     ParserProtocolError,
     ParserTransportError,
 )
+from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+from investment_research.modules.sec.html_transfer import HtmlAdmission, HtmlReceipt
 
 SUCCESS_PREFIX: Final = b"S"
 FAILURE_PREFIX: Final = b"F"
@@ -62,27 +64,66 @@ class IsolatedParseRunner:
     def parse(self, body: bytes, request: ParserRequestV2) -> ParsedDocumentV2:
         """Return validated child output or one safe application-owned error."""
 
+        return _decode_child_result(self._run(body, request, self.child_target))
+
+    def admit(self, body: bytes, request: HtmlAdmission) -> HtmlReceipt:
+        payload = self._run(body, request, _admit_in_child)
+        if payload[:1] != SUCCESS_PREFIX:
+            _decode_child_result(payload)
+            raise ParserProtocolError("unexpected child response")
+        try:
+            receipt = HtmlReceipt.decode(payload[1:])
+        except ValueError:
+            raise ParserProtocolError("invalid receipt") from None
+        if receipt.request != request:
+            raise ParserProtocolError("unbound receipt")
+        return receipt
+
+    def extract(self, body: bytes, request: ExtractRequest) -> ExtractionResult:
+        payload = self._run(body, request, _extract_in_child)
+        if payload[:1] != SUCCESS_PREFIX:
+            _decode_child_result(payload)
+            raise ParserProtocolError("unexpected child response")
+        try:
+            return ExtractionResult.checked(payload[1:], request)
+        except ValueError, RecursionError:
+            raise ParserProtocolError("invalid extraction") from None
+
+    def _run(
+        self,
+        body: bytes,
+        request: ParserRequestV2 | HtmlAdmission | ExtractRequest,
+        target: ParseChildTarget,
+    ) -> bytes:
+        html = isinstance(request, (HtmlAdmission, ExtractRequest))
+        maximum = request.response_limit + 1 if isinstance(request, ExtractRequest) else 4097
         if not self._capacity.acquire(blocking=False):
             raise ParserCapacityError("isolated parser capacity is exhausted")
 
         context = get_context("spawn")
         receive_connection, send_connection = context.Pipe(duplex=False)
         process = context.Process(
-            target=self.child_target,
+            target=target,
             args=(send_connection, body, request.model_dump_json()),
             daemon=True,
         )
         try:
             process.start()
-            deadline = monotonic() + self.timeout_seconds
+            deadline = monotonic() + (
+                min(20, self.timeout_seconds) if html else self.timeout_seconds
+            )
             send_connection.close()
             if not receive_connection.poll(max(0.0, deadline - monotonic())):
                 _terminate_and_reap(process)
                 raise ParserExecutionTimeoutError("isolated parser deadline exceeded")
 
             try:
-                payload = receive_connection.recv_bytes()
-            except EOFError as error:
+                payload = (
+                    receive_connection.recv_bytes(maximum)
+                    if html
+                    else receive_connection.recv_bytes()
+                )
+            except (EOFError, OSError) as error:
                 raise ParserTransportError("isolated parser exited without a result") from error
             process.join(timeout=max(0.0, deadline - monotonic()))
             if process.is_alive():
@@ -90,7 +131,7 @@ class IsolatedParseRunner:
                 raise ParserExecutionTimeoutError("isolated parser deadline exceeded")
             if process.exitcode != 0:
                 raise ParserTransportError("isolated parser child failed")
-            return _decode_child_result(payload)
+            return payload
         finally:
             if process.is_alive():
                 _terminate_and_reap(process)
@@ -98,6 +139,32 @@ class IsolatedParseRunner:
             send_connection.close()
             process.close()
             self._capacity.release()
+
+
+def _extract_in_child(connection: Connection, body: bytes, serialized_request: str) -> None:
+    try:
+        from .sec_html import extract_original
+
+        request = ExtractRequest.decode(serialized_request.encode("ascii"))
+        raw = extract_original(body, request)
+        connection.send_bytes(SUCCESS_PREFIX + raw)
+    except Exception:
+        _send_failure(connection, "parse_failed")
+    finally:
+        connection.close()
+
+
+def _admit_in_child(connection: Connection, body: bytes, serialized_request: str) -> None:
+    try:
+        from .sec_admission import admit_html
+
+        request = HtmlAdmission.decode(serialized_request.encode("ascii"))
+        receipt = admit_html(body, request)
+        connection.send_bytes(SUCCESS_PREFIX + receipt.model_dump_json().encode("ascii"))
+    except Exception:
+        _send_failure(connection, "parse_failed")
+    finally:
+        connection.close()
 
 
 def _parse_in_child(

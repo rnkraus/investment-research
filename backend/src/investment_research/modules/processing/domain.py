@@ -488,7 +488,7 @@ class StructureBlock(ImmutableProcessingModel):
             if self.page_number is None:
                 raise ValueError("PDF_PAGE block requires page_number")
         elif self.page_number is not None:
-            raise ValueError("TEXT_PASSAGE block must not define page_number")
+            raise ValueError(f"{self.source_locator_kind} block must not define page_number")
         return self
 
 

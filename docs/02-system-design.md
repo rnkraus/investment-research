@@ -141,6 +141,58 @@ Required behavior:
 - Optional enrichment failure does not make successfully indexed content unavailable.
 - Exact duplicate detection preserves separate provenance rather than silently dropping an import.
 
+### SEC import recovery
+
+The opt-in SEC API reads recent jobs and individual progress from the same
+workspace-scoped PostgreSQL records. Recovery reads remain available without
+worker readiness. Only confirmation and explicit retry submit work. See the
+[recovery contract](17-sec-edgar-implementation-plan.md#85--recoverable-import-status).
+
+### Internal SEC HTML capture and text extraction
+
+The offline SEC capture path stages a bounded transfer and requests admission
+from the private v3 parser. The worker reconstructs and checks the admitted
+bytes before immutable storage. The isolated Selectolax extractor produces
+ordered text blocks and content-free diagnostics under the
+[versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification).
+The [offline extraction service](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+reads the scoped original, verifies its digest and calls private v3 extraction.
+It rechecks the active document, source and run before committing eligible
+structure blocks and their manifest. Review results store diagnostics only.
+Standalone extraction leaves the run captured without producing chunks or index work.
+For lexical-only test runs, the separate [HTML publication service](../backend/src/investment_research/infrastructure/database/sec_chunks.py)
+rechecks the staged extraction under the source lock. It commits the new
+active set, [whole-block mappings](adr/0025-sec-html-chunk-mapping.md) and
+lexical-ready state together. Replays compare persisted text and membership
+against the original extraction. The product worker does not call this
+operation and the default retrieval lanes continue to exclude HTML.
+
+The isolated M1 queue check also drives this service from a claimed
+`PARSING` run. The worker rechecks the owner and expiry on both sides of
+parser I/O. It publishes the verified blocks' chunk mappings under the
+same lease and hands it to the shared indexing service. The test index
+is local. Redelivery cannot inherit another invocation's lease.
+Review-required extraction stores diagnostics, terminates processing with
+a safe reason and creates no chunks. See [8.3](17-sec-edgar-implementation-plan.md#83--isolated-html-worker-integration).
+
+Only the isolated M1 acceptance configuration connects the mixed search
+readers to research and archive discovery. It checks the complete selected
+batch before simulated generation and reloads canonical mappings for
+validation and persistence. The two scoped source endpoints return inert
+text and verify the retained original. HTML catalog entries have no original
+download URL. See [8.4](17-sec-edgar-implementation-plan.md#84--isolated-mixed-research).
+
+The source check takes the same workspace fence as SEC purge before locking
+the run and its document. Release it during storage and parser I/O. Concurrent
+attempts can parse twice but commit at most one manifest per run. A retry
+after a transport failure reads the retained original. A separate processing
+run creates distinct block IDs while preserving earlier output. Summaries
+derive the count of omitted images from stored diagnostics on both first
+publication and replay. This count cannot quantify missing information.
+Production HTML remains disabled pending the
+[SEC rollout gates](17-sec-edgar-implementation-plan.md#steps).
+Existing PDF and pasted-text paths remain unchanged.
+
 ### Cross-store consistency
 
 PostgreSQL and Pinecone do not use distributed transactions.

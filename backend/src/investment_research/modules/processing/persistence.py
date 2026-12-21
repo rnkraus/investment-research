@@ -234,6 +234,7 @@ class StructureBlockRow(Base):
 
     __tablename__ = "structure_blocks"
     __table_args__ = (
+        UniqueConstraint("id", "source_locator_kind", name="uq_structure_blocks_id_locator"),
         UniqueConstraint("workspace_id", "id"),
         UniqueConstraint("workspace_id", "document_version_id", "id"),
         UniqueConstraint("workspace_id", "processing_run_id", "document_version_id", "id"),
@@ -254,8 +255,8 @@ class StructureBlockRow(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "(source_locator_kind = 'PDF_PAGE' AND page_number > 0) OR "
-            "(source_locator_kind = 'TEXT_PASSAGE' AND page_number IS NULL)",
+            "(source_locator_kind = 'PDF_PAGE' AND page_number IS NOT NULL AND page_number > 0) OR "
+            "(source_locator_kind IN ('TEXT_PASSAGE','HTML_BLOCK') AND page_number IS NULL)",
             name="valid_source_locator",
         ),
         CheckConstraint("ordinal >= 0", name="non_negative_ordinal"),
@@ -281,11 +282,9 @@ class StructureBlockRow(Base):
     source_locator_kind: Mapped[SourceLocatorKind] = mapped_column(
         SqlEnum(
             SourceLocatorKind,
-            name="source_locator_kind",
             native_enum=False,
             create_constraint=False,
             validate_strings=True,
-            values_callable=lambda enum_type: [member.value for member in enum_type],
             length=32,
         ),
         nullable=False,
@@ -376,6 +375,14 @@ class ChunkRow(Base):
 
     __tablename__ = "chunks"
     __table_args__ = (
+        UniqueConstraint(
+            "workspace_id",
+            "processing_run_id",
+            "document_version_id",
+            "chunk_set_id",
+            "id",
+            name="uq_chunks_scoped_set_id",
+        ),
         UniqueConstraint("workspace_id", "id"),
         UniqueConstraint("workspace_id", "chunk_set_id", "ordinal"),
         ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="RESTRICT"),
@@ -453,6 +460,59 @@ def latest_processing_run_order() -> tuple[ColumnElement[datetime], ColumnElemen
     """Choose the same latest run in catalog and batched status reads."""
 
     return ProcessingRunRow.created_at.desc(), ProcessingRunRow.id.desc()
+
+
+class ChunkSourceRangeRow(Base):
+    """One immutable whole-block member of a scoped HTML chunk."""
+
+    __tablename__ = "chunk_source_ranges"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "chunk_set_id", "structure_block_id", name="uq_range_set_block"
+        ),
+        ForeignKeyConstraint(
+            [
+                "workspace_id",
+                "processing_run_id",
+                "document_version_id",
+                "chunk_set_id",
+                "chunk_id",
+            ],
+            [
+                "chunks.workspace_id",
+                "chunks.processing_run_id",
+                "chunks.document_version_id",
+                "chunks.chunk_set_id",
+                "chunks.id",
+            ],
+            name="fk_range_chunk",
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["workspace_id", "processing_run_id", "document_version_id", "structure_block_id"],
+            [
+                "structure_blocks.workspace_id",
+                "structure_blocks.processing_run_id",
+                "structure_blocks.document_version_id",
+                "structure_blocks.id",
+            ],
+            name="fk_range_block",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("ordinal BETWEEN 0 AND 63", name="member"),
+        CheckConstraint(
+            "chunk_start >= 0 AND chunk_end > chunk_start AND chunk_end <= 4000", name="bounds"
+        ),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    chunk_id: Mapped[UUID] = mapped_column(primary_key=True)
+    ordinal: Mapped[int] = mapped_column(primary_key=True)
+    processing_run_id: Mapped[UUID]
+    document_version_id: Mapped[UUID]
+    chunk_set_id: Mapped[UUID]
+    structure_block_id: Mapped[UUID]
+    chunk_start: Mapped[int]
+    chunk_end: Mapped[int]
 
 
 class SqlAlchemyProcessingRepository:

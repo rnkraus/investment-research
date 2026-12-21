@@ -1,16 +1,10 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
-**Status:** Step 4 covers read-only discovery, resumable filing searches and
-selection of multiple documents across filings. Block 4.12 verified the live
-metadata sample. Blocks 4.13–4.16 propose import execution, document identity,
-HTML isolation and staged live acceptance. Step 5 covers internal confirmation,
-delivery, transfer, reservation, PDF capture, worker execution, status reads,
-selective recovery, opt-in HTTP routes, purge fencing and the offline checks
-through block 5.12. In blocks 5.13 and 5.13.1 the strict live check rejected
-both transfers and the follow-up explained both new size differences.
-Block 5.13.2 verified byte identity for both pinned samples. Block 5.13.3
-specifies the HTML capture policy. Its implementation, product activation,
-HTML processing and the website remain pending.
+**Status:** The [website discovery flow](#8789--website-discovery) supports
+opt-in issuer and filing searches. Document selection and import confirmation
+are pending. The isolated HTML capture, text extraction and research paths
+have separate activation gates. The standard runtime keeps SEC access off.
+See the [website gates](#implementation-order-and-gates) for remaining work.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -30,7 +24,7 @@ before moving on.
 | 3. Company lookup | Resolve a ticker or company name to an SEC Central Index Key (CIK). | Test exact, ambiguous and unknown matches. Never silently choose between issuers. |
 | 4. Filing discovery | Browse recent and historical submissions for 10-K, 10-Q, 8-K, 20-F and 6-K. List primary documents and exhibits, including EX-99.1 and EX-99.2. | Filter by form and date. Verify each exhibit belongs to the correct filing and can be selected independently. |
 | 5. Manual import | Prove capture and provenance with synthetic PDFs and exercise bounded HTML transport separately. | Preserve CIK, accession, form, document identity, filing date and available period. Distinguish publication from import. Verify scoped retries without duplicate processing. Record live transport results separately under block 4.16. |
-| 6. HTML and tables | Safely extract HTML and inline XBRL with section and table context. | Prove isolation and trace passages and table values to the original. Verify the first real HTML imports in an isolated stack under block 4.16. |
+| 6. HTML text | Bind versioned Selectolax text blocks to immutable originals under ADR-0024. | Prove isolation and exact block replay. Verify a real HTML import in a disposable stack under block 4.16. |
 | 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
 | 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
 | 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
@@ -85,6 +79,11 @@ sequenceDiagram
         end
         Worker->>DB: Persist progress or bounded retry
     end
+    opt Reopen after reload
+        UI->>API: List recent imports
+        API->>DB: Read open jobs first within the workspace
+        API-->>UI: Import IDs, labels, timestamps and counts
+    end
     UI->>API: Poll import status by ID
     API->>DB: Read workspace-scoped progress
     API-->>UI: Ordered item outcomes and processing status
@@ -105,7 +104,8 @@ against the filing server-side. Never accept arbitrary download URLs.
 ### Walkthroughs to verify during implementation
 
 - **10-Q:** Select the primary report only. Import it, wait for searchable status,
-  ask about a table value and open its citation at the matching row and period.
+  ask about a narrative passage and open its exact citation. Verify that a
+  neighboring table cannot supply an inferred period or unit.
 - **6-K:** Select only EX-99.2. Leave the cover document and EX-99.1 unchecked.
   Import the exhibit, ask about its contents and reopen the same passage from
   saved history. Retrying the selection must not duplicate the exhibit or embeddings.
@@ -742,7 +742,7 @@ flowchart TD
     F -->|Rejected| G[Discard staging and report safe error]
     F -->|Valid| H[Capture one immutable original and both fingerprints]
     H --> I[Worker sends verified bytes to isolated parser]
-    I --> J[Worker validates text, tables and source mappings]
+    I --> J[Worker validates block verification bindings and coverage]
     J --> K[Persist versioned blocks and evidence locations]
     K --> L[Authorized API and inert citation viewer]
 ```
@@ -761,12 +761,12 @@ No live PDF candidate is required.
 | 5.5 | Shared bounded transport for verified PDF and HTML targets | Apply the same target validation, admission, byte limits, deadlines, retry accounting and cleanup. Separate transfer from format approval. |
 | 5.12 | Offline integration with synthetic originals and real local infrastructure | Exercise PDF capture, provenance, retries, deduplication and deletion. In a mixed selection verify that disabled HTML causes zero original requests and no capture for that item. Test diagnostic HTML transfer, failures and cleanup with simulated HTTP. |
 | 5.13 | Separate opt-in HTML download diagnostic | Revalidate a 10-Q primary and a 6-K EX-99.2 through current submissions and indexes. Record status, byte counts, declared media type and elapsed time. Discard bodies under ADR-0024. Never count this as an import. |
-| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch both examples afresh. Verify the transfer digest separately from the stored original digest, provenance, retry reuse, readable blocks and table mappings. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
-| 7 | Research, citations and release decision | Verify exact passages, period and row/column context, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
+| 6 | First isolated live HTML import after synthetic parser and confinement checks | Revalidate and fetch the approved selection afresh. Verify separate transfer and original digests, provenance, retry reuse, verified narrative text and partial coverage. Confirm the exhibit selection captures no cover or sibling. Destroy isolated test state. |
+| 7 | Research, citations and release decision | Verify exact passages, saved citation replay, exclusion of ambiguous attributions, safe display, workspace isolation and deletion. Require the security and activation gates in ADR-0024 before enabling product HTML imports. |
 
-Use the NVIDIA 10-Q and Nebius 6-K as initial candidates. Resolve actual
+Target one Nebius 6-K EX-99.2 for the first isolated text import. Resolve
 identifiers from verified metadata. If unavailable, record the reason and
-select an equivalent filing for the same scenario. Keep the existing
+require approval before changing the selection. Keep the existing
 metadata-only probe unchanged. Each live stage requires separate explicit
 approval and bounded opt-in execution outside CI. Record a skipped live
 check as pending. Report deterministic results independently. No paid
@@ -1029,7 +1029,8 @@ recovery can enqueue work.
 | POST `/filings/search` | Send CIK, optional forms, inclusive filing dates, limit and at most one cursor. Preserve paging semantics and the original filters when resuming. |
 | POST `/filings/documents` | Send CIK, accession number and filing date. Return index rows with primary and importable flags. HTML remains visible but disabled. |
 | POST `/imports` | Send a request UUID and ordered selections. Return HTTP 202 with `import_id` after commit or identical replay. |
-| GET `/imports/{import_id}` | Return ordered positions, counts, overall status and separate processing states. |
+| GET `/imports` | Rediscover up to 20 workspace imports, open jobs first. See [8.5](#85--recoverable-import-status). |
+| GET `/imports/{import_id}` | Return original positions, safe labels, counts, overall status, retry eligibility and separate processing states. |
 | POST `/imports/{import_id}/retry` | Send explicit zero-based `positions`. Return HTTP 202 with the same import ID on acceptance or replay. |
 
 The middleware enforces 128 KiB for the manifest, including streamed bodies.
@@ -1251,7 +1252,7 @@ two measured samples only.
 
 ### Block 5.13.3 — HTML validation and original retention
 
-This block defines the Step 6 contract. The proposed
+This block defines the Step 6 contract. The
 [capture policy](adr/0024-sec-html-isolation.md#sec-html-capture-policy)
 governs the exact bytes, exclusions and provenance. The
 [source identity rules](adr/0023-sec-document-identity.md#html-transfer-differences-and-recovery)
@@ -1274,7 +1275,848 @@ fingerprints, parser confinement and source-range validation with synthetic
 inputs. Retain the Step 7 activation gate. This decision adds no production
 download, schema change, parser or website behavior.
 
-## Step 6 — Additional HTML regression case: IREN Q2 FY26
+## Step 6 — HTML text
+
+The [current extraction contract](#blocks-6266--text-import-behind-the-activation-gate)
+uses versioned text and character positions. The following measurements
+explain the scope and the choice of extractor. The retired prototypes and
+their commands are excluded from the runtime and verification suite.
+
+### Historical evaluation of HTML extraction (6.1)
+
+**Table interpretation (6.1.2–28).** The strict HTMLParser prototype
+could not reliably bind values to units and reporting periods. The final
+review run measured the following before the text-only decision.
+
+| Review measurement | NVIDIA | Nebius | IREN |
+| --- | ---: | ---: | ---: |
+| Strict result | 15 | 2 | partial, whitespace only |
+| Review result | 10 | replayed | replayed |
+| Nonempty review runs | unavailable | 4,022 | 178 |
+| Trimmed characters | unavailable | 128,998 | 28,780 |
+| Withheld characters | unavailable | 1,182 | 0 |
+| Rectangular grids | unavailable | 84 | 0 |
+| Structurally excluded grids | unavailable | 60 | 0 |
+| Grids with two distinct recognized periods in one row | unavailable | 3 | 0 |
+| Grids with a recognized unit in the first cell | unavailable | 0 | 0 |
+| Mapped values | unavailable | 0 | 0 |
+
+NVIDIA failed before replay with an unclassified error. Neither a count of
+zero recognized units nor an unavailable value describes the filing itself.
+Table interpretation and the visual verification of image-only information
+were deferred. No diagnostic output was accepted as archive evidence.
+
+**Block verification (6.1.29–33).** The B+ experiment required independent
+verification of each enclosing element’s byte range and normalized text.
+Two synthetic fixtures passed with ten expected blocks and seven expected
+exclusions. The paired comparison with offline Chromium 153.0.8010.12
+then measured matched non-whitespace characters over reference totals.
+
+| Case | Transfer bytes | v1 narrative | v2 narrative | v2 table | v1 / v2 ms |
+| --- | ---: | --- | --- | --- | --- |
+| NBIS EX-99.2 | 1,768,222 | rejected, 0/83,138 | completed, 0/83,138 | 0/29,608 | 3 / 257 |
+| IREN EX-99.1 | 33,639 | rejected, 0/24,241 | rejected, 0/24,241 | no table text | 1 / 2 |
+
+- NBIS original SHA-256: `87e07d7f8ec57220e55576f7daefb25be28f81e49efdf353167051f81caa3f25`.
+- IREN original SHA-256: `caa893f30fdc2703ee416e8dab666c0bbe945b60cd5c7f9d7f45dff2875d311b`.
+
+The NVIDIA input guard stopped the comparison before rendering. Its
+coverage was unknown. Neither policy reached the 95% narrative target on
+the completed cases. Neither produced extra passages. The diagnostics
+could not identify the individual rejection reasons. The experiment
+stopped after one allowlist revision. The replacement records exclusion
+reasons and validates citations against an immutable extraction.
+
+### Annual filing capacity (6.1.33)
+
+The [size sample](../backend/scripts/sec_annual.py) used a cutoff of
+2026-12-20T01:53:24.360410Z. Primary sequences were all 1. XOM and WMT
+required a separate metadata projection after full index rejection.
+That projection cannot authorize downloads.
+
+| Symbol | CIK | Form | Accepted UTC | Accession | Primary | Index bytes |
+| --- | --- | --- | --- | --- | --- | ---: |
+| JPM | 0000019617 | 10-K | 2026-02-13T21:20:00Z | 0001628280-26-008131 | jpm-20251231.htm | 12927325 |
+| BAC | 0000070858 | 10-K | 2026-02-25T22:01:44Z | 0000070858-26-000157 | bac-20251231.htm | 12819060 |
+| C | 0000831001 | 10-K | 2026-02-20T22:06:54Z | 0000831001-26-000011 | c-20251231.htm | 16150764 |
+| GS | 0000886982 | 10-K | 2026-02-25T22:22:27Z | 0000886982-26-000091 | gs-20251231.htm | 9611165 |
+| BRK | 0001067983 | 10-K | 2026-03-02T11:02:28Z | 0001193125-26-083899 | brka-20251231.htm | 10396820 |
+| MET | 0001099219 | 10-K | 2026-02-19T21:34:30Z | 0001099219-26-000013 | met-20251231.htm | 13958657 |
+| AIG | 0000005272 | 10-K | 2026-02-12T16:44:59Z | 0000005272-26-000023 | aig-20251231.htm | 9811602 |
+| ASML | 0000937966 | 20-F | 2026-02-25T11:06:02Z | 0001628280-26-011378 | asml-20251231.htm | 24864615 |
+| TSM | 0001046179 | 20-F | 2026-04-16T10:05:49Z | 0001628280-26-025362 | tsm-20251231.htm | 10355816 |
+| SHEL | 0001306965 | 20-F | 2026-03-12T12:06:26Z | 0001628280-26-017024 | shel-20251231.htm | 10268427 |
+| NVDA | 0001045810 | 10-K | 2026-02-25T21:42:19Z | 0001045810-26-000021 | nvda-20260125.htm | 1967816 |
+| AAPL | 0000320193 | 10-K | 2026-11-03T13:05:15Z | 0000320193-26-000026 | aapl-20260926.htm | 1650003 |
+| MSFT | 0000789019 | 10-K | 2026-07-29T20:08:01Z | 0001193125-26-323660 | msft-20260630.htm | 8585501 |
+| GOOGL | 0001652044 | 10-K | 2026-02-05T02:56:03Z | 0001652044-26-000018 | goog-20251231.htm | 2616499 |
+| XOM | 0000034088 | 10-K | 2026-02-18T21:06:52Z | 0000034088-26-000045 | xom-20251231.htm | 5591068 |
+| CVX | 0000093410 | 10-K | 2026-02-24T20:03:12Z | 0000093410-26-000078 | cvx-20251231.htm | 6061316 |
+| CAT | 0000018230 | 10-K | 2026-02-13T15:18:27Z | 0000018230-26-000008 | cat-20251231.htm | 6100469 |
+| BA | 0000012927 | 10-K | 2026-01-30T19:24:40Z | 0001628280-26-004357 | ba-20251231.htm | 3439474 |
+| WMT | 0000104169 | 10-K | 2026-03-13T20:06:24Z | 0000104169-26-000055 | wmt-20260131.htm | 2323981 |
+| AMZN | 0001018724 | 10-K | 2026-02-05T23:44:31Z | 0001018724-26-000004 | amzn-20251231.htm | 1968342 |
+
+Median size was 9,098,333 bytes. Six primary documents fit 4 MiB by
+index size (NVDA, AAPL, GOOGL, BA, WMT and AMZN), three more fit
+8 MiB, ten more fit 16 MiB and one exceeded 16 MiB. Keep the 4 MiB
+ceiling. Passing the size check alone does not establish eligibility.
+
+An isolated diagnostic sampled four larger originals under a temporary
+25 MiB transfer ceiling and a 640 MiB memory limit. Each transfer exceeded
+the index by 115 bytes consistent with a terminal delivery signature.
+No original was archived.
+
+| Metric | C | MET | ASML | MSFT |
+| --- | ---: | ---: | ---: | ---: |
+| Transfer bytes | 16150879 | 13958772 | 24864730 | 8585616 |
+| Events | 385588 | 350912 | 475254 | 188570 |
+| Peak depth | 13 | 12 | 20 | 17 |
+| Peak attributes | 18 | 18 | 20 | 23 |
+| Longest style bytes | 176 | 202 | 286 | 193 |
+| Tables | 330 | 282 | 1590 | 88 |
+| Cells | 54404 | 65057 | 41449 | 19803 |
+| Expanded slots | 95256 | 153555 | 43884 | 22563 |
+| Largest span | 30 | 69 | 26 | 24 |
+| Candidate starts | 54404 | 65057 | 41449 | 39935 |
+| Candidate characters | 239628 | 235883 | 395352 | 299414 |
+| Longest candidate | 423 | 1306 | 2266 | 2474 |
+| Scan ms | 1438 | 1299 | 2861 | 882 |
+| Process peak KiB | 83920 | 79748 | 100380 | 68692 |
+
+All four exceeded the initial byte, event, expanded-slot and candidate
+limits. The first three also exceeded the table and cell limits. Their
+candidate starts consisted entirely of cells. Counts precede normalization
+and eligibility checks. They cannot establish recall or production memory
+requirements.
+
+### Filing index correction
+
+The WMT and XOM full-index failures above were reproduced in one subsequent
+index-only observation each. WMT used EX-10.8(A) and XOM used EX-10.(III)(A3),
+EX-10.(III)(F3) and EX-10.(III)(F4). The shared type rule now accepts balanced
+alphanumeric suffixes. [Migration 0035](../backend/migrations/versions/0035_sec_exhibit_labels.py)
+updates both stored checks. Downgrade refuses incompatible rows. All path,
+identity, sequence, format and byte limits remain in force. No second live
+index retrieval or document import is implied by the offline regressions.
+
+### Blocks 6.2–6.6 — Text import behind the activation gate
+
+**6.2 decision.** Use the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification)
+and [Selectolax extractor](../backend/src/investment_research/infrastructure/parsing/sec_html.py).
+Keep the 4 MiB limit. Oversized annual reports remain outside scope.
+Keep PDF and pasted text behavior unchanged. Do not fetch XBRL files,
+images or stylesheets.
+
+**Offline evidence.** The [unit tests](../backend/tests/unit/test_sec_html_v3.py)
+cover literal cells, formatting, Unicode, hidden facts, review and failure.
+The pinned, isolated Chromium reference matched 59/59 narrative and 23/23
+table non-whitespace code points across three synthetic controls, without
+extra blocks. The second fixture contains no table. This is a smoke test,
+not an estimate of real coverage.
+
+The [comparison runner](../backend/scripts/verify_sec_pair.py) pins the
+Playwright 1.63.0 Noble image by digest and checks the local playwright-core
+version. It verifies the separately approved temporary profile at
+`tmp/sec-browser.json` against its digest. The profile derives from the
+[official profile](https://github.com/microsoft/playwright/blob/v1.63.0/utils/docker/seccomp_profile.json)
+with only the chroot rule unconditional for Chromium's internal jail.
+Both containers run without network, credentials, capabilities or host
+mounts. Parser and browser limits are 640 MiB and 1 GiB respectively,
+with one CPU and a 22-second outer timeout each. With those prerequisites
+present, run the synthetic check from the repository root.
+
+```sh
+docker build --target parser -f backend/Dockerfile -t investment-research-sec-62-check:local backend
+cd backend && uv run --offline --frozen --no-sync python -m scripts.verify_sec_pair --check-v3
+```
+
+**6.2.1 comparison tooling.** The offline check above now also sends a
+synthetic transfer through the single-filing path. It checks delivery-script
+removal, an actual visible 999, a hidden paragraph and a signed amount.
+The host validates the version, original digest, counters and reason codes
+before printing aggregate diagnostics. The parser and Chromium run in
+separate networkless containers. A blocked browser reports a fixed rule
+code without source text. Invalid encoding stops before rendering.
+
+The separate `--live-v3` mode requires explicit approval and a successful
+offline preflight. Only the transfer service in
+[the comparison overlay](../compose.sec-structure.yaml) contacts EDGAR. It uses only the three pinned cases in order, rejects
+subsets and CI, and stops at the first failure without retrying. It does
+not archive, index or call AI providers. Exit 0 means the selected check
+passed, 1 means a quality or review failure and 2 means the measurement
+was unavailable or invalid. Offline success never implies a live pass.
+
+**6.2.2 quality gate.** Compare v3 and Chromium on the same admitted bytes
+of NVDA, NBIS and IREN. Require at least 95% narrative coverage per case,
+no extra or hidden blocks, preserved signs and digits and separate cell
+metrics. Report aggregate reasons even when extraction fails. A blocked
+reference is inconclusive. Keep the guard, stop on failure and obtain
+separate approval for external access. Do not promote review results.
+Compare ordered numeric tokens separately for narrative and table text.
+For tables compare intact digit groups and separate tokens for signs,
+currencies, parentheses and percentages on both sides, including markers
+in adjacent cells. This does not interpret units, prove visual legibility
+or establish financial relationships.
+
+**6.2.2 first live observation (inconclusive).** At commit `bf96977`,
+the offline controls passed with Chromium 153.0.8010.12. The authorized
+single pass stopped at NVDA 10-Q, accession `0001045810-26-000101`,
+sequence 1. No retries, NBIS or IREN requests, image retrieval, archive
+writes or model calls occurred.
+
+| Observation | Result |
+| --- | --- |
+| Transfer / original bytes | 1,665,714 / 1,665,600 |
+| Original SHA-256 | `09d9f5be348132d9ace40504a0b98f7f3258fa8725159a838fce4b42af80e2d4` |
+| Extractor / status | `sec-text-v3/selectolax-1.0.2` / `REVIEW_REQUIRED` |
+| DOM nodes / text nodes / included text nodes | 22,768 / 6,071 / 4,545 |
+| Excluded text nodes | 1,524 display none and 2 head |
+| Warnings | 83 unsupported CSS decisions and 1 omitted image |
+| Candidates / output blocks / output characters | 8,209 / 3,057 / 231,322 |
+| Reference / exit | `unsafe`, `block_http_equiv` before rendering / 2 |
+
+The guard matches the raw attribute spelling without classifying the
+directive or its context. No directive value or individual CSS property
+was recorded. The coverage denominator, cell metrics and numeric agreement
+are unknown. Node and block counts are not coverage estimates. Even a
+valid browser result would not clear the extraction review status.
+Keep the gate closed pending a separately approved diagnostic.
+
+**6.2.2.1 offline diagnosis.** The isolated parser now reports two bounded
+histograms before the browser stage. Rebuild the parser image with the
+6.2 command above before using the extended diagnostic schema.
+
+- `http_equiv` counts visited DOM attributes by directive on meta elements.
+  Categories include content-type, refresh, other, empty and non_meta.
+  Never emit attribute values, redirect targets or meta content. The
+  unchanged browser guard scans raw markup. A raw match can have no DOM
+  counterpart, and incomplete traversal can yield partial counts. A known
+  directive does not authorize rendering.
+- `css_reasons` counts each fixed reason once per affected element. Multiple
+  reasons may contribute to a single `unsupported_css` warning. Preserve
+  existing exclusion, review and coverage rules. The host rejects unknown
+  codes, duplicates and inconsistent counts before printing diagnostics.
+
+An isolated synthetic control reported one content-type directive and one
+unsupported element with both font and text-indent. Chromium stopped at
+`block_http_equiv` before rendering as required. These observations concern
+the fixture only. The first NVIDIA run cannot be reclassified from its
+aggregates. No live requests were made in 6.2.2.1.
+
+**6.2.2.2–3 diagnosis and acceptance.** Each new external pass was
+separately approved. Stop at the first failure without automatic retries.
+
+- NVIDIA had 83 text-indent warnings and one content-type directive.
+  Version 3.1 recognized bounded indents and compensated hanging indents.
+  Requiring an explicit UTF-8 parameter still blocked the browser.
+  A parser-only diagnosis confirmed a two-attribute head meta declaring
+  text/html without a charset. After strict UTF-8 decoding the v3 browser
+  check accepts exactly one matching raw and DOM declaration in the head,
+  either bare text/html or explicitly UTF-8. Keep refresh, ambiguous
+  declarations and alternative charsets blocked. No navigation or egress.
+- NVIDIA then matched all text but failed the original table numeric check.
+  The synthetic separate-currency-cell regression reproduced a discrepancy
+  between browser and candidate tokenization. The symmetric check above
+  passed NVIDIA. Nebius then had 197 transform warnings, 30 missing
+  narrative characters and a narrative numeric mismatch.
+- Version 3.2 distinguished bounded translations with no output text.
+  The browser checks the full original before independently excluding
+  a complete bounded SEC DOCUMENT/TEXT envelope from rendering. This
+  removed 30 metadata characters from the Nebius reference. Both filings
+  passed. IREN exceeded 4,000 characters in a block and returned no text.
+- Version 3.3 added reversible paragraph continuations under the unchanged
+  limits in [ADR-0024](adr/0024-sec-html-isolation.md). The final run of
+  `uv run --offline --frozen --no-sync python -m scripts.verify_sec_pair --live-v3`
+  from `backend/` passed preflight and all three pinned cases in order
+  with exit 0. The offline uv flag controls dependency resolution only.
+  This command contacts EDGAR and requires separate approval for every run.
+
+| Filing | Narrative matched / reference | Table matched / reference | Output blocks | Extraction ms | Peak KiB | Warnings |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| NVDA 10-Q | 178,584 / 178,584 | 20,269 / 20,269 | 3,057 | 60 | 71,216 | 1 omitted image |
+| NBIS 6-K EX-99.2 | 83,108 / 83,108 | 29,608 / 29,608 | 3,108 | 81 | 70,992 | 197 text-free translations |
+| IREN 8-K EX-99.1 | 24,198 / 24,198 | No table text | 14 | 1 | 53,956 | 12 omitted images |
+
+All three returned SUCCESS_WITH_WARNINGS, zero extra blocks and matching
+numeric streams against Chromium 153.0.8010.12. Browser request attempts
+and responses were zero in each filing comparison. Counts are normalized
+non-whitespace code points. These are regression cases used during
+development, not an independent sample. No image content, archive import,
+retrieval, citation replay or general coverage claim is included. Retain
+the 4 MiB limit. Proceed to 6.3 only behind the existing activation gate.
+
+| Block | Scope and verification |
+| --- | --- |
+| 6.2 | Offline extractor and controls above. No HTML endpoint, storage or indexing. |
+| 6.2.1 | Offline comparison tooling and stop controls. No SEC access. |
+| 6.2.2 | Separately authorized live comparison before capture work. |
+| 6.2.2.1 | Offline diagnostic counters and unchanged browser guard verified. |
+| 6.2.2.2–3 | Approved diagnostics, bounded revisions and final three-case comparison passed. |
+| 6.3 | Offline capture verified below. Private v3 admission only. Existing v1 and v2 continue to reject HTML. |
+| 6.4 | Offline extraction verified below. Store validated blocks and diagnostics for one scoped, captured run without activating retrieval. |
+| 6.5 | Offline lifecycle and partial coverage verified below. |
+| 6.6 | Pass offline integration, real parser confinement and PDF/text regression checks. Then perform the separately approved isolated live import in 4.16 without AI or indexing. Verify a nonempty narrative block against the retained text version, check the original digest and clean up. |
+
+Step 7 integrates verified text with retrieval and inert citation replay.
+Step 8 adds website selection and progress. Step 9 verifies desktop acceptance.
+Keep product access disabled until the security and activation gates pass.
+
+**6.3 offline verification.** The private [admission contract](adr/0024-sec-html-isolation.md#private-v3-operations)
+and migration `0036_sec_html_capture` bind the staged transfer to one immutable
+original. Synthetic tests covered both admission actions, invalid suffixes,
+forged receipts, transfer accounting, joint-filer reuse, expired ownership,
+lost acknowledgements and rollback cleanup. PostgreSQL tests used local
+object storage and a recording dispatcher. Upgrade, downgrade on an empty
+archive, refusal to downgrade with HTML, and schema comparison passed.
+The backend suite passed 5,268 unit and 601 integration tests with seven
+separately gated SeaweedFS cases skipped. The 21 admission tests also passed
+in the network-disabled verification container. No live SEC requests,
+production activation, stored extraction, indexing or AI calls were part
+of this gate. Full runtime confinement and live import remain in 6.6.
+
+**6.4 offline verification.** The [extraction service](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+binds the private v3 result to the active version, original and processing
+run. Migration `0037_sec_html_extractions` stores the ordered block manifest
+and diagnostics alongside the existing structure blocks. Tests covered
+Unicode offsets, split paragraphs, cells, invalid counts and digests,
+foreign workspaces, modified originals, reordered responses, review
+without publication, update protection and replay without a second parse.
+The backend suite passed 5,283 unit and 605 integration tests. Seven
+separately gated SeaweedFS cases were skipped. The network-disabled
+verification container passed 36 admission and extraction tests.
+The internal service runs explicitly on captured HTML runs. Product
+dispatch, lexical output, indexing and citation replay remain disabled.
+No live requests, image retrieval or model calls were performed.
+
+**6.5 offline verification.** The synthetic IREN-style exhibit retains two
+visible blocks and reports twelve omitted images on publication and replay.
+The image-only labels and hidden text are absent. An image between numbers
+in the same cell leaves two fragments. No image completeness claim follows.
+The worker rejects impossible node and candidate counts, cell coordinates
+and inconsistent warning status in addition to the 6.4 binding checks.
+
+PostgreSQL tests retry after a transient parser failure, race two attempts,
+and seed a second processing run for the same retained original. Each run
+owns distinct block IDs with matching text hashes. The test creates the
+second run explicitly and does not enable scheduled reprocessing. A pending
+deletion fences late publication. Purge removes accepted and review records,
+blocks, source bindings and originals while preserving the identical filing
+in a second workspace. The extraction and purge paths now share the SEC
+source lock order. No locks span parser or storage I/O.
+
+Verification passed 5,290 backend unit tests, 72 targeted SEC and deletion
+PostgreSQL tests and 43 admission and extraction tests in the network-disabled
+verification container. The full runtime and separately authorized live
+import remain in 6.6. No external filings, images or AI calls were used.
+
+**6.6 private import acceptance passed.** From `backend/`, run
+`uv run --locked python -m scripts.verify_sec_html_import --offline` for
+the synthetic Compose check in CI. The separately approved `--live` mode
+replaces `--offline` outside CI only. Each invocation uses a fresh database,
+Redis and SeaweedFS with disposable credentials and tears down its volumes.
+The probe exercises the private executor and parser with a recording
+publisher and no running queue consumer. It reuses the same fresh metadata
+for duplicate confirmation and delivery. A second original fetch is forbidden.
+
+The initial live attempt returned INVALID_ORIGINAL. A separate networkless
+parser diagnosis isolated the delivery element check. A synthetic regression
+reproduced the wrong HTML parent when parsing the SEC wrapper as markup.
+Admission now checks the script parent inside the same bounded envelope
+used by extraction. The full original retains the wrapper and byte offsets.
+The offline exhibit passed with two blocks and one explicitly omitted image.
+The real parser isolation check passed for HTML, PDF and plain text.
+
+The approved repeat for Nebius 6-K EX-99.2, accession
+`0001104659-26-126238`, sequence 3, returned SUCCESS_WITH_WARNINGS.
+Transfer size was 1,768,221 bytes. The single archived original matched the
+index at 1,768,107 bytes. Both digests, source identity, reuse and all
+3,108 retained blocks passed verification against a second extraction
+including paragraph text, offsets and block hashes. Zero images were
+reported omitted. This probe does not enumerate other warning reasons.
+Purge and teardown passed. No cover, siblings, images, AI calls, chunks or
+indexing were included. Product activation and chat citations remain gated
+by step 7.
+
+### Block 6.7 — Local SEC test corpus
+
+The approved local retention exception covers 20–25 public SEC originals
+in ignored, disposable `tmp/sec-test-corpus/`. Keep admitted bytes as
+`.html.bin`, provenance and receipts in `manifest.json`. Treat files as
+untrusted. Never serve them as active HTML or include them in Git, CI or
+application dependencies. This test set is separate from the product archive.
+
+[`sec_corpus_fetch.py`](../backend/scripts/sec_corpus_fetch.py) fixes the
+issuer and form order, reads recent submissions and up to two indexes per
+form, and stops after 25 distinct original attempts. The 4 MiB limit, shared
+Redis admission, zero retries and separate networkless parser apply.
+Collection requires separate approval, an empty directory, SEC contact,
+running Redis and current parser and collector images. Build the collector
+from the root with `docker compose -f compose.yaml -f compose.sec-transfer.yaml -f compose.sec-corpus.yaml --profile sec-transfer build --quiet sec-transfer`.
+
+Run from `backend/`. Only collection contacts EDGAR.
+
+| Command | Purpose |
+| --- | --- |
+| `uv run --locked python -m scripts.verify_sec_corpus --live` | One approved collection. Never automatically repeat a partial collection. |
+| `uv run --locked python -m scripts.verify_sec_corpus --verify` | Check identity, paths, count, byte lengths and original hashes offline. |
+| `uv run --locked python -m scripts.verify_sec_corpus --recheck` | Re-evaluate retained originals with the current parser image. Preserve the transfer receipts and save the prior manifest by digest before updating expectations. |
+| `uv run --locked python -m scripts.verify_sec_html_import --corpus` | Replay each original with synthetic filing identity through the disposable 6.6 stack, verify reuse, re-extraction, review quarantine and purge. |
+| `uv run --locked python -m scripts.compare_sec_corpus --offline-chromium` | Requires separate approval for the 6.2 Chromium profile. Record measurements including failed cases in a new `chromium-<run-id>.jsonl`. Check individual results even on exit zero. |
+
+**First sample.** Six oversized candidates were screened out. Of 24
+transfers, the GOOGL and BA annual and quarterly reports failed admission.
+Their bodies were discarded. Twenty files from ten issuers passed admission
+(16,875,598 original bytes). All twenty completed isolated replay and purge.
+Seventeen produced 23,281 blocks during replay. Both AAPL reports and TSLA
+10-Q each reported one unsupported CSS decision and published zero blocks.
+No 20-F was retained. The 95% usable-text target remains unmet at 17/20
+admitted or 17/24 attempted.
+
+Nineteen completed browser comparisons matched all 1,478,287 narrative and
+236,851 table characters under the comparison normalization, with no extras
+and matching numeric streams. Three of these remained review-required.
+IREN 10-Q had a comparison runtime error. Sixteen of twenty therefore met
+both the extraction and reference checks. Investigate these exceptions
+before declaring general coverage. No retrieval or citation activation.
+
+#### 6.7.2–6.7.5 — One revision and final measurement
+
+The original AAPL and TSLA warnings came from centered blocks with equal
+side padding and exactly twice that amount of negative indentation.
+The [v3.4 rules](adr/0024-sec-html-isolation.md) cleared those three cases.
+The IREN 10-Q comparison stopped during browser partitioning. Use visible
+outer tables and require a unique ordered match in unmodified browser text
+if marker insertion cannot preserve the reference. IREN passed the rerun.
+
+The four rejected GOOGL and BA reports exceeded the original 20,000
+expanded table slots (20,760–28,398) with only 9,352–13,072 physical cells.
+After the approved increase to 30,000 slots, fresh pinned transfers passed
+admission. The local sample now holds 24 originals from 12 issuers. All
+24 passed offline capture, repeat delivery, extraction replay and purge
+with synthetic filing identities. No 20-F is included.
+
+| Final check | Observed |
+| --- | --- |
+| Text released in the disposable test archive | 21/24 (87.5%), 37,084 blocks |
+| Review without published blocks | GOOGL 10-K and 10-Q, BA 10-Q, all uncompensated negative indents |
+| Normalized Chromium characters matched | 2,369,630 narrative and 444,717 table characters, zero extras |
+| Numeric streams | 24/24 tables, 23/24 narrative |
+| Combined extraction and reference checks | 20/24 (83.3%) |
+
+BA 10-K had one narrative discrepancy. Chromium's tokenizer attached a
+line-final dash to the next line's number. The parser separated the blocks.
+All signs and digits were present in order and joining the blocks reproduced
+the browser tokens. This does not resolve the sign's meaning. Preserve the
+failed measurement. The production extractor does not apply the QA check.
+
+The v3.4 correction round stopped below the 95% usable-text target. The
+owner approved the block-level review decision below before step 7.
+
+#### 6.7.6 — Block-level review
+
+The [v3.5 policy](adr/0024-sec-html-isolation.md) preserves the full
+candidate sequence for private QA and withholds locally uncertain text
+from the archive. Keep the candidate ordinals and offsets as described
+in the [domain model](03-domain-model.md#37-sec-html-provenance-extraction-and-planned-evidence).
+Review remains document-wide for effects that cannot be safely localized.
+
+Rechecking the same 24 originals produced usable text for all 24. Of
+50,315 candidates, 96 were withheld (1,155 of 3,264,450 canonical text
+characters). GOOGL 10-K lost one block and BA 10-Q lost 95 blocks from
+one affected subtree. The GOOGL 10-Q indentation affected an empty cell.
+The browser comparison still evaluated all candidates. 23/24 (95.8%)
+passed the combined checks. BA 10-K retains the unresolved dash recorded
+above. The reference result is a QA observation, not an automatic veto in
+the production path. Do not treat that passage as verified evidence.
+
+This local sample clears the usable-text threshold. Step 7 still needs
+to enforce gap boundaries, surface missing coverage and verify exact
+citations before activation. No live downloads, provider calls, image
+fetches or search indexing were required for this revision.
+
+### Step 7 — Research and citations
+
+#### Block 7.1 — Shared source locators
+
+Migration `0038_html_evidence` binds each evidence span to its block's
+locator kind in addition to the existing workspace and version constraints.
+Require complete PDF and plain-text coordinates even on direct writes.
+A legacy mismatch stops migration rather than rewriting a citation.
+Downgrading with HTML spans must fail without discarding evidence.
+
+Use the [shared block contract](03-domain-model.md#37-sec-html-provenance-extraction-and-planned-evidence).
+The OpenAPI union describes the future HTML locator. Keep both PostgreSQL
+retrieval lanes, support evaluation, citation resolution and original
+display closed to staged HTML. The generated type alone grants no access.
+
+#### Block 7.2 — Private handoff to chunking
+
+[SecHtmlExtractionService.prepare_for_chunking](../backend/src/investment_research/infrastructure/database/sec_extraction.py)
+stages missing output or reuses the committed extraction. It rechecks the
+active workspace, version, original, parser configuration and captured run
+under the SEC deletion fence before reading at most the expected block
+count plus one. A document under review returns no input. Missing, stale
+or inconsistent sources fail closed.
+
+The [processing input](../backend/src/investment_research/modules/processing/html_publication.py)
+preserves canonical IDs, original ordinals, text digests checked against the
+manifest, continuation flags and physical cell coordinates. Withheld blocks
+split the input into separate segments. Keep omission counts and positions
+without exposing omitted text. Retrying after staging needs no second parse.
+
+This handoff is an internal snapshot, not an authorization to commit later.
+The run stays `CAPTURED`. Step 7.3 must reuse the existing blocks, recheck
+the active source and run before committing derived output, and keep each
+chunk inside one segment. Do not send staged HTML through the PDF/text
+parser or publish a ready state before the chunks exist. Product worker
+dispatch, indexing and citation access remain gated.
+
+#### Blocks 7.3.1–7.3.3 — Offline SEC chunk layout experiment
+
+From `backend/`, run `uv run --no-sync python -m scripts.compare_sec_chunks --offline`
+with the verified local corpus and parser image. The isolated parser returns
+ordinal, kind, length, cell coordinates and continuation flag only. Check
+the parser version, status and retained counts against the corpus manifest.
+No source text, embeddings, database writes or Chromium runs are needed
+outside the parser for this comparison.
+
+The 24 originals yielded 50,219 eligible blocks after 96 exclusions.
+Paragraphs numbered 10,496 (median 104 characters) and physical cell
+fragments 39,723 (median 5). There were no explicit heading or list blocks.
+The experiment packs whole blocks in order with one separator character,
+no overlap and hard boundaries at gaps, headings, table changes and document
+ends. Keep rows together when they fit. Oversized blocks stand alone.
+Compare four character targets at caps of 16, 32, 64 and 20,000 blocks
+(the parser ceiling). Row breaks count adjacent same-row block pairs
+separated by a chunk boundary, excluding withheld intervals.
+
+| Target | Block cap | Chunks | Under 100 characters | Largest block count | Row breaks |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| One block per chunk | 1 | 50,219 | 44,527 | 1 | 29,802 |
+| 1,200 | 64 | 4,819 | 551 | 64 | 2 |
+| 1,600 | 64 | 4,155 | 517 | 64 | 0 |
+| 2,000 | 16 | 5,803 | 1,539 | 16 | 47 |
+| 2,000 | 32 | 4,352 | 635 | 32 | 0 |
+| 2,000 | 64 | 3,773 | 509 | 64 | 0 |
+| 2,000 | 20,000 | 3,565 | 477 | 254 | 0 |
+| 2,400 | 64 | 3,490 | 504 | 64 | 0 |
+
+All layouts kept seven continuation boundaries and a largest chunk of
+4,000 characters. Evaluate 2,000/64 as a candidate in 7.3.4. Address
+continuation context and the cost of resolving many cells before adoption.
+These measurements establish layout properties only. Retrieval accuracy,
+financial attribution, embedding cost and citation replay remain untested.
+The existing M1 one-block contract still applies in production.
+
+#### Block 7.3.4 — Chunk mapping decision
+
+[ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines the 2,000-character,
+64-block profile for gated implementation. Keep the M1 contract for existing
+formats. The owner approved this profile before migration. The offline
+experiment measured lengths and boundaries, not persisted source mappings.
+
+| Block | Required verification |
+| --- | --- |
+| 7.3.5 | Add scoped range storage and migration. Exercise foreign workspace, version, run and set references, duplicates, bounds, legacy data preservation and blocked lossy downgrade. |
+| 7.3.6 | Build versioned chunks from 7.2 segments. Verify exact reconstruction, Unicode, separators, repeated text, long blocks, row overflow and deterministic membership. Reuse existing block IDs. |
+| 7.3.7 | Verify transactional publication, stale leases, retry after rollback, concurrent attempts, reprocessing, deletion and purge. Reject missing or reordered members and incorrect first-block pointers. |
+| 7.3.8 | Replay the frozen 24 originals offline. Compare every eligible block and boundary with the reference layout, explain any drift from 3,773 chunks, and rerun PDF and pasted-text regressions. |
+
+Before HTML retrieval or evidence activation, replace candidate-only source
+lookup for this profile with the member-aware resolution in ADR-0025.
+Keep legacy checks intact and exercise budget exhaustion and separator
+rejection through the complete research path in 7.6–7.10.
+
+#### Blocks 7.3.5–7.3.8 — Gated chunk publication
+
+Migration `0039_chunk_source_ranges` adds scoped member ranges and cascades
+their removal with chunks. Existing single-block sources need no backfill.
+A downgrade refuses to discard HTML chunk sets or source ranges.
+
+The [chunker](../backend/src/investment_research/modules/processing/html_chunking.py)
+uses the verified 7.2 segments. The [publication transaction](../backend/src/investment_research/infrastructure/database/sec_chunks.py)
+only accepts the latest staged lexical-only run with the approved profile.
+It holds the source and run locks through local processing and readback.
+A failed attempt rolls back to captured. A second attempt verifies and
+returns the existing active set. Older runs cannot replace a newer set.
+Review-only input produces no chunks. Dense runs and automatic worker
+dispatch remain outside this private path.
+
+The offline probe compares the persisted membership, order, first pointer,
+ranges and exact slices with the independent 7.3.2 layout on each document.
+All 24 retained originals matched, with 3,773 chunks, 50,219 eligible
+members and 96 withheld blocks. Purge succeeded for all 24. The synthetic
+offline CI probe also checks publication and purge. Live mode remains
+capture and extraction only. This gate establishes no retrieval quality
+or answer accuracy.
+
+#### Block 7.4 — Private PostgreSQL lexical verification
+
+The [SEC probe](../backend/src/investment_research/infrastructure/search/sec_lexical.py)
+uses the existing web search, plain OR and weighted OR ranking paths.
+It narrows eligibility to HTML with matching source, original, extraction
+and processing profiles before scoring. The candidate limit counts chunks.
+The same SQL snapshot expands only the ranked chunks and checks ordered
+membership, contiguous block ordinals and exact text slices. A missing or
+inconsistent mapping fails the read. The first pointer is never evidence.
+
+[PostgreSQL tests](../backend/tests/integration/test_sec_lexical_postgresql.py)
+cover workspace and filter boundaries, publication days, public availability,
+capture cutoffs, version replacement, deactivation, deletion and incomplete
+mappings. Known dates are synthetic. An unknown publication or availability
+time excludes a version when the corresponding filter is requested.
+The probe has no runtime registration. Production lexical and dense retrieval
+still exclude HTML. Member-level evidence and quote validation remain in 7.7.
+
+#### Block 7.5 — Private dense indexing verification
+
+Only the [synthetic PostgreSQL harness](../backend/tests/integration/test_sec_indexing_postgresql.py)
+supplies an indexing lease to the [publication transaction](../backend/src/investment_research/infrastructure/database/sec_chunks.py).
+It uses the M1 lexical, embedding and dense index versions with the HTML
+parser and chunker. The ordinary publication entry point stays lexical-only.
+No worker, external provider or product retrieval path is enabled for HTML.
+
+The existing indexing service embeds one input per canonical chunk.
+The fake provider checks the committed reservation from another transaction
+before each call, including retries. A zero budget prevents provider work.
+A lost write acknowledgement repeats the same upsert without re-embedding.
+If a vector remains missing at the visibility deadline, the run stays in
+indexing. A new execution reserves another embedding attempt, rebuilds the
+same vector IDs and checks visibility before marking the run searchable.
+Replaying a completed run issues no calls. This verifies recovery during
+indexing only. Ongoing drift detection after completion remains under
+[ADR-0010](adr/0010-transactional-outbox-and-reconciliation.md).
+
+#### Block 7.6 — Private mixed retrieval
+
+The [mixed reader](../backend/src/investment_research/infrastructure/search/sec_lexical.py)
+ranks PDF, pasted text and SEC HTML together under shared eligibility
+filters. Dense IDs require a searchable run and matching embedding and
+index versions. Both lanes check the ordered HTML mapping before returning
+text. Legacy chunks must equal their single block. Only the test unit of
+work installs this reader.
+
+The [PostgreSQL probe](../backend/tests/integration/test_sec_hybrid_postgresql.py)
+uses synthetic sources and fake providers. It exercises deduplication,
+reranking, Luna pointwise selection, rejection of a missing dense-only
+mapping and invalidation during reranking. A deterministic period
+follow-up inherits the selected HTML document and focus. Replacing the
+selection with a PDF clears the inherited focus and excludes stale HTML
+hits. A standalone table cell reaches ranking as literal text only.
+This checks retrieval inputs and selection, not financial interpretation,
+model accuracy, saved conversations or citation validity.
+
+#### Block 7.7 — Private member-level citation replay
+
+The [mixed catalog](../backend/src/investment_research/modules/research/member_citations.py)
+uses `sec-mixed-units-v1` for selected lexical and dense candidates in
+dual-lane runs. Each server-issued handle binds a request, retrieval run,
+candidate, member ordinal, processing run, block and block-local interval.
+Use the existing sentence splitter within each member. Retain at most
+256 units of up to 800 Unicode code points within the recorded context
+limits. Stop before a candidate that would exceed the unit budget and
+report reduced coverage. Reject an oversized first candidate.
+
+The [PostgreSQL probe](../backend/src/investment_research/infrastructure/evidence/sec_members.py)
+checks persisted selection order and current eligibility in a repeatable
+read. It streams extraction manifests, checks block identities and digests,
+and reconstructs each selected HTML chunk with its original separators.
+Legacy chunks still require exact single-block equality. A proposal must
+match both the candidate slice and one contained block slice. Reject
+separator crossings, withheld blocks, unknown handles and stale snapshots.
+Resolve repeated text by identity and position only.
+
+The [integration test](../backend/tests/integration/test_sec_citations_postgresql.py)
+checks the snapshot before and after a simulated support decision outside
+the read transaction. Exact text can still fail support. No provider,
+answer persistence, historical access or product registration is enabled
+here. The existing production catalog remains unchanged.
+
+#### 7.8 — Private citation history and deletion
+
+The [history reader](../backend/src/investment_research/infrastructure/evidence/sec_history.py)
+binds saved citations to the exact streamed answer and validated statement
+in the trusted workspace under [ADR-0020](adr/0020-retained-answer-historical-source-access.md).
+Retain the cited version, extraction run, block and Unicode range independently
+of current chunks. A temporary reference requires the issuing user and workspace,
+an unexpired in-memory entry and the current document version. Never accept a
+span ID as a temporary reference.
+
+Both paths check the active document, manifest entry and exact quote, verify
+the bounded original against its stored digest outside the transaction and
+repeat authorization in a fresh snapshot. Return no HTML or storage key.
+Pending deletion immediately denies access. Purge removes the source and links.
+
+The [PostgreSQL tests](../backend/tests/integration/test_sec_history_postgresql.py)
+use synthetic saved answer records and redacted incognito retrieval. They
+cover a non-leading block, stale retrieval after reprocessing, version promotion,
+temporary expiry, same-size original corruption, deletion during a read and
+the removed turn after purge. Product generation and source routes remain gated.
+
+#### 7.9 — Typed SEC citation view
+
+The [FastAPI router](../backend/src/investment_research/api/routes/sec_evidence.py)
+is mounted only by isolated acceptance tests. The product application keeps
+its existing PDF and pasted-text routes. Both test routes use the 7.8 checks.
+
+- `GET /api/v1/answers/{answer_id}/evidence-spans/{span_id}` returns the
+  retained version and its current-version flag.
+- `GET /api/v1/incognito/evidence-spans/{reference}` echoes only the temporary
+  reference as the citation ID and in the application-owned viewer path.
+
+Return private, non-cacheable JSON. The citation uses the existing
+`HTML_BLOCK` locator and half-open Unicode code-point offsets into `block.text`.
+Render all strings as text. Keep `before` and `after` separate from evidence.
+Each is at most one immediately adjacent block from the same run and version.
+The extraction limit of 4,000 code points per block bounds the three-block
+window to 12,000. Recheck each block against the manifest. Never skip over
+withheld ordinals. Report adjacent gaps, document-wide withheld block and
+omitted image counts, accession number and SEC document type. No HTML
+original route, link, markup rendering or image fetch is authorized.
+
+The [HTTP tests](../backend/tests/integration/test_sec_history_postgresql.py)
+cover historical and temporary views, literal markup, Unicode selection,
+context limits, omitted content, foreign references and direct original denial.
+Browser rendering remains a separate 7.11 gate.
+
+#### 7.10 — Offline SEC research lifecycle in CI
+
+The [PostgreSQL lifecycle test](../backend/tests/integration/test_sec_history_postgresql.py)
+follows one synthetic SEC HTML import through isolated admission and extraction,
+chunk publication, indexing with retry, hybrid retrieval, reranking and
+member-level evidence checks. It opens the saved and temporary citation URLs
+against the same non-leading block. A deletion during original verification
+must immediately deny both URLs and stale selection replay. After purge,
+verify the removed turn, missing object, scoped database cleanup and both
+vector IDs. Retrying purge must not repeat external deletion.
+
+The [citation budget test](../backend/tests/integration/test_sec_citations_postgresql.py)
+ranks a single 257-unit cell before and after a two-unit prose candidate.
+Under the 256-unit ceiling, retain only the complete fitting prefix or
+reject an oversized first candidate. Reject even an exact chunk slice across
+the paragraph separator before evaluating support.
+
+The existing [CI workflow](../.github/workflows/ci.yml) runs both tests via
+`scripts.verify_postgres` and independently exercises the containerized
+import with `scripts.verify_sec_html_import --offline`. The PostgreSQL test
+uses synthetic transfer bytes, simulated providers, a saved answer fixture
+and test-only routes. It verifies the vector deletion request, not a live
+index. No product activation, external calls or browser evaluation.
+
+#### 7.11 — Inert SEC citation preview and full view
+
+Only HTML citations carry `sec_source`. Stream events identify the answer or
+the literal `incognito` with its temporary span reference. Saved turns derive
+the answer ID from the retained statement. The [source reader](../frontend/src/features/archive/sec-source.ts)
+constructs local paths from checked IDs, rejects redirects, checks the response
+scope and validates the Unicode slice and SHA-256 before display. Both views
+recheck the 7.9 endpoint. Never fall back to an original download.
+
+The [excerpt](../frontend/src/features/archive/sec-source-view.tsx) renders
+React text nodes, separates context from evidence and discloses historical
+versions, withheld passages and omitted images. The [Chromium test](../frontend/e2e/conversations.spec.ts)
+uses intercepted synthetic API responses. It checks a reopened chat, both
+full views, a repeated quote after an emoji, literal markup, absence of
+source-driven requests or execution and rejection of a changed digest.
+The product SEC source router remains unregistered pending explicit approval.
+
+#### 7.12 — Offline research acceptance
+
+Freeze these targets before measuring. Use the 24 admitted originals in
+manifest order (SHA-256 of concatenated binary SHA-256 digests
+`3cad245b6105f9bb9707ba3f6908d9bd119773fa8014b64bdee988d4bf4c1feb`).
+No CI corpus dependency, live downloads, provider calls or product activation.
+
+- Recover all 3,773 chunks and 50,219 eligible blocks. Preserve the 96
+  withheld ordinals as gaps. Verify every generated unit against its exact
+  block ID, Unicode range, quote and digest. Require every eligible block
+  to contribute a unit. Reject every attempted cross-member quote.
+- Run one PostgreSQL websearch per document with a five-chunk cutoff.
+  Require the query words in order as a contiguous case-insensitive phrase
+  with word boundaries in one resolved unit. Target at least 22/24 hits
+  and all three named controls below. Report first-rank hits and misses.
+  Require zero hits for the absent term `zzsecabsentprobe` in every file.
+- Use `cash flows` for 10-K/10-Q, `exhibit` for 8-K, `report` for the
+  6-K primary, and `revenue` for exhibits. The three mandatory overrides
+  are NVIDIA 10-Q (`data center`), Nebius EX-99.2 (`AI cloud`) and
+  IREN EX-99.1 (`ARR`). These are topic probes, not financial assertions.
+- Require successful purge after every file. Report only counts, positions
+  and outcomes. This evaluates scoped lexical retrieval and evidence replay.
+  It cannot establish cross-company ranking, financial attribution, dense
+  retrieval quality, model answer accuracy or image completeness.
+
+Run from the repository root with the frozen local corpus and Docker available:
+
+```sh
+cd backend && uv run --no-sync python -m scripts.verify_sec_html_import --research
+```
+
+**Result: blocked.** Both offline runs scored 15/24 at rank one and
+20/24 within five, below the frozen 22/24 minimum. All three mandatory
+controls ranked first. The diagnostic replay found zero lexical hits
+and no standalone `exhibit` in any eligible block at positions 3, 11,
+13 and 15 (NVIDIA, Microsoft, Tesla and AMD 8-K). The IREN 8-K hit at
+rank one. The four missing positives cannot be recovered by reranking.
+This does not establish whether the word occurs elsewhere in the original.
+Do not count alternate word forms or remove the misses from the denominator.
+Independently label positive passages for the 8-K cases before a separate
+evaluation, retaining this baseline.
+
+All 3,773 chunks, 50,219 eligible blocks and 96 withheld ordinals were
+accounted for. All 59,920 generated units replayed exactly, 46,446
+cross-member attempts were rejected and no ranked catalog was truncated.
+All negative controls and all 24 temporary purges passed. The local
+originals remain outside the disposable database and object store.
+The command returns nonzero on the missed retrieval target.
+
+#### 7.12.1 — Independently labelled 8-K controls
+
+Keep the 7.12 baseline and command unchanged. Before ranking, inspect the
+five original 8-Ks in the networkless parser using literal word boundaries
+on decoded input and independently on concatenated HTMLParser data events
+with whitespace folded. Neither `exhibit` nor `exhibits` occurred at positions
+3, 11, 13 or 15 in either scan. Both occurred in position 8. These checks do
+not model CSS visibility or prove complete extraction.
+
+Freeze one phrase present in both scans and a single eligible block per
+filing. Pin its ordinal and full text digest before querying PostgreSQL.
+
+| Position | Issuer | Phrase | Block ordinal |
+| --- | --- | --- | --- |
+| 3 | NVIDIA | executive officers | 42 |
+| 8 | IREN | financial results | 40 |
+| 11 | Microsoft | annual meeting | 45 |
+| 13 | Tesla | board of directors | 41 |
+| 15 | AMD | compensatory arrangements | 41 |
+
+Require all five phrases in resolved quotes from their pinned blocks
+within five hits. Retain all other queries, the 22/24 minimum, the three
+mandatory controls and every integrity, negative and purge check. Score
+this as a separate labelled replay, never as a correction to the original
+score. These are known positives, not unseen retrieval benchmarks.
+
+Run the labelled evaluation from the repository root:
+
+```sh
+cd backend && uv run --no-sync python -m scripts.verify_sec_html_import --references
+```
+
+**Result: passed.** All five pinned 8-K passages and all three original
+mandatory controls ranked first. Overall, 19/24 ranked first and the
+remaining five ranked second. Across 3,773 chunks and 50,219 eligible
+blocks, 59,920 units resolved exactly and all 46,446 cross-member attempts
+were rejected. The 96 withheld ordinals stayed excluded. All negative
+checks and 24 purges passed. The baseline remains 20/24. No production
+search behavior changed. Provider evaluation and activation remain separate.
+
+Keep HTML behind the [ADR-0024 rollout gates](adr/0024-sec-html-isolation.md#rollout-and-verification)
+throughout these checks. Website filing selection belongs to Step 8.
+
+### Additional HTML regression case: IREN Q2 FY26
+
+Deferred image and financial interpretation checks follow. They do not
+gate text import. Keep the synthetic text case for partial coverage.
 
 Use the [IREN 8-K index](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/0001878848-26-000014-index.htm)
 filed on 2026-02-05 and its [EX-99.1 earnings release](https://www.sec.gov/Archives/edgar/data/1878848/000187884826000014/a991irenreportsq2fy26res.htm)
@@ -1298,9 +2140,192 @@ with text. Complete equivalence of the images and text is unverified.
   page numbers identify review cases only. An image-only fact must remain
   unavailable without a separately approved extraction path.
 
+## Step 8 — Website
+
+### 8.1 — Website readiness review
+
+Baseline before 8.2: trace the committed local application entry points, Compose definitions,
+API contract and UI against the isolated tests. This review changes no runtime
+settings. It does not attest to running containers, credentials or provider
+availability. The M2 reliability and local-only boundaries still apply.
+
+| Boundary | Existing behavior and evidence | Required handoff |
+| --- | --- | --- |
+| Startup and network | [FastAPI](../backend/src/investment_research/main.py) and [Celery](../backend/src/investment_research/worker.py) take explicit SEC options. Default startup supplies neither. [Bootstrap](../backend/src/investment_research/bootstrap.py) requires M1 for both. The base worker has only internal networks. The API also joins frontend. The M1 live overlay adds provider egress to the worker. SEC diagnostic overlays configure separate tools. | 8.2 must coordinate API, task registration, outbox delivery, Redis, contact configuration and bounded SEC connectivity. An API route, M1 profile or contact address alone proves no worker readiness. Keep the parser on its private network. |
+| Discovery and confirmation | [Eight opt-in routes](../backend/src/investment_research/api/routes/sec.py) implement limits, company search and resolution, filing search, document listing, confirmation, status and retry. The default OpenAPI snapshot omits them. [Limits and document hints](../backend/src/investment_research/api/sec_contracts.py) advertise PDF only. | 8.2 and 8.6 need consistent capabilities and an exportable contract without enabling live services during generation. Distinguish disabled, unavailable, browse-only and import-ready states. Do not offer confirmation when delivery is disabled. |
+| Worker and storage | [Execution](../backend/src/investment_research/modules/sec/execution.py) defaults to HTML disabled. Bootstrap supplies neither the staged transfer nor the admission adapter to [capture](../backend/src/investment_research/infrastructure/database/sec_capture.py). The offline path already verifies identity, archives HTML and records a processing intent. | 8.3 must connect admission, capture and actual job handling with the same format policy. Test duplicate delivery, interrupted capture, retries and purge. Keep the 4 MiB HTML bound and per-item rejection before unsupported downloads. |
+| Processing | [Extraction](../backend/src/investment_research/infrastructure/database/sec_extraction.py) and [publication](../backend/src/investment_research/infrastructure/database/sec_chunks.py) exist. The public helper is lexical-only. The lease-based dense handoff is exercised in isolation. | 8.3 must handle the SEC processing profile, withheld blocks, review outcomes, leases, durable indexing and recovery. Do not call the lexical-only helper for a dense run. Capture success alone never means searchable. |
+| Retrieval and evidence | [Default locators](../backend/src/investment_research/modules/documents/domain.py) exclude HTML. Mixed qualification, member-local evidence and saved/temporary reads are tested separately. The [SEC evidence router](../backend/src/investment_research/api/routes/sec_evidence.py) is absent from application startup. The existing [viewer](../frontend/src/features/archive/sec-source.ts) already requests its two paths. | 8.4 must use the scoped mixed candidate and member checks end to end, including answer creation, persistence, incognito expiry and deletion. Widening the locator tuple alone is unsafe. Reuse the inert viewer. Never expose source HTML. |
+| Archive and filters | [Catalog](../backend/src/investment_research/infrastructure/database/document_catalog.py) filters by the PDF/text upload enum. The frontend [guard](../frontend/src/lib/api/response-guards.ts), format filter and document label also assume two formats. | Prepare catalog responses and safe preview behavior **before** 8.6 contract generation. In 8.14 distinguish HTML from pasted text without enabling HTML uploads or raw downloads. Preserve separate filing, reporting and publication dates. Under ADR-0023, SEC issuer metadata alone must not create a reviewed local company assignment. |
+| Recovery | [Status](../backend/src/investment_research/modules/sec/import_contracts.py) needs an import ID. Surviving item positions may have gaps after purge. There is no recent-job list or selection label in the status item. | 8.5 needs scoped rediscovery and safe item labels after reload. Preserve original positions and server retry eligibility. A lost confirmation must reuse the same request ID and ordered selection. Closing the panel does not cancel a committed job. |
+| Workspace | [ResearchWorkspace](../frontend/src/features/archive/research-workspace.tsx) hosts [DocumentWorkflow](../frontend/src/features/archive/document-workflow.tsx) and an archive refresh callback. The import form currently offers PDF and pasted text. | 8.7–8.14 extend this panel through the existing same-origin client. Maintain one selection across filters and pages, independent of chat scope. Browsing and cancellation before confirmation create no archive or indexing work. |
+
+### 8.2 — Local discovery and PDF delivery readiness
+
+The [local runtime modes](04-security-and-operations.md#local-sec-website-capability)
+use the existing M1 API, worker, scheduler and Redis pool. No new service,
+HTML activation, provider request or live test is required. Startup validates
+explicit configuration. The regular application and its generated snapshot
+omit SEC routes when disabled. See the [optional contract](#86--offline-contract-and-ci).
+
+| GET /api/v1/sec/limits | Interpretation |
+| --- | --- |
+| Route absent (404) | SEC disabled. Do not treat other HTTP failures as disabled. |
+| `browse_only` | Read discovery metadata, recent imports and individual status. No import formats. |
+| `worker_unavailable` | PDF mode without a matching recent delivery signal. No import formats. |
+| `ready` | PDF candidates only. Recheck at confirmation and retry. |
+
+Use the server's document hint and refresh availability after a 503.
+The [routes](../backend/src/investment_research/api/routes/sec.py) reject
+unavailable confirmation and retry before calling the respective service.
+Never infer transfer eligibility from a browser filename. Keep independent
+worker verification and per-item rejection of unsupported formats.
+
+The [signal](../backend/src/investment_research/infrastructure/sec_readiness.py)
+expires after two scheduled repair intervals. Only a completed empty or
+target-limited sweep without rejected receipts renews it. A broker failure,
+invalid publication or deadline does not renew it. No import state is stored
+in the signal. The [queue probe](../backend/scripts/sec_import_probe.py)
+checks rejection before the first sweep and acceptance after it using
+synthetic SEC responses. PostgreSQL tests check that denial creates no
+outbox intent. These tests do not contact EDGAR or enable the website UI.
+
+### 8.3 — Isolated HTML worker integration
+
+The [queue verifier](../backend/scripts/verify_queue_recovery.py) first checks
+PDF-only delivery and unsupported HTML rejection. A second application and
+worker pair uses the same queue and local acceptance index with an explicit
+test-only capability. The [probe](../backend/scripts/sec_import_probe.py)
+replaces HTTPS with synthetic responses. Neither Compose overlay nor the
+process mode loader enables HTML. The API reports `html_max_bytes` only for
+the matching ready HTML worker (otherwise null). Require a known, positive
+index size within the smaller of the configured upload bound and 4 MiB.
+The worker independently verifies the selected filing, transfer and receipt.
+
+1. Reuse scoped capture, outbox dispatch and the normal processing claim.
+   The stored parser version selects the private HTML path. A worker without
+   it must refuse the job before claiming or resuming indexing.
+2. Verify active source, run and unexpired ownership before and after parser
+   I/O and at chunk publication. A transient parser failure uses normal
+   processing retries. A stale attempt cannot publish or fail its successor.
+3. Keep the claim through lexical publication and hand the lease to the
+   regular dense indexer. A duplicate delivery gets no ownership by replay.
+   A captured review case retains diagnostics and reports processing
+   `FAILED` with `SEC HTML requires review`, without chunks or vectors.
+4. Require the mixed PDF and HTML positives to reach `SEARCHABLE` in the
+   isolated index, the review case to stay excluded, one download per
+   selected file despite confirmation replay, direct HTML reads denied and
+   successful purge. [PostgreSQL coverage](../backend/tests/integration/test_sec_indexing_postgresql.py)
+   also exercises parser retry and ownership replacement during extraction.
+
+### 8.4 — Isolated mixed research
+
+Only explicit `test_html` composition with the local M1 acceptance index
+enables these reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
+use synthetic HTML, PDF and pasted text with simulated providers.
+
+1. Requalify lexical and dense hits against canonical workspace, filters,
+   version and index configuration. Check ranked membership and extraction
+   manifests together before generation. Apply the existing whole-candidate
+   budget policy if the mixed unit catalog overflows.
+2. The deterministic M1 generator proposes chunk ranges. Resolve each
+   exact quote within one block, rejecting separators and cross-block ranges.
+   Reload the selection before support and in the final answer transaction.
+   A deactivated set cannot produce a citation.
+3. Use the retained answer relationship or a live owner-bound temporary
+   reference for [source reads](../backend/src/investment_research/api/routes/sec_evidence.py).
+   Verify the original and return inert text only. Keep the existing
+   [history and purge checks](../backend/tests/integration/test_sec_history_postgresql.py).
+4. List stored HTML metadata with `original_url: null`. Keep raw downloads,
+   direct uploads and ordinary runtime HTML reads disabled. The generated
+   catalog schema reflects the nullable link. Client handling and external
+   model integration are outside this isolated check.
+
+### 8.5 — Recoverable import status
+
+The [monitor](../backend/src/investment_research/infrastructure/database/sec_status.py)
+selects at most 20 jobs before expanding their items in one PostgreSQL
+statement. Pending, running and deferred imports precede settled imports.
+Within each group sort by creation time and then import UUID, both descending.
+Older imports remain readable by ID. Both reads work without worker readiness
+and never contact EDGAR, enqueue work or consume a retry.
+
+- Use the first available item label for a summary. Labels identify the
+  selected CIK, accession, filing date, document type and decimal sequence
+  string. They describe the selection even before worker verification.
+  Suppress unavailable source labels. Exclude filenames, confirmation keys,
+  fingerprints and storage locations.
+- Derive summary counts and status from the same surviving items as the
+  detail view. Use original positions for retries even after partial purge.
+  A fully purged job disappears. A foreign workspace sees no entry.
+- After a lost response, replay only the same request UUID and identical
+  ordered selections. Never reconstruct a confirmation from summary labels.
+  Closing the panel leaves committed work intact.
+
+See the PostgreSQL tests for [reload and replay](../backend/tests/integration/test_sec_routes_postgresql.py),
+[ordering](../backend/tests/integration/test_sec_import_status_postgresql.py) and
+[purge](../backend/tests/integration/test_sec_purge_postgresql.py).
+
+### 8.6 — Offline contract and CI
+
+The [exporter](../backend/scripts/export_openapi.py) generates a separate
+`sec-openapi.json` from the SEC and evidence routers. It describes nine
+discovery and import operations plus two isolated HTML evidence reads.
+Generated types describe possible responses. Runtime limits and server
+authorization still determine which operations are available.
+
+The [contract test](../backend/tests/unit/test_openapi_contract.py) compares
+the optional paths and schemas with the actual application configurations.
+CI checks both snapshots and both TypeScript declarations using the
+[developer commands](development.md#update-api-contracts). PostgreSQL tests
+exercise scoped replay, retrieval, evidence and purge. The offline Docker
+[queue probe](../backend/scripts/sec_import_probe.py) also checks recent
+jobs, partial results, catalog download restrictions and removal after purge.
+Each worker application registers its own processing executor so the HTML
+test worker cannot inherit a PDF-only handler from an earlier application.
+
+### 8.7–8.9 — Website discovery
+
+The [typed client](../frontend/src/lib/api/sec.ts) reads runtime limits when
+**New document → SEC EDGAR** opens. Use the existing [browse overlay](04-security-and-operations.md#local-sec-website-capability)
+for local metadata access. No search runs automatically on startup or panel open.
+The [issuer search](../frontend/src/features/archive/sec-company-search.tsx)
+requires an explicit choice even for an exact match. Editing a query or changing
+issuer, filters or source invalidates pending responses. Preserve ordinary page
+boundaries and [interrupted history](#block-494--replayable-filing-search-continuations)
+as separate actions. Keep already displayed rows on a recoverable failure.
+An expired checkpoint requires a fresh search with the same filters.
+The [browser tests](../frontend/e2e/sec-workspace.spec.ts) use simulated metadata.
+Document selection and confirmation remain separate from discovery.
+
+### Implementation order and gates
+
+| Block | Deliverable | Exit check |
+| --- | --- | --- |
+| 8.2 | Explicit local configuration and capability reporting | Disabled startup remains usable. Inconsistent API/worker settings cannot accept work. No startup SEC requests. Check Host, Origin, CSRF and isolation. |
+| 8.3 | Gated worker and HTML processing integration | Synthetic HTML and PDF through actual dispatch, extraction, indexing and cleanup. Exercise unsupported siblings and review-required outcomes. |
+| 8.4 | Gated research, source and archive reads | Synthetic mixed search with simulated providers, scoped saved and temporary citations, stale-index rejection, safe catalog and deletion. |
+| 8.5 | Recoverable import status | Reload, lost response, partial failure, sparse positions and foreign-workspace denial. |
+| 8.6 | CI and API contract | Verify backend, PostgreSQL, disposable Docker and generated contracts without live dependencies. |
+| 8.7–8.9 | Typed client, workspace entry, company and filing search | Reject stale responses. Distinguish ordinary pages from incomplete history. |
+| 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
+| 8.11–8.14 | Confirmation, progress, recovery and archive integration | Prevent duplicate submission, preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
+| 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
+
+**8.1 exit.** The above inventory identifies the default exclusions and the
+owners of each missing connection. The focused offline checks cover route
+visibility, status, history, member citations, chunking and evaluation guards.
+The [7.10 lifecycle](#710--offline-sec-research-lifecycle-in-ci) uses simulated
+providers and test routes. The 24-document replay measures scoped lexical
+queries only. Neither authorizes activation. Keep all new paths gated until
+the [ADR-0024 conditions](adr/0024-sec-html-isolation.md#rollout-and-verification)
+and [ADR-0025 rollout](adr/0025-sec-html-chunk-mapping.md#rollout) are met.
+Live SEC access, paid evaluation and product activation require separate approval.
+
 ## Acceptance scenarios
 
-- Run both walkthroughs with synthetic filings. Verify the table column as well as the row.
+- Run both walkthroughs with synthetic filings. Verify the cited text, its
+  character range in the retained block and the original digest. Exclude unsupported numerical associations.
 - Cancel after selecting documents and verify zero captures and embedding calls.
   Import two exhibits from different filings and confirm that only those two appear.
 - Cover all five forms and both exhibit types in discovery tests. Exercise an
@@ -1317,3 +2342,6 @@ The website calls native services through FastAPI. P3.5 exposes shared read
 operations through a local MCP server. Manual import stays in the website.
 The public sample corpus (P3.2), demo (P3.3), normalized XBRL metrics (P3.4)
 and automatic synchronization (P6.3) have separate acceptance criteria.
+Evaluate Company Facts before optional full XBRL processing. Defer financial
+table interpretation and shared PDF/HTML image processing, including OCR,
+to separate decisions. No image downloads or OCR evidence are authorized.

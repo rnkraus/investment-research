@@ -8,7 +8,8 @@ import pytest
 
 from investment_research.api.openapi import _merge_schema
 from investment_research.main import create_app
-from investment_research.settings import ApiSettings
+from investment_research.settings import ApiSettings, SecClientSettings, SecRuntimeSettings
+from scripts.export_openapi import SEC_OUTPUT, render_sec_openapi
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
 OPENAPI_SNAPSHOT = REPOSITORY_ROOT / "frontend/src/lib/api/generated/openapi.json"
@@ -19,6 +20,40 @@ def test_committed_openapi_snapshot_matches_application() -> None:
     committed_schema = json.loads(OPENAPI_SNAPSHOT.read_text())
 
     assert committed_schema == application_schema
+
+
+def test_optional_sec_contract_matches_runtime_routes_and_schemas(tmp_path: Path) -> None:
+    rendered = render_sec_openapi()
+    assert SEC_OUTPUT.read_text() == rendered
+    contract = json.loads(rendered)
+    default = create_app(ApiSettings(environment="test")).openapi()
+    client = SecClientSettings(contact_email="contract@example.test")
+    assert client.contact_email not in rendered
+    assert not set(contract["paths"]).intersection(default["paths"])
+    for mode in ("browse", "pdf", "test_html"):
+        app = create_app(
+            ApiSettings(
+                environment="test",
+                processing_profile="m1",
+                sec=SecRuntimeSettings(mode=mode, client=client),
+                acceptance_dense_index_path=tmp_path / "unused-index",
+                provider_monthly_budget_micro_usd=1_000_000,
+            )
+        )
+        runtime = app.openapi()
+        optional = {
+            key: value for key, value in runtime["paths"].items() if key not in default["paths"]
+        }
+        expected = {
+            key: value
+            for key, value in contract["paths"].items()
+            if mode == "test_html" or key.startswith("/api/v1/sec/")
+        }
+        assert optional == expected
+        if mode == "test_html":
+            for name, schema in contract["components"]["schemas"].items():
+                assert runtime["components"]["schemas"][name] == schema
+    assert not (tmp_path / "unused-index").exists()
 
 
 def test_openapi_advertises_only_implemented_product_routes() -> None:

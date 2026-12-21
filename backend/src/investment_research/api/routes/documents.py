@@ -156,7 +156,9 @@ def list_documents(
             DocumentCatalogEntry.model_validate(
                 {
                     **entry.model_dump(),
-                    "original_url": (
+                    "original_url": None
+                    if entry.media_type == "text/html"
+                    else (
                         f"/api/v1/documents/{entry.document_id}"
                         f"/versions/{entry.document_version_id}/original"
                     ),

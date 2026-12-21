@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from http.client import HTTPResponse, IncompleteRead
+from io import BytesIO
 from math import isfinite
 from socket import socket
 from tempfile import TemporaryFile
@@ -26,6 +27,7 @@ from investment_research.modules.sec.downloads import (
     SecUnsupportedFormatError,
 )
 from investment_research.modules.sec.filing_index import original_path
+from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.import_limits import DOWNLOAD_TIMEOUT_SECONDS
 
 _CHUNK = 64 * 1024
@@ -146,6 +148,20 @@ def _check_headers(
 
 
 class SecOriginalDownloader(sec._SecTransport):
+    def stage_html(
+        self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
+    ) -> bytes:
+        """Bound each HTML attempt independently of the shared retry reservation."""
+        path = original_path(resolved)
+        expected = resolved.document.size_bytes
+        if not path.lower().endswith((".htm", ".html")) or not expected:
+            raise SecUnsupportedFormatError("missing HTML target or size")
+        if expected > min(MAX_HTML, budget.remaining):
+            raise SecOriginalSizeError("HTML exceeds allowance")
+        with BytesIO() as staged:
+            self._transfer(path, None, budget, execution_deadline, staged, html=True)
+            return staged.getvalue()
+
     @contextmanager
     def download_pdf(
         self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
@@ -240,30 +256,40 @@ class SecOriginalDownloader(sec._SecTransport):
         execution_deadline: float,
         output: BinaryIO | None,
         probe: _SuffixProbe | SubmissionProbe | None = None,
+        *,
+        html: bool = False,
     ) -> tuple[int, str]:
         if not isfinite(execution_deadline):
             raise SecDeadlineError("Invalid SEC execution deadline")
         deadline = min(execution_deadline, monotonic() + DOWNLOAD_TIMEOUT_SECONDS)
-        accept = "text/html" if output is None else "application/pdf"
+        accept = "text/html" if html or output is None else "application/pdf"
         if isinstance(probe, SubmissionProbe):
             accept = "text/plain"
 
         def consume(
             response: HTTPResponse, sock: socket, until: float, read_timeout: int, media: str
         ) -> tuple[int, str]:
-            _check_headers(response, media, expected, budget.remaining)
+            _check_headers(
+                response,
+                media,
+                expected,
+                min(MAX_HTML, budget.remaining) if html else budget.remaining,
+            )
+            if html and response.headers.get_content_charset() not in (None, "utf-8"):
+                raise SecInvalidOriginalError("unsupported transport charset")
             if probe is not None:
                 probe.reset(response)
             length = response.length
             digest = sha256() if output is not None else None
             size = 0
             while not response.isclosed():
-                if not budget.remaining:
+                available = min(MAX_HTML - size, budget.remaining) if html else budget.remaining
+                if not available:
                     # An unframed body cannot be probed beyond its reservation.
                     raise SecOriginalSizeError("SEC download allowance exhausted")
                 sock.settimeout(min(read_timeout, sec._remaining(until)))
                 try:
-                    block = response.read1(min(_CHUNK, budget.remaining))
+                    block = response.read1(min(_CHUNK, available))
                 except IncompleteRead as error:
                     budget.charge(len(error.partial))
                     raise

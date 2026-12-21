@@ -14,7 +14,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_research.modules.documents.domain import DocumentLifecycleState
+from investment_research.modules.documents.domain import DocumentLifecycleState, SourceLocatorKind
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.evidence.persistence import EvidenceSpanRow, StatementEvidenceRow
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -229,8 +229,13 @@ class PostgresConversationHistoryReader:
         citations: dict[UUID, list[ConversationCitationRecord]] = defaultdict(list)
         cited_by_statement: dict[UUID, set[UUID]] = defaultdict(set)
         if statement_rows:
+            answer_ids = {row.id: row.answer_id for row in statement_rows}
             rows = self._session.execute(
-                select(StatementEvidenceRow, DocumentVersionRow.document_id)
+                select(
+                    StatementEvidenceRow,
+                    DocumentVersionRow.document_id,
+                    EvidenceSpanRow.source_locator_kind,
+                )
                 .join(
                     EvidenceSpanRow,
                     (EvidenceSpanRow.workspace_id == StatementEvidenceRow.workspace_id)
@@ -252,12 +257,17 @@ class PostgresConversationHistoryReader:
                     StatementEvidenceRow.display_order,
                 )
             )
-            for relationship, document_id in rows:
+            for relationship, document_id, kind in rows:
                 citations[relationship.answer_statement_id].append(
                     ConversationCitationRecord(
                         evidence_span_id=relationship.evidence_span_id,
                         relationship=relationship.relationship,
                         display_order=relationship.display_order,
+                        sec_answer_id=(
+                            answer_ids[relationship.answer_statement_id]
+                            if kind == SourceLocatorKind.HTML_BLOCK
+                            else None
+                        ),
                     )
                 )
                 cited_by_statement[relationship.answer_statement_id].add(document_id)

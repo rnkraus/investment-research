@@ -187,7 +187,13 @@ class DocumentCatalogEntry(DocumentListEntry):
     """Current metadata with a safe status snapshot and authorized original route."""
 
     processing: ProcessingRunResult | None
-    original_url: str
+    original_url: str | None
+
+    @model_validator(mode="after")
+    def require_safe_original_url(self) -> Self:
+        if (self.media_type == "text/html") != (self.original_url is None):
+            raise ValueError("only HTML documents must omit the original URL")
+        return self
 
 
 class DocumentCatalogPage(StrictContract):
@@ -394,8 +400,15 @@ class EvidenceTextPassageLocator(StrictContract):
         return self
 
 
+class EvidenceHtmlBlockLocator(StrictContract):
+    """The enclosing span carries the code-point range within this immutable block."""
+
+    kind: Literal["HTML_BLOCK"] = "HTML_BLOCK"
+    structure_block_id: UUID
+
+
 EvidenceSourceLocator = Annotated[
-    EvidencePdfPageLocator | EvidenceTextPassageLocator,
+    EvidencePdfPageLocator | EvidenceTextPassageLocator | EvidenceHtmlBlockLocator,
     Field(discriminator="kind"),
 ]
 
@@ -424,6 +437,10 @@ class EvidenceSpanResult(StrictContract):
 
         if self.end_character <= self.start_character:
             raise ValueError("end_character must be greater than start_character")
+        if isinstance(
+            self.locator, EvidenceHtmlBlockLocator
+        ) and self.end_character - self.start_character != len(self.exact_text):
+            raise ValueError("HTML_BLOCK range must match exact_text length")
         return self
 
 
@@ -484,6 +501,9 @@ class AnswerCitationEvent(StreamEventBase):
     """One validated relationship between a statement and evidence."""
 
     event: Literal["answer.citation"] = "answer.citation"
+    sec_source: UUID | Literal["incognito"] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     statement_id: UUID
     evidence_span_id: UUID
     relationship: EvidenceRelationship

@@ -23,7 +23,12 @@ PROVIDER_ROLES = (
 
 
 def render_configuration(
-    tmp_path: Path, *, live: bool, profile: str | None, langsmith: bool = False
+    tmp_path: Path,
+    *,
+    live: bool,
+    profile: str | None,
+    langsmith: bool = False,
+    sec: str | None = None,
 ) -> dict[str, Any]:
     """Use a clean environment and disposable synthetic files to render actual Compose YAML."""
 
@@ -38,6 +43,8 @@ def render_configuration(
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.m1-live.yaml")])
     if langsmith:
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.langsmith.yaml")])
+    if sec:
+        command.extend(["--file", str(REPOSITORY_ROOT / f"compose.sec-{sec}.yaml")])
     command.extend(["config", "--format", "json"])
 
     with disposable_compose_secret_environment(
@@ -48,6 +55,8 @@ def render_configuration(
             "COMPOSE_DISABLE_ENV_FILE": "1",
             "POSTGRES_DB": "synthetic_research",
             "POSTGRES_USER": "synthetic_user",
+            "INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL": "synthetic@example.test",
+            "INVESTMENT_RESEARCH_SEC_CATEGORY": "earnings_brief",
             "INVESTMENT_RESEARCH_S3_BUCKET": "synthetic-config-only",
             "INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD": "5000000",
             "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": "synthetic-index.example.svc.pinecone.io",
@@ -70,6 +79,24 @@ def render_configuration(
             timeout=30,
         )
     return cast(dict[str, Any], json.loads(result.stdout))
+
+
+@pytest.mark.parametrize("sec", [None, "website", "pdf"])
+def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None) -> None:
+    config = render_configuration(tmp_path, live=True, profile=None, sec=sec)
+    services = config["services"]
+    assert set(services["parser"]["networks"]) == {"parser"}
+    assert config["networks"]["parser"]["internal"]
+    assert not services["api"].get("ports")
+    for name, service in services.items():
+        env = service.get("environment", {})
+        enabled = (name == "api" and sec is not None) or (name == "worker" and sec == "pdf")
+        mode = "pdf" if sec == "pdf" else "browse"
+        assert env.get("INVESTMENT_RESEARCH_SEC_MODE") == (mode if enabled else None)
+        assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
+        worker_pdf = name == "worker" and sec == "pdf"
+        assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_pdf
+        assert ("sec-egress" in service.get("networks", {})) == worker_pdf
 
 
 @pytest.mark.parametrize("langsmith", [False, True])

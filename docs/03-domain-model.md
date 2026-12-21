@@ -132,7 +132,15 @@ retains these filters for follow-ups and evidence checks.
 | `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional geometry |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |
 | `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal |
+| `ChunkSourceRange` | One whole HTML source block within a chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
+
+[ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered
+`ChunkSourceRange` records for the first SEC HTML chunk profile. Each
+member maps a whole block to a half-open range within a single retrieval
+chunk. The first block ID on the chunk is insufficient for citation
+resolution. PDF and pasted-text chunks retain their single-block contract.
+Evidence spans remain relative to one immutable block for all profiles.
 
 Structure blocks preserve source location independently of a particular chunking strategy. This allows chunks and embeddings to change without breaking historical citations.
 
@@ -237,6 +245,61 @@ Each turn needs fresh retrieval and validated evidence for its own answer.
 An answer may be `complete`, `partial`, `insufficient`, or `conflicting`. Coverage describes the archive evidence available for the question; it does not claim real-world completeness.
 
 Evidence relationships initially use `supports` and `conflicts`. Later structured knowledge may add `updates`, `supersedes`, or `answers` where their meanings are explicitly reviewed.
+
+### 3.7 SEC HTML provenance, extraction and planned evidence
+
+For an admitted HTML version, the scoped SEC source retains the index size,
+successful transfer size and SHA-256, original SHA-256, policy, action and
+optional half-open exclusion range in transfer bytes. The original artifact
+holds the verified byte size and digest. Its size must equal the index size.
+Pending reservations and PDF bindings have no HTML provenance. Reuse preserves
+the first capture. Purging the source also removes these fields.
+
+Under the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-original-verification),
+bind each immutable extraction to the workspace, document version, original
+SHA-256, processing run, parser and normalization versions. Store the block
+ID, ordinal, kind, canonical text and digest. Document offsets count Unicode
+code points with one LF between blocks. A paragraph continuation records
+that this LF represents a single normalized source space. The continuation
+retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
+the existing TABLE kind and one-based table, row and cell ordinals. These
+positions describe literal source order only.
+
+The internal `sec_html_extractions` record is unique per workspace and
+processing run, with a composite reference including the document version.
+For accepted results, `structure_blocks` stores the text, kind and range.
+The ordered manifest binds each block ID and ordinal to the UTF-8 SHA-256
+of its text, optional cell coordinates and paragraph continuation flag.
+The run-level record also stores the original digest, parser and normalization
+versions, status and content-free diagnostics. A review record has an empty
+manifest and no published text even when the candidate count is positive.
+Technical failures create no extraction record.
+
+From SEC text v3.5, a partially usable run has `SUCCESS_WITH_WARNINGS`,
+a `withheld_indent` warning and nonempty `withheld_ordinals`. The latter
+lists the omitted candidate positions in ascending order. Candidate counts
+and document character offsets include those positions. Only eligible
+blocks receive persistent IDs and manifest entries. Never compact the
+ordinals or use a manifest array index as the source ordinal. No chunk,
+quotation or context window may bridge a withheld interval. Treat an
+empty cell warning (`text_free_indent`) separately from omitted text.
+Whole-document review and partial publication are mutually exclusive.
+
+The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
+The block ID identifies its immutable processing run. Evidence must match
+the block's workspace, version and locator kind. The API locator contains
+the block ID. The enclosing span carries the block-relative range.
+Both page number and absolute plain-text offsets must be null. The
+[isolated research path](17-sec-edgar-implementation-plan.md#84--isolated-mixed-research)
+accepts a quotation only inside one verified member of a selected chunk.
+The default runtime still restricts retrieval and citations to PDF and pasted text.
+
+Require the exact quoted text at
+the specified half-open code-point range within the cited block. Reject
+invalid bounds and mismatched bindings. Never retarget a span to a newer
+run or an identical passage elsewhere. Preserve [historical access rules](adr/0020-retained-answer-historical-source-access.md)
+and purge derived records with their source. The extraction does not establish
+browser visibility, financial relationships or exact HTML byte positions.
 
 ## 4. Core relationships
 

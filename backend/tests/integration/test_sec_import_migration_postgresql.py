@@ -1,5 +1,6 @@
 """Verify manual SEC import boundaries on disposable PostgreSQL databases."""
 
+from dataclasses import replace
 from uuid import UUID, uuid4
 
 import pytest
@@ -98,6 +99,8 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "sec_import_filings",
         "sec_import_items",
         "sec_document_sources",
+        "sec_html_extractions",
+        "chunk_source_ranges",
         "sec_source_issuers",
     }
     command.downgrade(config, PREVIOUS)
@@ -307,3 +310,90 @@ def test_upgrade_preserves_live_keys_and_downgrade_refuses_tombstones(
         command.downgrade(config, "0033_sec_execution")
     with Session(engine) as session:
         assert session.get(SecImportTombstoneRow, (scope, request)) is not None
+
+
+def test_parenthesized_exhibits_require_new_constraints(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "0034_sec_purge")
+    archive = make_research_source()
+    persist_research_source(engine, archive)
+    workspace = archive.workspace.id
+    original = job(workspace, uuid4())
+    job_id = original.id
+    with Session(engine) as session, session.begin():
+        session.add(original)
+        session.flush()
+        session.add(filing(workspace, job_id, CIK))
+        session.flush()
+        # Seed the historical schema without columns introduced after revision 0034.
+        session.execute(
+            text("""INSERT INTO sec_document_sources
+                (workspace_id, accession_number, filename, archive_cik, sequence,
+                 document_type, generation, owner_job_id, owner_cik, claim_token, claim_expires_at)
+                VALUES (:workspace, :accession, 'Report.pdf', :cik, 1, 'EX-99.2', 1,
+                        :job, :cik, :token, :expires)"""),
+            dict(
+                workspace=workspace,
+                accession=ACCESSION,
+                cik=CIK,
+                job=job_id,
+                token=uuid4(),
+                expires=FIXTURE_TIME,
+            ),
+        )
+        session.add(
+            SecImportItemRow(
+                workspace_id=workspace,
+                job_id=job_id,
+                position=0,
+                cik=CIK,
+                accession_number=ACCESSION,
+                filename="Report.pdf",
+                sequence=1,
+                document_type="EX-99.2",
+            )
+        )
+    command.upgrade(config, "head")
+    with Session(engine) as session, session.begin():
+        source = session.scalars(select(SecDocumentSourceRow)).one()
+        item = session.scalars(select(SecImportItemRow)).one()
+        assert source.document_type == item.document_type == "EX-99.2"
+        for record in (source, item):
+            with pytest.raises(IntegrityError), session.begin_nested():
+                record.document_type = "EX-10.(III"
+                session.flush()
+            for kind in ("EX-10.8(A)", "EX-10.(III)(A3)"):
+                record.document_type = kind
+                session.flush()
+    with pytest.raises(IntegrityError):
+        command.downgrade(config, "0034_sec_purge")
+    with Session(engine) as session:
+        assert session.scalar(select(SecImportItemRow.document_type)) == "EX-10.(III)(A3)"
+        assert session.scalar(select(SecDocumentSourceRow.document_type)) == "EX-10.(III)(A3)"
+
+
+def test_html_original_blocks_lossy_downgrade(
+    company_migration_database: tuple[Engine, Config],
+) -> None:
+    engine, config = company_migration_database
+    command.upgrade(config, "0036_sec_html_capture")
+    archive = make_research_source()
+    archive = replace(
+        archive, original=archive.original.model_copy(update={"media_type": "text/html"})
+    )
+    persist_research_source(engine, archive)
+    with pytest.raises(IntegrityError):
+        command.downgrade(config, "0035_sec_exhibit_labels")
+    with engine.connect() as conn:
+        assert (
+            conn.scalar(
+                text("SELECT media_type FROM original_artifacts WHERE id=:id"),
+                {"id": archive.original.id},
+            )
+            == "text/html"
+        )
+        assert (
+            conn.scalar(text("SELECT version_num FROM alembic_version")) == "0036_sec_html_capture"
+        )

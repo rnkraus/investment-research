@@ -474,7 +474,7 @@ class OriginalArtifactRow(Base):
         CheckConstraint("byte_size > 0", name="positive_byte_size"),
         CheckConstraint("checksum_sha256 ~ '^[a-f0-9]{64}$'", name="valid_checksum_sha256"),
         CheckConstraint(
-            "media_type IN ('application/pdf', 'text/plain')",
+            "media_type IN ('application/pdf', 'text/plain', 'text/html')",
             name="original_media_type",
         ),
     )
@@ -483,14 +483,15 @@ class OriginalArtifactRow(Base):
     workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
     storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
-    media_type: Mapped[OriginalMediaType] = mapped_column(
+    media_type: Mapped[str] = mapped_column(
         SqlEnum(
-            OriginalMediaType,
+            "application/pdf",
+            "text/plain",
+            "text/html",
             name="original_media_type",
             native_enum=False,
             create_constraint=False,
             validate_strings=True,
-            values_callable=lambda enum_type: [member.value for member in enum_type],
             length=64,
         ),
         nullable=False,
@@ -522,7 +523,9 @@ class OriginalArtifactRow(Base):
             workspace_id=self.workspace_id,
             document_version_id=self.document_version_id,
             storage_key=self.storage_key,
-            media_type=self.media_type,
+            media_type="text/html"
+            if self.media_type == "text/html"
+            else OriginalMediaType(self.media_type),
             byte_size=self.byte_size,
             checksum_sha256=self.checksum_sha256,
             captured_at=self.captured_at,

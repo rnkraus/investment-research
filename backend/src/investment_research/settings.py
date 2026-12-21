@@ -59,6 +59,7 @@ from investment_research.settings_models import (
     RuntimeSettings,
     S3Settings,
     SecClientSettings,
+    SecRuntimeSettings,
     WorkerSettings,
 )
 
@@ -113,6 +114,7 @@ __all__ = (
     "RuntimeSettings",
     "S3Settings",
     "SecClientSettings",
+    "SecRuntimeSettings",
     "WorkerSettings",
     "get_api_settings",
     "get_parser_settings",
@@ -435,6 +437,21 @@ def load_sec_client_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> SecCli
     return SecClientSettings(contact_email=contact or "")
 
 
+def _sec_runtime(file_values: dict[str, str | None]) -> SecRuntimeSettings | None:
+    # Only the process launch can opt in. A contact for diagnostics is not consent.
+    mode = environ.get("INVESTMENT_RESEARCH_SEC_MODE", "off")
+    if mode == "off":
+        return None
+    if mode not in ("browse", "pdf"):
+        raise ValueError("Invalid SEC mode")
+    if _configuration_value("INVESTMENT_RESEARCH_PROCESSING_PROFILE", file_values, "m1") != "m1":
+        raise ValueError("SEC requires the M1 profile")
+    contact = _configuration_value("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL", file_values)
+    return SecRuntimeSettings.model_validate(
+        {"mode": mode, "client": {"contact_email": contact or ""}}
+    )
+
+
 def load_scheduler_settings() -> QueueSettings:
     """Read only runtime/broker process values; never load local files or other secret groups."""
 
@@ -499,6 +516,7 @@ def load_api_settings(
         **_object_storage_runtime_values(file_values),
         **_provider_budget_runtime_values(file_values),
         "rag": rag,
+        "sec": _sec_runtime(file_values),
         "processing_profile": _configuration_value(
             "INVESTMENT_RESEARCH_PROCESSING_PROFILE",
             file_values,
@@ -552,7 +570,12 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
 
     file_values = _read_local_values(env_file)
     database_values = _database_runtime_values(file_values)
+    sec = _sec_runtime(file_values)
     values = {
+        "sec": sec,
+        "sec_category": (
+            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY") if sec and sec.mode == "pdf" else None
+        ),
         **database_values,
         **_queue_runtime_values(file_values, database_values.get("runtime_location")),
         **_object_storage_runtime_values(file_values),

@@ -2,11 +2,13 @@
 
 import json
 from collections.abc import Callable
+from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, computed_field
 
 from investment_research.modules.sec.contracts import SecFiling, SecFilingDocument, SecFilingPage
+from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.import_contracts import (
     SecImportProgress,
     SecImportSnapshot,
@@ -33,7 +35,14 @@ class _Response(BaseModel):
 class SecImportLimits(_Response):
     max_items: int = MAX_IMPORT_ITEMS
     max_manifest_bytes: int = MAX_MANIFEST_BYTES
-    enabled_formats: tuple[str, ...] = ("pdf",)
+    availability: Literal["browse_only", "worker_unavailable", "ready"]
+    html_max_bytes: int | None = None
+
+    @computed_field
+    def enabled_formats(self) -> tuple[str, ...]:
+        if self.availability != "ready":
+            return ()
+        return ("pdf", "html") if self.html_max_bytes is not None else ("pdf",)
 
 
 class SecFilingView(SecFiling):
@@ -63,11 +72,19 @@ class SecDocumentView(SecFilingDocument):
     importable: bool
 
     @classmethod
-    def from_document(cls, document: SecFilingDocument) -> SecDocumentView:
+    def from_document(
+        cls, document: SecFilingDocument, *, limits: SecImportLimits
+    ) -> SecDocumentView:
+        pdf = document.filename.lower().endswith(".pdf")
+        allowed = pdf or (
+            limits.html_max_bytes is not None
+            and document.size_bytes is not None
+            and 0 < document.size_bytes <= min(MAX_HTML, limits.html_max_bytes)
+        )
         return cls(
             **document.model_dump(),
             primary=document.is_primary,
-            importable=document.is_selectable and document.filename.lower().endswith(".pdf"),
+            importable=limits.availability == "ready" and allowed and document.is_selectable,
         )
 
 

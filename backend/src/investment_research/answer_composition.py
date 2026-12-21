@@ -29,6 +29,7 @@ from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
     OpenAIStatementSupportEvaluator,
 )
+from investment_research.infrastructure.evidence.sec_members import MemberCitationProbe
 from investment_research.infrastructure.generation.deterministic import (
     M0_0_FIXTURE_ANSWER_CASE,
     M0_0_INSUFFICIENT_MESSAGE,
@@ -209,17 +210,23 @@ def build_answer_services(
     citable_units_enabled: bool,
 ) -> AnswerServices:
     """Share persistence and context builders across all generation/support pairs."""
+    html = settings.sec is not None and settings.sec.permits_html(settings)
     answer_unit_of_work_factory = create_answer_validation_unit_of_work_factory(
         session_factory,
         include_document_attribution=citable_units_enabled,
+        include_sec_html=html,
     )
     generation_input_builder = (
-        CitableGenerationInputBuilder(
-            create_citable_source_unit_of_work_factory(session_factory),
-            company_reader=company_reader,
+        MemberCitationProbe(session_factory)
+        if html
+        else (
+            CitableGenerationInputBuilder(
+                create_citable_source_unit_of_work_factory(session_factory),
+                company_reader=company_reader,
+            )
+            if citable_units_enabled
+            else None
         )
-        if citable_units_enabled
-        else None
     )
     support_context_builder = (
         build_document_contextual_support_input if citable_units_enabled else None

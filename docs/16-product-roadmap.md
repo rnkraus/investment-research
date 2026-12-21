@@ -251,6 +251,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   rules, verified before live use.
 - Imports run through the existing document pipeline; originals keep the filing accession number,
   form type, filing date, and period.
+- Prioritize versioned HTML text and exact citations under the
+  [SEC text contract](adr/0024-sec-html-isolation.md#block-level-original-verification).
+  Preserve physical cells as literal blocks. Financial table interpretation,
+  XBRL file processing and image analysis are outside the P3.1 text gate.
+  Prove an isolated import, then research and citations, then website acceptance.
 - Unit tests use recorded synthetic responses; no live calls in CI.
 
 **P3.2 Public sample corpus.** A documented, reproducible list of filings for a small set of
@@ -261,7 +266,9 @@ companies, with redistribution confirmed for every document type used.
 - A video of at most three minutes shows a question, a validated answer, citation navigation,
   prompt export, and sources only.
 
-**P3.4 XBRL normalization.** Each value keeps original value, unit, currency, period, filing
+**P3.4 XBRL normalization.** Evaluate SEC Company Facts first. Full filing-level
+XBRL processing is optional where additional detail is needed. Each value
+keeps original value, unit, currency, period, filing
 accession number, and publication time. Tests cover at least:
 - Q4 values derived as fiscal year minus nine months, labeled as derived;
 - the same fact reported in several filings (latest filing wins; history kept);

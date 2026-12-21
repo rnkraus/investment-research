@@ -36,6 +36,10 @@ This directory contains small, reviewable development utilities. Scripts support
 | `verify_m1_5_live_baseline.py` | Defaults to free preflight; paid evaluation requires explicit execution and confirmations. |
 | `verify_object_storage.py`    | Exercises SeaweedFS S3 contracts in an isolated internal Docker network.                 |
 | `verify_parser_isolation.py`  | Exercises the final parser image, protocol, resources, and network isolation.            |
+| `verify_sec_html_import.py`   | Runs the [private SEC HTML acceptance](../../docs/17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate) in a disposable Compose project. |
+| `sec_html_import_probe.py`    | Checks capture, reuse, retained text and purge inside the acceptance worker only. |
+| `verify_sec_corpus.py` and `sec_corpus_fetch.py` | Collect a fixed sample of public filings with explicit approval and verify the [local SEC corpus](../../docs/17-sec-edgar-implementation-plan.md#block-67--local-sec-test-corpus) offline. |
+| `compare_sec_corpus.py` | Run an approved isolated Chromium comparison on the saved originals. |
 | `verify_paths.py`             | Runs deterministic checks for explicitly selected backend Python files.                  |
 | `verify_postgres.py`          | Runs migrations, seeds, and integration tests in an isolated disposable PostgreSQL.      |
 | `verify_queue_recovery.py`    | Proves stopped-Redis capture, outbox/worker-loss recovery, and synthetic-source cleanup. |

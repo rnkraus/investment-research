@@ -1,0 +1,303 @@
+"""Private SEC text staging. No lexical output or indexing before activation."""
+
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from time import monotonic
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from investment_research.modules.documents.domain import (
+    DocumentLifecycleState,
+    OriginalArtifact,
+    SourceLocatorKind,
+)
+from investment_research.modules.documents.persistence import (
+    DocumentRow,
+    DocumentVersionRow,
+    OriginalArtifactRow,
+)
+from investment_research.modules.documents.ports import ObjectStorage
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.domain import (
+    ProcessingRun,
+    ProcessingState,
+    StructureBlock,
+    StructureBlockType,
+)
+from investment_research.modules.processing.html_publication import (
+    HtmlProcessingInput,
+    prepare_html_input,
+)
+from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
+from investment_research.modules.processing.ports import ParserProtocolError, ParserTransportError
+from investment_research.modules.sec.html_extraction import (
+    NORMALIZATION,
+    PARSER,
+    RUN_PARSER,
+    ExtractDiagnostics,
+    ExtractionResult,
+    ExtractRequest,
+    HtmlExtractor,
+)
+from investment_research.modules.sec.html_transfer import MAX_HTML
+from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.modules.sec.sources import SecSourceUnavailableError
+
+from .sec_sources import lock_source_workspace
+from .session import SessionFactory, transactional_session
+
+
+@dataclass(frozen=True, slots=True)
+class ExtractionSummary:
+    status: str
+    block_count: int
+    omitted_images: int
+    withheld_blocks: int
+
+    @classmethod
+    def from_record(cls, record: SecHtmlExtractionRow) -> ExtractionSummary:
+        try:
+            diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+        except ValueError:
+            raise SecSourceUnavailableError from None
+        withheld = set(diagnostics.withheld_ordinals)
+        review = record.status == "REVIEW_REQUIRED"
+        expected = (
+            [] if review else [i for i in range(diagnostics.output_blocks) if i not in withheld]
+        )
+        if (
+            record.status != diagnostics.expected_status
+            or (review and withheld)
+            or any(not isinstance(item, dict) for item in record.block_manifest)
+            or [item.get("ordinal") for item in record.block_manifest] != expected
+        ):
+            raise SecSourceUnavailableError
+        return cls(
+            record.status,
+            len(expected),
+            diagnostics.warnings.get("image_omitted", 0),
+            diagnostics.output_blocks - len(expected),
+        )
+
+
+def _source(
+    session: Session,
+    context: WorkspaceContext,
+    run_id: UUID,
+    *,
+    allow_ready: bool = False,
+    claim: ProcessingRun | None = None,
+) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None]:
+    """Lock the active source and run only for snapshot or publication."""
+    scope = context.workspace_id
+    # Purge takes the SEC source fence before document and processing rows.
+    # Release it before reading storage or starting the parser.
+    lock_source_workspace(session, scope)
+    states = [ProcessingState.CAPTURED]
+    if claim is not None:
+        states = [ProcessingState.PARSING]
+    elif allow_ready:
+        states.append(ProcessingState.LEXICAL_READY)
+    run = session.scalar(
+        select(ProcessingRunRow)
+        .where(
+            ProcessingRunRow.workspace_id == scope,
+            ProcessingRunRow.id == run_id,
+            ProcessingRunRow.parser_version == RUN_PARSER,
+            ProcessingRunRow.parser_config_version == NORMALIZATION,
+            ProcessingRunRow.state.in_(states),
+        )
+        .with_for_update()
+    )
+    if run is None:
+        raise SecSourceUnavailableError
+    if claim is not None and (
+        run.to_domain() != claim
+        or claim.lease_expires_at is None
+        or claim.lease_expires_at <= datetime.now(UTC)
+    ):
+        raise SecSourceUnavailableError
+    version = run.document_version_id
+    artifact = session.scalar(
+        select(OriginalArtifactRow)
+        .join(DocumentVersionRow, DocumentVersionRow.id == OriginalArtifactRow.document_version_id)
+        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+        .join(
+            SecDocumentSourceRow, SecDocumentSourceRow.document_version_id == DocumentVersionRow.id
+        )
+        .where(
+            OriginalArtifactRow.workspace_id == scope,
+            OriginalArtifactRow.document_version_id == version,
+            OriginalArtifactRow.media_type == "text/html",
+            DocumentVersionRow.workspace_id == scope,
+            DocumentRow.workspace_id == scope,
+            DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+            DocumentRow.current_version_id == version,
+            SecDocumentSourceRow.workspace_id == scope,
+            SecDocumentSourceRow.document_id == DocumentRow.id,
+            SecDocumentSourceRow.html_policy == "sec-html-v1",
+            SecDocumentSourceRow.original_sha256 == OriginalArtifactRow.checksum_sha256,
+            SecDocumentSourceRow.size_bytes == OriginalArtifactRow.byte_size,
+            DocumentVersionRow.content_sha256 == OriginalArtifactRow.checksum_sha256,
+        )
+        .with_for_update()
+    )
+    if artifact is None:
+        raise SecSourceUnavailableError
+    existing = session.get(SecHtmlExtractionRow, (scope, run_id))
+    if existing is None:
+        return artifact.to_domain(), None
+    if (
+        existing.document_version_id != version
+        or existing.original_sha256 != artifact.checksum_sha256
+        or existing.parser_version != PARSER
+        or existing.normalization_version != NORMALIZATION
+    ):
+        raise SecSourceUnavailableError
+    return artifact.to_domain(), existing
+
+
+@dataclass(frozen=True, slots=True)
+class SecHtmlExtractionService:
+    sessions: SessionFactory
+    storage: ObjectStorage
+    parser: HtmlExtractor
+    max_bytes: int = MAX_HTML
+    max_characters: int = 2000000
+    claim: ProcessingRun | None = None
+
+    def prepare_for_chunking(
+        self, context: WorkspaceContext, run_id: UUID
+    ) -> HtmlProcessingInput | None:
+        """Stage once, then reopen the committed source under the same deletion fences."""
+        self.extract(context, run_id)
+        with transactional_session(self.sessions) as session:
+            return self.load_chunk_input(session, context, run_id)
+
+    def load_chunk_input(
+        self,
+        session: Session,
+        context: WorkspaceContext,
+        run_id: UUID,
+        *,
+        allow_ready: bool = False,
+    ) -> HtmlProcessingInput | None:
+        """Hold source, run and deletion locks through the caller's publication transaction."""
+        original, record = _source(
+            session, context, run_id, allow_ready=allow_ready, claim=self.claim
+        )
+        if record is None:
+            raise SecSourceUnavailableError
+        summary = ExtractionSummary.from_record(record)
+        rows = session.scalars(
+            select(StructureBlockRow)
+            .where(
+                StructureBlockRow.workspace_id == context.workspace_id,
+                StructureBlockRow.processing_run_id == run_id,
+            )
+            .order_by(StructureBlockRow.ordinal)
+            .limit(summary.block_count + 1)
+        ).all()
+        try:
+            diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+            if (
+                diagnostics.input_bytes != original.byte_size
+                or original.byte_size > self.max_bytes
+                or diagnostics.output_characters + max(0, diagnostics.output_blocks - 1)
+                > min(self.max_characters, 2000000)
+            ):
+                raise SecSourceUnavailableError
+            return prepare_html_input(
+                workspace_id=context.workspace_id,
+                version_id=original.document_version_id,
+                run_id=run_id,
+                diagnostics=diagnostics,
+                manifest=record.block_manifest,
+                blocks=tuple(
+                    StructureBlock.model_validate(row, from_attributes=True) for row in rows
+                ),
+            )
+        except TypeError, ValueError:
+            raise SecSourceUnavailableError from None
+
+    def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
+        with transactional_session(self.sessions) as session:
+            original, existing = _source(session, context, run_id, claim=self.claim)
+            if existing is not None:
+                return ExtractionSummary.from_record(existing)
+        request = ExtractRequest.create(
+            original.byte_size,
+            original.checksum_sha256,
+            min(self.max_bytes, MAX_HTML),
+            min(self.max_characters, 2000000),
+        )
+        if original.byte_size > request.limit:
+            raise ParserProtocolError("HTML original exceeds processing limit")
+        with self.storage.open(context, original.storage_key) as stream:
+            body = stream.read(original.byte_size + 1)
+        try:
+            request.verify(body)
+            deadline = monotonic() + 30
+            result = self.parser.extract(body, request, deadline=deadline)
+            # Recheck even in-process adapters that bypass normal JSON validation.
+            validated = ExtractionResult.checked(result.model_dump_json().encode(), request)
+        except ValueError, RecursionError:
+            raise ParserProtocolError("invalid SEC extraction binding") from None
+        if monotonic() >= deadline:
+            raise ParserTransportError("SEC extraction deadline exceeded")
+        with transactional_session(self.sessions) as session:
+            current, existing = _source(session, context, run_id, claim=self.claim)
+            if current != original:
+                raise SecSourceUnavailableError
+            if existing is not None:
+                return ExtractionSummary.from_record(existing)
+            return _publish(session, original, run_id, validated)
+
+
+def _publish(
+    session: Session, original: OriginalArtifact, run_id: UUID, result: ExtractionResult
+) -> ExtractionSummary:
+    manifest: list[dict[str, object]] = []
+    now = datetime.now(UTC)
+    if result.status != "REVIEW_REQUIRED":
+        for data in result.publishable_blocks:
+            block = StructureBlock(
+                id=uuid4(),
+                workspace_id=original.workspace_id,
+                document_version_id=original.document_version_id,
+                processing_run_id=run_id,
+                source_locator_kind=SourceLocatorKind.HTML_BLOCK,
+                page_number=None,
+                block_type=StructureBlockType(data.kind),
+                ordinal=data.ordinal,
+                text=data.text,
+                start_character=data.start_character,
+                end_character=data.end_character,
+                created_at=now,
+            )
+            session.add(StructureBlockRow.from_domain(block))
+            manifest.append(
+                dict(
+                    id=str(block.id),
+                    ordinal=block.ordinal,
+                    digest=data.digest,
+                    cell=data.cell,
+                    continues_paragraph=data.continues_paragraph,
+                )
+            )
+    record = SecHtmlExtractionRow(
+        workspace_id=original.workspace_id,
+        processing_run_id=run_id,
+        document_version_id=original.document_version_id,
+        original_sha256=original.checksum_sha256,
+        parser_version=result.request.parser,
+        normalization_version=result.request.configuration,
+        status=result.status,
+        diagnostics=result.diagnostics.model_dump(),
+        block_manifest=manifest,
+    )
+    session.add(record)
+    session.flush()
+    return ExtractionSummary.from_record(record)

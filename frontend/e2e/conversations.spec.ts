@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { expect, test } from "@playwright/test";
 const id = (n: number) =>
   "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
@@ -978,4 +979,146 @@ test("only unavailable saved filters prompt a context reset", async ({
     page.getByText("Independent question", { exact: true }),
   ).toHaveCount(0);
   await expect(page.getByLabel("Research question")).toBeFocused();
+});
+
+test("SEC saved and temporary citations keep markup inert and highlight the exact occurrence", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const span = id(43),
+    answer = id(44);
+  const exact = "Revenue & profit";
+  const prefix = exact + " 📊 ";
+  const markup =
+    '<img src="https://example.invalid/sec-test" onerror="document.body.dataset.executed=1"><script>document.body.dataset.executed=1</script>';
+  const neighbor =
+    '<a href="/sec-test">Click</a><iframe src="/sec-test"></iframe>';
+  const path = "/answers/" + answer + "/sources/" + span;
+  const block = {
+    ordinal: 2,
+    kind: "PARAGRAPH",
+    continues_paragraph: false,
+    text: prefix + exact + " " + markup,
+  };
+  const source = {
+    citation: {
+      evidence_span_id: span,
+      document_id: id(45),
+      document_version_id: id(46),
+      document_title: "Corvane annual report",
+      exact_text: exact,
+      start_character: Array.from(prefix).length,
+      end_character: Array.from(prefix + exact).length,
+      text_sha256: createHash("sha256").update(exact).digest("hex"),
+      locator: { kind: "HTML_BLOCK", structure_block_id: id(47) },
+      viewer_url: path,
+    },
+    answer_id: answer,
+    version_number: 1,
+    is_current_version: false,
+    accession_number: "0000000042-26-000001",
+    document_type: "10-K",
+    block,
+    before: null,
+    after: { ...block, ordinal: 3, kind: "TABLE", text: neighbor },
+    gap_before: true,
+    gap_after: false,
+    withheld_blocks: 1,
+    omitted_images: 2,
+  };
+  const saved = {
+    ...turn,
+    outcome: "ANSWERED",
+    answer: {
+      validation: "VALIDATED",
+      coverage: "COMPLETE",
+      statements: [
+        {
+          statement_id: id(48),
+          text: "Corvane reported revenue.",
+          citations: [
+            {
+              evidence_span_id: span,
+              sec_source: answer,
+              relationship: "SUPPORTS",
+              display_order: 0,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const unexpected: string[] = [];
+  await page.route(
+    /sec-test|\/original(?:\?|$)|\/research-requests$/,
+    (route) => {
+      unexpected.push(route.request().url());
+      return route.abort();
+    },
+  );
+  await page.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(summary.id)
+        ? { ...summary, turns: [saved] }
+        : { items: [summary], next_cursor: null },
+    }),
+  );
+  await page.route(
+    "**/api/v1/answers/" + answer + "/evidence-spans/" + span,
+    (route) => route.fulfill({ json: source }),
+  );
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: summary.title, exact: true }).click();
+  await page.getByRole("button", { name: "Show citation 1" }).click();
+  const link = page.getByRole("link", { name: /Open SEC source: Corvane/ });
+  await expect(link).toHaveAttribute("href", path);
+  await link.click();
+  const excerpt = page.getByRole("article", { name: "SEC filing excerpt" });
+  async function checkExcerpt() {
+    const mark = excerpt.getByTestId("source-highlight");
+    await expect(mark).toHaveText(exact);
+    expect(await mark.evaluate((el) => el.previousSibling?.textContent)).toBe(
+      prefix,
+    );
+    await expect(excerpt).toContainText(markup);
+    await expect(excerpt).toContainText(neighbor);
+    await expect(excerpt).toContainText("Text omitted here");
+    await expect(excerpt).toContainText("2 images · 1 text block");
+    await expect(
+      excerpt.locator("a,img,script,iframe,style,object,embed"),
+    ).toHaveCount(0);
+    expect(await page.locator("body").getAttribute("data-executed")).toBeNull();
+    expect(unexpected).toEqual([]);
+  }
+  await checkExcerpt();
+  await expect(excerpt).toContainText("Historical version 1");
+  await expect(
+    page
+      .getByRole("complementary", { name: "Source preview" })
+      .getByRole("link"),
+  ).toHaveAttribute("href", path);
+  await page.goto(path);
+  await checkExcerpt();
+  await expect(page).toHaveURL(path);
+
+  const temporary = {
+    ...source,
+    answer_id: null,
+    is_current_version: true,
+    citation: { ...source.citation, viewer_url: "/sources/" + span },
+  };
+  await page.route("**/api/v1/incognito/evidence-spans/" + span, (route) =>
+    route.fulfill({ json: temporary }),
+  );
+  await page.goto("/answers/incognito/sources/" + span);
+  await checkExcerpt();
+  await expect(excerpt).not.toContainText("Historical version");
+  temporary.citation.text_sha256 = "0".repeat(64);
+  await page.reload();
+  await expect(page.getByRole("main").getByRole("alert")).toContainText(
+    "could not be verified",
+  );
+  await expect(excerpt).toHaveCount(0);
+  expect(unexpected).toEqual([]);
 });

@@ -127,6 +127,7 @@ class ConversationCitation(StrictContract):
     """Reference to an evidence span; resolve its text through the evidence-span endpoint."""
 
     evidence_span_id: UUID
+    sec_source: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     relationship: EvidenceRelationship
     display_order: int = Field(ge=0)
 
@@ -308,6 +309,7 @@ def _answer(answer: ConversationAnswerView) -> ConversationAnswer:
                 citations=tuple(
                     ConversationCitation(
                         evidence_span_id=citation.evidence_span_id,
+                        sec_source=citation.sec_answer_id,
                         relationship=EvidenceRelationship(citation.relationship.value),
                         display_order=citation.display_order,
                     )

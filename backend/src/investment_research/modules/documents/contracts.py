@@ -25,6 +25,7 @@ from investment_research.modules.documents.domain import (
     SourceAttributionScope,
     SourceAuthorName,
     SourceUsername,
+    StoredMediaType,
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.processing.domain import ProcessingState, SafeErrorSummary
@@ -164,7 +165,7 @@ class DocumentListEntry(CaptureMetadata):
     document_id: UUID
     document_version_id: UUID
     document_type: DocumentType
-    media_type: OriginalMediaType
+    media_type: StoredMediaType
     byte_size: int = Field(gt=0)
     created_at: AwareDatetime
     captured_at: AwareDatetime

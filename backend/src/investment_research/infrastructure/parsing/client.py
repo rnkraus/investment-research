@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from http.client import HTTPConnection, HTTPException, HTTPResponse
+from time import monotonic
 from typing import BinaryIO
 from urllib.parse import urlsplit
 
@@ -14,6 +15,7 @@ from investment_research.infrastructure.parsing.http_protocol import (
     PARSER_REQUEST_METADATA_HEADER,
     PARSER_RESPONSE_CONTENT_TYPE,
     PARSER_V2_HTTP_PATH,
+    PARSER_V3_HTTP_PATH,
 )
 from investment_research.modules.processing.contracts import (
     M1_PARSER_CONFIG_VERSION,
@@ -38,6 +40,8 @@ from investment_research.modules.processing.ports import (
     ParserProtocolError,
     ParserTransportError,
 )
+from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+from investment_research.modules.sec.html_transfer import HtmlAdmission, HtmlReceipt
 
 READ_CHUNK_BYTES = 64 * 1024
 
@@ -70,6 +74,72 @@ class HttpDocumentParser:
             raise ValueError("parser timeout must be positive")
         if self.max_request_bytes < 1:
             raise ValueError("parser request limit must be positive")
+
+    def admit(self, body: bytes, request: HtmlAdmission, *, deadline: float) -> HtmlReceipt:
+        result = self._html(body, request, deadline)
+        if not isinstance(result, HtmlReceipt):
+            raise ParserProtocolError("unexpected operation")
+        return result
+
+    def extract(self, body: bytes, request: ExtractRequest, *, deadline: float) -> ExtractionResult:
+        result = self._html(body, request, deadline)
+        if not isinstance(result, ExtractionResult):
+            raise ParserProtocolError("unexpected operation")
+        return result
+
+    def _html(
+        self, body: bytes, request: HtmlAdmission | ExtractRequest, deadline: float
+    ) -> HtmlReceipt | ExtractionResult:
+        size = (
+            request.transfer_size if isinstance(request, HtmlAdmission) else request.original_size
+        )
+        maximum = request.response_limit if isinstance(request, ExtractRequest) else 4096
+        endpoint = urlsplit(self.endpoint_url)
+        until = min(deadline, monotonic() + min(30, self.timeout_seconds))
+        if (
+            not endpoint.hostname
+            or until <= monotonic()
+            or request.limit > self.max_request_bytes
+            or len(body) != size
+        ):
+            raise ParserProtocolError("invalid admission request")
+        connection = HTTPConnection(
+            endpoint.hostname, endpoint.port or 80, timeout=until - monotonic()
+        )
+        try:
+            connection.request(
+                "POST",
+                PARSER_V3_HTTP_PATH,
+                body=body,
+                headers={
+                    "Content-Type": "text/html",
+                    "Accept": PARSER_RESPONSE_CONTENT_TYPE,
+                    PARSER_REQUEST_METADATA_HEADER: request.model_dump_json(),
+                },
+            )
+            with connection.getresponse() as response:
+                if response.status >= 500:
+                    raise ParserTransportError("admission unavailable")
+                if response.status != 200 or response.getheader("Content-Encoding") is not None:
+                    raise ParserProtocolError("admission rejected")
+                self._require_json_content_type(response)
+                raw = self._read_response_body(response, maximum)
+                if response.getheader("Content-Length") != str(len(raw)) or response.chunked:
+                    raise ParserProtocolError("invalid receipt framing")
+                receipt = (
+                    ExtractionResult.checked(raw, request)
+                    if isinstance(request, ExtractRequest)
+                    else HtmlReceipt.decode(raw)
+                )
+                if receipt.request != request or monotonic() >= until:
+                    raise ParserProtocolError("invalid admission binding")
+                return receipt
+        except ValueError, RecursionError:
+            raise ParserProtocolError("invalid HTML parser result") from None
+        except HTTPException, OSError:
+            raise ParserTransportError("admission unavailable") from None
+        finally:
+            connection.close()
 
     def parse(
         self,

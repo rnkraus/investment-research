@@ -109,7 +109,10 @@ class RequestLoggingMiddleware:
                     if name.lower() != REQUEST_ID_HEADER
                 ]
                 headers.append((REQUEST_ID_HEADER, str(request_id).encode("ascii")))
-                if _private_json_method(scope.get("path", "")) is not None:
+                path = scope.get("path", "")
+                if _private_json_method(path) is not None or re.fullmatch(
+                    r"/api/v1/(?:answers/[^/]+|incognito)/evidence-spans/[^/]+/?", path
+                ):
                     headers = [
                         (name, value) for name, value in headers if name.lower() != b"cache-control"
                     ]

@@ -547,6 +547,11 @@ export interface components {
              */
             readonly schema_version: "1.0";
             /**
+             * Sec Source
+             * @default null
+             */
+            readonly sec_source: string | "incognito" | null;
+            /**
              * Statement Id
              * Format: uuid
              */
@@ -897,6 +902,8 @@ export interface components {
              */
             readonly evidence_span_id: string;
             readonly relationship: components["schemas"]["EvidenceRelationship"];
+            /** Sec Source */
+            readonly sec_source?: string | null;
         };
         /**
          * ConversationDetail
@@ -1155,9 +1162,9 @@ export interface components {
              * @default en
              */
             readonly language: string;
-            readonly media_type: components["schemas"]["OriginalMediaType"];
+            readonly media_type: components["schemas"]["StoredMediaType"];
             /** Original Url */
-            readonly original_url: string;
+            readonly original_url: string | null;
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
             /** Published At */
             readonly published_at?: string | null;
@@ -1370,6 +1377,22 @@ export interface components {
             readonly error: components["schemas"]["ErrorDetail"];
         };
         /**
+         * EvidenceHtmlBlockLocator
+         * @description The enclosing span carries the code-point range within this immutable block.
+         */
+        readonly EvidenceHtmlBlockLocator: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "HTML_BLOCK";
+            /**
+             * Structure Block Id
+             * Format: uuid
+             */
+            readonly structure_block_id: string;
+        };
+        /**
          * EvidencePdfPageLocator
          * @description Physical one-based page inside an immutable PDF original.
          */
@@ -1437,7 +1460,7 @@ export interface components {
             /** Exact Text */
             readonly exact_text: string;
             /** Locator */
-            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidenceTextPassageLocator"];
+            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
             /** Published At */
             readonly published_at?: string | null;
             /** Start Character */
@@ -2431,7 +2454,8 @@ export interface components {
          * @description Stable ways to locate exact content inside an immutable original.
          * @enum {string}
          */
-        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE";
+        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK";
+        readonly StoredMediaType: components["schemas"]["OriginalMediaType"] | "text/html";
         /** SupportWarning[WarningPassage] */
         readonly SupportWarning_WarningPassage_: {
             /** Ordinal */

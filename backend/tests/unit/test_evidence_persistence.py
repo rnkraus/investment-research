@@ -553,3 +553,21 @@ def test_evidence_tables_enforce_scope_and_source_relationships() -> None:
     assert answer_rule_index.dialect_options["postgresql"]["where"] is not None
     assert statement_rule_index.unique is True
     assert statement_rule_index.dialect_options["postgresql"]["where"] is not None
+
+
+@pytest.mark.parametrize("field", ["page_number", "source_start_character", "source_end_character"])
+def test_html_evidence_uses_only_block_relative_code_points(field: str) -> None:
+    text = "📈 12%"
+    data = make_span().model_dump()
+    data.update(
+        source_locator_kind=SourceLocatorKind.HTML_BLOCK,
+        page_number=None,
+        exact_text=text,
+        text_sha256=sha256(text.encode()).hexdigest(),
+        start_character=2,
+        end_character=2 + len(text),
+    )
+    span = EvidenceSpan.model_validate(data)
+    assert span.end_character == 7
+    with pytest.raises(ValidationError, match="HTML_BLOCK"):
+        EvidenceSpan.model_validate({**data, field: 1})

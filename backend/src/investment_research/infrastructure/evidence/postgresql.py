@@ -6,6 +6,7 @@ from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.evidence.sec_members import selected_members
 from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
 from investment_research.modules.documents.persistence import (
     DocumentRow,
@@ -19,6 +20,7 @@ from investment_research.modules.evidence.contracts import (
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
     M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT,
     PDF_ATTRIBUTION_BLOCK_LIMIT,
+    BoundCandidate,
     CanonicalEvidenceSource,
     CanonicalEvidenceSpanSource,
     OriginalSupportContext,
@@ -53,6 +55,7 @@ from investment_research.modules.search.persistence import (
     RetrievalCandidateRow,
     RetrievalRunRow,
 )
+from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 
 class PostgresCanonicalEvidenceSpanReader:
@@ -65,6 +68,8 @@ class PostgresCanonicalEvidenceSpanReader:
         self,
         context: WorkspaceContext,
         evidence_span_id: UUID,
+        *,
+        answer_id: UUID | None = None,
     ) -> CanonicalEvidenceSpanSource | None:
         """Return canonical citation state from the trusted workspace only."""
 
@@ -92,6 +97,8 @@ class PostgresCanonicalEvidenceSpanReader:
             )
             .exists()
         )
+        if answer_id is not None:
+            linked_to_streamed_answer = linked_to_streamed_answer.where(AnswerRow.id == answer_id)
         statement = (
             select(
                 EvidenceSpanRow,
@@ -173,8 +180,11 @@ class PostgresCanonicalEvidenceSourceReader:
         include_document_attribution: bool = False,
         include_transcript_context: bool = False,
         include_pdf_table_units: bool = False,
+        include_sec_html: bool = False,
     ) -> None:
         self._session = session
+        self._include_sec_html = include_sec_html
+        self._bindings: dict[tuple[UUID, UUID], dict[UUID, BoundCandidate]] = {}
         self._include_document_attribution = include_document_attribution
         self._include_transcript_context = (
             include_transcript_context or include_document_attribution
@@ -456,7 +466,32 @@ class PostgresCanonicalEvidenceSourceReader:
             document,
             author_name,
         ) = row
+        binding = None
+        if structure_block.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
+            if not self._include_sec_html or candidate.selection_rank is None:
+                return None
+            try:
+                # The reader is scoped to one transaction. Persistence gets a fresh reader.
+                key = (context.workspace_id, retrieval_run_id)
+                if key not in self._bindings:
+                    members = selected_members(
+                        self._session, context, retrieval_run_id, retrieval_run.research_request_id
+                    )
+                    self._bindings[key] = {m.source.retrieval_candidate_id: m for m in members}
+                binding = self._bindings[key][candidate.id]
+                selected = binding.source
+                if (
+                    selected.chunk_id != chunk.id
+                    or selected.structure_block_id != structure_block.id
+                    or selected.text != chunk.text
+                    or selected.document_id != document.id
+                    or selected.document_version_id != document_version.id
+                ):
+                    return None
+            except ValueError, TypeError, KeyError, SecSourceUnavailableError:
+                return None
         return CanonicalEvidenceSource(
+            html_binding=binding,
             workspace_id=context.workspace_id,
             retrieval_candidate_id=candidate.id,
             retrieval_selector_config_version=retrieval_run.selector_config_version,

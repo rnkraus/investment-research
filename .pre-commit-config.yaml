@@ -17,6 +17,13 @@ repos:
         pass_filenames: false
         files: ^(backend/(pyproject\.toml|uv\.lock|src/.*\.py|scripts/export_openapi\.py)|frontend/src/lib/api/generated/(openapi\.json|schema\.d\.ts))$
 
+      - id: sec-api-contract
+        name: Optional SEC OpenAPI contract
+        entry: uv run --directory backend --locked python -m scripts.export_openapi --sec --check
+        language: system
+        pass_filenames: false
+        files: ^(backend/(pyproject\.toml|uv\.lock|src/.*\.py|scripts/export_openapi\.py)|frontend/src/lib/api/generated/sec-(openapi\.json|schema\.d\.ts))$
+
       - id: frontend-format
         name: Frontend formatting
         entry: pnpm format

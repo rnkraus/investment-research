@@ -18,6 +18,7 @@ from investment_research.modules.sec.confirmation import (
 )
 from investment_research.modules.sec.contracts import SecCompanyPage, SecFilingPage, UnknownIssuer
 from investment_research.modules.sec.import_contracts import (
+    SecImportLabel,
     SecImportRequest,
     SecImportRetry,
     SecImportSnapshot,
@@ -47,6 +48,8 @@ BODY = MANIFEST.model_dump(mode="json")
 def api() -> Iterator[tuple[TestClient, Mock]]:
     app = create_app(ApiSettings(environment="test"), sec=SecClientSettings(contact_email=CONTACT))
     services = Mock()
+    services.delivery.ready.return_value = True
+    services.delivery.html_max_bytes = None
     app.dependency_overrides[get_sec_services] = lambda: services
     app.dependency_overrides[get_workspace_context] = lambda: CONTEXT
     client = TestClient(app)
@@ -66,6 +69,7 @@ def test_defaults_hide_sec_and_openapi_declares_opt_in_contract(
     assert len([p for p in paths if p.startswith(ROOT + "/")]) == 8
     schema = paths[IMPORTS]["post"]["requestBody"]["content"]["application/json"]["schema"]
     assert schema["$ref"].endswith("/SecImportRequest")
+    assert "200" in paths[IMPORTS]["get"]["responses"]
     assert "202" in paths[IMPORTS]["post"]["responses"]
 
 
@@ -75,6 +79,8 @@ def test_discovery_preserves_continuation_and_format_hints(api: tuple[TestClient
         "max_items": 100,
         "max_manifest_bytes": MAX_MANIFEST_BYTES,
         "enabled_formats": ["pdf"],
+        "availability": "ready",
+        "html_max_bytes": None,
     }
     s.companies.search_companies.return_value = SecCompanyPage(items=(), total=0)
     s.companies.resolve_company.return_value = UnknownIssuer()
@@ -112,6 +118,55 @@ def test_discovery_preserves_continuation_and_format_hints(api: tuple[TestClient
     s.imports.retry.assert_not_called()
 
 
+def test_isolated_html_hints_require_known_bounded_size(api: tuple[TestClient, Mock]) -> None:
+    client, services = api
+    services.delivery.html_max_bytes = 4096
+    limits = client.get(ROOT + "/limits").json()
+    assert limits["enabled_formats"] == ["pdf", "html"]
+    assert limits["html_max_bytes"] == 4096
+    services.filings.list_filing_documents.return_value = [
+        DOCS[0].model_copy(update={"filename": "test.HTM", "size_bytes": n})
+        for n in (None, 0, 4096, 4097)
+    ]
+    docs = client.post(ROOT + "/filings/documents", json=REFERENCE.model_dump(mode="json")).json()
+    assert [doc["importable"] for doc in docs] == [False, False, True, False]
+
+
+@pytest.mark.parametrize("availability", ["browse_only", "worker_unavailable"])
+def test_missing_delivery_blocks_new_work_only(
+    api: tuple[TestClient, Mock], availability: str
+) -> None:
+    client, services = api
+    if availability == "browse_only":
+        services.delivery = None
+    else:
+        services.delivery.ready.return_value = False
+    limits = client.get(ROOT + "/limits").json()
+    assert limits["availability"] == availability and limits["enabled_formats"] == []
+    services.filings.list_filing_documents.return_value = DOCS
+    docs = client.post(ROOT + "/filings/documents", json=REFERENCE.model_dump(mode="json")).json()
+    assert len(docs) == len(DOCS) and not any(d["importable"] for d in docs)
+    assert client.post(IMPORTS, json=BODY).status_code == 503
+    assert client.post(STATUS + "/retry", json={"positions": [0]}).status_code == 503
+    services.confirmation.confirm.assert_not_called()
+    services.imports.retry.assert_not_called()
+    services.imports.status.side_effect = SecImportNotFoundError()
+    assert client.get(STATUS).status_code == 404
+    services.imports.status.assert_called_once_with(CONTEXT, ID)
+
+
+def test_browser_boundary_before_sec_confirmation(api: tuple[TestClient, Mock]) -> None:
+    client, services = api
+    origin = {"Origin": "http://localhost:3000"}
+    for headers in (
+        origin,
+        {"Host": "invalid.example"},
+        {"Origin": "https://invalid.example", "X-Research-Request": "1"},
+    ):
+        assert client.post(IMPORTS, json=BODY, headers=headers).status_code == 403
+    services.confirmation.confirm.assert_not_called()
+
+
 def test_confirmation_status_retry_use_trusted_scope(api: tuple[TestClient, Mock]) -> None:
     client, s = api
     s.confirmation.confirm.return_value = ID
@@ -122,6 +177,11 @@ def test_confirmation_status_retry_use_trusted_scope(api: tuple[TestClient, Mock
         import_id=ID,
         items=(
             SecImportStatusItem(
+                label=SecImportLabel(
+                    **REFERENCE.model_dump(),
+                    sequence=str(SELECTION.sequence),
+                    document_type=SELECTION.document_type,
+                ),
                 position=0,
                 status="FAILED",
                 error="ATTEMPTS_EXHAUSTED",
@@ -139,6 +199,7 @@ def test_confirmation_status_retry_use_trusted_scope(api: tuple[TestClient, Mock
         assert response.json()["counts"]["failed"] == 1
         assert response.json()["status"] == "FAILED"
         assert response.json()["items"][0]["can_retry"]
+        assert response.json()["items"][0]["label"]["sequence"] == str(SELECTION.sequence)
         assert "workspace_id" not in response.text and SELECTION.filename not in response.text
     s.imports.status.assert_called_with(CONTEXT, ID)
     s.imports.retry.assert_not_called()

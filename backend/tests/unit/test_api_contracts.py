@@ -9,6 +9,7 @@ from pydantic import TypeAdapter, ValidationError
 from investment_research.api.contracts import (
     ContextPassage,
     DocumentMetadataInput,
+    EvidenceHtmlBlockLocator,
     EvidencePdfPageLocator,
     EvidenceSpanResult,
     ResearchContextEvent,
@@ -127,3 +128,29 @@ def test_stream_event_discriminator_rejects_unknown_event_types() -> None:
                 "event": "answer.raw-token",
             }
         )
+
+
+def test_html_span_api_contract() -> None:
+    block = uuid4()
+    data = dict(
+        evidence_span_id=uuid4(),
+        document_id=uuid4(),
+        document_version_id=uuid4(),
+        document_title="Exhibit",
+        start_character=2,
+        end_character=5,
+        exact_text="12%",
+        text_sha256="b" * 64,
+        locator={"kind": "HTML_BLOCK", "structure_block_id": block},
+        viewer_url="/sources/example",
+    )
+    assert EvidenceSpanResult.model_validate(data).locator == EvidenceHtmlBlockLocator(
+        structure_block_id=block
+    )
+    for invalid in (
+        {"end_character": 6},
+        {"locator": {"kind": "HTML_BLOCK"}},
+        {"locator": {"kind": "HTML_BLOCK", "structure_block_id": block, "page": 1}},
+    ):
+        with pytest.raises(ValidationError):
+            EvidenceSpanResult.model_validate({**data, **invalid})

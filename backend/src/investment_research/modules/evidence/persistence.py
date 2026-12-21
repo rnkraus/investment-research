@@ -65,10 +65,19 @@ class EvidenceSpanRow(Base):
             ],
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["structure_block_id", "source_locator_kind"],
+            ["structure_blocks.id", "structure_blocks.source_locator_kind"],
+            name="fk_evidence_spans_block_locator",
+            ondelete="RESTRICT",
+        ),
         CheckConstraint(
-            "(source_locator_kind = 'PDF_PAGE' AND page_number > 0 "
+            "(source_locator_kind = 'HTML_BLOCK' AND page_number IS NULL "
+            "AND source_start_character IS NULL AND source_end_character IS NULL) OR "
+            "(source_locator_kind = 'PDF_PAGE' AND page_number IS NOT NULL AND page_number > 0 "
             "AND source_start_character IS NULL AND source_end_character IS NULL) OR "
             "(source_locator_kind = 'TEXT_PASSAGE' AND page_number IS NULL "
+            "AND source_start_character IS NOT NULL AND source_end_character IS NOT NULL "
             "AND source_start_character >= 0 "
             "AND source_end_character > source_start_character "
             "AND source_end_character - source_start_character = char_length(exact_text))",

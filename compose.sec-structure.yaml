@@ -1,0 +1,10 @@
+# Apply after compose.sec-transfer.yaml for the opt-in v3 browser comparison.
+services:
+  sec-transfer:
+    image: investment-research-sec-structure:local
+    entrypoint: ["/app/.venv/bin/python", "-m", "scripts.sec_structure_fetch"]
+    logging:
+      driver: "none"
+    volumes:
+      - ./backend/scripts/verify_sec_transfer.py:/app/scripts/verify_sec_transfer.py:ro
+      - ./backend/scripts/sec_structure_fetch.py:/app/scripts/sec_structure_fetch.py:ro

@@ -1,0 +1,87 @@
+"""Synthetic SEC corpus integrity tests. No Docker or external access."""
+
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from investment_research.modules.sec.html_transfer import MAX_HTML, HtmlAdmission, candidate
+from scripts import verify_sec_corpus as corpus
+
+BODY = b"<html><body><p>Visible</p></body></html>"
+RAW = BODY.replace(b"</body>", b'<script src="/abc/xyz"></script></body>')
+
+
+def frame(n: int) -> bytes:
+    identity = dict(cik="0001045810", accession_number=f"0001045810-26-{n:06d}")
+    target = dict(
+        filing=dict(**identity, form="10-Q", filing_date="2026-03-01", primary_document="a.htm"),
+        document=dict(
+            **identity,
+            archive_cik=identity["cik"],
+            filename="a.htm",
+            sequence=1,
+            document_type="10-Q",
+            size_bytes=len(BODY),
+        ),
+    )
+    return json.dumps(dict(ticker="NVDA", target=target, length=len(RAW))).encode() + b"\n" + RAW
+
+
+def test_replay_and_corruption(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    monkeypatch.setattr(
+        corpus,
+        "inspect_html",
+        Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump())),
+    )
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    corpus.verify(tmp_path)
+    path = next(tmp_path.rglob("*.bin"))
+    assert path.read_bytes() == BODY
+    path.chmod(0o600)
+    path.write_bytes(BODY.replace(b"Visible", b"Altered"))
+    with pytest.raises(ValueError, match="Invalid original"):
+        corpus.verify(tmp_path)
+
+
+def test_rejected_and_duplicate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(corpus, "inspect_html", Mock(return_value={"status": "REJECTED"}))
+    with pytest.raises(ValueError, match="Duplicate"):
+        corpus.collect(tmp_path, frame(1) * 2)
+    assert not list(tmp_path.rglob("*.bin"))
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        corpus.verify(tmp_path)
+
+
+def test_offline_recheck_preserves_transfer_receipts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    mock = Mock(return_value=dict(status="REVIEW_REQUIRED", receipt=receipt.model_dump()))
+    monkeypatch.setattr(corpus, "inspect_html", mock)
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    path = tmp_path / "manifest.json"
+    previous = json.loads(path.read_bytes())
+    for entry in previous["entries"]:
+        entry["receipt"]["request"]["parser"] = "sec-text-v3.3/selectolax-1.0.2"
+    corpus.save_manifest(tmp_path, previous)
+    _, fresh = candidate(BODY, HtmlAdmission.create(BODY, len(BODY), MAX_HTML, 2000000))
+    mock.side_effect = lambda body, size: dict(status="SUCCESS", receipt=fresh.model_dump())
+    corpus.recheck(tmp_path)
+    updated = json.loads(path.read_bytes())
+    assert all(row["status"] == "SUCCESS" for row in updated["entries"])
+    assert updated["entries"][0]["receipt"] == previous["entries"][0]["receipt"]
+    (backup,) = tmp_path.glob("manifest-*.json")
+    assert json.loads(backup.read_bytes()) == previous
+    corpus.recheck(tmp_path)
+    previous["entries"][0]["receipt"]["request"]["parser"] = "unknown"
+    corpus.save_manifest(tmp_path, previous)
+    with pytest.raises(ValueError):
+        corpus.verify(tmp_path)
+
+
+def test_truncated_frame(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="Incomplete transfer"):
+        corpus.collect(tmp_path, frame(1)[:-1])

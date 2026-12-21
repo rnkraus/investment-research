@@ -122,6 +122,20 @@ seed or reset commands below when deterministic synthetic workspaces are require
 `compose.yaml` remains the credential-free foundation for isolated tests; by itself it does not
 configure a working M1 indexing worker.
 
+For **New document → SEC EDGAR** discovery, use the following full start instead.
+Set the project contact as described in [local SEC website capability](04-security-and-operations.md#local-sec-website-capability).
+Keep both overlays on subsequent recreations to preserve the provider profile and SEC browsing.
+Do not skip the migration dependency when updating an older stack. The API checks the exact
+database revision before the website can start.
+
+```shell
+docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-website.yaml up --build --detach --wait
+```
+
+This enables metadata search only. Opening the panel reads local availability.
+Submitting a search or selecting a company can contact EDGAR through the backend.
+The website cannot import SEC documents in this mode.
+
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this
 dependency; a full `up` starts it normally. Every thirty seconds it sends a content-free wake-up
 signal and the worker checks canonical outbox intent. After an ordinary Redis outage, eligible
@@ -644,22 +658,28 @@ visible import labels and derive diagnostic quote offsets from Unicode code-poin
 
 ## Update API contracts
 
-Pydantic models in `backend/src/investment_research/api/contracts.py` are the source of truth. Generated files under `frontend/src/lib/api/generated/` must not be edited manually.
+FastAPI routes and their Pydantic models define the contracts. Keep the
+default application snapshot separate from the optional SEC routes. The
+SEC export reads route definitions without starting workers or connecting
+to EDGAR. Its two HTML evidence routes require isolated HTML acceptance.
+Do not edit files under `frontend/src/lib/api/generated/` manually.
 
-After changing an API contract, regenerate both artifacts:
+Regenerate both snapshots and their TypeScript declarations from the repository root.
 
 ```shell
 cd backend
-uv run python scripts/export_openapi.py
+uv run --locked python -m scripts.export_openapi
+uv run --locked python -m scripts.export_openapi --sec
 cd ..
 pnpm --filter @investment-research/frontend contracts:generate
 ```
 
-Verify each side independently:
+Verify both snapshots and the corresponding declarations independently.
 
 ```shell
 cd backend
-uv run python scripts/export_openapi.py --check
+uv run --locked python -m scripts.export_openapi --check
+uv run --locked python -m scripts.export_openapi --sec --check
 cd ..
 pnpm --filter @investment-research/frontend contracts:check
 ```

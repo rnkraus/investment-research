@@ -21,6 +21,14 @@ the Node test runner can load the same modules directly. TypeScript checks these
 
 ## Contract lifecycle
 
+The optional SEC snapshot and declarations live next to the default contract as
+`generated/sec-openapi.json` and `generated/sec-schema.d.ts`. Use `apiClient.sec` and the
+`SecSchema` type from `client.ts`. The client in `sec.ts` uses the same request protection,
+timeout and cancellation path as the archive. Only a 404 from `limits()` means disabled.
+`sec-guards.ts` checks the active formats, filing identity, page versus interrupted history
+cursors, and import progress including sparse original positions. Selection order and the
+caller-owned request ID survive explicit replay. No method resubmits automatically.
+
 ```mermaid
 flowchart LR
     MODELS[Backend Pydantic models] --> OPENAPI[FastAPI OpenAPI]

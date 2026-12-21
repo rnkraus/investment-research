@@ -9,11 +9,13 @@ from investment_research.infrastructure.queue.deletion_tasks import register_doc
 from investment_research.infrastructure.queue.repair_tasks import register_outbox_repair_task
 from investment_research.infrastructure.queue.sec_tasks import register_sec_filing_task
 from investment_research.infrastructure.queue.tasks import register_processing_tasks
+from investment_research.modules.delivery.application import DrainStopReason
 from investment_research.modules.delivery.contracts import SecFilingJobV1
 from investment_research.modules.documents.deletion_contracts import (
     DocumentDeletionReceipt,
     DocumentPurgeJobV1,
 )
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingRun
@@ -50,7 +52,15 @@ class WorkerProcessingJobExecutor:
     def execute_repair(self) -> None:
         """Run one explicitly delivered repair tick with this child's trusted identity."""
 
-        self._get_container().execute_outbox_repair_service.execute_repair()
+        container = self._get_container()
+        result = container.execute_outbox_repair_service.execute_repair()
+        if (
+            self._sec is not None
+            and container.sec_delivery is not None
+            and result.delivery.stop_reason in (DrainStopReason.EMPTY, DrainStopReason.TARGET_LIMIT)
+            and not result.delivery.rejected_receipts
+        ):
+            container.sec_delivery.renew()
 
     def close(self) -> None:
         """Release this process's database and provider resources once."""
@@ -79,6 +89,17 @@ def create_worker_application(
 ) -> tuple[Celery, WorkerProcessingJobExecutor]:
     """Build a broker application and register processing and deletion adapters."""
 
+    if settings.sec is not None:
+        if sec is not None or settings.processing_profile != "m1":
+            raise ValueError("Invalid SEC worker configuration")
+        if settings.sec.mode == "pdf" or settings.sec.permits_html(settings):
+            if settings.sec_category is None:
+                raise ValueError("An explicit SEC archive category is required for PDF imports")
+            sec = SecWorkerOptions(
+                settings.sec.client,
+                DocumentCategory(settings.sec_category),
+                settings.max_parser_request_bytes,
+            )
     if settings.processing_profile == "m1":
         settings.require_m1_processing_configuration()
     application = create_celery_app(settings)

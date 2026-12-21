@@ -36,6 +36,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0019](./0019-permanent-local-document-deletion.md) | Permanent scoped local document/answer deletion with durable cleanup intent and preserved cost accounting | Accepted; implementation in progress |
 | [ADR-0020](./0020-retained-answer-historical-source-access.md) | Answer-bound historical source access without changing new-answer eligibility | Accepted for M2 implementation; runtime gates outstanding |
 | [ADR-0021](./0021-content-free-capture-replay-retention.md) | Minimal scoped replay protection after permanent purge | Accepted for M2 implementation; runtime gates outstanding |
+| [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
 
 ## 3. Proposed ADRs
 
@@ -43,7 +44,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 |---|---|---|
 | [ADR-0022](./0022-sec-import-execution.md) | Durable SEC import jobs per filing, shared admission and partial results | Proposed for P3.1 Step 5 |
 | [ADR-0023](./0023-sec-document-identity.md) | Workspace-scoped SEC source identity, joint filer provenance and amendment handling | Proposed for P3.1 Step 5 |
-| [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | Proposed for P3.1 Steps 5–7 |
+| [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | P3.1 Step 6 design recorded, product activation pending |
 
 Accepted M2 decisions are linked from
 [M2 contracts](../15-m2-contracts.md); acceptance freezes implementation constraints, not a claim

@@ -9,6 +9,7 @@ This directory owns the Next.js route tree, shared document layout, and global p
 | `layout.tsx`                                                   | Defines English document metadata, imports global styles, and renders route content. |
 | `page.tsx`                                                     | Renders the compact research workspace and shared safety footer.                     |
 | `sources/[evidenceSpanId]/page.tsx`                            | Delegates one opaque stable source route to the verified source viewer.              |
+| `answers/[answerId]/sources/[evidenceSpanId]/page.tsx`         | Opens the gated SEC excerpt for a saved answer or temporary incognito reference.     |
 | `documents/[documentId]/versions/[documentVersionId]/page.tsx` | Opens a complete authorized original independently of a research citation.           |
 | `globals.css`                                                  | Defines Tailwind CSS integration and global visual defaults.                         |
 
@@ -20,6 +21,8 @@ flowchart TD
     LAYOUT --> STYLES[Global styles]
     LAYOUT --> PAGE[Archive page]
     LAYOUT --> SOURCE[Stable evidence source page]
+    LAYOUT --> SEC[Answer-bound SEC excerpt]
+    SEC --> VIEWER
     LAYOUT --> DOCUMENT[Saved original page]
     PAGE --> COPY[Shared and feature copy]
     PAGE --> WORKSPACE[ResearchWorkspace client component]

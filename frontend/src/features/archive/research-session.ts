@@ -1,3 +1,4 @@
+import { secViewerPath } from "./sec-source.ts";
 import type { Turn } from "@/lib/api/conversations";
 import type {
   ResearchContextSummary,
@@ -104,6 +105,7 @@ export interface ResearchDisplayStep {
 
 export interface ResearchCitation {
   readonly evidenceSpanId: string;
+  readonly secSource?: string;
   readonly relationship: "SUPPORTS" | "CONFLICTS";
   readonly displayOrder: number;
   readonly retrievalRank?: number;
@@ -173,6 +175,9 @@ export function savedEvidenceSession(
             text: statement.text,
             citations: statement.citations.map((citation, position) => ({
               evidenceSpanId: citation.evidence_span_id,
+              ...(citation.sec_source
+                ? { secSource: citation.sec_source }
+                : {}),
               relationship: citation.relationship,
               displayOrder: citation.display_order ?? position,
             })),
@@ -309,6 +314,7 @@ function addCitation(
         ...statement.citations,
         {
           evidenceSpanId: event.evidence_span_id,
+          ...(event.sec_source ? { secSource: event.sec_source } : {}),
           relationship: event.relationship,
           displayOrder: event.display_order,
           retrievalRank: event.retrieval_rank ?? undefined,
@@ -511,28 +517,35 @@ const MAX_SOURCE_REQUESTS = 4;
 
 export async function resolveMissingCitations(
   session: ResearchSession,
-  readSource: (id: string, signal: AbortSignal) => Promise<EvidenceSpanResult>,
+  readSource: (
+    id: string,
+    signal: AbortSignal,
+    secSource?: string,
+  ) => Promise<EvidenceSpanResult>,
   signal: AbortSignal,
   onUpdate: (session: ResearchSession) => void,
 ) {
   if (session.status !== "COMPLETED") throw new ResearchSequenceError();
-  const missing = new Set<string>();
+  const missing = new Map<string, string | undefined>();
   for (const statement of session.statements) {
     for (const citation of statement.citations) {
-      if (!citation.source) missing.add(citation.evidenceSpanId);
+      const id = citation.evidenceSpanId;
+      if (missing.has(id) && missing.get(id) !== citation.secSource)
+        throw new ResearchSequenceError();
+      if (!citation.source) missing.set(id, citation.secSource);
     }
   }
 
   let current = session;
-  const pending = missing.values();
+  const pending = missing.entries();
   async function resolveNext() {
     while (!signal.aborted) {
       const next = pending.next();
       if (next.done) return;
-      const id = next.value;
+      const [id, scope] = next.value;
       let source: EvidenceSpanResult;
       try {
-        source = await readSource(id, signal);
+        source = await readSource(id, signal, scope);
       } catch {
         // Keep this citation unresolved for a targeted retry.
         continue;
@@ -540,7 +553,9 @@ export async function resolveMissingCitations(
       if (signal.aborted) return;
       if (
         source.evidence_span_id !== id ||
-        source.viewer_url !== `/sources/${id}`
+        (source.locator?.kind === "HTML_BLOCK") !== !!scope ||
+        source.viewer_url !==
+          (scope ? secViewerPath(scope, id) : `/sources/${id}`)
       ) {
         continue;
       }

@@ -1,8 +1,10 @@
 """Join a verified SEC transfer to the existing immutable archive transaction."""
 
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from functools import partial
 from time import monotonic
+from typing import Protocol
 
 from sqlalchemy import DateTime, func, or_, select
 from sqlalchemy.orm import Session
@@ -11,6 +13,7 @@ from investment_research.infrastructure.database.sec_sources import (
     bind_captured_source,
     lock_owned_source,
     lock_source_workspace,
+    provenance,
 )
 from investment_research.infrastructure.database.session import (
     SessionFactory,
@@ -18,7 +21,11 @@ from investment_research.infrastructure.database.session import (
 )
 from investment_research.infrastructure.database.unit_of_work import sqlalchemy_capture_unit_of_work
 from investment_research.modules.documents.application import CaptureDocumentService
-from investment_research.modules.documents.contracts import CaptureDocumentResult, PdfCaptureInput
+from investment_research.modules.documents.contracts import (
+    CaptureDocumentResult,
+    DocumentCaptureMetadata,
+    PdfCaptureInput,
+)
 from investment_research.modules.documents.domain import (
     DocumentCategory,
     DocumentLifecycleState,
@@ -30,7 +37,21 @@ from investment_research.modules.documents.ports import (
     CaptureUnitOfWork,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.sec.downloads import SecPdfDownloader
+from investment_research.modules.processing.ports import DocumentParserError, ParserTransportError
+from investment_research.modules.sec import SecDeadlineError, SecTransportError
+from investment_research.modules.sec.contracts import SecResolvedDocument
+from investment_research.modules.sec.downloads import (
+    SecInvalidOriginalError,
+    SecPdfDownloader,
+    SecTransferBudget,
+    SecUnsupportedFormatError,
+)
+from investment_research.modules.sec.html_transfer import (
+    HtmlAdmission,
+    HtmlAdmitter,
+    HtmlReceipt,
+    candidate,
+)
 from investment_research.modules.sec.persistence import SecDocumentSourceRow
 from investment_research.modules.sec.sources import (
     SecSourceClaim,
@@ -39,7 +60,13 @@ from investment_research.modules.sec.sources import (
 )
 
 
-class SecCaptureRolledBackError(Exception):
+class HtmlStager(Protocol):
+    def stage_html(
+        self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
+    ) -> bytes: ...
+
+
+class SecCaptureRolledBackError(SecTransportError):
     """The failed commit was confirmed absent while the original claim was still owned."""
 
 
@@ -49,7 +76,14 @@ class SecArchiveCapture:
         sessions: SessionFactory,
         downloader: SecPdfDownloader,
         archive: CaptureDocumentService,
+        *,
+        stager: HtmlStager | None = None,
+        admitter: HtmlAdmitter | None = None,
+        character_limit: int = 2_000_000,
     ) -> None:
+        self._stager = stager
+        self._admitter = admitter
+        self._character_limit = character_limit
         self._sessions = sessions
         self._downloader = downloader
         self._archive = archive
@@ -66,9 +100,7 @@ class SecArchiveCapture:
         resolved = claim.work.resolved
         filing, doc = resolved.filing, resolved.document
         claim.work.validate_target()
-        metadata = PdfCaptureInput(
-            filename=doc.filename,
-            media_type="application/pdf",
+        metadata = DocumentCaptureMetadata(
             document_type=category,
             title=(f"SEC {filing.form} · CIK {filing.cik} · {filing.filing_date} · {doc.filename}")[
                 :300
@@ -83,21 +115,35 @@ class SecArchiveCapture:
             remaining = (claim.expires_at - now).total_seconds()
         if remaining <= 0:
             raise SecSourceUnavailableError
-        with self._downloader.download_pdf(
-            resolved,
-            budget=claim.budget,
-            execution_deadline=min(execution_deadline, start + remaining),
-        ) as pdf:
+        deadline = min(execution_deadline, start + remaining)
+        with ExitStack() as stack:
+            receipt = None
+            pdf = None
+            if claim.work.is_html:
+                content, receipt = self._stage(claim, deadline)
+                digest, size = receipt.original_sha256, receipt.original_size
+            else:
+                pdf = stack.enter_context(
+                    self._downloader.download_pdf(
+                        resolved, budget=claim.budget, execution_deadline=deadline
+                    )
+                )
+                digest, size = pdf.sha256, pdf.size_bytes
 
             @contextmanager
             def transaction(
                 result: CaptureDocumentResult, original: OriginalArtifact
             ) -> Iterator[CaptureUnitOfWork]:
-                if original.checksum_sha256 != pdf.sha256 or original.byte_size != pdf.size_bytes:
+                if original.checksum_sha256 != digest or original.byte_size != size:
                     raise SecSourceConflictError("SEC download and stored original differ")
 
                 def finalize(session: Session) -> None:
-                    bind_captured_source(
+                    bind = (
+                        bind_captured_source
+                        if receipt is None
+                        else partial(bind_captured_source, receipt=receipt)
+                    )
+                    bind(
                         session,
                         context,
                         claim,
@@ -112,9 +158,44 @@ class SecArchiveCapture:
                     ) as repositories:
                         yield repositories
                 except CaptureCommitUncertainError:
-                    self._reconcile(context, claim, result, original)
+                    self._reconcile(context, claim, result, original, receipt)
 
-            return self._archive.capture_pdf(context, metadata, pdf.stream, transaction=transaction)
+            if pdf is None:
+                return self._archive.capture_sec_html(
+                    context, metadata, content, transaction=transaction
+                )
+            pdf_input = PdfCaptureInput(
+                filename=doc.filename,
+                media_type="application/pdf",
+                title=metadata.title,
+                document_type=category,
+            )
+            return self._archive.capture_pdf(
+                context, pdf_input, pdf.stream, transaction=transaction
+            )
+
+    def _stage(self, claim: SecSourceClaim, deadline: float) -> tuple[bytes, HtmlReceipt]:
+        resolved = claim.work.resolved
+        expected = resolved.document.size_bytes
+        if self._stager is None or self._admitter is None or not expected:
+            raise SecUnsupportedFormatError("HTML admission disabled")
+        allowance = claim.budget.remaining
+        body = self._stager.stage_html(resolved, budget=claim.budget, execution_deadline=deadline)
+        if monotonic() >= deadline:
+            raise SecDeadlineError("SEC staging deadline")
+        try:
+            request = HtmlAdmission.create(body, expected, allowance, self._character_limit)
+            receipt = self._admitter.admit(body, request, deadline=deadline)
+            original, verified = candidate(body, request)
+        except ParserTransportError:
+            raise SecTransportError("HTML admission unavailable") from None
+        except ValueError, DocumentParserError:
+            raise SecInvalidOriginalError("HTML admission failed") from None
+        if receipt != verified or allowance - claim.budget.remaining < len(body):
+            raise SecInvalidOriginalError("invalid HTML receipt")
+        if monotonic() >= deadline:
+            raise SecDeadlineError("SEC admission deadline")
+        return original, verified
 
     def _reconcile(
         self,
@@ -122,6 +203,7 @@ class SecArchiveCapture:
         claim: SecSourceClaim,
         result: CaptureDocumentResult,
         original: OriginalArtifact,
+        receipt: HtmlReceipt | None,
     ) -> None:
         """Only positive evidence of rollback allows exact-object compensation."""
         try:
@@ -166,6 +248,16 @@ class SecArchiveCapture:
                         or document is None
                         or source.document_id != result.document_id
                         or source.document_version_id != result.document_version_id
+                        or (
+                            receipt is not None
+                            and (
+                                source.size_bytes != receipt.original_size
+                                or any(
+                                    getattr(source, key) != value
+                                    for key, value in provenance(receipt).items()
+                                )
+                            )
+                        )
                     ):
                         raise SecSourceUnavailableError
                     committed = True

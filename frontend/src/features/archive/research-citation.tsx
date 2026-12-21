@@ -30,10 +30,10 @@ export function ResearchCitationItem({
   onOpen,
 }: ResearchCitationItemProps) {
   const source = citation.source;
-  const location = citationLocation(
-    source?.locator,
-    following.at(-1)?.source?.locator,
-  );
+  const sec = source?.locator.kind === "HTML_BLOCK";
+  const location = sec
+    ? "SEC filing"
+    : citationLocation(source?.locator, following.at(-1)?.source?.locator);
   const isSupporting = citation.relationship === "SUPPORTS";
   const rankLabel = citationRankLabel([citation, ...following]);
   const rankId = rankLabel
@@ -56,7 +56,7 @@ export function ResearchCitationItem({
         <>
           <a
             aria-describedby={rankId}
-            aria-label={`${archiveCopy.citation.openOriginal}: ${source.document_title} · ${location}`}
+            aria-label={`${sec ? "Open SEC source" : archiveCopy.citation.openOriginal}: ${source.document_title} · ${location}`}
             className="flex items-start justify-between gap-2 rounded-sm text-xs font-medium text-accent hover:text-accent-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
             href={source.viewer_url}
             onClick={(event) => onOpen(event, source)}

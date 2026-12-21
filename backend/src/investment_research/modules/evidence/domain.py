@@ -68,6 +68,14 @@ class ImmutableEvidenceModel(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
 
+def validate_html_locator(
+    page: int | None, source_start: int | None, source_end: int | None
+) -> None:
+    """HTML evidence uses only the immutable block ID and block-relative range."""
+    if page is not None or source_start is not None or source_end is not None:
+        raise ValueError("HTML_BLOCK must not define a page or text-passage offsets")
+
+
 class EvidenceSpan(ImmutableEvidenceModel):
     """Exact immutable source text anchored within one parsed structure block."""
 
@@ -114,6 +122,10 @@ class EvidenceSpan(ImmutableEvidenceModel):
                 raise ValueError("PDF_PAGE evidence requires page_number")
             if self.source_start_character is not None or self.source_end_character is not None:
                 raise ValueError("PDF_PAGE evidence must not define text-passage offsets")
+        elif self.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
+            validate_html_locator(
+                self.page_number, self.source_start_character, self.source_end_character
+            )
         else:
             if self.page_number is not None:
                 raise ValueError("TEXT_PASSAGE evidence must not define page_number")

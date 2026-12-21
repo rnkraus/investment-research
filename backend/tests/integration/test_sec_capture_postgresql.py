@@ -1,7 +1,8 @@
-"""End-to-end SEC capture with PostgreSQL, local immutable storage and synthetic PDF bytes."""
+"""End-to-end SEC capture with PostgreSQL and synthetic PDF and HTML transfers."""
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from hashlib import sha256
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -25,6 +26,7 @@ from investment_research.infrastructure.database.unit_of_work import (
     sqlalchemy_capture_unit_of_work,
 )
 from investment_research.infrastructure.object_storage.local import LocalObjectStorage
+from investment_research.infrastructure.parsing.isolation import IsolatedParseRunner
 from investment_research.modules.delivery.domain import OutboxKind
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.application import CaptureDocumentService
@@ -39,6 +41,9 @@ from investment_research.modules.documents.ports import (
     CaptureUnitOfWork,
 )
 from investment_research.modules.processing.persistence import ProcessingRunRow
+from investment_research.modules.sec.contracts import SecResolvedDocument
+from investment_research.modules.sec.downloads import SecTransferBudget
+from investment_research.modules.sec.html_transfer import HtmlAdmission, HtmlReceipt
 from investment_research.modules.sec.import_status import SecImportStatusService
 from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
@@ -60,6 +65,28 @@ from tests.unit.test_sec_capture import SyntheticDownloader
 BODY = b"%PDF-1.7\nsynthetic\n%%EOF".ljust(2048, b" ")
 
 
+HTML = b"<html><body><p>Revenue grew.</p></body></html>".ljust(2048, b" ")
+SCRIPT = b'<script src="/abc/xyz"></script>'
+RAW = HTML.replace(b"</body>", SCRIPT + b"</body>")
+
+
+class SyntheticHtml:
+    calls = 0
+
+    def stage_html(
+        self, resolved: SecResolvedDocument, *, budget: SecTransferBudget, execution_deadline: float
+    ) -> bytes:
+        self.calls += 1
+        budget.charge(len(RAW))
+        return RAW
+
+    def admit(self, body: bytes, request: HtmlAdmission, *, deadline: float) -> HtmlReceipt:
+        return IsolatedParseRunner(timeout_seconds=20, max_concurrent_children=1).admit(
+            body, request
+        )
+
+
+@pytest.mark.parametrize("html", [False, True])
 @pytest.mark.parametrize(
     "scenario", ["success", "lost_ack", "lost_rollback", "stale", "after_binding"]
 )
@@ -68,13 +95,14 @@ def test_sec_capture_transaction(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     scenario: str,
+    html: bool,
 ) -> None:
     engine = integration_database_engine
     context = workspace(engine)
     scope = context.workspace_id
     sessions = create_session_factory(engine)
     reservations = service(engine)
-    work = start(engine, context)
+    work = start(engine, context, html=html)
     claim = reservations.reserve(context, work)
     assert isinstance(claim, SecSourceClaim)
     claim.budget.charge(32)
@@ -86,7 +114,8 @@ def test_sec_capture_transaction(
         processing_dispatcher=dispatcher,
     )
     download = SyntheticDownloader(BODY)
-    capture = SecArchiveCapture(sessions, download, archive)
+    staged = SyntheticHtml() if html else None
+    capture = SecArchiveCapture(sessions, download, archive, stager=staged, admitter=staged)
 
     @contextmanager
     def transaction(
@@ -133,6 +162,7 @@ def test_sec_capture_transaction(
             )
         assert not dispatcher.jobs
         assert not list(tmp_path.rglob("*.pdf"))
+        assert not list(tmp_path.rglob("*.html"))
         with Session(engine) as session:
             for model in (
                 DocumentRow,
@@ -177,18 +207,22 @@ def test_sec_capture_transaction(
             category=DocumentCategory.EARNINGS_BRIEF,
             execution_deadline=monotonic() + 60,
         )
-    assert download.calls == 1
+    assert download.calls == (0 if html else 1)
+    if staged:
+        assert staged.calls == 1
     assert (
         len(dispatcher.jobs) == 1
         and dispatcher.jobs[0].processing_run_id == result.processing_run_id
     )
-    assert [path.read_bytes() for path in tmp_path.rglob("*.pdf")] == [BODY]
+    assert [path.read_bytes() for path in tmp_path.rglob("*.html" if html else "*.pdf")] == [
+        HTML if html else BODY
+    ]
     with Session(engine) as session:
         job = session.scalars(
             select(SecImportJobRow).where(SecImportJobRow.workspace_id == scope)
         ).one()
         captured_id = job.id
-        assert (job.reserved_bytes, job.charged_bytes) == (0, len(BODY) + 32)
+        assert (job.reserved_bytes, job.charged_bytes) == (0, len(RAW if html else BODY) + 32)
         captured_item = session.get(SecImportItemRow, (scope, job.id, 0))
         assert captured_item is not None
         assert (
@@ -204,16 +238,24 @@ def test_sec_capture_transaction(
             select(SecDocumentSourceRow).where(SecDocumentSourceRow.workspace_id == scope)
         ).one()
         assert source.claim_token is None and source.document_id == result.document_id
+        if html:
+            assert source.html_policy == "sec-html-v1" and source.html_action == "delivery_removed"
+            assert source.transfer_sha256 == sha256(RAW).hexdigest()
+            assert source.original_sha256 == sha256(HTML).hexdigest()
+            assert source.transfer_bytes == len(RAW) and source.size_bytes == len(HTML)
+            assert RAW[source.exclusion_start : source.exclusion_end] == SCRIPT
         issuer = session.scalars(
             select(SecSourceIssuerRow).where(SecSourceIssuerRow.workspace_id == scope)
         ).one()
         assert issuer.cik == work.resolved.filing.cik and issuer.form == work.resolved.filing.form
         assert issuer.filing_date == work.resolved.filing.filing_date
         original = session.get(OriginalArtifactRow, result.original_artifact_id)
-        assert original is not None and original.checksum_sha256 == download.digest
+        assert original is not None
+        assert original.checksum_sha256 == (sha256(HTML).hexdigest() if html else download.digest)
+        assert original.media_type == ("text/html" if html else "application/pdf")
         version = session.get(DocumentVersionRow, result.document_version_id)
         assert version is not None and version.published_at is None and version.available_at is None
-    outcome = reservations.reserve(context, start(engine, context, "0000000043"))
+    outcome = reservations.reserve(context, start(engine, context, "0000000043", html=html))
     assert outcome == SecSourceReuse(result.document_id, result.document_version_id, result.state)
     with Session(engine) as session:
         assert session.scalars(
@@ -237,4 +279,6 @@ def test_sec_capture_transaction(
         assert entry.document_id == result.document_id
         assert entry.document_version_id == result.document_version_id
         assert entry.processing_state == result.state
-    assert download.calls == 1
+    assert download.calls == (0 if html else 1)
+    if staged:
+        assert staged.calls == 1

@@ -127,11 +127,19 @@ class OriginalMediaType(StrEnum):
     PLAIN_TEXT = "text/plain"
 
 
+type StoredMediaType = OriginalMediaType | Literal["text/html"]
+
+
 class SourceLocatorKind(StrEnum):
     """Stable ways to locate exact content inside an immutable original."""
 
     PDF_PAGE = "PDF_PAGE"
     TEXT_PASSAGE = "TEXT_PASSAGE"
+    HTML_BLOCK = "HTML_BLOCK"
+
+
+# Keep staged SEC text out of both retrieval lanes until Step 7 acceptance.
+RESEARCH_LOCATORS = (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.TEXT_PASSAGE)
 
 
 class DocumentScopeError(ValueError):
@@ -197,7 +205,7 @@ class OriginalArtifact(ImmutableDocumentModel):
     workspace_id: UUID
     document_version_id: UUID
     storage_key: StorageKey
-    media_type: OriginalMediaType
+    media_type: StoredMediaType
     byte_size: int = Field(gt=0)
     checksum_sha256: Sha256Hex
     captured_at: AwareDatetime

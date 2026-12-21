@@ -51,6 +51,7 @@ export function ResearchWorkspace() {
             tabIndex={-1}
           >
             <DocumentWorkflow
+              isOpen={isImportOpen}
               onArchiveChanged={refreshArchive}
               onClose={closeImport}
             />
