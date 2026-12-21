@@ -1,4 +1,6 @@
 import { conversationApi, type Admission } from "./conversations.ts";
+import { secApi } from "./sec.ts";
+export type { SecSchema } from "./sec.ts";
 import {
   type CompanySummary,
   type CompanyCatalogPage,
@@ -147,6 +149,7 @@ export function createApiClient(
 
   return {
     conversations: conversationApi(fetchImplementation),
+    sec: secApi(fetchImplementation),
     async listCompanies(
       query: string,
       cursor?: string,

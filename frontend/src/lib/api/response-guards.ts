@@ -215,6 +215,10 @@ export function isDocumentAccepted(value: unknown): value is DocumentAccepted {
   );
 }
 
+export function isProcessingState(value: unknown): boolean {
+  return typeof value === "string" && PROCESSING_STATES.has(value);
+}
+
 export function isProcessingRunResult(
   value: unknown,
 ): value is ProcessingRunResult {
@@ -222,15 +226,14 @@ export function isProcessingRunResult(
     isRecord(value) &&
     isUuid(value.processing_run_id) &&
     isUuid(value.document_version_id) &&
-    typeof value.state === "string" &&
-    PROCESSING_STATES.has(value.state) &&
+    isProcessingState(value.state) &&
     (value.error_summary === undefined ||
       value.error_summary === null ||
       isNonEmptyString(value.error_summary))
   );
 }
 
-function isTimestamp(value: unknown): value is string {
+export function isTimestamp(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
