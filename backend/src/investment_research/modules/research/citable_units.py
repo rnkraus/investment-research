@@ -96,7 +96,7 @@ def _pdf_heading_end(text: str, start: int, end: int) -> int | None:
     return line_end
 
 
-def _source_ranges(text: str, *, pdf: bool) -> Iterator[tuple[int, int]]:
+def citable_source_ranges(text: str, *, pdf: bool) -> Iterator[tuple[int, int]]:
     """Keep punctuation/closing characters and trim separators by moving offsets only."""
 
     # Prefer a wider exact span to cutting off a country abbreviation's continuation.
@@ -164,7 +164,7 @@ def build_citable_unit_catalog(
             continue
         by_block[item.block.id] = item
         retained.append(item)
-        for start, end in _source_ranges(
+        for start, end in citable_source_ranges(
             item.block.text, pdf=item.block.source_locator_kind is SourceLocatorKind.PDF_PAGE
         ):
             if len(units) == M1_5_CITABLE_UNIT_LIMIT:

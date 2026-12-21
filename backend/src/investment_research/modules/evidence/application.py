@@ -117,6 +117,13 @@ class ResolveEvidenceSpanService:
                 raise EvidenceSpanUnavailableError("evidence span is unavailable")
             return span_id
 
+    def require_incognito_span_id(self, context: WorkspaceContext, reference: UUID) -> UUID:
+        """Resolve only a live owner-bound reference, never a caller-supplied span ID."""
+        span_id = self._temporary_span(context, reference)
+        if span_id is None:
+            raise EvidenceSpanUnavailableError("evidence span is unavailable")
+        return span_id
+
     def resolve(
         self,
         context: WorkspaceContext,

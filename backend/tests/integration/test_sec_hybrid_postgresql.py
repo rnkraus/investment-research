@@ -44,7 +44,10 @@ from investment_research.modules.research.luna_reranking import (
     PointwiseGrades,
 )
 from investment_research.modules.research.persistence import SqlAlchemyResearchRepository
-from investment_research.modules.research.ports import ResearchRetrievalUnitOfWork
+from investment_research.modules.research.ports import (
+    ResearchRetrievalUnitOfWork,
+    ResearchRetrievalUnitOfWorkFactory,
+)
 from investment_research.modules.search.contracts import DenseRetrievalHit
 from investment_research.modules.search.domain import RetrievalOrigin
 from investment_research.modules.search.persistence import (
@@ -88,16 +91,8 @@ def _legacy(engine: Engine, context: WorkspaceContext, *, pasted: bool) -> tuple
     return source.document.id, source.chunks[0].id
 
 
-@pytest.mark.parametrize("case", ["mixed", "changed", "missing", "pointwise"])
-def test_sec_hybrid_retrieval(
-    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
-    engine = integration_database_engine
-    indexed = index_synthetic_html(engine, tmp_path, monkeypatch)
-    assert indexed
-    context, (prose, cell) = indexed
-    pdf_doc, pdf = _legacy(engine, context, pasted=False)
-    _, note = _legacy(engine, context, pasted=True)
+def mixed_repositories(engine: Engine) -> ResearchRetrievalUnitOfWorkFactory:
+    """Install both private readers only for the lifetime of a test transaction."""
     sessions = create_session_factory(engine)
 
     @contextmanager
@@ -110,6 +105,23 @@ def test_sec_hybrid_retrieval(
                 dense_qualifier=probe,
                 retrieval=SqlAlchemyRetrievalRepository(db),
             )
+
+    return repositories
+
+
+@pytest.mark.parametrize("case", ["mixed", "changed", "missing", "pointwise"])
+def test_sec_hybrid_retrieval(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    engine = integration_database_engine
+    indexed = index_synthetic_html(engine, tmp_path, monkeypatch)
+    assert indexed
+    context, (prose, cell) = indexed
+    pdf_doc, pdf = _legacy(engine, context, pasted=False)
+    _, note = _legacy(engine, context, pasted=True)
+    sessions = create_session_factory(engine)
+
+    repositories = mixed_repositories(engine)
 
     def change_during_rerank() -> None:
         if case == "changed":

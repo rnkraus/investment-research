@@ -65,6 +65,8 @@ class PostgresCanonicalEvidenceSpanReader:
         self,
         context: WorkspaceContext,
         evidence_span_id: UUID,
+        *,
+        answer_id: UUID | None = None,
     ) -> CanonicalEvidenceSpanSource | None:
         """Return canonical citation state from the trusted workspace only."""
 
@@ -92,6 +94,8 @@ class PostgresCanonicalEvidenceSpanReader:
             )
             .exists()
         )
+        if answer_id is not None:
+            linked_to_streamed_answer = linked_to_streamed_answer.where(AnswerRow.id == answer_id)
         statement = (
             select(
                 EvidenceSpanRow,

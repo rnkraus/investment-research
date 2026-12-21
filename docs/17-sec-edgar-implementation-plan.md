@@ -1911,12 +1911,57 @@ hits. A standalone table cell reaches ranking as literal text only.
 This checks retrieval inputs and selection, not financial interpretation,
 model accuracy, saved conversations or citation validity.
 
+#### Block 7.7 — Private member-level citation replay
+
+The [mixed catalog](../backend/src/investment_research/modules/research/member_citations.py)
+uses `sec-mixed-units-v1` for selected lexical and dense candidates in
+dual-lane runs. Each server-issued handle binds a request, retrieval run,
+candidate, member ordinal, processing run, block and block-local interval.
+Use the existing sentence splitter within each member. Retain at most
+256 units of up to 800 Unicode code points within the recorded context
+limits. Stop before a candidate that would exceed the unit budget and
+report reduced coverage. Reject an oversized first candidate.
+
+The [PostgreSQL probe](../backend/src/investment_research/infrastructure/evidence/sec_members.py)
+checks persisted selection order and current eligibility in a repeatable
+read. It streams extraction manifests, checks block identities and digests,
+and reconstructs each selected HTML chunk with its original separators.
+Legacy chunks still require exact single-block equality. A proposal must
+match both the candidate slice and one contained block slice. Reject
+separator crossings, withheld blocks, unknown handles and stale snapshots.
+Resolve repeated text by identity and position only.
+
+The [integration test](../backend/tests/integration/test_sec_citations_postgresql.py)
+checks the snapshot before and after a simulated support decision outside
+the read transaction. Exact text can still fail support. No provider,
+answer persistence, historical access or product registration is enabled
+here. The existing production catalog remains unchanged.
+
+#### 7.8 — Private citation history and deletion
+
+The [history reader](../backend/src/investment_research/infrastructure/evidence/sec_history.py)
+binds saved citations to the exact streamed answer and validated statement
+in the trusted workspace under [ADR-0020](adr/0020-retained-answer-historical-source-access.md).
+Retain the cited version, extraction run, block and Unicode range independently
+of current chunks. A temporary reference requires the issuing user and workspace,
+an unexpired in-memory entry and the current document version. Never accept a
+span ID as a temporary reference.
+
+Both paths check the active document, manifest entry and exact quote, verify
+the bounded original against its stored digest outside the transaction and
+repeat authorization in a fresh snapshot. Return no HTML or storage key.
+Pending deletion immediately denies access. Purge removes the source and links.
+
+The [PostgreSQL tests](../backend/tests/integration/test_sec_history_postgresql.py)
+use synthetic saved answer records and redacted incognito retrieval. They
+cover a non-leading block, stale retrieval after reprocessing, version promotion,
+temporary expiry, same-size original corruption, deletion during a read and
+the removed turn after purge. Product generation and source routes remain gated.
+
 #### Remaining sequence and gates
 
 | Block | Deliverable and check |
 | --- | --- |
-| 7.7 | Verify manifest binding, exact quote replay, repeated text, Unicode, exclusions and independent support decisions. |
-| 7.8 | Cover saved and incognito answers, historical access, reprocessing, stale hits, deletion and purge. |
 | 7.9 | Resolve authorized sources as typed text with bounded context and omissions. Deny direct HTML access. |
 | 7.10 | Exercise synthetic import through citation and deletion in PostgreSQL and CI. |
 | 7.11 | Render inert text and exact highlights. Test saved answers and absence of source-driven requests or execution. |

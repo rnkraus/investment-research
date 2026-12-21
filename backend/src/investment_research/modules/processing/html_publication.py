@@ -32,6 +32,26 @@ def _check_gap(missing: int, width: int) -> None:
         raise ValueError("inconsistent HTML block offsets")
 
 
+def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> ExtractBlock:
+    """Check persisted block identity and the extraction digest before reuse."""
+    if (
+        entry.keys() != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
+        or entry.get("id") != str(block.id)
+        or entry.get("ordinal") != block.ordinal
+    ):
+        raise ValueError("inconsistent HTML block identity")
+    # Reuse the wire validator for canonical text, digest and physical cell bounds.
+    return ExtractBlock.model_validate(
+        {
+            **{key: value for key, value in entry.items() if key != "id"},
+            "kind": block.block_type.value,
+            "text": block.text,
+            "start_character": block.start_character,
+            "end_character": block.end_character,
+        }
+    )
+
+
 def prepare_html_input(
     *,
     workspace_id: UUID,
@@ -66,22 +86,10 @@ def prepare_html_input(
             or block.id in seen
             or block.ordinal in withheld
             or not previous_ordinal < block.ordinal < count
-            or entry.keys() != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
-            or entry.get("id") != str(block.id)
-            or entry.get("ordinal") != block.ordinal
         ):
             raise ValueError("inconsistent HTML block identity")
         seen.add(block.id)
-        # Reuse the wire validator for canonical text, digest and physical cell bounds.
-        checked = ExtractBlock.model_validate(
-            {
-                **{key: value for key, value in entry.items() if key != "id"},
-                "kind": block.block_type.value,
-                "text": block.text,
-                "start_character": block.start_character,
-                "end_character": block.end_character,
-            }
-        )
+        checked = verify_manifest_block(block, entry)
         missing = block.ordinal - previous_ordinal - 1
         skipped = block.start_character - previous_end - 1
         _check_gap(missing, skipped)
