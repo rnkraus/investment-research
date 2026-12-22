@@ -102,6 +102,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "sec_html_extractions",
         "chunk_source_ranges",
         "sec_source_issuers",
+        "sec_company_groups",
     }
     command.downgrade(config, PREVIOUS)
     assert set(inspect(engine).get_table_names()) == before

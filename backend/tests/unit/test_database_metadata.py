@@ -34,6 +34,7 @@ EXPECTED_TABLE_NAMES = {
     "sec_import_jobs",
     "sec_import_tombstones",
     "sec_source_issuers",
+    "sec_company_groups",
     "statement_evidence",
     "structure_blocks",
     "workspaces",

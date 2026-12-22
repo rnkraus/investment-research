@@ -44,6 +44,26 @@ def _selection_checks() -> tuple[CheckConstraint, ...]:
     )
 
 
+class SecCompanyGroupRow(Base):
+    """The user's confirmed local company for a public issuer, independent of ticker changes."""
+
+    __tablename__ = "sec_company_groups"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "company_id"],
+            ["companies.workspace_id", "companies.id"],
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint(_CIK, name="cik"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    cik: Mapped[str] = mapped_column(String(10), primary_key=True)
+    company_id: Mapped[UUID]
+    reviewed_by: Mapped[UUID]
+    reviewed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class SecImportTombstoneRow(Base):
     """Used confirmation keys only. The table identifies the SEC import operation."""
 
