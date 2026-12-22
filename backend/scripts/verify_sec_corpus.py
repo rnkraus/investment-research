@@ -120,8 +120,43 @@ print(json.dumps(dict(status=status,ms=int((time.monotonic()-start)*1000),
 """
 
 
+# Only used in networkless QA children. Count distinct fingerprints before
+# publication decisions discard review diagnostics. Never export fingerprints.
+CENSUS = """
+from investment_research.infrastructure.parsing import sec_html
+from investment_research.infrastructure.parsing.sec_html import _Reader
+from collections import Counter
+cases=Counter()
+fingerprint=sec_html.fingerprint
+def classify(path,reasons,*,adjacent=False):
+    key=fingerprint(path,reasons,adjacent=adjacent)
+    if reasons=={"ambiguous_position"}:
+        cases["lifted_adjacent" if adjacent else "lifted_other"]+=1
+    elif reasons=={"text-indent"}:
+        props=dict(path[-1][1])
+        negative=props.get("text-indent","").startswith("-")
+        spaced=any(k.startswith(("padding","margin")) for k in props)
+        cases["indent_negative_spaced" if negative and spaced else
+              "indent_negative" if negative else "indent_other"]+=1
+    elif len(reasons)==1:
+        cases[next(iter(reasons))]+=1
+    else:
+        cases["mixed"]+=1
+    return key
+sec_html.fingerprint=classify
+class Census(_Reader):
+    def limit_patterns(self,scope):
+        observed.update(scope)
+        super().limit_patterns(scope)
+observed=set()
+reader=Census()
+if reader.parse(original)!=result.status: raise ValueError("unstable")
+print(json.dumps(dict(observed=len(observed),overflow=int(reader.pattern_overflow),cases=cases)))
+"""
+
+
 def inspect_html(
-    body: bytes, size: int, *, layout: bool = False, annual: bool = False
+    body: bytes, size: int, *, layout: bool = False, annual: bool = False, census: bool = False
 ) -> dict[str, Any]:
     """Layout mode accepts retained originals and emits only block metadata."""
     proc = subprocess.run(
@@ -154,7 +189,13 @@ def inspect_html(
             PARSER_IMAGE,
             "-B",
             "-c",
-            ANNUAL_CHILD if annual else LAYOUT_CHILD if layout else CHILD,
+            ANNUAL_CHILD
+            if annual
+            else LAYOUT_CHILD
+            if layout
+            else CHILD + CENSUS
+            if census
+            else CHILD,
             str(size),
         ],
         input=body,
@@ -164,7 +205,38 @@ def inspect_html(
     )
     if len(proc.stdout) > (1_500_000 if layout else 8192):
         raise ValueError("Invalid parser response")
-    report: dict[str, Any] = json.loads(proc.stdout)
+    first, _, extra = proc.stdout.partition(b"\n")
+    report: dict[str, Any] = json.loads(first)
+    if census and report["status"] != "REJECTED":
+        counters = json.loads(extra)
+        cases = counters.pop("cases")
+        if (
+            not isinstance(cases, dict)
+            or not set(cases)
+            <= {
+                "lifted_adjacent",
+                "lifted_other",
+                "indent_negative_spaced",
+                "indent_negative",
+                "indent_other",
+                "mixed",
+                "position",
+                "tiny_font",
+                "clipped_height",
+                "strikethrough",
+                "font",
+            }
+            or any(type(n) is not int or not 0 < n <= 100000 for n in cases.values())
+        ):
+            raise ValueError("Invalid diagnostic classes")
+        report["cases"] = cases
+        if set(counters) != {"observed", "overflow"} or any(
+            type(v) is not int or not 0 <= v <= 100000 for v in counters.values()
+        ):
+            raise ValueError("Invalid pattern counts")
+        report.update(counters)
+    elif extra.strip():
+        raise ValueError("Unexpected parser output")
     return report
 
 
@@ -279,7 +351,7 @@ def verify(directory: Path) -> None:
         ):
             raise ValueError("Invalid corpus path or size")
         paths.add(path)
-        # Only the offline reader accepts historical v3.3-v3.7 receipts. The size,
+        # Only the offline reader accepts historical v3.3-v3.8 receipts. The size,
         # range and digest constraints are identical. Never rewrite provenance.
         data = entry["receipt"]
         request = data["request"]
@@ -289,6 +361,7 @@ def verify(directory: Path) -> None:
             "sec-text-v3.5/selectolax-1.0.2",
             "sec-text-v3.6/selectolax-1.0.2",
             "sec-text-v3.7/selectolax-1.0.2",
+            "sec-text-v3.8/selectolax-1.0.2",
         }:
             data = {**data, "request": {**request, "parser": PARSER}}
         receipt = HtmlReceipt.model_validate(data)
@@ -327,7 +400,7 @@ def audit(directory: Path) -> None:
         if "path" not in entry:
             continue
         body = (directory / entry["path"]).read_bytes()
-        result = inspect_html(body, len(body))
+        result = inspect_html(body, len(body), census=True)
         if result["status"] == "REJECTED":
             counts["rejected"] += 1
             print(index, "REJECTED")
@@ -354,6 +427,12 @@ def audit(directory: Path) -> None:
             )
         ):
             raise ValueError("Invalid diagnostic count")
+        counts.update(
+            observed=result["observed"],
+            overflow=result["overflow"],
+            withheld=result["withheld_blocks"],
+        )
+        counts.update(result["cases"])
         counts[result["status"]] += 1
         counts["raised_digits"] += result["raised_digits"]
         counts["patterns"] += result["patterns"]
@@ -363,6 +442,8 @@ def audit(directory: Path) -> None:
         print(
             index,
             result["status"],
+            result["observed"],
+            result["overflow"],
             result["raised_digits"],
             result["withheld_blocks"],
             result["warnings"],

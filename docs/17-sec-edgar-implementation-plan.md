@@ -2581,6 +2581,39 @@ and repeat with `--expanded`. The initial manifest counts describe collection
 time. The last line reports the current audit. Keep live collection,
 annual trials and Chromium evaluation separately authorized and outside CI.
 
+### 8.14.12.1–8.14.13 — Pattern grouping and Luna pilot
+
+Use [ADR-0024](adr/0024-sec-html-isolation.md) for v3.9. Count distinct
+fingerprints per file before discarding full-review diagnostics. Sum the
+per-file counts across each sample. Reuse the same retained bytes and
+exclude the five rejected transfers from character counts.
+
+| Offline replay | Observed groups v3.8 → v3.9 | Files over cap | Eligible reports | Eligible candidate characters |
+| --- | --- | --- | --- | --- |
+| Original 24 | 27 → 22 | 0 → 0 | 23 → 23 | 2,912,536 → 2,912,536 |
+| Expanded 45 retained of 50 attempts | 406 → 198 | 2 → 0 | 38 → 40 | 5,802,365 → 6,501,958 |
+
+KO 10-K fell from 83 to 24 groups and PEP 10-Q from 73 to 29.
+The parser still withheld 231 and 111 blocks respectively. Grouping
+alone brought both under the cap. Synthetic controls exercised actual
+overflow, full-review precedence, damaged mappings and nested exclusions.
+The earlier browser discrepancies and annual limits remain open. No new
+browser or annual download was part of this comparison.
+
+The expanded sample produced 752 ambiguous lifted runs without adjacent
+digit detection, eight with it and 92 negative indents with spacing
+declarations. These are occurrences, not confirmed parser errors.
+The opt-in [Luna pilot](../backend/scripts/sec_css_luna.py) compared fixed
+synthetic layout descriptions and predeclared labels in one local budgeted
+ranking call. No archive passages, raw styles or expected labels were sent.
+One technical research request owns the ledger entry. The local check
+reserved at most 815 micro-USD against a 50,000 micro-USD experiment cap.
+The call used 471 input and 108 output tokens at an estimated 102 micro-USD.
+All 12 choices matched, including both marker controls. This small synthetic
+result does not establish safety on real filings or measure recovered text.
+Keep the model out of publication. An independently labeled holdout with
+ambiguous and unsafe cases is needed before evaluating a production fallback.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2603,6 +2636,8 @@ annual trials and Chromium evaluation separately authorized and outside CI.
 | 8.14.5 | Retry reviewed SEC HTML | Check CSS visibility, sparse documents, version matching, concurrent submissions and lost responses. |
 | 8.14.6 | Preserve superscript digits | Verify amounts and markers remain distinct in canonical blocks and the worker response. |
 | 8.14.6.1–8.14.12 | Validate v3.8, local exclusions and preview | Keep strict discrepancies visible and retain size limits until all gates pass. |
+| 8.14.12.1–4 | Count and normalize local CSS groups, separate diagnostic caps | Replay both local samples and verify full exclusion at both caps. |
+| 8.14.13 | Diagnostic Luna pilot | Bound spending, score fixed cases and prohibit automatic publication. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
