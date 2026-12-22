@@ -123,6 +123,7 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
         ctx, DocumentListQuery(company_id=company.id)
     ).items
     assert document.title == "Example Current Report 2026-12"
+    assert document.sec_sidebar_title == "8-K · 2026-12-07"
     with sessions() as s:
         assert (
             s.scalar(

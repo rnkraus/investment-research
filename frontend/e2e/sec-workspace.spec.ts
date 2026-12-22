@@ -553,6 +553,54 @@ test.describe("SEC discovery", () => {
     },
   };
 
+  test("sidebar combines a ticker alias with its issuer and preserves upload titles", async ({
+    page,
+  }) => {
+    const issuer = {
+      company_id: "20000000-0000-4000-8000-000000000001",
+      name: "ADVANCED MICRO DEVICES, INC.",
+      ticker: "AMD",
+      created_at: recordedAt,
+    };
+    const alias = {
+      ...issuer,
+      company_id: "20000000-0000-4000-8000-000000000002",
+      name: "AMD",
+    };
+    const title = "8-K · EX-99.1 · 2026-03-01";
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            { ...htmlEntry, companies: [issuer], sec_sidebar_title: title },
+            { ...note, companies: [alias] },
+          ],
+          next_cursor: null,
+          html_filter_enabled: true,
+        },
+      }),
+    );
+    await page.reload();
+    await page
+      .getByText("Advanced Micro Devices (AMD)", { exact: true })
+      .click();
+    const group = page.getByRole("checkbox", {
+      name: "Select group: Advanced Micro Devices (AMD)",
+    });
+    await group.check();
+    for (const label of [title, note.title]) {
+      const row = page.getByRole("listitem").filter({
+        has: page.getByRole("button", { name: label, exact: true }),
+      });
+      await expect(row.getByText("AMD", { exact: true })).toBeVisible();
+      await expect(row.getByRole("checkbox")).toBeChecked();
+    }
+    await group.uncheck();
+    await expect(
+      page.getByRole("checkbox", { name: "Select document: Prior note" }),
+    ).not.toBeChecked();
+  });
+
   test("a captured SEC filing refreshes the archive across pages without changing the question, selected version or focus", async ({
     page,
   }) => {

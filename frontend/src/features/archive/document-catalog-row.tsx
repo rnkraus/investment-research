@@ -4,6 +4,7 @@ import { archiveCopy } from "./copy";
 
 export function DocumentCatalogRow({
   document,
+  ticker,
   selected,
   selectionDisabled,
   onSelect,
@@ -14,6 +15,7 @@ export function DocumentCatalogRow({
   active,
 }: {
   document: DocumentCatalogEntry;
+  ticker: string | null;
   selected: boolean;
   selectionDisabled: boolean;
   onSelect: () => void;
@@ -23,6 +25,7 @@ export function DocumentCatalogRow({
   onOpen: (action: "edit" | "original") => void;
   active: boolean;
 }) {
+  const title = document.sec_sidebar_title ?? document.title;
   const copy = archiveCopy.catalog;
   const actionsId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -34,7 +37,7 @@ export function DocumentCatalogRow({
   return (
     <li className="group relative my-0.5 flex min-w-0 items-center gap-1 rounded-lg pl-2 hover:bg-surface-raised has-[[aria-expanded=true]]:bg-surface-raised">
       <input
-        aria-label={copy.selectDocument + ": " + document.title}
+        aria-label={copy.selectDocument + ": " + title}
         type="checkbox"
         className="size-3.5 shrink-0 accent-accent"
         checked={selected}
@@ -48,9 +51,9 @@ export function DocumentCatalogRow({
         title={document.title}
         onClick={() => onOpen(hasOriginal ? "original" : "edit")}
       >
-        {document.title}
+        {title}
       </button>
-      {!hasOriginal && (
+      {!hasOriginal && !document.sec_sidebar_title && (
         <span
           className="shrink-0 rounded bg-surface-raised px-1 text-[10px] font-medium text-subtle"
           title={copy.html}
@@ -58,10 +61,15 @@ export function DocumentCatalogRow({
           HTML
         </span>
       )}
+      {ticker && (
+        <span className="shrink-0 text-[11px] font-semibold tracking-wide text-subtle">
+          {ticker}
+        </span>
+      )}
       {onFocusToggle && (
         <button
           type="button"
-          aria-label={archiveCopy.focus.focus + ": " + document.title}
+          aria-label={archiveCopy.focus.focus + ": " + title}
           title={archiveCopy.focus.focus}
           aria-pressed={focused}
           disabled={focusDisabled}
@@ -97,7 +105,7 @@ export function DocumentCatalogRow({
         <button
           type="button"
           ref={trigger}
-          aria-label={copy.documentActions + " " + document.title}
+          aria-label={copy.documentActions + " " + title}
           aria-expanded={expanded}
           aria-controls={actionsId}
           title="Document actions"
@@ -163,7 +171,7 @@ export function DocumentCatalogRow({
           {hasOriginal && (
             <a
               className={actionClass}
-              aria-label={copy.openOriginal + ": " + document.title}
+              aria-label={copy.openOriginal + ": " + title}
               href={`/documents/${document.document_id}/versions/${document.document_version_id}`}
               target="_blank"
               rel="noopener noreferrer"

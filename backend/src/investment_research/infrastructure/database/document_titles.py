@@ -70,3 +70,38 @@ def display_title() -> ColumnElement[str]:
         .scalar_subquery()
     )
     return func.coalesce(named, version.title).label("title")
+
+
+def sec_sidebar_title() -> ColumnElement[str]:
+    """Use only verified filing metadata, with a fallback for conflicting joint filers."""
+    version, source, issuer = DocumentVersionRow, SecDocumentSourceRow, SecSourceIssuerRow
+    exhibit = case(
+        (source.document_type == issuer.form, ""),
+        else_=literal(" · ") + source.document_type,
+    )
+    title = (
+        issuer.form
+        + exhibit
+        + " · "
+        + func.to_char(issuer.filing_date, "YYYY-MM-DD", type_=String())
+    )
+    return (
+        select(func.min(title))
+        .select_from(source)
+        .join(
+            issuer,
+            (issuer.workspace_id == source.workspace_id)
+            & (issuer.accession_number == source.accession_number)
+            & (issuer.filename == source.filename)
+            & (issuer.document_version_id == source.document_version_id),
+        )
+        .where(
+            source.workspace_id == version.workspace_id,
+            source.document_id == version.document_id,
+            source.document_version_id == version.id,
+        )
+        .having(func.min(title) == func.max(title))
+        .correlate(version)
+        .scalar_subquery()
+        .label("sec_sidebar_title")
+    )

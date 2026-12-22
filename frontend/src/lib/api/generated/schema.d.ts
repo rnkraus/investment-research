@@ -1199,6 +1199,8 @@ export interface components {
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
             /** Published At */
             readonly published_at?: string | null;
+            /** Sec Sidebar Title */
+            readonly sec_sidebar_title?: string | null;
             /** Title */
             readonly title: string;
             /** Username */

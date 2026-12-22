@@ -200,7 +200,11 @@ export function ArchiveResearch({
   // Finish the filtered result first so membership always comes from the API.
   const loadingOthers = !!currentPage && !cursor && includeOthers;
   const moreOthers = loadingOthers && currentPage.otherCursor !== null;
-  const groups = groupCatalogDocuments(visibleDocuments, companies);
+  const groups = groupCatalogDocuments(visibleDocuments, companies, [
+    ...documents,
+    ...(others ?? []),
+    ...(currentDoc && outsideStatusFilter ? [currentDoc] : []),
+  ]);
   const showNextPage = (cursor && canPaginate) || moreOthers;
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
@@ -386,15 +390,18 @@ export function ArchiveResearch({
   }, [refreshKey, refreshCount, catalogFilters]);
 
   function changeCatalogSelection(
-    target: { groupKey: string } | { document: DocumentCatalogEntry },
+    target:
+      | { groupKey: string; companyIds: ReadonlySet<string> }
+      | { document: DocumentCatalogEntry },
     checked: boolean,
   ) {
     if (!checked && "groupKey" in target) {
-      const company = companies.find(
-        (item) => target.groupKey === `company:${item.company_id}`,
+      const active = companies.filter((item) =>
+        target.companyIds.has(item.company_id),
       );
-      if (company) {
-        dispatch({ type: "remove-company", companyId: company.company_id });
+      if (active.length) {
+        for (const company of active)
+          dispatch({ type: "remove-company", companyId: company.company_id });
         return;
       }
     }
@@ -403,7 +410,9 @@ export function ArchiveResearch({
         "document" in target
           ? [target.document]
           : groupCatalogDocuments(all, companies).find(
-              (group) => group.key === target.groupKey,
+              (group) =>
+                group.key === target.groupKey ||
+                [...group.companyIds].some((id) => target.companyIds.has(id)),
             )?.documents;
       if (items) dispatch({ type: "check", items, checked, catalog: all });
     }
@@ -737,7 +746,10 @@ export function ArchiveResearch({
                           onChange={(event) => {
                             const checked = event.currentTarget.checked;
                             changeCatalogSelection(
-                              { groupKey: group.key },
+                              {
+                                groupKey: group.key,
+                                companyIds: group.companyIds,
+                              },
                               checked,
                             );
                           }}
@@ -767,6 +779,7 @@ export function ArchiveResearch({
                             {group.documents.map((document) => {
                               return (
                                 <DocumentCatalogRow
+                                  ticker={group.ticker}
                                   key={document.document_id}
                                   document={document}
                                   active={currentDoc === document}

@@ -169,6 +169,9 @@ class DocumentListEntry(CaptureMetadata):
     created_at: AwareDatetime
     captured_at: AwareDatetime
     processing: DocumentProcessingSnapshot | None = None
+    sec_sidebar_title: str | None = Field(
+        default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None
+    )
     companies: tuple[CompanySummary, ...] = Field(default=(), max_length=COMPANY_ASSIGNMENT_LIMIT)
 
     @field_validator("created_at", "captured_at")

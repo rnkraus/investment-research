@@ -115,6 +115,44 @@ function entry(overrides = {}) {
   };
 }
 
+test("company groups retain distinct issuers and show shared documents once per group", () => {
+  const full = {
+    company_id: RUN_ID,
+    name: "ADVANCED MICRO DEVICES, INC.",
+    ticker: "AMD",
+  };
+  const short = { company_id: VERSION_ID, name: "AMD", ticker: null };
+  const shared = entry({ companies: [short, full] });
+  const [group] = groupCatalogDocuments([shared]);
+  assert.equal(group.label, "Advanced Micro Devices (AMD)");
+  assert.equal(group.ticker, "AMD");
+  assert.deepEqual(group.documents, [shared]);
+  assert.deepEqual([...group.companyIds], [VERSION_ID, RUN_ID]);
+  const other = {
+    company_id: DOCUMENT_ID,
+    name: "Another COMPANY Corp.",
+    ticker: "AMD",
+  };
+  const groups = groupCatalogDocuments([
+    shared,
+    entry({ document_id: RUN_ID, companies: [other] }),
+  ]);
+  assert.equal(groups.length, 3);
+  assert.ok(groups.some((item) => item.label === "Another Company (AMD)"));
+  const multi = groupCatalogDocuments([
+    entry({ companies: [full, { ...other, ticker: "OTHER" }] }),
+  ]);
+  assert.deepEqual(
+    multi.map((item) => item.ticker),
+    ["AMD", "OTHER"],
+  );
+  const [plain] = groupCatalogDocuments([
+    entry({ companies: [{ ...short, name: "INC Research Ltd." }] }),
+  ]);
+  assert.equal(plain.label, "Inc Research");
+  assert.equal(plain.ticker, null);
+});
+
 function clientWithPage(page) {
   return createApiClient(
     async () =>
@@ -132,6 +170,8 @@ test("HTML metadata requires a null original link and a typed filter capability"
     { ...page, html_filter_enabled: "false" },
     { items: [{ ...html, html_chat_enabled: "true" }] },
     { items: [entry({ html_chat_enabled: true })] },
+    { items: [entry({ sec_sidebar_title: 1 })] },
+    { items: [entry({ media_type: "text/plain", sec_sidebar_title: "10-K" })] },
     { items: [{ ...html, original_url: undefined }] },
     { items: [{ ...html, original_url: "https://example.test/filing" }] },
     { items: [entry({ original_url: null })] },

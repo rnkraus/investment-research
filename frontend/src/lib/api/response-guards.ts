@@ -424,6 +424,10 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&
+    (value.sec_sidebar_title == null ||
+      (value.media_type !== "text/plain" &&
+        isNonEmptyString(value.sec_sidebar_title) &&
+        value.sec_sidebar_title.length <= 100)) &&
     (value.html_chat_enabled == null ||
       (value.media_type === "text/html" && value.html_chat_enabled === true)) &&
     (value.media_type === "text/html"

@@ -114,6 +114,10 @@ or reuse can initialize its first document assignment from that preference.
 A nonzero assignment revision or any existing link prevents replacement.
 SEC display titles use the current linked company and filing month without
 mutating version metadata, source identity or evidence.
+The catalog also exposes an optional `sec_sidebar_title` from the active
+version's SEC form, distinct exhibit type and full filing date. Joint filers
+must agree on this label. Otherwise the sidebar uses the regular title, as
+it does for manual uploads. Display grouping never changes company links.
 
 The assignment service replaces up to 20 distinct companies at a time. It checks the caller's
 document version and assignment revision under an exclusive document lock. Each effective edit

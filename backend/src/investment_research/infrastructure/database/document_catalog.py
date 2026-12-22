@@ -7,7 +7,10 @@ from uuid import UUID
 from sqlalchemy import and_, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
-from investment_research.infrastructure.database.document_titles import display_title
+from investment_research.infrastructure.database.document_titles import (
+    display_title,
+    sec_sidebar_title,
+)
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.contracts import (
@@ -75,6 +78,7 @@ class PostgresDocumentCatalogReader:
                 DocumentRow.document_type,
                 DocumentVersionRow.id.label("document_version_id"),
                 display_title(),
+                sec_sidebar_title(),
                 DocumentVersionRow.language,
                 author_name,
                 username,
