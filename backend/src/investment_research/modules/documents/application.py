@@ -528,6 +528,20 @@ class CaptureDocumentService:
         )
         with scope as unit_of_work:
             unit_of_work.documents.add_capture(context, document, version, original)
+            if capture_input.company_selection:
+                companies = unit_of_work.companies
+                assigned = companies.resolve_selection(
+                    context, capture_input.company_selection, captured_at
+                )
+                if assigned:
+                    companies.apply_changes(
+                        context,
+                        document_id,
+                        removed=set(),
+                        added={company.company_id for company in assigned},
+                        revision=1,
+                        reviewed_at=captured_at,
+                    )
             unit_of_work.processing.add_run(context, processing_run)
             unit_of_work.outbox.add_processing_event(
                 context,

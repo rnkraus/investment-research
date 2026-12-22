@@ -2742,6 +2742,14 @@ The optional hide filter intersects the existing exhibit filters and uses their
 bounded index scan, including previously unopened indexes. Suppress empty
 matches without changing the draft. A new search refreshes the snapshot.
 
+### 8.14.22 — Optional SEC company selection for manual documents
+
+Reuse issuer discovery and the workspace CIK preference for PDF capture, pasted
+text and later company edits. Review new links before submission. A lookup
+does not fetch filings or send document content. Local choices and unassigned
+uploads remain available independently of SEC discovery. See the
+[assignment contract](03-domain-model.md) for transaction boundaries.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2772,6 +2780,7 @@ matches without changing the draft. A new search refreshes the snapshot.
 | 8.14.17 | Document reprocessing controls | Preview one document and require confirmation before queuing it. |
 | 8.14.18 | SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
 | 8.14.20 | SEC import awareness | Verify scope, deletion, processing failure, filters, selection and refresh after capture. |
+| 8.14.22 | Optional company selection | Test shared PDF, text and edit choices, stale and foreign choices, rollback, and unavailable SEC discovery. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

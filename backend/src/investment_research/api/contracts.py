@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from investment_research.modules.documents.company_assignment import CompanySelection
 from investment_research.modules.documents.contracts import (
     MAX_PASTED_TEXT_CHARACTERS,
     CatalogProcessingState,
@@ -121,6 +122,7 @@ class DocumentMetadataInput(StrictContract):
     """Validated metadata fields submitted alongside an uploaded document."""
 
     title: TrimmedTitle
+    company_selection: CompanySelection | None = None
     language: LanguageCode = "en"
     document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
     author_name: SourceAuthorName | None = None

@@ -10,25 +10,44 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.sec.import_contracts import SecGroupChoice
 
 COMPANY_ASSIGNMENT_LIMIT = 20
 MAX_ASSIGNMENT_REVISION = 2**63 - 1
 
 
-class ReplaceDocumentCompaniesCommand(BaseModel):
-    """Replace the complete set using the version and revision observed by the caller."""
+class ReviewedIssuer(SecGroupChoice):
+    """Allow UUID strings from FastAPI's decoded JSON request bodies."""
+
+    company_id: UUID | None = Field(strict=False)
+
+
+class CompanySelection(BaseModel):
+    """Local groups and explicitly reviewed SEC directory choices in one bounded set."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
-
-    expected_document_version_id: UUID
-    expected_revision: int = Field(strict=True, ge=0, le=MAX_ASSIGNMENT_REVISION)
     company_ids: tuple[UUID, ...] = Field(max_length=COMPANY_ASSIGNMENT_LIMIT)
+    sec_groups: tuple[ReviewedIssuer, ...] = Field(
+        default_factory=tuple, max_length=COMPANY_ASSIGNMENT_LIMIT
+    )
 
     @model_validator(mode="after")
     def require_distinct_companies(self) -> Self:
-        if len(self.company_ids) != len(set(self.company_ids)):
-            raise ValueError("company assignments require distinct company IDs")
+        ids = [*self.company_ids, *(g.company_id for g in self.sec_groups if g.company_id)]
+        if len(self.company_ids) + len(self.sec_groups) > COMPANY_ASSIGNMENT_LIMIT:
+            raise ValueError("too many companies")
+        if len(ids) != len(set(ids)) or len({g.cik for g in self.sec_groups}) != len(
+            self.sec_groups
+        ):
+            raise ValueError("company assignments require distinct company IDs and CIKs")
         return self
+
+
+class ReplaceDocumentCompaniesCommand(CompanySelection):
+    """Replace the complete set using the version and revision observed by the caller."""
+
+    expected_document_version_id: UUID
+    expected_revision: int = Field(strict=True, ge=0, le=MAX_ASSIGNMENT_REVISION)
 
 
 class DocumentCompanyAssignment(BaseModel):
@@ -55,8 +74,8 @@ class DocumentCompanyRepository(Protocol):
         self, context: WorkspaceContext, document_id: UUID, *, for_update: bool = False
     ) -> DocumentCompanyAssignment | None: ...
 
-    def find_companies(
-        self, context: WorkspaceContext, company_ids: tuple[UUID, ...]
+    def resolve_selection(
+        self, context: WorkspaceContext, selection: CompanySelection, now: datetime
     ) -> tuple[CompanySummary, ...]: ...
 
     def apply_changes(
@@ -105,12 +124,11 @@ class DocumentCompanyService:
                 raise CompanyAssignmentConflictError("company assignment has changed")
 
             previous_ids = {company.company_id for company in current.companies}
-            requested_ids = set(command.company_ids)
+            now = self._clock()
+            companies = repository.resolve_selection(context, command, now)
+            requested_ids = {company.company_id for company in companies}
             if previous_ids == requested_ids:
                 return current
-            companies = repository.find_companies(context, command.company_ids)
-            if len(companies) != len(requested_ids):
-                raise CompanyAssignmentUnavailableError("company is unavailable")
             if current.revision == MAX_ASSIGNMENT_REVISION:
                 raise CompanyAssignmentConflictError("company assignment revision is exhausted")
             revision = current.revision + 1
@@ -120,7 +138,7 @@ class DocumentCompanyService:
                 removed=previous_ids - requested_ids,
                 added=requested_ids - previous_ids,
                 revision=revision,
-                reviewed_at=self._clock(),
+                reviewed_at=now,
             )
             return DocumentCompanyAssignment(
                 document_id=document_id,

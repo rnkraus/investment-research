@@ -14,6 +14,9 @@ from investment_research.infrastructure.database.conversation_deletion import (
 from investment_research.infrastructure.database.conversation_history import (
     PostgresConversationHistoryReader,
 )
+from investment_research.infrastructure.database.document_companies import (
+    PostgresDocumentCompanyRepository,
+)
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
 from investment_research.infrastructure.database.session import (
     SessionFactory,
@@ -95,6 +98,8 @@ from investment_research.modules.search.ports import (
 @dataclass(frozen=True, slots=True)
 class SqlAlchemyCaptureRepositories:
     """Repository implementations bound to the same SQLAlchemy session."""
+
+    companies: PostgresDocumentCompanyRepository
 
     documents: DocumentRepository
     processing: ProcessingRepository
@@ -222,6 +227,7 @@ def sqlalchemy_capture_unit_of_work(
     try:
         with transactional_session(session_factory) as session:
             yield SqlAlchemyCaptureRepositories(
+                companies=PostgresDocumentCompanyRepository(session),
                 documents=SqlAlchemyDocumentRepository(session),
                 processing=SqlAlchemyProcessingRepository(session),
                 outbox=SqlAlchemyOutboxRepository(session),

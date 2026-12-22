@@ -143,6 +143,7 @@ def test_document_capture_uses_scoped_multipart_contract() -> None:
 
     assert set(body_schema["properties"]) == {
         "file",
+        "company_selection",
         "title",
         "language",
         "document_type",

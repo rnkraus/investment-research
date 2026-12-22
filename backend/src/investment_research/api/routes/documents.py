@@ -41,6 +41,11 @@ from investment_research.modules.documents.application import (
     UnsupportedDocumentTypeError,
     UploadTooLargeError,
 )
+from investment_research.modules.documents.company_assignment import (
+    CompanyAssignmentConflictError,
+    CompanyAssignmentUnavailableError,
+    CompanySelection,
+)
 from investment_research.modules.documents.contracts import (
     DocumentListCursor,
     DocumentListQuery,
@@ -72,6 +77,9 @@ router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 async def document_metadata_from_form(
     request: Request,
     title: Annotated[TrimmedTitle, Form()],
+    company_selection: Annotated[
+        str | None, Form(max_length=32768, description="JSON-encoded CompanySelection")
+    ] = None,
     language: Annotated[LanguageCode, Form()] = "en",
     published_at: Annotated[AwareDatetime | None, Form()] = None,
     available_at: Annotated[AwareDatetime | None, Form()] = None,
@@ -87,8 +95,19 @@ async def document_metadata_from_form(
             code=ErrorCode.INVALID_REQUEST,
             message="Reload the page and try importing again.",
         )
+    try:
+        selection = (
+            CompanySelection.model_validate_json(company_selection)
+            if company_selection is not None
+            else None
+        )
+    except ValidationError:
+        raise ApiError(
+            status_code=422, code=ErrorCode.INVALID_REQUEST, message="Invalid company selection"
+        ) from None
     return DocumentMetadataInput(
         title=title,
+        company_selection=selection,
         language=language,
         document_type=document_type,
         author_name=author_name,
@@ -298,6 +317,7 @@ def capture_document(
             filename=file.filename or "",
             media_type=file.content_type or "",
             title=metadata.title,
+            company_selection=metadata.company_selection,
             language=metadata.language,
             document_type=metadata.document_type,
             author_name=metadata.author_name,
@@ -324,6 +344,12 @@ def capture_document(
             code=ErrorCode.UNSUPPORTED_MEDIA_TYPE,
             message="uploaded file is not a supported PDF",
         ) from error
+    except CompanyAssignmentUnavailableError, CompanyAssignmentConflictError:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Review the selected companies and try again.",
+        ) from None
     except ObjectAlreadyExistsError as error:
         raise ApiError(
             status_code=status.HTTP_409_CONFLICT,
@@ -368,6 +394,7 @@ def capture_pasted_text(
             context,
             PastedTextCaptureInput(
                 title=payload.title,
+                company_selection=payload.company_selection,
                 language=payload.language,
                 document_type=payload.document_type,
                 author_name=payload.author_name,
@@ -395,6 +422,12 @@ def capture_pasted_text(
             code=ErrorCode.PAYLOAD_TOO_LARGE,
             message="submitted text exceeds the configured size limit",
         ) from error
+    except CompanyAssignmentUnavailableError, CompanyAssignmentConflictError:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Review the selected companies and try again.",
+        ) from None
     except ObjectAlreadyExistsError as error:
         raise ApiError(
             status_code=status.HTTP_409_CONFLICT,

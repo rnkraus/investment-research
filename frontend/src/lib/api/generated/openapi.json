@@ -557,6 +557,19 @@
             ],
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON-encoded CompanySelection",
+            "title": "Company Selection"
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -714,6 +727,34 @@
           "name"
         ],
         "title": "CompanyInput",
+        "type": "object"
+      },
+      "CompanySelection": {
+        "additionalProperties": false,
+        "description": "Local groups and explicitly reviewed SEC directory choices in one bounded set.",
+        "properties": {
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_ids"
+        ],
+        "title": "CompanySelection",
         "type": "object"
       },
       "CompanySummary": {
@@ -1888,6 +1929,17 @@
             "default": null,
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanySelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -2695,6 +2747,16 @@
             ],
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -3088,12 +3150,20 @@
             "minimum": 0.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
           }
         },
         "required": [
+          "company_ids",
           "expected_document_version_id",
-          "expected_revision",
-          "company_ids"
+          "expected_revision"
         ],
         "title": "ReplaceDocumentCompaniesCommand",
         "type": "object"
@@ -4705,6 +4775,56 @@
           "attempt"
         ],
         "title": "RetryProcessing",
+        "type": "object"
+      },
+      "ReviewedIssuer": {
+        "additionalProperties": false,
+        "description": "Allow UUID strings from FastAPI's decoded JSON request bodies.",
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[A-Z0-9][A-Z0-9.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "cik",
+          "company_id",
+          "name",
+          "ticker"
+        ],
+        "title": "ReviewedIssuer",
         "type": "object"
       },
       "ScopeField": {

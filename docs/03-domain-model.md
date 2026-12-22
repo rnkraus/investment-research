@@ -119,6 +119,15 @@ version's SEC form, distinct exhibit type and full filing date. Joint filers
 must agree on this label. Otherwise the sidebar uses the regular title, as
 it does for manual uploads. Display grouping never changes company links.
 
+Manual PDF and pasted-text capture accept an optional `company_selection`
+(JSON encoded in the PDF multipart field, an object for text). It contains
+`company_ids` for local entries and optional `sec_groups` for reviewed CIK,
+company ID or null, name and ticker choices. A new group, its CIK preference,
+the initial links at revision one and the capture commit atomically. An empty
+or omitted selection leaves revision zero. Conflicting or unavailable choices
+reject capture with 409. No SEC document provenance is inferred from a company
+assignment. Creating a local company manually remains a separate catalog write.
+
 The assignment service replaces up to 20 distinct companies at a time. It checks the caller's
 document version and assignment revision under an exclusive document lock. Each effective edit
 advances the revision. An identical set keeps the revision and review provenance. The revision is
@@ -126,7 +135,8 @@ stored separately from the links so it survives clearing the set. Permanent purg
 
 `GET /api/v1/documents/{document_id}/companies` returns the current version, assignment revision,
 and company summaries. `PUT` replaces the set using `expected_document_version_id`,
-`expected_revision`, and `company_ids`. An empty list clears the set. A stale edit returns `409`.
+`expected_revision`, `company_ids` and optional `sec_groups` using the same combined limit.
+An empty selection clears the links while retaining CIK preferences. A stale edit returns `409`.
 An unavailable document or company returns `404` without revealing workspace membership.
 
 A document matches the company and attribution selection when it has any selected company,

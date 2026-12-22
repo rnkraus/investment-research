@@ -778,6 +778,11 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            /**
+             * Company Selection
+             * @description JSON-encoded CompanySelection
+             */
+            readonly company_selection?: string | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -829,6 +834,16 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /**
+         * CompanySelection
+         * @description Local groups and explicitly reviewed SEC directory choices in one bounded set.
+         */
+        readonly CompanySelection: {
+            /** Company Ids */
+            readonly company_ids: readonly string[];
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
         };
         /**
          * CompanySummary
@@ -1350,6 +1365,8 @@ export interface components {
              * @default null
              */
             readonly available_at: string | null;
+            /** @default null */
+            readonly company_selection: components["schemas"]["CompanySelection"] | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -1657,6 +1674,7 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            readonly company_selection?: components["schemas"]["CompanySelection"] | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -1824,6 +1842,8 @@ export interface components {
             readonly expected_document_version_id: string;
             /** Expected Revision */
             readonly expected_revision: number;
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
         };
         /**
          * ReplaceDocumentSourceAttribution
@@ -2500,6 +2520,20 @@ export interface components {
              * Format: uuid
              */
             readonly processing_run_id: string;
+        };
+        /**
+         * ReviewedIssuer
+         * @description Allow UUID strings from FastAPI's decoded JSON request bodies.
+         */
+        readonly ReviewedIssuer: {
+            /** Cik */
+            readonly cik: string;
+            /** Company Id */
+            readonly company_id: string | null;
+            /** Name */
+            readonly name: string;
+            /** Ticker */
+            readonly ticker: string | null;
         };
         /**
          * ScopeField

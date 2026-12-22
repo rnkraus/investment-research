@@ -14,7 +14,10 @@ from pydantic import (
 )
 
 from investment_research.modules.companies.contracts import CompanySummary
-from investment_research.modules.documents.company_assignment import COMPANY_ASSIGNMENT_LIMIT
+from investment_research.modules.documents.company_assignment import (
+    COMPANY_ASSIGNMENT_LIMIT,
+    CompanySelection,
+)
 from investment_research.modules.documents.domain import (
     DocumentCategory,
     DocumentTitle,
@@ -72,6 +75,7 @@ class CaptureMetadata(ImmutableContract):
 class DocumentCaptureMetadata(CaptureMetadata):
     """Capture fields that also apply to the logical document."""
 
+    company_selection: CompanySelection | None = None
     document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
 
 

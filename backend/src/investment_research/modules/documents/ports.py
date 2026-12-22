@@ -7,6 +7,7 @@ from typing import BinaryIO, Protocol
 from uuid import UUID
 
 from investment_research.modules.delivery.ports import OutboxRepository
+from investment_research.modules.documents.company_assignment import DocumentCompanyRepository
 from investment_research.modules.documents.contracts import (
     DocumentListPage,
     DocumentListQuery,
@@ -157,6 +158,9 @@ class DocumentRepository(Protocol):
 
 class CaptureUnitOfWork(Protocol):
     """Repositories participating in one atomic document-capture transaction."""
+
+    @property
+    def companies(self) -> DocumentCompanyRepository: ...
 
     @property
     def documents(self) -> DocumentRepository:

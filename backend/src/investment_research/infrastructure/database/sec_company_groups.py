@@ -80,8 +80,8 @@ class SecGroupReader:
 
 def confirm_group(
     session: Session, context: WorkspaceContext, choice: SecGroupChoice, now: datetime
-) -> None:
-    """Called under the workspace admission lock, in the same commit as the import."""
+) -> UUID:
+    """Resolve the reviewed ID under the workspace admission lock in the caller's transaction."""
     scope = context.workspace_id
     saved = session.get(SecCompanyGroupRow, (scope, choice.cik))
     if saved is not None and saved.company_id != choice.company_id:
@@ -92,7 +92,7 @@ def confirm_group(
             .where(CompanyRow.workspace_id == scope, CompanyRow.id == choice.company_id)
             .with_for_update(read=True)
         )
-        if existing is None or _choice(choice.cik, existing) != choice:
+        if existing is None or existing.name != choice.name or existing.ticker != choice.ticker:
             raise SecImportConflictError("Company choice changed")
         company_id = existing.id
     else:
@@ -125,6 +125,7 @@ def confirm_group(
                 reviewed_at=now,
             )
         )
+    return company_id
 
 
 def assign_confirmed_group(

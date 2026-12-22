@@ -1,5 +1,6 @@
 """Exercise company assignment HTTP wiring against migrated PostgreSQL."""
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -10,6 +11,7 @@ from investment_research.api.dependencies import get_workspace_context
 from investment_research.api.middleware import PRIVATE_JSON_BODY_LIMIT_BYTES
 from investment_research.main import create_app
 from investment_research.settings import ApiSettings
+from tests.integration.test_document_capture_api_postgresql import FIXTURE_PDF
 from tests.integration.test_document_company_service_postgresql import add_company
 from tests.integration.test_document_deletion_postgresql import persist_unclaimed_source
 
@@ -113,3 +115,80 @@ def test_document_company_api_rejects_untrusted_input_and_oversize_bodies(
             assert oversized.status_code == 413
             assert oversized.json()["error"]["code"] == "PAYLOAD_TOO_LARGE"
             assert oversized.headers["cache-control"] == "private, no-store"
+
+
+def test_manual_upload_and_edit_share_reviewed_issuers(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine).context
+    local = str(add_company(engine, owner))
+    foreign = str(add_company(engine, persist_unclaimed_source(engine).context))
+    app = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    app.dependency_overrides[get_workspace_context] = lambda: owner
+    root = "/api/v1/documents"
+    new = {"cik": "0000000042", "name": "Synthetic Blue", "ticker": "BLUE", "company_id": None}
+    selection = {"company_ids": [local], "sec_groups": [new]}
+    with TestClient(app) as client:
+
+        def upload(pick: object) -> int:
+            return client.post(
+                root + "/text", json={"title": "Test", "text": "Test", "company_selection": pick}
+            ).status_code
+
+        assert upload({"company_ids": [foreign]}) == 409
+        assert upload({"company_ids": [], "sec_groups": [new, new]}) == 422
+        assert (
+            upload({"company_ids": [str(uuid4()) for _ in range(20)], "sec_groups": [new]}) == 422
+        )
+        assert upload(selection) == 202
+        first = next(d for d in client.get(root).json()["items"] if d["title"] == "Test")
+        assert len(first["companies"]) == 2
+        company = next(c for c in first["companies"] if c["ticker"] == "BLUE")
+        saved = {**new, "company_id": company["company_id"]}
+        choice = {"company_ids": [], "sec_groups": [saved]}
+        files = {"file": ("test.pdf", FIXTURE_PDF.read_bytes(), "application/pdf")}
+        assert (
+            client.post(
+                root, files=files, data={"title": "Report", "company_selection": "{"}
+            ).status_code
+            == 422
+        )
+        pdf = client.post(
+            root, files=files, data={"title": "Report", "company_selection": json.dumps(choice)}
+        )
+        assert pdf.status_code == 202
+        path = root + "/" + pdf.json()["document_id"] + "/companies"
+        snapshot = client.get(path).json()
+        assert snapshot["companies"] == [company]
+        assert snapshot["revision"] == 1
+        another = {**new, "name": "Synthetic Green", "ticker": "GREEN", "cik": "0000000043"}
+        before = client.get(root).json()
+        assert upload({"company_ids": [], "sec_groups": [another, new]}) == 409
+        assert client.get(root).json() == before
+        command = {
+            "expected_document_version_id": snapshot["document_version_id"],
+            "expected_revision": 1,
+            "company_ids": [local],
+            "sec_groups": [saved, another],
+        }
+        edited = client.put(path, json=command)
+        assert edited.status_code == 200
+        assert len(edited.json()["companies"]) == 3
+        assert client.put(path, json=command).status_code == 409
+        assert (
+            client.put(
+                path,
+                json={
+                    **command,
+                    "expected_revision": 2,
+                    "sec_groups": [{**saved, "name": "Changed"}],
+                },
+            ).status_code
+            == 409
+        )
+        assert client.get(path).json() == edited.json()
