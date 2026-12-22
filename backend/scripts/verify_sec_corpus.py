@@ -90,7 +90,7 @@ request=ExtractRequest.create(len(body),sha256(body).hexdigest(),MAX_HTML,200000
 result=ExtractionResult.checked(extract_original(body,request),request)
 """
 
-SECTIONS_CHILD = (
+SECTION_BASE = (
     EXTRACTION_CHILD
     + """
 from collections import Counter
@@ -102,10 +102,64 @@ sections=standard_sections([
     SectionBlock(b.ordinal,b.text,b.kind,b.continues_paragraph) for b in blocks[-TAIL_BLOCKS:]
 ])
 counts=Counter(sections.values())
+"""
+)
+
+SECTIONS_CHILD = (
+    SECTION_BASE
+    + """
 print(json.dumps(dict(published=len(blocks),about=counts["about"],
     contact=counts["contact"],disclaimer=counts["disclaimer"])))
 """
 )
+
+# High-recall signals, independent of production labels. Counts are by document.
+QUALITY_CHILD = (
+    SECTION_BASE
+    + r"""
+import re
+signals = {
+    "about": re.compile(r"^about\s+\w"),
+    "disclaimer": re.compile(
+        r"forward[-\s\u2010\u2011\u2013]looking (?:statements?|information)|safe harbo[u]?r|"
+        r"private securities litigation reform act|undue reliance"
+    ),
+    "contact": re.compile(
+        r"^[^@]{0,80}(?:investor relations|media contacts?|investor contacts?|press contacts?)"
+        r"|[\w.+-]+@[\w.-]+\.[a-z]{2,}"
+    ),
+}
+forecast = re.compile(
+    r"\b(?:expect|forecast|anticipate|project|target)s?\b.{0,100}(?:[$%]|\d+ (?:million|billion))"
+    r"|\b(?:we|management|the company) (?:currently )?(?:expects?|anticipates?|projects?)\b"
+    r"|\b(?:outlook|guidance) (?:for|is|of)\b"
+)
+flags = {"review_only": int(result.status == "REVIEW_REQUIRED"), "published": len(blocks)}
+if flags["review_only"]:
+    for reason in result.diagnostics.warnings:
+        flags["review_" + reason] = 1
+for i,b in enumerate(blocks):
+    text = b.text.casefold()
+    label = sections.get(b.ordinal)
+    if label:
+        flags[label+"_filtered"] = 1
+        if forecast.search(text):
+            flags["forecast_check"] = 1
+    for name,pattern in signals.items():
+        if not pattern.search(text):
+            continue
+        flags[name+"_candidate"] = 1
+        if label == name:
+            flags[name+"_matched"] = 1
+        else:
+            location = "early" if i < len(blocks)-TAIL_BLOCKS else (
+                "table" if b.kind == "TABLE" else "tail"
+            )
+            flags[name+"_"+location] = 1
+print(json.dumps(flags))
+"""
+)
+
 
 LAYOUT_CHILD = (
     EXTRACTION_CHILD
@@ -241,6 +295,7 @@ def inspect_html(
     *,
     layout: bool = False,
     sections: bool = False,
+    quality: bool = False,
     annual: bool = False,
     census: bool = False,
     suggestions: str | None = None,
@@ -276,7 +331,9 @@ def inspect_html(
             PARSER_IMAGE,
             "-B",
             "-c",
-            SECTIONS_CHILD
+            QUALITY_CHILD
+            if quality
+            else SECTIONS_CHILD
             if sections
             else ANNUAL_CHILD
             if annual
@@ -489,12 +546,25 @@ def verify(directory: Path) -> None:
         raise RuntimeError("Incomplete corpus")
 
 
-def audit_sections(directory: Path) -> None:
+def audit_sections(directory: Path, *, quality: bool = False) -> None:
     """Replay approved originals inside the isolated parser. Export counts only."""
     from collections import Counter
 
+    from scripts.sec_reference_metrics import WARNINGS
+
     verify(directory)
+
     total: Counter[str] = Counter()
+    groups: dict[str, Counter[str]] = {}
+    allowed = (
+        {
+            f"{name}_{metric}"
+            for name in ("about", "contact", "disclaimer")
+            for metric in ("filtered", "candidate", "matched", "early", "table", "tail")
+        }
+        | {"forecast_check", "review_only"}
+        | {"review_" + key for key in WARNINGS}
+    )
     for entry in json.loads((directory / "manifest.json").read_bytes())["entries"]:
         if "path" not in entry:
             continue
@@ -507,6 +577,22 @@ def audit_sections(directory: Path) -> None:
         body = path.read_bytes()
         if sha256(body).hexdigest() != entry["receipt"]["original_sha256"]:
             raise ValueError("Invalid original")
+        if quality:
+            flags = inspect_html(body, len(body), quality=True).copy()
+            count = flags.pop("published", None)
+            if (
+                type(count) is not int
+                or not 0 <= count <= 100000
+                or not set(flags) <= allowed
+                or any(type(n) is not int or n not in (0, 1) for n in flags.values())
+                or flags.get("review_only") != int(count == 0)
+            ):
+                raise ValueError("Invalid quality metrics")
+            group = "exhibits" if target.document.document_type.startswith("EX-") else "primary"
+            counters = groups.setdefault(group, Counter())
+            counters.update(flags)
+            counters.update(documents=1, published=count)
+            continue
         report = inspect_html(body, len(body), sections=True)
         if set(report) != {"published", "about", "contact", "disclaimer"} or any(
             type(n) is not int or not 0 <= n <= 100000 for n in report.values()
@@ -520,7 +606,7 @@ def audit_sections(directory: Path) -> None:
         total["documents"] += 1
         total["review_only"] += int(not published)
         total["affected"] += int(bool(excluded))
-    print(json.dumps(dict(total), sort_keys=True))
+    print(json.dumps(groups if quality else dict(total), sort_keys=True))
 
 
 def audit(directory: Path, suggestions: str | None = None) -> None:
@@ -665,6 +751,7 @@ def main() -> None:
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--live", action="store_true")
     group.add_argument("--live-annuals", action="store_true")
+    group.add_argument("--section-quality", action="store_true")
     group.add_argument("--sections", action="store_true")
     group.add_argument("--audit", action="store_true")
     group.add_argument("--verify", action="store_true")
@@ -711,6 +798,14 @@ def main() -> None:
         collect(directory, producer.stdout)
         if producer.returncode:
             raise RuntimeError("Transfer failed. Do not retry automatically")
+    if args.section_quality:
+        if args.expanded:
+            cli.error("--section-quality checks both samples")
+        for sample_dir in (DIRECTORY, EXPANDED_DIRECTORY):
+            if sample_dir.resolve() != sample_dir:
+                raise ValueError("Unexpected corpus location")
+            audit_sections(sample_dir, quality=True)
+        return
     if args.sections:
         audit_sections(directory)
         return

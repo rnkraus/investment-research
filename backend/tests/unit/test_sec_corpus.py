@@ -150,3 +150,47 @@ def test_isolated_footer_command_with_synthetic_filing() -> None:
         timeout=20,
     )
     assert json.loads(child.stdout) == dict(published=4, about=2, contact=1, disclaimer=0)
+
+
+def test_quality_checks_all_blocks_and_separates_signals_from_exclusions() -> None:
+    import subprocess
+    import sys
+
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", corpus.QUALITY_CHILD],
+        input=(
+            b"<html><body><p>Safe harbor</p>"
+            + b"<p>Operating margin</p>" * 70
+            + b"<table><tr><td>Investor relations</td></tr></table>"
+            b"<p>About Example</p><p>Example develops systems.</p>"
+            b"<p>Forward-Looking Statements</p><p>We expect growth of 15%.</p></body></html>"
+        ),
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    flags = json.loads(child.stdout)
+    assert flags["about_matched"] == flags["about_filtered"] == 1
+    assert flags["disclaimer_early"] == flags["disclaimer_tail"] == 1
+    assert flags["contact_table"] == 1
+    assert "forecast_check" not in flags
+    assert b"Example" not in child.stdout
+
+
+def test_quality_summary_rejects_unexpected_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    parser = Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump()))
+    monkeypatch.setattr(corpus, "inspect_html", parser)
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    parser.return_value = dict(published=0, review_only=1, review_sparse_text=1)
+    corpus.audit_sections(tmp_path, quality=True)
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert summary == {
+        "primary": dict(documents=20, published=0, review_only=20, review_sparse_text=20)
+    }
+    for bad in [dict(raw_text=1), dict(about_filtered=2), dict(review_only=0)]:
+        parser.return_value = dict(published=0, review_only=1) | bad
+        with pytest.raises(ValueError, match="Invalid quality metrics"):
+            corpus.audit_sections(tmp_path, quality=True)

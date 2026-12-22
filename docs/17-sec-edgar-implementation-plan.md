@@ -2782,6 +2782,24 @@ uv run --directory backend --locked python -m scripts.verify_sec_corpus --sectio
 uv run --directory backend --locked python -m scripts.verify_sec_corpus --sections --expanded
 ```
 
+### 8.14.26.1 — Compare section candidates offline
+
+With the same local parser image and an approved offline replay, run
+`uv run --directory backend --locked python -m scripts.verify_sec_corpus --section-quality`.
+The command checks both SEC manifests, validates identity, size and digest,
+and compares all published blocks with the production footer labels.
+It never opens the personal archive. No network, model or raw text output.
+
+Read each sample separately. The groups are primary documents and EX-99
+exhibits. Except for `published` (block count), metrics count documents.
+`candidate` indicates a broad signal, `filtered` a production label, and
+`matched` both on the same block. Unmatched signals can be outside the
+window (`early`), in a tail cell (`table`) or elsewhere in the tail (`tail`).
+These categories can overlap within a document. `forecast_check` flags a
+possible projection in a filtered block. `review_only` reports documents
+without published blocks alongside their warning categories. No signal
+is a ground-truth label or permission to change indexing rules.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
