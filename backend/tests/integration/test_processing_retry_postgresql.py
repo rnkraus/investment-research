@@ -55,8 +55,8 @@ from investment_research.modules.search.indexing import (
     IndexActiveChunksService,
 )
 from investment_research.modules.sec.html_extraction import (
+    CSS_RETRY_RUN_PARSER,
     NORMALIZATION,
-    PREVIOUS_PARSER,
     PREVIOUS_RUN_PARSER,
     RUN_PARSER,
 )
@@ -227,7 +227,7 @@ def test_failed_embedding_retry(
     assert len(writer.upsert_calls) == 1
 
 
-@pytest.mark.parametrize("case", ["format", "sparse", "current", "tampered"])
+@pytest.mark.parametrize("case", ["format", "sparse", "current", "previous", "tampered"])
 def test_failed_html_retry(
     integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -250,8 +250,10 @@ def test_failed_html_retry(
         row.attempt_count = 1
         row.started_at = row.completed_at = datetime.now(UTC)
         row.error_summary = "SEC HTML requires review"
-        if case != "current":
+        if case == "previous":
             row.parser_version = PREVIOUS_RUN_PARSER
+        elif case != "current":
+            row.parser_version = CSS_RETRY_RUN_PARSER
         warnings = {"unsupported_css": 1}
         if case == "sparse":
             warnings.update(sparse_text=1, image_omitted=28)
@@ -261,9 +263,7 @@ def test_failed_html_retry(
                 processing_run_id=run,
                 document_version_id=version,
                 original_sha256="0" * 64 if case == "tampered" else sha256(body).hexdigest(),
-                parser_version=row.parser_version.replace(":", "/")
-                if case == "current"
-                else PREVIOUS_PARSER,
+                parser_version=row.parser_version.replace(":", "/"),
                 normalization_version=NORMALIZATION,
                 status="REVIEW_REQUIRED",
                 block_manifest=[],

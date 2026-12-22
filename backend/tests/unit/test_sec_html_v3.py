@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.6/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.7/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -463,3 +463,31 @@ def test_empty_indented_paragraph_does_not_withhold_its_neighbours() -> None:
     assert not result.withheld_ordinals
     blocked = extract_html(b'<p>A</p><p style="text-indent:-0.5in;clip:rect(0,0,0,0)"></p>')
     assert blocked.status == "REVIEW_REQUIRED"
+
+
+@pytest.mark.parametrize(
+    ("markup", "expected"),
+    [
+        ("$500<sup>1</sup> million", "$500¹ million"),
+        ('2026<sup><a href="#n">1<b>2</b></a></sup>', "2026¹²"),
+        ('up 10<span style="vertical-align: super">2</span>', "up 10²"),
+        (
+            '12<span style="VERTICAL-ALIGN:super!important;vertical-align:baseline">3</span>%',
+            "12³%",
+        ),
+        ('12<span style="vertical-align:super;vertical-align:baseline">3</span>', "123"),
+        ('12<sup style="vertical-align:baseline">3</sup>', "123"),
+        ("12<sup hidden>3</sup>", "12"),
+        ("$500<sup>(1)</sup>", "$500(1)"),
+        ("$500<sup>1,2</sup>", "$500¹,²"),
+        ("10<sup>%</sup> and m<sup>2</sup>", "10% and m²"),
+        ("1<sup>0123456789</sup>", "1⁰¹²³⁴⁵⁶⁷⁸⁹"),
+        ("$<span>50</span><b>0</b>.25&#185;", "$500.25¹"),
+        ("<ix:nonFraction>1,234</ix:nonFraction><sup>2</sup>", "1,234²"),
+        ("12<sub>3</sub>", "123"),
+    ],
+)
+def test_raised_digits_preserve_numeric_boundaries(markup: str, expected: str) -> None:
+    result = extract_html(f"<p>{markup}</p>".encode())
+    assert result.status == "SUCCESS"
+    assert [b.text for b in result.blocks] == [expected]

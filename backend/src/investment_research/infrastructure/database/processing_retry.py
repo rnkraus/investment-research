@@ -40,8 +40,8 @@ from investment_research.modules.processing.retry import (
     retry_allowed,
 )
 from investment_research.modules.sec.html_extraction import (
+    CSS_RETRY_RUN_PARSER,
     NORMALIZATION,
-    PREVIOUS_RUN_PARSER,
     READABLE_PARSERS,
     ExtractDiagnostics,
 )
@@ -97,7 +97,7 @@ def _review(db: Session, run: ProcessingRun, record: SecHtmlExtractionRow) -> tu
     profile = html_processing_profile(M1_PROCESSING_PROFILE)
     # This upgrade only targets inline formatting. Never reparse published output.
     eligible = (
-        run.parser_version == PREVIOUS_RUN_PARSER
+        run.parser_version == CSS_RETRY_RUN_PARSER
         and run.chunker_version == profile.chunker_version
         and run.chunking_config_version == profile.chunking_config_version
         and "unsupported_css" in warnings

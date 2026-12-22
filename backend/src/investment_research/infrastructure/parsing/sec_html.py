@@ -14,8 +14,10 @@ from investment_research.modules.sec.html_extraction import ExtractionResult, Ex
 
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.6/selectolax-{__version__}"
+VERSION = f"sec-text-v3.7/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+_PARENTHESIZED = re.compile(r"\([0-9]+\)")
 MAX_BYTES = 4 * 1024 * 1024
 _META_DIRECTIVES = {
     "content-type",
@@ -301,6 +303,10 @@ class _Reader:
             return
         self.included += 1
         self.visible_chars += len(value.strip())
+        # Preserve typography without deciding whether a marker is a note or
+        # an exponent. Parentheses already separate a reference from the amount.
+        if visibility.raised and not _PARENTHESIZED.fullmatch(value.strip()):
+            value = value.translate(_SUPERSCRIPT)
         self.parts.append(value)
 
     def structure(self, tag: str, attrs: dict[str, str | None], in_table: bool) -> None:

@@ -43,7 +43,7 @@ from investment_research.modules.processing.ports import (
 )
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
-    PREVIOUS_RUN_PARSER,
+    READABLE_PARSERS,
     RUN_PARSER,
 )
 
@@ -502,7 +502,9 @@ class ProcessDocumentService:
             }:
                 return ProcessingClaim(run=current_run, claimed=False)
 
-            if current_run.parser_version == PREVIOUS_RUN_PARSER:
+            if current_run.parser_version != RUN_PARSER and any(
+                current_run.parser_version == pair[0] for pair in READABLE_PARSERS
+            ):
                 # A new extraction needs its own versioned run.
                 raise ProcessingRunUnavailableError("processing run is unavailable")
             claimed_at = self._aware_utc_now()

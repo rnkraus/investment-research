@@ -181,3 +181,21 @@ def test_review_diagnostics_and_stale_worker_response(monkeypatch: pytest.Monkey
     assert client.extract(body, request, deadline=monotonic() + 10) == parsed
     with pytest.raises(ParserProtocolError):
         client.extract(BODY, request_for(BODY), deadline=monotonic() + 10)
+
+
+def test_superscripts_are_canonical_before_hashing_and_offsets() -> None:
+    body = (
+        "<p>📊 $500<sup>1</sup></p><table><tr>"
+        '<td>1,234<span style="vertical-align:super">2</span></td>'
+        '<td style="vertical-align:super">56</td></tr></table><p>After</p>'
+    ).encode()
+    request = request_for(body)
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert parsed.status == "SUCCESS"
+    expected = ["📊 $500¹", "1,234²", "56", "After"]
+    canonical = "\n".join(expected)
+    assert [b.text for b in parsed.blocks] == expected
+    assert parsed.blocks[1].cell == [1, 1, 1]
+    for b in parsed.blocks:
+        assert canonical[b.start_character : b.end_character] == b.text
+        assert b.digest == sha256(b.text.encode()).hexdigest()

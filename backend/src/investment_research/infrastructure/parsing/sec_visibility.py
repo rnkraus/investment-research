@@ -26,7 +26,7 @@ _ZERO = re.compile(r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:%|[a-z]+)?")
 _ALPHA = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?", re.ASCII)
 _COMMENTS = re.compile(r"/\*.*?\*/", re.S)
 _IMPORTANT = re.compile(r"!\s*important\s*$")
-_TRACKED = {"visibility", "display", "opacity", "font-size", "color"}
+_TRACKED = {"visibility", "display", "opacity", "font-size", "color", "vertical-align"}
 _INLINE_RISK = re.compile(
     r"(?:^|;)\s*(clip(?:-path)?|filter|content-visibility|"
     r"text-indent|transform|mask|all)\s*:"
@@ -180,6 +180,7 @@ class Visibility:
     hidden: bool = False
     zero: bool = False
     transparent: bool = False
+    raised: bool = False
 
     @property
     def reason(self) -> str:
@@ -232,6 +233,9 @@ class Visibility:
             elif prop in important:
                 continue
             values[prop] = value
+            if prop == "vertical-align":
+                # Typographic hint only. Do not introduce new visibility vetoes.
+                continue
             if not value:
                 reasons.add(f"{prop}:empty")
             for function in ("var", "calc", "env"):
@@ -272,4 +276,20 @@ class Visibility:
                 transparent = parsed
         elif color and color not in ("inherit", "unset", "currentcolor"):
             transparent = False
-        return Visibility("", hidden, zero, transparent), reasons
+        # A raised inline box moves its descendants together. Cell alignment
+        # and block positioning do not make a whole financial value superscript.
+        raised = self.raised
+        if tag in {
+            "sup",
+            "span",
+            "a",
+            "b",
+            "strong",
+            "em",
+            "i",
+            "u",
+            "small",
+            "font",
+        } or tag.startswith("ix:"):
+            raised |= values.get("vertical-align", "super" if tag == "sup" else "") == "super"
+        return Visibility("", hidden, zero, transparent, raised), reasons

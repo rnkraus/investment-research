@@ -12,10 +12,16 @@ from .html_transfer import Digest, ParserVersion, Size, _unique, _Wire
 
 NORMALIZATION: Final = "sec-text-normalization-v1"
 RUN_PARSER: Final = PARSER.replace("/", ":")
-PREVIOUS_PARSER: Final = "sec-text-v3.5/selectolax-1.0.2"
+PREVIOUS_PARSER: Final = "sec-text-v3.6/selectolax-1.0.2"
+CSS_RETRY_PARSER: Final = "sec-text-v3.5/selectolax-1.0.2"
+CSS_RETRY_RUN_PARSER: Final = CSS_RETRY_PARSER.replace("/", ":")
 PREVIOUS_RUN_PARSER: Final = PREVIOUS_PARSER.replace("/", ":")
 # A stored result is readable only with its own run version, never a mixed pair.
-READABLE_PARSERS: Final = ((RUN_PARSER, PARSER), (PREVIOUS_RUN_PARSER, PREVIOUS_PARSER))
+READABLE_PARSERS: Final = (
+    (RUN_PARSER, PARSER),
+    (PREVIOUS_RUN_PARSER, PREVIOUS_PARSER),
+    (CSS_RETRY_RUN_PARSER, CSS_RETRY_PARSER),
+)
 type Count = Annotated[int, Field(ge=0, le=100000)]
 type Positive = Annotated[int, Field(gt=0, le=100000)]
 type Warning = Literal[

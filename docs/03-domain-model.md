@@ -284,6 +284,11 @@ retains its own ordinal and block-relative citation bounds. Each nonempty physic
 the existing TABLE kind and one-based table, row and cell ordinals. These
 positions describe literal source order only.
 
+From SEC text v3.7, canonical block text preserves explicit superscript
+digits such as `$500¹`. Compute offsets and digests on this representation.
+A raised digit does not establish a link to a specific footnote. Previously
+published text retains its original representation and offsets.
+
 The internal `sec_html_extractions` record is unique per workspace and
 processing run, with a composite reference including the document version.
 For accepted results, `structure_blocks` stores the text, kind and range.
