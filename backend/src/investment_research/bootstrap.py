@@ -49,6 +49,7 @@ from investment_research.infrastructure.database.metadata import get_model_metad
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.processing_retry import PostgresProcessingRecovery
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.sec_chunks import process_claimed_html
@@ -186,6 +187,7 @@ from investment_research.modules.processing.application import (
 from investment_research.modules.processing.contracts import ParserLimits
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.ports import DocumentParser, ProcessingDispatcher
+from investment_research.modules.processing.retry import ProcessingRecoveryService
 from investment_research.modules.research.application import (
     AnswerResearchRequestService,
     GenerateValidatedAnswerService,
@@ -381,6 +383,7 @@ class ApiContainer:
     document_company_service: DocumentCompanyService
     submit_document_deletion_service: SubmitDocumentDeletionService
     get_document_deletion_service: GetDocumentDeletionService
+    processing_recovery: ProcessingRecoveryService
     get_processing_run_service: GetProcessingRunService
     retrieve_research_service: RetrieveResearchService
     generate_validated_answer_service: GenerateValidatedAnswerService
@@ -922,6 +925,11 @@ def _assemble_api_container(
         ),
         get_document_deletion_service=GetDocumentDeletionService(
             create_document_deletion_unit_of_work_factory(database.session_factory)
+        ),
+        processing_recovery=PostgresProcessingRecovery(
+            database.session_factory,
+            enabled=settings.processing_profile == "m1",
+            include_sec_html=html,
         ),
         get_processing_run_service=GetProcessingRunService(
             unit_of_work_factory=create_processing_read_unit_of_work_factory(

@@ -7,11 +7,16 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.api.contracts import ErrorCode, ErrorResponse, ProcessingRunResult
 from investment_research.api.dependencies import (
+    ContainerDependency,
     GetProcessingRunServiceDependency,
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
-from investment_research.modules.processing.application import ProcessingRunUnavailableError
+from investment_research.modules.processing.application import (
+    ProcessingRunConflictError,
+    ProcessingRunUnavailableError,
+)
+from investment_research.modules.processing.retry import ProcessingRecovery, RetryProcessing
 
 router = APIRouter(prefix="/api/v1/processing-runs", tags=["processing"])
 
@@ -55,3 +60,60 @@ def get_processing_run(
         state=run.state,
         error_summary=run.error_summary,
     )
+
+
+_RETRY = "/by-version/{version_id}/retry"
+
+
+def _recovery(
+    version_id: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+    command: RetryProcessing | None,
+) -> ProcessingRecovery:
+    response.headers["cache-control"] = "private, no-store"
+    service = container.processing_recovery
+    try:
+        if command is None:
+            return service.inspect(context, version_id)
+        return service.submit(context, version_id, command)
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="processing run was not found"
+        ) from error
+    except ProcessingRunConflictError as error:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="processing status changed or retry is unavailable",
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="processing status unavailable. Refresh before retrying.",
+        ) from error
+
+
+@router.get(_RETRY)
+def inspect_processing_retry(
+    version_id: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> ProcessingRecovery:
+    """Check current eligibility without submitting work."""
+    return _recovery(version_id, container, context, response, None)
+
+
+@router.post(_RETRY, status_code=202)
+def retry_processing(
+    version_id: UUID,
+    command: RetryProcessing,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> ProcessingRecovery:
+    """Queue only the confirmed attempt, reusing already published chunks."""
+    return _recovery(version_id, container, context, response, command)

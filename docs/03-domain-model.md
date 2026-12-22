@@ -151,6 +151,12 @@ canonical ownership needed for safe at-least-once Celery delivery. A terminal ru
 replaces this single-operation mechanism with the richer `ProcessingStage` retry and history model;
 the M0 lease does not prematurely create stage records.
 
+In the local M1 profile a failed run remains terminal for ordinary queue delivery.
+An explicit [indexing retry](17-sec-edgar-implementation-plan.md#8143--retry-processing)
+can resume the same active output after a rejected embedding request. It preserves
+the run identity, chunk set, original, delivery history and provider ledger. It
+creates no new extraction or document version.
+
 ### 3.5 Research requests and retrieval
 
 | Entity | Meaning | Important properties |

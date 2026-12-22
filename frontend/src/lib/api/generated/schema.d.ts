@@ -384,6 +384,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/retry": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Inspect Processing Retry
+         * @description Check current eligibility without submitting work.
+         */
+        readonly get: operations["inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get"];
+        readonly put?: never;
+        /**
+         * Retry Processing
+         * @description Queue only the confirmed attempt, reusing already published chunks.
+         */
+        readonly post: operations["retry_processing_api_v1_processing_runs_by_version__version_id__retry_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/{processing_run_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -1553,6 +1577,11 @@ export interface components {
             readonly search_question: string | null;
             readonly topic: components["schemas"]["ResolvedField_str_"];
         };
+        /** HTTPValidationError */
+        readonly HTTPValidationError: {
+            /** Detail */
+            readonly detail?: readonly components["schemas"]["ValidationError"][];
+        };
         /**
          * HealthResponse
          * @description Public health response without dependency or credential details.
@@ -1642,6 +1671,23 @@ export interface components {
             readonly title: string;
             /** Username */
             readonly username?: string | null;
+        };
+        /** ProcessingRecovery */
+        readonly ProcessingRecovery: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Error Summary */
+            readonly error_summary: string | null;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            readonly retry: components["schemas"]["RetryProcessing"] | null;
+            readonly state: components["schemas"]["ProcessingState"];
         };
         /**
          * ProcessingRunResult
@@ -2439,6 +2485,19 @@ export interface components {
          */
         readonly RetrievalUsageStatus: "RECORDED" | "NONE_RECORDED" | "UNAVAILABLE";
         /**
+         * RetryProcessing
+         * @description The client must confirm the specific failed attempt it observed.
+         */
+        readonly RetryProcessing: {
+            /** Attempt */
+            readonly attempt: number;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+        };
+        /**
          * ScopeField
          * @description Independently editable groups of explicit research filters.
          * @enum {string}
@@ -2502,6 +2561,19 @@ export interface components {
         readonly UpdateCompanyTickerCommand: {
             /** Ticker */
             readonly ticker: string | null;
+        };
+        /** ValidationError */
+        readonly ValidationError: {
+            /** Context */
+            readonly ctx?: Record<string, never>;
+            /** Input */
+            readonly input?: unknown;
+            /** Location */
+            readonly loc: readonly (string | number)[];
+            /** Message */
+            readonly msg: string;
+            /** Error Type */
+            readonly type: string;
         };
         /**
          * ValidationRule
@@ -3824,6 +3896,72 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly retry_processing_api_v1_processing_runs_by_version__version_id__retry_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RetryProcessing"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

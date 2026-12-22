@@ -144,7 +144,27 @@ export function ArchiveResearch({
   // Never apply a new filter's checkmarks to the previous request's rows.
   const currentPage =
     pageData?.filters === catalogFilters ? pageData : undefined;
-  const documents = currentPage?.documents ?? [];
+  // Status changes update the loaded row in place. Keep the open version available
+  // for inspection even after it leaves the filtered research and selection scope.
+  const isOpenVersion = (doc: DocumentCatalogEntry) =>
+    doc.document_id === panel?.id && doc.document_version_id === panel.version;
+  const currentDoc =
+    currentPage?.documents.find(isOpenVersion) ??
+    currentPage?.others?.find(isOpenVersion);
+  const statusFilter = listFilters.processing_state;
+  const { documents, others, outsideStatusFilter } = useMemo(() => {
+    const rows = currentPage?.documents ?? [];
+    const others = currentPage?.others;
+    if (statusFilter == null)
+      return { documents: rows, others, outsideStatusFilter: false };
+    const matchesStatus = (doc: DocumentCatalogEntry) =>
+      (doc.processing?.state ?? "NO_STATUS") === statusFilter;
+    return {
+      documents: rows.filter(matchesStatus),
+      others: others?.filter(matchesStatus),
+      outsideStatusFilter: currentDoc && !matchesStatus(currentDoc),
+    };
+  }, [currentPage, currentDoc, statusFilter]);
   const cursor = currentPage?.cursor;
   function updateRows(
     transform: (
@@ -167,14 +187,16 @@ export function ArchiveResearch({
     hideUnselected,
     includeOthers,
     inScopeIds,
-    visibleDocuments,
+    visibleDocuments: matches,
     canPaginate,
     documentIds,
     focusConflict,
     canAddFocus,
     focusIds,
     deletionDocuments,
-  } = archiveScopeView(scopeState, documents, currentPage?.others);
+  } = archiveScopeView(scopeState, documents, others);
+  const visibleDocuments =
+    currentDoc && outsideStatusFilter ? [...matches, currentDoc] : matches;
   // Finish the filtered result first so membership always comes from the API.
   const loadingOthers = !!currentPage && !cursor && includeOthers;
   const moreOthers = loadingOthers && currentPage.otherCursor !== null;
@@ -235,7 +257,11 @@ export function ArchiveResearch({
     values: Partial<
       Pick<
         DocumentCatalogEntry,
-        "author_name" | "username" | "companies" | "document_type"
+        | "author_name"
+        | "username"
+        | "companies"
+        | "document_type"
+        | "processing"
       >
     >,
   ) {
@@ -531,13 +557,6 @@ export function ArchiveResearch({
         ? undefined
         : documentIds;
 
-  const currentDoc = (
-    currentPage?.others ? [...documents, ...currentPage.others] : documents
-  ).find(
-    (doc) =>
-      doc.document_id === panel?.id &&
-      doc.document_version_id === panel.version,
-  );
   const isSelected = (doc: DocumentCatalogEntry) =>
     selectedIds.has(doc.document_id);
   const isFocused = (doc: DocumentCatalogEntry) =>
@@ -925,6 +944,9 @@ export function ArchiveResearch({
                 ) : (
                   <DocumentInfo
                     document={currentDoc}
+                    onProcessingChanged={(processing) =>
+                      updateDocument(currentDoc, { processing })
+                    }
                     onCategorySaved={(documentType) => {
                       if (listFilters.document_type != null) {
                         setRefreshCount((current) => current + 1);

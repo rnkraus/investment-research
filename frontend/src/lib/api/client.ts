@@ -1,3 +1,4 @@
+import type { components } from "./generated/schema";
 import { conversationApi, type Admission } from "./conversations.ts";
 import { secApi } from "./sec.ts";
 export type { SecSchema } from "./sec.ts";
@@ -120,6 +121,20 @@ export {
   requireLocalApiPath,
   requireLocalSourcePath,
 } from "./transport.ts";
+
+export type ProcessingRecovery = components["schemas"]["ProcessingRecovery"];
+type RetryCommand = components["schemas"]["RetryProcessing"];
+
+function validCommand(value: unknown): value is RetryCommand {
+  return (
+    isRecord(value) &&
+    isUuid(value.processing_run_id) &&
+    typeof value.attempt === "number" &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt >= 1 &&
+    value.attempt < 3
+  );
+}
 
 const RESEARCH_TOTAL_TIMEOUT_MS = 10 * 60_000;
 const CAPTURE_TIMEOUT_MESSAGE =
@@ -516,6 +531,54 @@ export function createApiClient(
         },
         EXTENDED_TIMEOUT_MS,
         CAPTURE_TIMEOUT_MESSAGE,
+      );
+    },
+
+    async processingRecovery(
+      versionId: string,
+      command: RetryCommand | null,
+      signal?: AbortSignal,
+    ): Promise<ProcessingRecovery> {
+      if (!isUuid(versionId) || (command !== null && !validCommand(command))) {
+        throw new ApiProtocolError();
+      }
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/processing-runs/by-version/${versionId}/retry`,
+        (value): value is ProcessingRecovery => {
+          if (
+            !isProcessingRunResult(value) ||
+            !("retry" in value) ||
+            value.document_version_id !== versionId ||
+            (value.state === "FAILED"
+              ? typeof value.error_summary !== "string"
+              : value.error_summary !== null)
+          )
+            return false;
+          if (command)
+            return (
+              value.state === "INDEXING" &&
+              value.processing_run_id === command.processing_run_id &&
+              value.retry === null
+            );
+          return (
+            value.retry === null ||
+            (value.state === "FAILED" &&
+              validCommand(value.retry) &&
+              value.retry.processing_run_id === value.processing_run_id)
+          );
+        },
+        command
+          ? {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                processing_run_id: command.processing_run_id,
+                attempt: command.attempt,
+              }),
+              signal,
+            }
+          : { signal },
       );
     },
 

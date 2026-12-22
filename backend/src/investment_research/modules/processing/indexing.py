@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.application import ProviderBudgetExceededError
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
     Clock,
@@ -24,7 +25,23 @@ from investment_research.modules.processing.domain import (
 )
 from investment_research.modules.processing.ports import ProcessingUnitOfWorkFactory
 from investment_research.modules.search.indexing import IndexActiveChunksService
-from investment_research.modules.search.ports import SearchProviderTransientError
+from investment_research.modules.search.ports import (
+    SearchProviderConfigurationError,
+    SearchProviderTransientError,
+)
+
+
+def indexing_failure_summary(error: Exception) -> str:
+    """Expose only fixed messages, never SDK details, URLs or document content."""
+    if isinstance(error, ProviderBudgetExceededError):
+        return "Indexing stopped because the provider budget or request limit was reached."
+    if isinstance(error, SearchProviderConfigurationError):
+        if error.http_status == 401:
+            return "Embedding authentication failed. Check the document API key."
+        if error.http_status == 403:
+            return "Embedding access denied. Check project and model permissions."
+        return "Indexing provider rejected the request. Check configuration and quota."
+    return "Dense indexing failed safely"
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,7 +120,7 @@ class IndexProcessingRunService:
                 self._mark_failed(
                     context,
                     indexing_run,
-                    error_summary="Dense indexing failed safely",
+                    error_summary=indexing_failure_summary(error),
                 )
             except Exception as recording_error:
                 error.add_note(

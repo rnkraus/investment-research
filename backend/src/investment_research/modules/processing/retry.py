@@ -1,0 +1,94 @@
+"""Explicit, attempt-bound recovery of a rejected first embedding batch."""
+
+from datetime import datetime
+from typing import Protocol
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from investment_research.modules.delivery.domain import (
+    OUTBOX_MAX_GENERATIONS,
+    OutboxEvent,
+    OutboxState,
+    outbox_event_id,
+)
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
+    ProcessingRunConflictError,
+)
+from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+
+
+class RetryProcessing(BaseModel):
+    """The client must confirm the specific failed attempt it observed."""
+
+    model_config = ConfigDict(extra="forbid")
+    processing_run_id: UUID
+    attempt: int = Field(strict=True, ge=1, lt=M1_PROCESSING_PROFILE.maximum_attempts)
+
+
+class ProcessingRecovery(BaseModel):
+    document_version_id: UUID
+    processing_run_id: UUID
+    state: ProcessingState
+    error_summary: str | None
+    retry: RetryProcessing | None
+
+
+class ProcessingRecoveryService(Protocol):
+    def inspect(self, context: WorkspaceContext, version: UUID) -> ProcessingRecovery: ...
+
+    def submit(
+        self, context: WorkspaceContext, version: UUID, command: RetryProcessing
+    ) -> ProcessingRecovery: ...
+
+
+def retry_allowed(run: ProcessingRun, event: OutboxEvent | None) -> bool:
+    profile = M1_PROCESSING_PROFILE
+    return (
+        run.state == ProcessingState.FAILED
+        and run.attempt_count < profile.maximum_attempts
+        and run.embedding_config_version == profile.embedding_config_version
+        and run.dense_index_config_version == profile.dense_index_config_version
+        and run.lexical_config_version == profile.lexical_config_version
+        and event is not None
+        and event.state == OutboxState.PUBLISHED
+        and event.generation + 1 < OUTBOX_MAX_GENERATIONS
+    )
+
+
+def resume_indexing(
+    run: ProcessingRun, event: OutboxEvent, command: RetryProcessing, now: datetime
+) -> tuple[ProcessingRun, OutboxEvent]:
+    """Hand off an unowned, immediately reclaimable lease. Only the worker spends an attempt."""
+    if (
+        command.processing_run_id != run.id
+        or command.attempt != run.attempt_count
+        or not retry_allowed(run, event)
+        or event.target_id != run.id
+        or event.workspace_id != run.workspace_id
+        or run.started_at is None
+        or run.started_at >= now
+    ):
+        raise ProcessingRunConflictError
+    resumed = ProcessingRun.model_validate(
+        run.model_dump()
+        | dict(
+            state=ProcessingState.INDEXING,
+            completed_at=None,
+            error_summary=None,
+            lease_id=uuid4(),
+            lease_expires_at=now,
+        )
+    )
+    generation = event.generation + 1
+    return resumed, OutboxEvent(
+        event_id=outbox_event_id(run.workspace_id, event.kind, run.id, generation),
+        workspace_id=run.workspace_id,
+        kind=event.kind,
+        target_id=run.id,
+        generation=generation,
+        created_at=now,
+        next_attempt_at=now,
+    )

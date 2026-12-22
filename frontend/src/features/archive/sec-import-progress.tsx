@@ -5,6 +5,7 @@ import {
   secImportCountKeys,
 } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
+import { ProcessingRetry } from "./processing-retry";
 import { monitorStatus } from "./processing-state";
 import {
   archived,
@@ -32,7 +33,9 @@ function ItemStatus({
   item,
   selected,
   onToggle,
+  onProcessingChange,
 }: {
+  readonly onProcessingChange: () => void;
   readonly item: ImportItem;
   readonly selected: boolean;
   readonly onToggle?: (position: number) => void;
@@ -85,6 +88,13 @@ function ItemStatus({
           {state ? copy.processing[state] : copy.processingUnknown}
         </p>
       )}
+      {archived(item) && state === "FAILED" && item.document_version_id && (
+        <ProcessingRetry
+          key={item.document_version_id}
+          versionId={item.document_version_id}
+          onChange={onProcessingChange}
+        />
+      )}
       {item.error && (
         <p className={"text-xs " + tone}>
           {copy.errors[item.error]} {copy.attempts} · {item.attempts}
@@ -120,7 +130,9 @@ function Progress({
   status,
   ready,
   onRetry,
+  onProcessingChange,
 }: {
+  readonly onProcessingChange: () => void;
   readonly status: ImportStatus;
   readonly ready: boolean;
   readonly onRetry: (positions: number[]) => void;
@@ -192,6 +204,7 @@ function Progress({
             key={item.position}
             item={item}
             selected={positions.includes(item.position)}
+            onProcessingChange={onProcessingChange}
             onToggle={ready ? toggle : undefined}
           />
         ))}
@@ -321,6 +334,7 @@ export function SecImportProgress({
           key={ready ? eligiblePositions(result).join(",") : "disabled"}
           status={result}
           ready={ready}
+          onProcessingChange={() => setRevision((value) => value + 1)}
           onRetry={submit}
         />
       ) : (

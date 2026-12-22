@@ -169,6 +169,23 @@ a text excerpt. Pictures and relationships inferred from table layout are outsid
 this scope. Omit the final overlay and recreate the stack to return to archive-only
 access. HTML citation routes are unavailable while chat access is off.
 
+### Retry processing
+
+If a document was saved but the embedding provider rejected the request, correct
+the worker configuration first. Open the document title under **Documents** or
+reopen the completed SEC import. Choose **Retry processing** on the failed item.
+This may incur embedding charges. The next scheduler tick normally starts delivery
+within 30 seconds. Wait for **Searchable**. No new upload or filing download is
+needed. After a connection failure, check status before taking further action.
+
+When you open a document under **Processing failed**, its details and sidebar
+entry stay visible through indexing and completion. Close the document to
+return to the filtered list. A newly searchable document is then visible under
+**Searchable** or **All statuses**.
+
+The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
+It cannot override review, retry limits, partial provider success or an unknown outcome.
+
 ### Background repair
 
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this

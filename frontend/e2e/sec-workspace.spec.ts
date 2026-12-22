@@ -758,9 +758,154 @@ test.describe("SEC discovery", () => {
     expect(writes).toBe(1);
   });
 
+  const retryUrl =
+    "/api/v1/processing-runs/by-version/" +
+    saved.document_version_id +
+    "/retry";
+  const failedProcessing = {
+    ...htmlEntry.processing,
+    state: "FAILED",
+    error_summary:
+      "Embedding authentication failed. Check the document API key.",
+    retry: {
+      processing_run_id: htmlEntry.processing.processing_run_id,
+      attempt: 1,
+    },
+  };
+  const indexing = {
+    ...failedProcessing,
+    state: "INDEXING",
+    error_summary: null,
+    retry: null,
+  };
+
+  test("document details recover a lost retry response without another write", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              ...htmlEntry,
+              processing: {
+                ...htmlEntry.processing,
+                state: "FAILED",
+                error_summary: "Dense indexing failed safely",
+              },
+            },
+          ],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    let writes = 0;
+    await page.route(retryUrl, (route) => {
+      if (route.request().method() === "POST") {
+        writes++;
+        return route.abort("failed");
+      }
+      return route.fulfill({ json: writes ? indexing : failedProcessing });
+    });
+    await page.route(
+      "/api/v1/processing-runs/" + htmlEntry.processing.processing_run_id,
+      (route) => route.fulfill({ json: htmlEntry.processing }),
+    );
+    await page.reload();
+    await expandDocumentGroup(page);
+    await page
+      .getByRole("button", { name: "Synthetic filing", exact: true })
+      .click();
+    const info = page.getByTestId("document-info");
+    await expect(info).toContainText("Check the document API key");
+    const retry = info.getByRole("button", { name: "Retry processing" });
+    await retry.click();
+    await expect(info).toContainText("Searchable");
+    await expect(retry).toHaveCount(0);
+    expect(writes).toBe(1);
+  });
+
+  test("a retry keeps the open filing visible until closed under the failed filter", async ({
+    page,
+  }) => {
+    let submitted = false;
+    let filteredReads = 0;
+    await page.route("**/api/v1/documents?*", (route) => {
+      const filtered =
+        new URL(route.request().url()).searchParams.get("processing_state") ===
+        "FAILED";
+      if (filtered) filteredReads++;
+      const filing = {
+        ...htmlEntry,
+        processing: submitted ? htmlEntry.processing : failedProcessing,
+      };
+      return route.fulfill({
+        json: {
+          items: filtered ? (submitted ? [] : [filing]) : [filing, note],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      });
+    });
+    await page.route(retryUrl, (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: failedProcessing });
+      expect(submitted).toBe(false);
+      submitted = true;
+      return route.fulfill({ status: 202, json: indexing });
+    });
+    await page.route(
+      "/api/v1/processing-runs/" + htmlEntry.processing.processing_run_id,
+      (route) => route.fulfill({ json: htmlEntry.processing }),
+    );
+    await page.reload();
+    const question = page.getByLabel("Research question");
+    await question.fill("Keep my draft");
+    const filter = page.getByLabel("Processing status");
+    await filter.selectOption("FAILED");
+    await expect.poll(() => filteredReads).toBeGreaterThan(0);
+    await expandDocumentGroup(page);
+    const list = page.getByTestId("documents-scroll");
+    const title = list.getByRole("button", {
+      name: "Synthetic filing",
+      exact: true,
+    });
+    await title.click();
+    const info = page.getByTestId("document-info");
+    await info.getByRole("button", { name: "Retry processing" }).click();
+    await expect(info.getByText("Indexing", { exact: true })).toBeVisible();
+    await expect(title).toHaveAttribute("aria-current", "page");
+    await expect(info.getByText("Searchable", { exact: true })).toBeVisible();
+    await expect(title).toBeVisible();
+    await expect(
+      list.getByRole("checkbox", { name: "Select group: Other sources" }),
+    ).toBeDisabled();
+    await expect(filter).toHaveValue("FAILED");
+    await expect(question).toBeHidden();
+    await page.getByRole("button", { name: "Close document" }).click();
+    await expect(
+      list.getByText("No saved documents match the current filters."),
+    ).toBeVisible();
+    await expect(title).toHaveCount(0);
+    await expect(question).toHaveValue("Keep my draft");
+    await expect(filter).toHaveValue("FAILED");
+    await filter.selectOption("");
+    await expandDocumentGroup(page);
+    await expect(title).toBeVisible();
+  });
+
   test("import progress keeps tracking processing after capture and distinguishes duplicates and indexing failures", async ({
     page,
   }) => {
+    const retries: string[] = [];
+    await page.route(retryUrl, (route) => {
+      if (route.request().method() === "GET")
+        return route.fulfill({ json: failedProcessing });
+      retries.push(route.request().method());
+      expect(route.request().postDataJSON()).toEqual(failedProcessing.retry);
+      return route.fulfill({ status: 202, json: indexing });
+    });
     const responses = [
       {
         ...accepted,
@@ -776,6 +921,7 @@ test.describe("SEC discovery", () => {
         ...completed,
         items: [{ ...saved, processing_state: "FAILED" }, existing],
       },
+      completed,
     ];
     const reads: string[] = [];
     await page.route(statusPath, (route) => {
@@ -800,6 +946,10 @@ test.describe("SEC discovery", () => {
     ).toBeVisible();
     await expect(progress.getByText("Import failed")).toHaveCount(0);
     expect(reads).toEqual(["GET", "GET", "GET"]);
+    await expect(progress).toContainText("Embedding charges may apply");
+    await progress.getByRole("button", { name: "Retry processing" }).click();
+    await expect(progress.getByText("Searchable · 2 / 2")).toBeVisible();
+    expect(retries).toEqual(["POST"]);
     expect(writes).toEqual(["POST"]);
   });
 

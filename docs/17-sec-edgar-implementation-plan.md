@@ -2459,6 +2459,30 @@ with simulated providers and PostgreSQL. Exercise both website capabilities, mal
 locators and saved chat citations in offline tests. Check local startup and routes
 without a paid question or a new filing download.
 
+### 8.14.3 — Retry processing
+
+This local M1 action is independent of SEC transfer retries and the future M2
+stage API. It covers saved SEC HTML, PDF and pasted text. Read
+`GET /api/v1/processing-runs/by-version/{version_id}/retry` for current status and
+an optional confirmation containing the failed run ID and attempt. Only an
+explicit user action may POST that confirmation to the same path. Return 202
+for committed intent, 404 for inaccessible versions and 409 for stale or
+ineligible attempts. After a lost response, read status without repeating the POST.
+
+Lock the active document, newest run and latest delivery in the workspace.
+Require active chunks, matching M1 index configuration, published delivery and
+remaining execution and delivery allowances. HTML also requires enabled access
+and approved extraction. Only allow recorded embedding configuration rejections
+with no successful or uncertain batches. Never infer eligibility from UI text.
+Preserve existing reservations and apply normal accounting on the next attempt.
+
+Atomically record an immediately reclaimable indexing lease and the next
+processing outbox generation. The scheduler and worker handle delivery and claim.
+Do not reset counters, call EDGAR, parse the original again or change chat scope.
+Test concurrent confirmations, stale attempts, unavailable providers, inactive
+outputs and reuse of identical inputs across all three formats in PostgreSQL.
+Test import status and document details, including lost responses, in Chromium.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2476,6 +2500,7 @@ without a paid question or a new filing download.
 | 8.14 | Archive integration | Refresh the archive while preserving chat scope. |
 | 8.14.1 | Local HTML archive import | Opt in to bounded delivery and searchable text while preserving PDF and text chat. |
 | 8.14.2 | Local SEC HTML chat | Explicit M1.5 opt-in, block-scoped quotes, support checks and inert saved and temporary citations. |
+| 8.14.3 | Retry processing | Resume rejected embeddings once per confirmed attempt using active chunks and bounded delivery. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

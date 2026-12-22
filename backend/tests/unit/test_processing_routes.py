@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.api.dependencies import (
+    get_container,
     get_processing_run_service,
     get_workspace_context,
 )
@@ -18,9 +20,11 @@ from investment_research.main import create_app
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import (
     GetProcessingRunService,
+    ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.retry import ProcessingRecovery, RetryProcessing
 from investment_research.settings import ApiSettings
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
@@ -176,3 +180,53 @@ def test_processing_status_hides_invalid_identifier_value(
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert "not-a-uuid" not in response.text
     assert service.calls == []
+
+
+def test_processing_retry_confirms_exact_attempt_and_only_returns_scoped_status() -> None:
+    app = create_app(ApiSettings(environment="test"))
+    container = Mock()
+    service = container.processing_recovery
+    app.dependency_overrides[get_container] = lambda: container
+    app.dependency_overrides[get_workspace_context] = make_context
+    command = RetryProcessing(processing_run_id=PROCESSING_RUN_ID, attempt=1)
+    service.inspect.return_value = ProcessingRecovery(
+        processing_run_id=PROCESSING_RUN_ID,
+        document_version_id=DOCUMENT_VERSION_ID,
+        state=ProcessingState.FAILED,
+        error_summary="Embedding request rejected.",
+        retry=command,
+    )
+    service.submit.return_value = ProcessingRecovery(
+        processing_run_id=PROCESSING_RUN_ID,
+        document_version_id=DOCUMENT_VERSION_ID,
+        state=ProcessingState.INDEXING,
+        error_summary=None,
+        retry=None,
+    )
+    url = f"/api/v1/processing-runs/by-version/{DOCUMENT_VERSION_ID}/retry"
+    client = TestClient(app)
+    try:
+        view = client.get(url)
+        assert view.status_code == 200 and "no-store" in view.headers["cache-control"]
+        body = view.json()["retry"]
+        assert body == command.model_dump(mode="json")
+        assert client.post(url, json=body | {"workspace_id": str(WORKSPACE_ID)}).status_code == 422
+        assert client.post(url, json=body | {"attempt": True}).status_code == 422
+        assert (
+            client.post(url, json=body, headers={"Origin": "https://invalid.example"}).status_code
+            == 403
+        )
+        service.submit.assert_not_called()
+        result = client.post(url, json=body)
+        assert result.status_code == 202 and result.json()["state"] == "INDEXING"
+        service.submit.assert_called_once_with(make_context(), DOCUMENT_VERSION_ID, command)
+        for error, code in (
+            (ProcessingRunConflictError, 409),
+            (ProcessingRunUnavailableError, 404),
+            (SQLAlchemyError, 500),
+        ):
+            service.submit.side_effect = error("sensitive")
+            response = client.post(url, json=body)
+            assert response.status_code == code and "sensitive" not in response.text
+    finally:
+        client.close()

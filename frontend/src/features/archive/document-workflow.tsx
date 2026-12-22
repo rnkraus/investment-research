@@ -21,6 +21,7 @@ import {
 
 import { archiveCopy, fixtureDefaults } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
+import { ProcessingRetry } from "./processing-retry";
 import { monitorProcessingRun, shouldPollProcessing } from "./processing-state";
 import { getLocalPublicationDate } from "./publication-date";
 import type { SecReceipt } from "./sec-confirmation";
@@ -437,9 +438,22 @@ export function DocumentWorkflow({
               >
                 {processing.state}
               </span>
-              <p className="mt-3 text-sm leading-6 text-muted">
-                {processingMessage(processing)}
-              </p>
+              {processing.state === "FAILED" ? (
+                <ProcessingRetry
+                  key={processing.processing_run_id}
+                  versionId={processing.document_version_id}
+                  runId={processing.processing_run_id}
+                  fallback={processingMessage(processing)}
+                  onChange={(result) => {
+                    setProcessing(result);
+                    void monitor.current?.refresh();
+                  }}
+                />
+              ) : (
+                <p className="mt-3 text-sm leading-6 text-muted">
+                  {processingMessage(processing)}
+                </p>
+              )}
               <details className="mt-4 text-xs text-muted">
                 <summary className="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-accent">
                   {archiveCopy.processing.runLabel}
