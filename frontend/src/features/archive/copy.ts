@@ -308,9 +308,7 @@ export const archiveCopy = {
     hideDocuments: "Hide documents",
     showDocuments: "Show documents",
     clearSelection: "Clear selection",
-    deleteSelected: "Delete selected",
-    deletionHint:
-      "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
+    deleteSelected: "Delete selected documents permanently",
     retryPage: "Retry loading documents",
     empty: "No documents saved yet. Choose New document to add a source.",
     unavailable:

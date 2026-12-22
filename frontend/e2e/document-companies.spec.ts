@@ -503,7 +503,10 @@ test("company and attribution searches reset while selections accumulate", async
   await expect(pat).toBeChecked();
   await expect(blue).toBeChecked();
   await expect(
-    page.getByRole("button", { name: "Delete selected", exact: true }),
+    page.getByRole("button", {
+      name: "Delete selected documents permanently",
+      exact: true,
+    }),
   ).toBeDisabled();
   await expandDocumentGroup(page, "@Pat");
   const report = page.getByRole("checkbox", {
@@ -836,6 +839,25 @@ test("refresh fills company groups across non-adjacent pages without scrolling",
         .locator("li"),
     ).toHaveCount(1);
   }
+  const toolbar = [
+    list.getByRole("checkbox", { name: "Hide unselected" }),
+    list.getByRole("button", { name: "Clear selection", exact: true }),
+    list.getByRole("heading", { name: "Documents", exact: true }),
+    ...[
+      "Refresh documents",
+      "Edit companies for selected documents",
+      "Delete selected documents permanently",
+    ].map((name) => list.getByRole("button", { name, exact: true })),
+  ];
+  const positions = () =>
+    Promise.all(toolbar.map((item) => item.boundingBox()));
+  const initial = await positions();
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  for (const item of toolbar) await expect(item).toBeInViewport({ ratio: 1 });
+  expect(await positions()).toEqual(initial);
 });
 
 test("bulk replacement preserves shared links and handles an outdated selection", async ({

@@ -23,6 +23,7 @@ import {
 } from "@/lib/api/client";
 
 import { useConversations } from "./use-conversations";
+import { documentToolbarButton, inactiveSelection } from "./document-toolbar";
 import { ConversationList } from "./conversation-list";
 import {
   acceptsRestoredDocument,
@@ -617,98 +618,99 @@ export function ArchiveResearch({
           <section
             aria-labelledby="catalog-heading"
             data-testid="documents-scroll"
-            className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 flex-1"
+            className="min-h-0 overflow-y-auto overscroll-contain scroll-pt-16 px-4 pb-5 flex-1"
           >
-            <div className="relative grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1">
-              <h2
-                id="catalog-heading"
-                className="text-base font-semibold tracking-tight text-ink"
-              >
-                {archiveCopy.catalog.heading}
-              </h2>
-              <button
-                type="button"
-                disabled={isLoading || controlsLocked}
-                onClick={() => setRefreshCount((current) => current + 1)}
-                aria-label={archiveCopy.catalog.refresh}
-                title={archiveCopy.catalog.refresh}
-                className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-              >
-                <svg
-                  aria-hidden="true"
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
-                </svg>
-              </button>
-              <BulkCompanyEditor
-                documents={companyTargets}
-                disabled={
-                  controlsLocked ||
-                  isLoading ||
-                  loadingMore ||
-                  listFailed ||
-                  !!showNextPage
-                }
-                onSaved={(changed) => {
-                  setUpdatedTitle(undefined);
-                  setCompanyChanges(changed);
-                  dispatch({
-                    type: "refresh",
-                    saved: scopeForImportRefresh(scopeState),
-                  });
-                  setRefreshCount((current) => current + 1);
-                }}
-              />
-              <DocumentDeletionPanel
-                documents={deletionDocuments}
-                disabled={
-                  isLoading || failed || isResearching || selectingGroup
-                }
-                onBusyChange={setIsDeleting}
-                onArchiveChanged={() => {
-                  // Purging opens a blank chat and reloads the catalog. Never widen
-                  // the deleted selection to an archive-wide search implicitly.
-                  chat.purge();
-                  dispatch({ type: "scope", scope: "SELECTED" });
-                }}
-              />
-            </div>
-            <div className="mt-2 flex items-center gap-2 whitespace-nowrap text-xs leading-5">
-              {(selection.scope === "SELECTED" || filterSelection) && (
-                <button
-                  type="button"
-                  disabled={
-                    controlsLocked || displayedSelection.documents.length === 0
-                  }
-                  onClick={() => dispatch({ type: "clear-selection" })}
-                  className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle"
-                >
-                  {archiveCopy.catalog.clearSelection}
-                </button>
+            <DocumentDeletionPanel
+              documents={deletionDocuments}
+              disabled={isLoading || failed || isResearching || selectingGroup}
+              onBusyChange={setIsDeleting}
+              onArchiveChanged={() => {
+                // Purging opens a blank chat and reloads the catalog. Never widen
+                // the deleted selection to an archive-wide search implicitly.
+                chat.purge();
+                dispatch({ type: "scope", scope: "SELECTED" });
+              }}
+              toolbar={(deleteButton) => (
+                <div className="sticky top-0 z-20 grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1 bg-surface">
+                  <h2
+                    id="catalog-heading"
+                    className="text-base font-semibold tracking-tight text-ink"
+                  >
+                    {archiveCopy.catalog.heading}
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={isLoading || controlsLocked}
+                    onClick={() => setRefreshCount((current) => current + 1)}
+                    aria-label={archiveCopy.catalog.refresh}
+                    title={archiveCopy.catalog.refresh}
+                    className={documentToolbarButton}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="17"
+                      height="17"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
+                    </svg>
+                  </button>
+                  <BulkCompanyEditor
+                    documents={companyTargets}
+                    disabled={
+                      controlsLocked ||
+                      isLoading ||
+                      loadingMore ||
+                      listFailed ||
+                      !!showNextPage
+                    }
+                    onSaved={(changed) => {
+                      setUpdatedTitle(undefined);
+                      setCompanyChanges(changed);
+                      dispatch({
+                        type: "refresh",
+                        saved: scopeForImportRefresh(scopeState),
+                      });
+                      setRefreshCount((current) => current + 1);
+                    }}
+                  />
+                  {deleteButton}
+
+                  <div className="col-span-full mt-2 flex items-center gap-2 whitespace-nowrap text-xs leading-5">
+                    <button
+                      type="button"
+                      disabled={
+                        controlsLocked ||
+                        displayedSelection.documents.length === 0
+                      }
+                      onClick={() => dispatch({ type: "clear-selection" })}
+                      className={`font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle disabled:no-underline disabled:cursor-not-allowed ${inactiveSelection}`}
+                    >
+                      {archiveCopy.catalog.clearSelection}
+                    </button>
+                    <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-accent"
+                        checked={hideUnselected}
+                        onChange={(event) =>
+                          dispatch({
+                            type: "visibility",
+                            hide: event.currentTarget.checked,
+                          })
+                        }
+                      />
+                      {archiveCopy.catalog.hideUnselected}
+                    </label>
+                  </div>
+                </div>
               )}
-              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  checked={hideUnselected}
-                  onChange={(event) =>
-                    dispatch({
-                      type: "visibility",
-                      hide: event.currentTarget.checked,
-                    })
-                  }
-                />
-                {archiveCopy.catalog.hideUnselected}
-              </label>
-            </div>
+            />
             <fieldset className="min-w-0 w-full" disabled={controlsLocked}>
               <legend className="sr-only">{archiveCopy.catalog.heading}</legend>
 

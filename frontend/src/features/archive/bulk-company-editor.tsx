@@ -7,6 +7,7 @@ import {
   COMPANY_ASSIGNMENT_LIMIT,
   type DocumentCatalogEntry,
 } from "@/lib/api/client";
+import { documentToolbarButton, inactiveSelection } from "./document-toolbar";
 import { CompanyChip, CompanyFields } from "./document-company-editor";
 import { useCompanySelection } from "./document-issuer-picker";
 import { DOCUMENT_SELECTION_LIMIT } from "./document-selection";
@@ -29,7 +30,7 @@ export function BulkCompanyEditor({ documents, disabled, onSaved }: Props) {
         type="button"
         aria-label={label}
         title={label}
-        className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-40"
+        className={`${documentToolbarButton} ${inactiveSelection}`}
         disabled={
           disabled ||
           tooMany ||

@@ -722,9 +722,12 @@ test.describe("M1 visible browser journey", () => {
       .getByLabel("Research question")
       .fill("What did all sources report?");
     await expect(submit).toBeEnabled();
-    await expect(
-      page.getByRole("button", { name: "Clear selection", exact: true }),
-    ).toHaveCount(0);
+    const clearSelection = page.getByRole("button", {
+      name: "Clear selection",
+      exact: true,
+    });
+    await expect(clearSelection).toBeVisible();
+    await expect(clearSelection).toBeDisabled();
     await page
       .getByRole("checkbox", {
         name: "Select document: Catalog source 1",

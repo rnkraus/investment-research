@@ -113,7 +113,11 @@ Each file has one manual attempt. After an uncertain response the panel reads st
 again and leaves any further action to the user.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
-Desktop uses independent, collapsible document and filter sidebars. On narrow screens
+Desktop uses independent, collapsible document and filter sidebars. The Documents
+heading, toolbar, **Clear selection** and **Hide unselected** stay visible while
+the list scrolls. Without a selection, Clear selection, company editing and deletion
+stay visible and disabled. Confirmation and status messages scroll with the list.
+On narrow screens
 the same controls open in drawers. The question and current result remain mounted while
 viewing a document. A PDF or pasted-text title opens its saved version in the center.
 Its menu offers a separate tab and a central editor for category, attribution and companies.
@@ -567,8 +571,9 @@ On a conflicting edit, **Reload assignments** loads the latest saved selection b
 
 ## Permanent local deletion
 
-The trash button sits beside Refresh in the Documents header. Hover over it or focus it
-to read what permanent deletion removes, even with no selection. Escape hides the hint. Collapsing the sidebar also hides its controls
+The trash button in the Documents header shows **Delete selected documents permanently**
+on hover or keyboard focus, even with no selection. Escape hides the hint.
+Collapsing the sidebar also hides its controls
 without cancelling accepted cleanup; reopening restores its tracked status. All-source scope,
 empty selection, failed catalog reads, and ongoing research disable deletion. A second explicit
 confirmation lists the frozen selection and explains irreversible source/dependent-answer removal
