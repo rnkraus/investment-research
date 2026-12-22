@@ -38,6 +38,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/reprocess": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Preview Html Upgrade
+         * @description Inspect one searchable SEC HTML version without queueing or reserving funds.
+         */
+        readonly get: operations["preview_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_get"];
+        readonly put?: never;
+        /**
+         * Confirm Html Upgrade
+         * @description Queue only the confirmed parser upgrade, preserving the active search version.
+         */
+        readonly post: operations["confirm_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/sec/companies/resolve": {
         readonly parameters: {
             readonly query?: never;
@@ -195,6 +219,21 @@ export interface components {
              */
             readonly status: "AMBIGUOUS";
         };
+        /** ConfirmHtmlUpgrade */
+        readonly ConfirmHtmlUpgrade: {
+            /** Expected Parser */
+            readonly expected_parser: string;
+            /**
+             * Expected Run
+             * Format: uuid
+             */
+            readonly expected_run: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+        };
         /**
          * ErrorCode
          * @description Stable public error categories without internal details.
@@ -328,6 +367,59 @@ export interface components {
         readonly HTTPValidationError: {
             /** Detail */
             readonly detail?: readonly components["schemas"]["ValidationError"][];
+        };
+        /** HtmlUpgradeAccepted */
+        readonly HtmlUpgradeAccepted: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+        };
+        /** HtmlUpgradePreview */
+        readonly HtmlUpgradePreview: {
+            /**
+             * Active Run Id
+             * Format: uuid
+             */
+            readonly active_run_id: string;
+            /** Can Submit */
+            readonly can_submit: boolean;
+            /** Current Parser */
+            readonly current_parser: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Monthly Limit Micro Usd */
+            readonly monthly_limit_micro_usd: number;
+            /** Original Bytes */
+            readonly original_bytes: number;
+            /** Pending Run Id */
+            readonly pending_run_id: string | null;
+            /** Preview Cost Micro Usd */
+            readonly preview_cost_micro_usd: number;
+            /** Published Blocks */
+            readonly published_blocks: number;
+            /** Remaining Micro Usd */
+            readonly remaining_micro_usd: number;
+            /** Target Parser */
+            readonly target_parser: string;
+            /** Upgrade Available */
+            readonly upgrade_available: boolean;
+            /** Withheld Blocks */
+            readonly withheld_blocks: number;
         };
         /**
          * ProcessingState
@@ -856,6 +948,72 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly preview_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HtmlUpgradePreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly confirm_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmHtmlUpgrade"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HtmlUpgradeAccepted"];
                 };
             };
             /** @description Validation Error */

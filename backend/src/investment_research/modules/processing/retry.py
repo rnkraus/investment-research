@@ -13,6 +13,7 @@ from investment_research.modules.delivery.domain import (
     outbox_event_id,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.application import ProviderBudgetPolicy
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
     ProcessingRunConflictError,
@@ -38,6 +39,21 @@ class ProcessingRecovery(BaseModel):
 
 
 class ProcessingRecoveryService(Protocol):
+    def preview_html(
+        self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
+    ) -> dict[str, str | int | bool]: ...
+
+    def queue_html(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        budget: ProviderBudgetPolicy,
+        *,
+        expected_run: UUID,
+        request_id: UUID,
+        expected_parser: str,
+    ) -> UUID: ...
+
     def inspect(self, context: WorkspaceContext, version: UUID) -> ProcessingRecovery: ...
 
     def submit(

@@ -24,7 +24,7 @@ REQUEST_ID_HEADER = b"x-request-id"
 
 def _private_json_method(path: str) -> str | None:
     path = path.rstrip("/")
-    if re.fullmatch(r"/api/v1/processing-runs/by-version/[^/]+/retry", path):
+    if re.fullmatch(r"/api/v1/processing-runs/by-version/[^/]+/(?:retry|reprocess)", path):
         return "POST"
     if path.startswith("/api/v1/sec/"):
         return "POST"

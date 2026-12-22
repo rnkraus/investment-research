@@ -275,6 +275,15 @@ def test_failed_embedding_retry(
         recovery.queue_html(
             context, version, ProviderBudgetPolicy(0), expected_run=predecessor, request_id=uuid4()
         )
+    with pytest.raises(ProcessingRunConflictError):
+        recovery.queue_html(
+            context,
+            version,
+            budget,
+            expected_run=predecessor,
+            request_id=uuid4(),
+            expected_parser="stale-version",
+        )
     for fail in (True, False):
         key = uuid4()
         with ThreadPoolExecutor(max_workers=2) as pool:

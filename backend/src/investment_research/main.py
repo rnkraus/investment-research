@@ -26,6 +26,7 @@ from investment_research.api.routes.document_deletions import router as document
 from investment_research.api.routes.documents import router as documents_router
 from investment_research.api.routes.evidence import router as evidence_router
 from investment_research.api.routes.health import router as health_router
+from investment_research.api.routes.processing import html_router
 from investment_research.api.routes.processing import router as processing_router
 from investment_research.api.routes.research import router as research_router
 from investment_research.api.routes.sec import router as sec_router
@@ -88,6 +89,7 @@ def create_app(
             resolved_settings
         ):
             application.include_router(create_sec_evidence_router())
+            application.include_router(html_router)
     install_openapi(application)
     application.add_middleware(
         RequestBodyLimitMiddleware,

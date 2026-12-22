@@ -20,6 +20,34 @@
         "title": "AmbiguousIssuer",
         "type": "object"
       },
+      "ConfirmHtmlUpgrade": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_parser": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Parser",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_run",
+          "expected_parser",
+          "request_id"
+        ],
+        "title": "ConfirmHtmlUpgrade",
+        "type": "object"
+      },
       "ErrorCode": {
         "description": "Stable public error categories without internal details.",
         "enum": [
@@ -345,6 +373,124 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HtmlUpgradeAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "request_id"
+        ],
+        "title": "HtmlUpgradeAccepted",
+        "type": "object"
+      },
+      "HtmlUpgradePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "active_run_id": {
+            "format": "uuid",
+            "title": "Active Run Id",
+            "type": "string"
+          },
+          "can_submit": {
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "current_parser": {
+            "title": "Current Parser",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "monthly_limit_micro_usd": {
+            "minimum": 0.0,
+            "title": "Monthly Limit Micro Usd",
+            "type": "integer"
+          },
+          "original_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Original Bytes",
+            "type": "integer"
+          },
+          "pending_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Run Id"
+          },
+          "preview_cost_micro_usd": {
+            "maximum": 0.0,
+            "minimum": 0.0,
+            "title": "Preview Cost Micro Usd",
+            "type": "integer"
+          },
+          "published_blocks": {
+            "minimum": 0.0,
+            "title": "Published Blocks",
+            "type": "integer"
+          },
+          "remaining_micro_usd": {
+            "minimum": 0.0,
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "target_parser": {
+            "title": "Target Parser",
+            "type": "string"
+          },
+          "upgrade_available": {
+            "title": "Upgrade Available",
+            "type": "boolean"
+          },
+          "withheld_blocks": {
+            "minimum": 0.0,
+            "title": "Withheld Blocks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "active_run_id",
+          "pending_run_id",
+          "current_parser",
+          "target_parser",
+          "upgrade_available",
+          "original_bytes",
+          "published_blocks",
+          "withheld_blocks",
+          "monthly_limit_micro_usd",
+          "remaining_micro_usd",
+          "preview_cost_micro_usd",
+          "can_submit"
+        ],
+        "title": "HtmlUpgradePreview",
         "type": "object"
       },
       "ProcessingState": {
@@ -1823,6 +1969,102 @@
         "summary": "Incognito",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/reprocess": {
+      "get": {
+        "description": "Inspect one searchable SEC HTML version without queueing or reserving funds.",
+        "operationId": "preview_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HtmlUpgradePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Html Upgrade",
+        "tags": [
+          "SEC HTML"
+        ]
+      },
+      "post": {
+        "description": "Queue only the confirmed parser upgrade, preserving the active search version.",
+        "operationId": "confirm_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmHtmlUpgrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HtmlUpgradeAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Html Upgrade",
+        "tags": [
+          "SEC HTML"
         ]
       }
     },

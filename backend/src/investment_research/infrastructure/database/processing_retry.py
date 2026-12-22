@@ -212,6 +212,7 @@ class PostgresProcessingRecovery:
         *,
         expected_run: UUID,
         request_id: UUID,
+        expected_parser: str | None = None,
     ) -> UUID:
         """Submit one confirmed current-version upgrade, replaying only matching intent."""
         if not self.enabled or not self.include_sec_html:
@@ -228,9 +229,15 @@ class PostgresProcessingRecovery:
                 )
             )
             if prior is not None:
-                if prior.document_version_id != version or prior.replaces_run_id != expected_run:
+                if (
+                    prior.document_version_id != version
+                    or prior.replaces_run_id != expected_run
+                    or (expected_parser is not None and prior.parser_version != expected_parser)
+                ):
                     raise ProcessingRunConflictError
                 return key
+            if expected_parser is not None and expected_parser != RUN_PARSER:
+                raise ProcessingRunConflictError
             preview = self._preview(db, context, version, budget)
             now = datetime.now(UTC)
             latest = db.scalar(

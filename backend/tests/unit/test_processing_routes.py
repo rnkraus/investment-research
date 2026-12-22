@@ -230,3 +230,81 @@ def test_processing_retry_confirms_exact_attempt_and_only_returns_scoped_status(
             assert response.status_code == code and "sensitive" not in response.text
     finally:
         client.close()
+
+
+def test_html_upgrade_is_optional_scoped_and_confirmation_bound(tmp_path: Path) -> None:
+    from investment_research.modules.operations.application import ProviderBudgetPolicy
+    from investment_research.settings import SecClientSettings, SecRuntimeSettings
+
+    url = f"/api/v1/processing-runs/by-version/{DOCUMENT_VERSION_ID}/reprocess"
+    assert TestClient(create_app(ApiSettings(environment="test"))).get(url).status_code == 404
+    settings = ApiSettings(
+        environment="test",
+        processing_profile="m1",
+        sec=SecRuntimeSettings(
+            mode="test_html", client=SecClientSettings(contact_email="contract@example.test")
+        ),
+        acceptance_dense_index_path=tmp_path / "unused",
+        provider_monthly_budget_micro_usd=1000000,
+    )
+    app = create_app(settings)
+    container = Mock(settings=settings)
+    service = container.processing_recovery
+    app.dependency_overrides[get_container] = lambda: container
+    app.dependency_overrides[get_workspace_context] = make_context
+    service.preview_html.return_value = dict(
+        active_run_id=str(PROCESSING_RUN_ID),
+        pending_run_id="",
+        current_parser="old",
+        target_parser="new",
+        upgrade_available=True,
+        original_bytes=500,
+        published_blocks=12,
+        withheld_blocks=1,
+        monthly_limit_micro_usd=1000000,
+        remaining_micro_usd=900000,
+        preview_cost_micro_usd=0,
+        can_submit=True,
+    )
+    service.queue_html.return_value = UUID(int=42)
+    client = TestClient(app)
+    try:
+        preview = client.get(url)
+        assert preview.status_code == 200 and "no-store" in preview.headers["cache-control"]
+        assert preview.json()["pending_run_id"] is None
+        service.preview_html.assert_called_once_with(
+            make_context(), DOCUMENT_VERSION_ID, ProviderBudgetPolicy(1000000)
+        )
+        body = dict(
+            expected_run=str(PROCESSING_RUN_ID), expected_parser="new", request_id=str(UUID(int=20))
+        )
+        assert client.post(url, json=body | {"workspace_id": str(WORKSPACE_ID)}).status_code == 422
+        assert client.post(url, json={}).status_code == 422
+        assert (
+            client.post(url, json=body, headers={"Origin": "https://invalid.example"}).status_code
+            == 403
+        )
+        assert client.post(url, json=body | {"extra": "a" * 65536}).status_code == 413
+        service.queue_html.assert_not_called()
+        result = client.post(url, json=body)
+        assert result.status_code == 202 and result.json()["processing_run_id"] == str(UUID(int=42))
+        service.queue_html.assert_called_once_with(
+            make_context(),
+            DOCUMENT_VERSION_ID,
+            ProviderBudgetPolicy(1000000),
+            expected_run=PROCESSING_RUN_ID,
+            expected_parser="new",
+            request_id=UUID(int=20),
+        )
+        for error, code in [
+            (ProcessingRunConflictError, 409),
+            (ProcessingRunUnavailableError, 404),
+            (SQLAlchemyError, 500),
+        ]:
+            service.queue_html.side_effect = error("sensitive")
+            failure = client.post(url, json=body)
+            assert failure.status_code == code and "sensitive" not in failure.text
+        container.settings = Mock(provider_monthly_budget_micro_usd=None)
+        assert client.get(url).status_code == 404
+    finally:
+        client.close()
