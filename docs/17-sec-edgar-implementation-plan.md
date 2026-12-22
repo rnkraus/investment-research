@@ -2752,7 +2752,7 @@ uploads remain available independently of SEC discovery. See the
 
 ### 8.14.23–8.14.26 — Standard sections
 
-Classify only the last 64 published SEC HTML blocks, independently of page
+In layout v2, classify only the last 64 published SEC HTML blocks, independently of page
 size. Recognize an About heading with an adjacent self-description, explicit
 contact labels with email addresses, and legal notices with corroborating
 language. A page number can interrupt a legal sentence. Keep tables, gaps
@@ -2767,7 +2767,7 @@ same preview, budget and confirmation as a parser upgrade. No bulk rewrite.
 Existing search results retain their prior layout until successful promotion.
 
 Reading pages return a `standard_section` flag even for prior layouts.
-A page overlapping the tail verifies up to 64 additional manifest entries
+A legacy page overlapping the tail verifies up to 64 additional manifest entries
 without returning adjacent pages. Keep the cited paragraph visible even
 when collapsed. Preserve all withheld-range notices.
 
@@ -2799,6 +2799,45 @@ These categories can overlap within a document. `forecast_check` flags a
 possible projection in a filtered block. `review_only` reports documents
 without published blocks alongside their warning categories. No signal
 is a ground-truth label or permission to change indexing rules.
+
+### 8.14.26.2–8.14.26.6 — One document-wide refinement
+
+The v2 baseline covered 69 retained SEC originals (52 primary documents and
+17 exhibits). Of these, 63 published 144,836 blocks in total. Five documents
+had exclusions (eight About, five legal and two contact blocks). Seven of
+nine About candidates in the expanded exhibit set occurred before the tail.
+
+Use [layout v3](adr/0025-sec-html-chunk-mapping.md#document-wide-standard-sections-in-v3)
+for new SEC HTML runs. Check whole paragraphs including continuations.
+Require adjacent descriptive language after About, a labeled email for contacts,
+and legal language with a notice or explicit introduction for disclaimers.
+Keep uncertain passages, tables, gaps and possible forecasts. Quoted terms
+in a legal glossary alone do not constitute a forecast. A heading does not
+hide everything that follows. These English rules may miss mixed sections.
+PDFs, pasted text, profile creation and automatic reprocessing are out of scope.
+
+### 8.14.27 — Diagnose review-only filings
+
+The baseline had six review-only documents with `unsupported_css`. One also
+reported `mostly_excluded`. The parser can consolidate local warnings into
+`unsupported_css` on global review. Therefore the warning alone cannot
+identify a CSS property or establish that a document is safe to release.
+
+After rebuilding the parser image, run the approved `--section-quality`
+command above once for both manifests. Compare `affected_v2` and
+`affected_v3`, per-category `*_v2_blocks` and `*_v3_blocks` on identical
+published text. Check the published total, review counts and `forecast_check`
+before acceptance. Only review-only documents contribute `css_*` categories.
+Each category counts documents, not elements. Multiple causes may overlap.
+Keep review decisions unchanged. Investigate differences before release.
+
+### 8.15 — Desktop gate
+
+Run `pnpm check:full` with Docker available, including PostgreSQL, the
+isolated parser and the synthetic M1 browser suite. Verify the SEC dialog
+preserves PDF and paste drafts, and the reader toggles standard sections
+without losing withheld notices. Check the cross-page PostgreSQL case and
+the v2/v3 corpus comparison above. Do not advance to Step 9 on partial checks.
 
 ### Implementation order and gates
 

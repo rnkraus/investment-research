@@ -11,7 +11,6 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from investment_research.modules.processing.html_sections import TAIL_BLOCKS
 from investment_research.modules.sec.contracts import SecResolvedDocument, normalize_cik
 from investment_research.modules.sec.html_transfer import (
     MAX_HTML,
@@ -90,17 +89,30 @@ request=ExtractRequest.create(len(body),sha256(body).hexdigest(),MAX_HTML,200000
 result=ExtractionResult.checked(extract_original(body,request),request)
 """
 
+# Observe CSS categories before conversion to the wire format drops them.
+# This runs only inside the disposable offline QA process.
 SECTION_BASE = (
-    EXTRACTION_CHILD
+    """
+from investment_research.infrastructure.parsing import sec_html
+css = set()
+extract = sec_html.extract_html
+def observe(*args, **kwargs):
+    output = extract(*args, **kwargs)
+    css.update(dict(output.diagnostics.css_reasons))
+    return output
+sec_html.extract_html = observe
+"""
+    + EXTRACTION_CHILD
     + """
 from collections import Counter
 from investment_research.modules.processing.html_sections import (
-    TAIL_BLOCKS, SectionBlock, standard_sections
+    TAIL_BLOCKS, SectionBlock, document_sections, standard_sections
 )
 blocks=result.publishable_blocks
-sections=standard_sections([
-    SectionBlock(b.ordinal,b.text,b.kind,b.continues_paragraph) for b in blocks[-TAIL_BLOCKS:]
-])
+inputs=[
+    SectionBlock(b.ordinal,b.text,b.kind,b.continues_paragraph) for b in blocks
+]
+sections=document_sections(inputs)
 counts=Counter(sections.values())
 """
 )
@@ -135,7 +147,17 @@ forecast = re.compile(
     r"|\b(?:outlook|guidance) (?:for|is|of)\b"
 )
 flags = {"review_only": int(result.status == "REVIEW_REQUIRED"), "published": len(blocks)}
+baseline = standard_sections(inputs)
+if blocks and len(sections) >= len(blocks):
+    raise ValueError("Invalid footer coverage")
+for name in signals:
+    flags[name+"_v2_blocks"] = sum(label == name for label in baseline.values())
+    flags[name+"_v3_blocks"] = counts[name]
+flags["affected_v2"] = int(bool(baseline))
+flags["affected_v3"] = int(bool(sections))
 if flags["review_only"]:
+    for reason in css:
+        flags["css_" + reason] = 1
     for reason in result.diagnostics.warnings:
         flags["review_" + reason] = 1
 for i,b in enumerate(blocks):
@@ -550,7 +572,7 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
     """Replay approved originals inside the isolated parser. Export counts only."""
     from collections import Counter
 
-    from scripts.sec_reference_metrics import WARNINGS
+    from scripts.sec_reference_metrics import CSS_REASONS, WARNINGS
 
     verify(directory)
 
@@ -562,7 +584,8 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             for name in ("about", "contact", "disclaimer")
             for metric in ("filtered", "candidate", "matched", "early", "table", "tail")
         }
-        | {"forecast_check", "review_only"}
+        | {"forecast_check", "review_only", "affected_v2", "affected_v3"}
+        | {"css_" + key for key in CSS_REASONS}
         | {"review_" + key for key in WARNINGS}
     )
     for entry in json.loads((directory / "manifest.json").read_bytes())["entries"]:
@@ -580,8 +603,15 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
         if quality:
             flags = inspect_html(body, len(body), quality=True).copy()
             count = flags.pop("published", None)
+            totals = {
+                name + "_" + version + "_blocks": flags.pop(name + "_" + version + "_blocks", 0)
+                for name in ("about", "contact", "disclaimer")
+                for version in ("v2", "v3")
+            }
             if (
                 type(count) is not int
+                or any(type(n) is not int or not 0 <= n <= count for n in totals.values())
+                or sum(n for k, n in totals.items() if "_v3_" in k) >= max(1, count)
                 or not 0 <= count <= 100000
                 or not set(flags) <= allowed
                 or any(type(n) is not int or n not in (0, 1) for n in flags.values())
@@ -591,6 +621,7 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             group = "exhibits" if target.document.document_type.startswith("EX-") else "primary"
             counters = groups.setdefault(group, Counter())
             counters.update(flags)
+            counters.update({k: v for k, v in totals.items() if v})
             counters.update(documents=1, published=count)
             continue
         report = inspect_html(body, len(body), sections=True)
@@ -600,7 +631,7 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             raise ValueError("Unexpected section counters")
         published = report["published"]
         excluded = report["about"] + report["contact"] + report["disclaimer"]
-        if (excluded and excluded >= published) or excluded > TAIL_BLOCKS:
+        if excluded and excluded >= published:
             raise ValueError("Invalid footer coverage")
         total.update(report)
         total["documents"] += 1

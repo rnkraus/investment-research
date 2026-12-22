@@ -194,3 +194,27 @@ def test_quality_summary_rejects_unexpected_output(
         parser.return_value = dict(published=0, review_only=1) | bad
         with pytest.raises(ValueError, match="Invalid quality metrics"):
             corpus.audit_sections(tmp_path, quality=True)
+
+
+def test_quality_compares_same_blocks_and_reports_only_css_categories() -> None:
+    import subprocess
+    import sys
+
+    def metrics(html: bytes) -> dict[str, int]:
+        child = subprocess.run(
+            [sys.executable, "-B", "-c", corpus.QUALITY_CHILD],
+            input=b"<html><body>" + html + b"</body></html>",
+            capture_output=True,
+            check=True,
+            timeout=20,
+        )
+        report: dict[str, int] = json.loads(child.stdout)
+        return report
+
+    data = metrics(b"<p>About Example</p><p>Example develops systems.</p>" + b"<p>Revenue</p>" * 70)
+    assert data["about_v2_blocks"] == 0
+    assert data["about_v3_blocks"] == 2
+    assert data["affected_v3"] == 1
+    review = metrics(b'<p style="filter:blur(2px)">Sensitive</p>')
+    assert review["css_filter"] == review["review_only"] == 1
+    assert review["published"] == review["affected_v3"] == 0
