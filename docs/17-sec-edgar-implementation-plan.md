@@ -2672,6 +2672,25 @@ outputs and do not establish browser visibility or financial correctness.
 The simulation above describes v3.9 only. Current audits already include
 the rules and count no further recoveries from those two choices.
 
+### 8.14.17 — Confirm upgrades in document details
+
+For searchable SEC HTML with the HTML research capability, **Preview
+reprocessing** reads `GET /api/v1/processing-runs/by-version/{version_id}/reprocess`.
+Show stored and target parser versions, current published and withheld
+block counts and remaining monthly budget. Preview is free and does not
+predict new coverage or final cost. Current, pending and exhausted-budget
+states cannot submit. Cancel without a write.
+
+Only **Confirm reprocessing** sends a POST to the same route. Bind the
+caller-generated request UUID to the active run, version and expected
+parser. A stale target requires a fresh preview. Apply the same workspace,
+source, budget, delivery and promotion rules as 8.14.15. After a response
+or connection loss read the preview again. Poll only while a replacement
+is pending. Never automatically repeat a POST or replace the active status
+with an in-progress or failed candidate. Reopen the preview to resume
+tracking after navigation. Browser checks use synthetic documents and
+intercepted requests.
+
 ### 8.14.18 — SEC Reading View (planned)
 
 Open the current processed SEC HTML document from the archive and navigate
@@ -2716,7 +2735,7 @@ external resources, images, OCR and original-file downloads remain excluded.
 | 8.14.14 | Offline simulation | Bound model input and replay only fixed categories without publication. |
 | 8.14.15 | Local single-version upgrade | Verify replay, isolation, failed indexing, atomic promotion and saved citations. |
 | 8.14.16 | Lifted marks and ordinal suffixes | Preserve exact text, exclusions and historical references. |
-| 8.14.17 | Planned reprocessing controls | Preview one document and require confirmation before queuing it. |
+| 8.14.17 | Document reprocessing controls | Preview one document and require confirmation before queuing it. |
 | 8.14.18 | Planned SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 

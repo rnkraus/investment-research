@@ -1,7 +1,8 @@
 import type { components } from "./generated/sec-schema";
-import { isUuid } from "./response-guards.ts";
+import { isUuid, isRecord } from "./response-guards.ts";
 import {
   isLimits,
+  isUpgradePreview,
   isArchiveCompanies,
   isGroupChoice,
   isResolution,
@@ -20,6 +21,11 @@ import {
 } from "./transport.ts";
 
 export type SecSchema = components["schemas"];
+
+function upgradePath(version: string) {
+  if (!isUuid(version)) throw new ApiProtocolError();
+  return "/api/v1/processing-runs/by-version/" + version + "/reprocess";
+}
 
 function importPath(id: string) {
   if (!isUuid(id)) throw new ApiProtocolError("Invalid SEC import ID.");
@@ -116,6 +122,50 @@ export function secApi(send: FetchImplementation) {
   }
 
   return {
+    async previewUpgrade(version: string, signal?: AbortSignal) {
+      return requestJson(
+        send,
+        upgradePath(version),
+        (value) => isUpgradePreview(value, version),
+        { signal, cache: "no-store", mode: "same-origin", method: "GET" },
+      );
+    },
+    async confirmUpgrade(
+      view: SecSchema["HtmlUpgradePreview"],
+      requestId: string,
+      signal?: AbortSignal,
+    ) {
+      const version = view.document_version_id;
+      if (
+        !isUpgradePreview(view, version) ||
+        !view.can_submit ||
+        !isUuid(requestId)
+      )
+        throw new ApiProtocolError();
+      const command: SecSchema["ConfirmHtmlUpgrade"] = {
+        expected_run: view.active_run_id,
+        expected_parser: view.target_parser,
+        request_id: requestId,
+      };
+      return requestJson(
+        send,
+        upgradePath(version),
+        (v): v is SecSchema["HtmlUpgradeAccepted"] =>
+          isRecord(v) &&
+          v.document_version_id === version &&
+          v.request_id === requestId &&
+          isUuid(v.processing_run_id) &&
+          v.processing_run_id !== view.active_run_id,
+        {
+          signal,
+          cache: "no-store",
+          mode: "same-origin",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(command),
+        },
+      );
+    },
     async limits(signal?: AbortSignal) {
       try {
         return await request("/limits", isLimits, signal);

@@ -315,3 +315,53 @@ test("cancelled calls reject stale success even if the transport ignores cancell
   await assert.rejects(sec.limits(controller.signal), { name: "AbortError" });
   assert.equal(calls.length, 1);
 });
+
+test("SEC upgrades bind the confirmation to the preview and reject mismatched receipts", async () => {
+  const key = "30000000-0000-4000-8000-000000000003";
+  const preview = {
+    document_version_id: id,
+    active_run_id: other,
+    pending_run_id: null,
+    current_parser: "old",
+    target_parser: "new",
+    upgrade_available: true,
+    original_bytes: 100,
+    published_blocks: 12,
+    withheld_blocks: 2,
+    monthly_limit_micro_usd: 5000000,
+    remaining_micro_usd: 1000000,
+    preview_cost_micro_usd: 0,
+    can_submit: true,
+  };
+  const receipt = {
+    document_version_id: id,
+    processing_run_id: "40000000-0000-4000-8000-000000000004",
+    request_id: key,
+  };
+  const { sec, calls } = mock(
+    preview,
+    receipt,
+    { ...receipt, request_id: other },
+    { ...preview, document_version_id: other },
+    { ...preview, remaining_micro_usd: 0 },
+    { ...preview, preview_cost_micro_usd: 1 },
+  );
+  const view = await sec.previewUpgrade(id);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].method, "GET");
+  assert.deepEqual(await sec.confirmUpgrade(view, key), receipt);
+  assert.deepEqual(calls[1], {
+    path: "/api/v1/processing-runs/by-version/" + id + "/reprocess",
+    method: "POST",
+    body: { expected_run: other, expected_parser: "new", request_id: key },
+  });
+  await assert.rejects(sec.confirmUpgrade(view, key), ApiProtocolError);
+  for (let i = 0; i < 3; i++)
+    await assert.rejects(sec.previewUpgrade(id), ApiProtocolError);
+  await assert.rejects(
+    sec.confirmUpgrade({ ...view, pending_run_id: key }, key),
+    ApiProtocolError,
+  );
+  await assert.rejects(sec.previewUpgrade("../other"), ApiProtocolError);
+  assert.equal(calls.length, 6);
+});

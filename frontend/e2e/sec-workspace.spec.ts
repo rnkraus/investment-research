@@ -373,6 +373,86 @@ test.describe("SEC discovery", () => {
       error_summary: null,
     },
   };
+  test("SEC reprocessing requires confirmation, recovers a lost reply and keeps search available", async ({
+    page,
+  }) => {
+    const active = htmlEntry.processing.processing_run_id;
+    const next = "40000000-0000-4000-8000-000000000099";
+    let posts = 0,
+      finished = false,
+      budget = 0;
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [{ ...htmlEntry, html_chat_enabled: true }],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route(
+      "/api/v1/processing-runs/by-version/" +
+        htmlEntry.document_version_id +
+        "/reprocess",
+      (route) => {
+        if (route.request().method() === "POST") {
+          expect(route.request().postDataJSON()).toEqual({
+            expected_run: active,
+            expected_parser: "v3.10",
+            request_id: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          });
+          posts++;
+          return route.abort("failed");
+        }
+        return route.fulfill({
+          json: {
+            document_version_id: htmlEntry.document_version_id,
+            active_run_id: finished ? next : active,
+            pending_run_id: posts && !finished ? next : null,
+            current_parser: finished ? "v3.10" : "v3.9",
+            target_parser: "v3.10",
+            upgrade_available: !finished,
+            original_bytes: 1200,
+            published_blocks: 42,
+            withheld_blocks: 2,
+            monthly_limit_micro_usd: 2000000,
+            remaining_micro_usd: budget,
+            preview_cost_micro_usd: 0,
+            can_submit: budget > 0 && !posts,
+          },
+        });
+      },
+    );
+    await page.reload();
+    await expandDocumentGroup(page);
+    await page
+      .getByRole("button", { name: "Synthetic filing", exact: true })
+      .click();
+    const info = page.getByTestId("document-info");
+    const open = info.getByRole("button", { name: "Preview reprocessing" });
+    const confirm = info.getByRole("button", { name: "Confirm reprocessing" });
+    await open.click();
+    await expect(info).toContainText("No monthly budget remaining");
+    await expect(confirm).toHaveCount(0);
+    await info.getByRole("button", { name: "Close", exact: true }).click();
+    budget = 1000000;
+    await open.click();
+    await expect(info).toContainText("42 published");
+    await expect(info).toContainText("Embedding charges may apply");
+    await info.getByRole("button", { name: "Cancel", exact: true }).click();
+    await open.click();
+    await expect(confirm).toBeEnabled();
+    expect(posts).toBe(0);
+    await confirm.click();
+    await expect(info).toContainText("Reprocessing in progress");
+    await expect(info).toContainText("Searchable");
+    await expect(confirm).toHaveCount(0);
+    finished = true;
+    await expect(info).toContainText("Reprocessing complete");
+    await expect(info).toContainText("already uses the latest parser");
+    expect(posts).toBe(1);
+  });
+
   const note = {
     ...htmlEntry,
     document_id: existing.document_id,

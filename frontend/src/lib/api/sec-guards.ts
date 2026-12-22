@@ -436,3 +436,38 @@ export function isImportStatus(
   }
   return Object.values(countKeys).every((key) => remaining[key] === 0);
 }
+
+export function isUpgradePreview(
+  value: unknown,
+  version: string,
+): value is Schema["HtmlUpgradePreview"] {
+  if (
+    !isRecord(value) ||
+    value.document_version_id !== version ||
+    !isUuid(value.active_run_id) ||
+    !(
+      value.pending_run_id === null ||
+      (isUuid(value.pending_run_id) &&
+        value.pending_run_id !== value.active_run_id)
+    ) ||
+    !isNonEmptyString(value.current_parser) ||
+    !isNonEmptyString(value.target_parser) ||
+    value.upgrade_available !==
+      (value.current_parser !== value.target_parser) ||
+    value.preview_cost_micro_usd !== 0 ||
+    !positive(value.original_bytes) ||
+    !positive(value.published_blocks) ||
+    !isNonNegativeInteger(value.withheld_blocks) ||
+    !isNonNegativeInteger(value.monthly_limit_micro_usd) ||
+    !isNonNegativeInteger(value.remaining_micro_usd) ||
+    !Number.isSafeInteger(value.monthly_limit_micro_usd) ||
+    value.remaining_micro_usd > value.monthly_limit_micro_usd
+  )
+    return false;
+  return (
+    value.can_submit ===
+    (value.upgrade_available &&
+      value.pending_run_id === null &&
+      value.remaining_micro_usd > 0)
+  );
+}

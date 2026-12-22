@@ -113,6 +113,13 @@ can be focused or selected for chat. Mixed selections with an archive-only item
 block submission until the user changes the scope. Context and source lists display
 escaped HTML passages without original-file links.
 
+For a searchable HTML chat source, **Preview reprocessing** opens a free
+metadata check in document details. It shows the current block counts and
+remaining monthly budget. Only **Confirm reprocessing** queues an upgrade
+and may incur embedding costs. The current text stays searchable during
+indexing. Reopen the preview to check an outstanding job. The client
+reads status after uncertain delivery and never resends automatically.
+
 The [archive scope reducer](./archive-scope.ts) owns applied filters, explicit selection,
 focus and the manual visibility preference. The document list, checkboxes, focus
 eligibility and research and deletion IDs derive from this state. Picker drafts are

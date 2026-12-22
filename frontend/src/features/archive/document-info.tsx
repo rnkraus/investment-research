@@ -3,6 +3,7 @@
 import { useId, useState, useEffect, useEffectEvent } from "react";
 
 import { apiClient } from "@/lib/api/client";
+import { SecReprocessing } from "./sec-reprocessing";
 import { ProcessingRetry } from "./processing-retry";
 import { monitorStatus, shouldPollProcessing } from "./processing-state";
 import type {
@@ -97,6 +98,16 @@ export function DocumentInfo({
           ? copy.notProcessed
           : copy.statuses[processing.state]}
       </p>
+      {document.media_type === "text/html" &&
+        document.html_chat_enabled &&
+        processing?.state === "SEARCHABLE" && (
+          <SecReprocessing
+            key={version}
+            version={version}
+            run={processing.processing_run_id}
+            onChange={onProcessingChanged}
+          />
+        )}
       {processing?.state === "FAILED" && (
         <ProcessingRetry
           key={processing.processing_run_id}
