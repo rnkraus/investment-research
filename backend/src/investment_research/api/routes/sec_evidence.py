@@ -97,6 +97,7 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
 
 
 class ReadingBlock(SourceBlock):
+    standard_section: bool = False
     cell: tuple[int, int, int] | None
 
 
@@ -126,6 +127,7 @@ class SecReadingPage(StrictContract):
             previous_ordinal=data.previous_ordinal,
             blocks=[
                 ReadingBlock(
+                    standard_section=b.ordinal in data.standard_ordinals,
                     ordinal=b.ordinal,
                     kind=b.kind,
                     text=b.text,

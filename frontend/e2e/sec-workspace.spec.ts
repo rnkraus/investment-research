@@ -496,7 +496,7 @@ test.describe("SEC discovery", () => {
           parser: "sec-text-v3.10",
           page: n,
           pages: 2,
-          published_blocks: 2,
+          published_blocks: 3,
           withheld_blocks: 3,
           omitted_images: 1,
           previous_ordinal: n ? 1 : -1,
@@ -516,6 +516,18 @@ test.describe("SEC discovery", () => {
                   text: "Revenue " + "detail ".repeat(500),
                   continues_paragraph: false,
                 },
+            ...(n
+              ? [
+                  {
+                    ordinal: 4,
+                    kind: "PARAGRAPH",
+                    cell: null,
+                    text: "Revenue disclaimer",
+                    continues_paragraph: false,
+                    standard_section: true,
+                  },
+                ]
+              : []),
           ],
         },
       });
@@ -534,6 +546,15 @@ test.describe("SEC discovery", () => {
     await expect(dialog.locator("mark")).toBeInViewport();
     await expect(dialog).toContainText("Table 1 · Row 2 · Cell 3");
     await expect(dialog.getByText("1 text block omitted here")).toHaveCount(3);
+    const toggle = dialog.getByRole("checkbox", {
+      name: "Show standard sections",
+    });
+    await expect(dialog).not.toContainText("disclaimer");
+    await toggle.check();
+    await expect(dialog.getByRole("status")).toHaveText("1 of 3");
+    await expect(dialog).toContainText("disclaimer");
+    await toggle.uncheck();
+    await expect(dialog.getByRole("status")).toHaveText("1 of 2");
     await dialog.getByRole("searchbox").fill("detail Revenue");
     await expect(dialog.getByRole("status")).toHaveText("No matches");
     await page.keyboard.press("Escape");

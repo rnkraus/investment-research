@@ -8,6 +8,13 @@ export type Unit = {
   citationOffset?: number;
 };
 
+// Historical citations can target content omitted by a newer search layout.
+export function isStandardSection(unit: Unit) {
+  return (
+    unit.block.standard_section === true && unit.citationOffset === undefined
+  );
+}
+
 export function readingUnits(pages: readonly ReadingPage[], citation?: number) {
   const units: Unit[] = [];
   for (const page of pages) {

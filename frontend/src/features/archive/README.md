@@ -133,7 +133,8 @@ escaped HTML passages without original-file links.
 
 For a searchable HTML chat source, **Preview reprocessing** opens a free
 metadata check in document details. It shows the current block counts and
-remaining monthly budget. Only **Confirm reprocessing** queues an upgrade
+remaining monthly budget. A search update can exclude standard sections even
+if the parser version is unchanged. Only **Confirm reprocessing** queues an upgrade
 and may incur embedding costs. The current text stays searchable during
 indexing. Reopen the preview to check an outstanding job. The client
 reads status after uncertain delivery and never resends automatically.
@@ -676,7 +677,10 @@ saved or temporary SEC excerpt for the cited text. **Beginning** loads earlier
 pages. **Jump to citation** clears the search and restores the precise highlight.
 Scroll down to load more text. Escape closes the reader.
 
-**Find in document** loads the remaining text and searches locally. Use Enter
+**Show standard sections** appears when a loaded page contains recognized
+footer text. It reveals company descriptions, contact details and legal
+notices without changing the index. A cited paragraph stays visible.
+**Find in document** loads the remaining text and searches visible sections locally. Use Enter
 or Shift+Enter to cycle through literal, case-insensitive matches. A phrase
 can span parts of a split paragraph but cannot cross separate paragraphs,
 table cells or withheld ranges. Cell labels describe physical positions.

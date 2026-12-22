@@ -430,6 +430,11 @@
             "title": "Document Version Id",
             "type": "string"
           },
+          "layout_change": {
+            "default": false,
+            "title": "Layout Change",
+            "type": "boolean"
+          },
           "monthly_limit_micro_usd": {
             "minimum": 0.0,
             "title": "Monthly Limit Micro Usd",
@@ -558,6 +563,11 @@
             "minimum": 0.0,
             "title": "Ordinal",
             "type": "integer"
+          },
+          "standard_section": {
+            "default": false,
+            "title": "Standard Section",
+            "type": "boolean"
           },
           "text": {
             "maxLength": 4000,

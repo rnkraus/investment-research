@@ -116,3 +116,37 @@ def test_expanded_corpus_has_separate_issuer_and_accession_budget(
     corpus.save_manifest(tmp_path, report)
     with pytest.raises(RuntimeError, match="Incomplete"):
         corpus.verify(tmp_path)
+
+
+def test_footer_replay_only_releases_valid_aggregates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    parser = Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump()))
+    monkeypatch.setattr(corpus, "inspect_html", parser)
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    parser.return_value = dict(published=4, about=2, contact=0, disclaimer=0)
+    corpus.audit_sections(tmp_path)
+    assert parser.call_args.kwargs == {"sections": True}
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["about"] == 40
+    parser.return_value = dict(published=2, about=2, contact=0, disclaimer=0)
+    with pytest.raises(ValueError, match="Invalid footer coverage"):
+        corpus.audit_sections(tmp_path)
+
+
+def test_isolated_footer_command_with_synthetic_filing() -> None:
+    import subprocess
+    import sys
+
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", corpus.SECTIONS_CHILD],
+        input=(
+            b"<html><body><p>We expect strong growth next year.</p>"
+            b"<p>About Example</p><p>Example develops systems.</p>"
+            b"<p>Media: test@example.com</p></body></html>"
+        ),
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    assert json.loads(child.stdout) == dict(published=4, about=2, contact=1, disclaimer=0)

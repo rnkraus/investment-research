@@ -33,6 +33,7 @@ from investment_research.modules.processing.application import (
     html_processing_profile,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, READABLE_CONFIGS
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -107,7 +108,7 @@ def _review(db: Session, run: ProcessingRun, record: SecHtmlExtractionRow) -> tu
     eligible = (
         run.parser_version == CSS_RETRY_RUN_PARSER
         and run.chunker_version == profile.chunker_version
-        and run.chunking_config_version == profile.chunking_config_version
+        and run.chunking_config_version in READABLE_CONFIGS
         and "unsupported_css" in warnings
         and set(warnings)
         <= {
@@ -314,12 +315,17 @@ class PostgresProcessingRecovery:
             )
             .limit(1)
         )
+        if run.chunking_config_version not in READABLE_CONFIGS:
+            raise ProcessingRunUnavailableError
+        layout_change = run.chunking_config_version != HTML_CHUNK_CONFIG
+        upgrade = run.parser_version != RUN_PARSER or layout_change
         return dict(
+            layout_change=layout_change,
             active_run_id=str(run.id),
             pending_run_id=str(pending) if pending else "",
             current_parser=run.parser_version,
             target_parser=RUN_PARSER,
-            upgrade_available=run.parser_version != RUN_PARSER,
+            upgrade_available=upgrade,
             original_bytes=original.byte_size,
             published_blocks=summary.block_count,
             withheld_blocks=summary.withheld_blocks,
@@ -329,7 +335,7 @@ class PostgresProcessingRecovery:
             ),
             preview_cost_micro_usd=0,
             can_submit=pending is None
-            and run.parser_version != RUN_PARSER
+            and upgrade
             and usage.accounted_cost_micro_usd < budget.monthly_limit_micro_usd,
         )
 

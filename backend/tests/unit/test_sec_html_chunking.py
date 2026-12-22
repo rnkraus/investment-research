@@ -101,3 +101,48 @@ def test_replay_rejects_misbound_identical_text(corruption: str) -> None:
         chunk.text = "same same"
     with pytest.raises(SecSourceUnavailableError):
         _verify(db, batch, plans)
+
+
+def test_standard_sections_preserve_outlook_and_break_chunks() -> None:
+    texts = [
+        "We expect to open a second site in October.",
+        "About TeraWulf",
+        "TeraWulf develops infrastructure and operates the Lake Mariner campus.",
+        "Forward-Looking Statements",
+        "This press release contains forward-looking statements within the meaning of the Act.",
+        "2",
+        "Actual results may differ materially from those expressed.",
+        "Investors: investors@example.com",
+        "Media: media@example.com",
+        "We expect revenue of $500 million next year.",
+    ]
+    blocks = tuple(make(i, text) for i, text in enumerate(texts))
+    source = HtmlProcessingInput((blocks,), (), 0)
+    chunks = build_html_chunks(source)
+    assert [c.text for c in chunks] == [texts[0], texts[-1]]
+    assert [c.members[0].block_id for c in chunks] == [blocks[0].block.id, blocks[-1].block.id]
+
+
+def test_old_profile_keeps_exact_layout_and_new_profile_respects_gaps() -> None:
+    from investment_research.modules.processing.html_chunking import LEGACY_HTML_CHUNK_CONFIG
+
+    group = (make(0, "News"), make(1, "About Example"), make(2, "Example develops systems."))
+    source = HtmlProcessingInput((group,), (), 0)
+    assert build_html_chunks(source)[0].text == "News"
+    old = build_html_chunks(source, config=LEGACY_HTML_CHUNK_CONFIG)
+    assert old[0].text == "News\nAbout Example\nExample develops systems."
+    broken = HtmlProcessingInput((group[:2], (make(3, group[2].block.text),)), (2,), 0)
+    assert len(build_html_chunks(broken)) == 2
+    assert build_html_chunks(broken)[0].text == "News\nAbout Example"
+
+
+def test_do_not_suppress_outlook_tables_or_unrelated_headers() -> None:
+    group = (
+        make(0, "Forward-Looking Statements"),
+        make(1, "We expect to grow despite risks and uncertainties."),
+        make(2, "About the transaction"),
+        make(3, "The board approved the proposed terms."),
+        make(4, "Media: media@example.org", column=1),
+    )
+    chunks = build_html_chunks(HtmlProcessingInput((group,), (), 0))
+    assert [m.block_id for c in chunks for m in c.members] == [b.block.id for b in group]

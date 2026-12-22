@@ -349,6 +349,10 @@ test("SEC upgrades bind the confirmation to the preview and reject mismatched re
     { ...preview, remaining_micro_usd: 0 },
     { ...preview, preview_cost_micro_usd: 1 },
   );
+  const sameParser = { ...preview, current_parser: "new", layout_change: true };
+  const upgrade = mock(sameParser, { ...sameParser, layout_change: false });
+  assert.deepEqual(await upgrade.sec.previewUpgrade(id), sameParser);
+  await assert.rejects(upgrade.sec.previewUpgrade(id), ApiProtocolError);
   const view = await sec.previewUpgrade(id);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].method, "GET");

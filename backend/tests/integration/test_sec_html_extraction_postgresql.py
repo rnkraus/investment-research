@@ -142,6 +142,8 @@ def _capture(
         else ""
     )
     extra = "<p>📊 Operating margins grew.</p>" if scenario in ("lexical", "dense") else ""
+    if scenario == "footer":
+        extra = "<p>About Example</p><p>Example develops systems.</p>"
     if scenario == "source_view":
         extra = (
             '<p style="text-indent:-9pt">withheld value</p>'

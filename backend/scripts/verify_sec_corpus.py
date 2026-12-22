@@ -11,6 +11,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
+from investment_research.modules.processing.html_sections import TAIL_BLOCKS
 from investment_research.modules.sec.contracts import SecResolvedDocument, normalize_cik
 from investment_research.modules.sec.html_transfer import (
     MAX_HTML,
@@ -77,7 +78,7 @@ print(json.dumps(dict(receipt=receipt.model_dump(),status=result.status,blocks=d
 """
 
 
-LAYOUT_CHILD = """
+EXTRACTION_CHILD = """
 import json,signal,sys
 from hashlib import sha256
 from investment_research.infrastructure.parsing.sec_html import extract_original
@@ -87,10 +88,33 @@ signal.alarm(20)
 body=sys.stdin.buffer.read(MAX_HTML+1)
 request=ExtractRequest.create(len(body),sha256(body).hexdigest(),MAX_HTML,2000000)
 result=ExtractionResult.checked(extract_original(body,request),request)
+"""
+
+SECTIONS_CHILD = (
+    EXTRACTION_CHILD
+    + """
+from collections import Counter
+from investment_research.modules.processing.html_sections import (
+    TAIL_BLOCKS, SectionBlock, standard_sections
+)
+blocks=result.publishable_blocks
+sections=standard_sections([
+    SectionBlock(b.ordinal,b.text,b.kind,b.continues_paragraph) for b in blocks[-TAIL_BLOCKS:]
+])
+counts=Counter(sections.values())
+print(json.dumps(dict(published=len(blocks),about=counts["about"],
+    contact=counts["contact"],disclaimer=counts["disclaimer"])))
+"""
+)
+
+LAYOUT_CHILD = (
+    EXTRACTION_CHILD
+    + """
 print(json.dumps(dict(parser=request.parser,status=result.status,
     blocks=[[b.ordinal,b.kind,len(b.text),b.cell,b.continues_paragraph]
             for b in result.publishable_blocks]),separators=(',',':')))
 """
+)
 
 
 ANNUAL_CHILD = """
@@ -216,6 +240,7 @@ def inspect_html(
     size: int,
     *,
     layout: bool = False,
+    sections: bool = False,
     annual: bool = False,
     census: bool = False,
     suggestions: str | None = None,
@@ -251,7 +276,9 @@ def inspect_html(
             PARSER_IMAGE,
             "-B",
             "-c",
-            ANNUAL_CHILD
+            SECTIONS_CHILD
+            if sections
+            else ANNUAL_CHILD
             if annual
             else LAYOUT_CHILD
             if layout
@@ -462,6 +489,40 @@ def verify(directory: Path) -> None:
         raise RuntimeError("Incomplete corpus")
 
 
+def audit_sections(directory: Path) -> None:
+    """Replay approved originals inside the isolated parser. Export counts only."""
+    from collections import Counter
+
+    verify(directory)
+    total: Counter[str] = Counter()
+    for entry in json.loads((directory / "manifest.json").read_bytes())["entries"]:
+        if "path" not in entry:
+            continue
+        target = SecResolvedDocument.model_validate_json(json.dumps(entry["target"]))
+        path = directory / location(
+            entry["ticker"], target, expanded=directory == EXPANDED_DIRECTORY
+        )
+        if path.resolve() != path or path.stat().st_size != target.document.size_bytes:
+            raise ValueError("Invalid corpus path or size")
+        body = path.read_bytes()
+        if sha256(body).hexdigest() != entry["receipt"]["original_sha256"]:
+            raise ValueError("Invalid original")
+        report = inspect_html(body, len(body), sections=True)
+        if set(report) != {"published", "about", "contact", "disclaimer"} or any(
+            type(n) is not int or not 0 <= n <= 100000 for n in report.values()
+        ):
+            raise ValueError("Unexpected section counters")
+        published = report["published"]
+        excluded = report["about"] + report["contact"] + report["disclaimer"]
+        if (excluded and excluded >= published) or excluded > TAIL_BLOCKS:
+            raise ValueError("Invalid footer coverage")
+        total.update(report)
+        total["documents"] += 1
+        total["review_only"] += int(not published)
+        total["affected"] += int(bool(excluded))
+    print(json.dumps(dict(total), sort_keys=True))
+
+
 def audit(directory: Path, suggestions: str | None = None) -> None:
     """Compare extraction outcomes without replacing historical expectations."""
     verify(directory)
@@ -604,6 +665,7 @@ def main() -> None:
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--live", action="store_true")
     group.add_argument("--live-annuals", action="store_true")
+    group.add_argument("--sections", action="store_true")
     group.add_argument("--audit", action="store_true")
     group.add_argument("--verify", action="store_true")
     group.add_argument("--recheck", action="store_true")
@@ -649,6 +711,9 @@ def main() -> None:
         collect(directory, producer.stdout)
         if producer.returncode:
             raise RuntimeError("Transfer failed. Do not retry automatically")
+    if args.sections:
+        audit_sections(directory)
+        return
     if args.audit:
         audit(directory, args.suggestions)
         return

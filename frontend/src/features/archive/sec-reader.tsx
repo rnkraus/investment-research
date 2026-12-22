@@ -15,7 +15,7 @@ import {
   type ReadingSource,
 } from "@/lib/api/client";
 import type { VerifiedSecSource } from "./sec-source";
-import { readingUnits, findText } from "./reading-text";
+import { readingUnits, findText, isStandardSection } from "./reading-text";
 
 type Props = { title: string; version: string } & (
   { run: string } | { view: VerifiedSecSource }
@@ -139,9 +139,18 @@ function Reader({
     observer.observe(end.current);
     return () => observer.disconnect();
   }, [later, pages, failed]);
-  const units = useMemo(
+  const [includeStandard, setIncludeStandard] = useState(false);
+  const allUnits = useMemo(
     () => readingUnits(pages, view?.block.ordinal),
     [pages, view],
+  );
+  const hasStandard = allUnits.some(isStandardSection);
+  const units = useMemo(
+    () =>
+      includeStandard
+        ? allUnits
+        : allUnits.filter((unit) => !isStandardSection(unit)),
+    [allUnits, includeStandard],
   );
   const matches = useMemo(
     () => findText(units, complete ? term : "", index),
@@ -214,6 +223,19 @@ function Reader({
           </div>
           {!failed && (
             <div className="flex flex-wrap items-center gap-2">
+              {hasStandard && (
+                <label className="flex items-center gap-2 text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={includeStandard}
+                    onChange={(event) => {
+                      setIncludeStandard(event.target.checked);
+                      setIndex(0);
+                    }}
+                  />
+                  Show standard sections
+                </label>
+              )}
               <input
                 type="search"
                 aria-label="Find in document"
@@ -316,7 +338,10 @@ function Reader({
                     : "Use Beginning to read the earlier passages."}
                 </p>
               )}
-              {units.map(({ block, text, gap, citationOffset }) => {
+              {allUnits.map((unit) => {
+                const { block, text, gap, citationOffset } = unit;
+                if (!includeStandard && isStandardSection(unit))
+                  return gap ? <Gap key={block.ordinal} size={gap} /> : null;
                 const from =
                   citationOffset !== undefined && view
                     ? citationOffset + view.anchor.before.length

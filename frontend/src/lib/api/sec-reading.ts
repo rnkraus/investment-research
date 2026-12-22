@@ -49,6 +49,8 @@ function isBlock(b: unknown): b is Block {
   return (
     isRecord(b) &&
     count(b.ordinal) &&
+    (b.standard_section === undefined ||
+      typeof b.standard_section === "boolean") &&
     typeof b.continues_paragraph === "boolean" &&
     isNonEmptyString(b.text) &&
     b.text.length <= 8000 &&
@@ -66,6 +68,7 @@ function isBlock(b: unknown): b is Block {
 
 function sameUnit(a: Block, b: Block) {
   return (
+    !!a.standard_section === !!b.standard_section &&
     a.kind === b.kind &&
     a.kind !== "HEADING" &&
     String(a.cell) === String(b.cell)

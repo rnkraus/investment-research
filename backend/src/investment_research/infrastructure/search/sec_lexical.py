@@ -15,7 +15,7 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
+from investment_research.modules.processing.html_chunking import HTML_CHUNKER, READABLE_CONFIGS
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -69,9 +69,9 @@ class SecLexicalProbe(PostgresLexicalSearch):
             ),
             ProcessingRunRow.parser_config_version == NORMALIZATION,
             ProcessingRunRow.chunker_version == HTML_CHUNKER,
-            ProcessingRunRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            ProcessingRunRow.chunking_config_version.in_(READABLE_CONFIGS),
             ChunkSetRow.chunker_version == HTML_CHUNKER,
-            ChunkSetRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            ChunkSetRow.chunking_config_version == ProcessingRunRow.chunking_config_version,
             extraction.status.in_(("SUCCESS", "SUCCESS_WITH_WARNINGS")),
             extraction.normalization_version == NORMALIZATION,
             extraction.original_sha256 == original.checksum_sha256,

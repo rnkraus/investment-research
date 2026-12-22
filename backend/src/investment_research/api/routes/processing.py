@@ -137,6 +137,7 @@ class HtmlUpgradePreview(StrictContract):
     current_parser: str
     target_parser: str
     upgrade_available: bool
+    layout_change: bool = False
     original_bytes: int = Field(gt=0)
     published_blocks: int = Field(ge=0)
     withheld_blocks: int = Field(ge=0)

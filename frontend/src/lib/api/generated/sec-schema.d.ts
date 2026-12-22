@@ -455,6 +455,11 @@ export interface components {
              * Format: uuid
              */
             readonly document_version_id: string;
+            /**
+             * Layout Change
+             * @default false
+             */
+            readonly layout_change: boolean;
             /** Monthly Limit Micro Usd */
             readonly monthly_limit_micro_usd: number;
             /** Original Bytes */
@@ -497,6 +502,11 @@ export interface components {
             readonly kind: "PARAGRAPH" | "HEADING" | "LIST_ITEM" | "TABLE";
             /** Ordinal */
             readonly ordinal: number;
+            /**
+             * Standard Section
+             * @default false
+             */
+            readonly standard_section: boolean;
             /** Text */
             readonly text: string;
         };

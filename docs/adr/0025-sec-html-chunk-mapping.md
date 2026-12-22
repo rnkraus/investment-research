@@ -17,10 +17,20 @@ duplicate search, eligibility and deletion logic.
 ## Decision for the first HTML profile
 
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
-Keep the existing single-block path for PDFs and pasted text. Register
-`sec-html-blocks-v1` as the chunker and `sec-html-2000-64-v1` as its
-configuration on new HTML runs. Never relabel a previously captured run.
+Keep the existing single-block path for PDFs and pasted text. Keep
+`sec-html-blocks-v1` as the chunker. New HTML runs use
+`sec-html-2000-64-v2` from Step 8.14.24. Existing v1 runs retain their
+original coverage and remain readable with a matching v1 chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
+
+### Standard sections in v2
+
+Classify the last 64 published blocks before packing. Exclude only identified
+company descriptions, legal notices and contact details from lexical and
+embedding input. Split at exclusions. Store the complete eligible extraction
+as before. Never apply footer detection to an individual retrieval hit.
+If no searchable blocks remain, publish no index. The versioned rules and
+limitations are in the [SEC plan](../17-sec-edgar-implementation-plan.md#8142381426--standard-sections).
 
 ### Packing
 

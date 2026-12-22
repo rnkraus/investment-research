@@ -159,7 +159,13 @@ export function SecReprocessing({
               <dd className="text-right wrap-anywhere">
                 {view.current_parser}
               </dd>
-              {view.upgrade_available && (
+              {view.layout_change && (
+                <>
+                  <dt>Search update</dt>
+                  <dd className="text-right">Exclude standard sections</dd>
+                </>
+              )}
+              {view.current_parser !== view.target_parser && (
                 <>
                   <dt>New parser</dt>
                   <dd className="text-right wrap-anywhere">

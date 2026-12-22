@@ -16,6 +16,11 @@ from investment_research.modules.documents.ports import ObjectStorage
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.processing.html_publication import verify_manifest_block
+from investment_research.modules.processing.html_sections import (
+    TAIL_BLOCKS,
+    SectionBlock,
+    standard_sections,
+)
 from investment_research.modules.processing.persistence import (
     ChunkSetRow,
     ProcessingRunRow,
@@ -46,6 +51,7 @@ class ReadingPage:
     images: int
     previous_ordinal: int
     blocks: tuple[ExtractBlock, ...]
+    standard_ordinals: frozenset[int] = frozenset()
 
 
 def read_page(
@@ -70,7 +76,12 @@ def read_page(
     start = page * PAGE_SIZE
     if not 0 <= start < count:
         raise SecSourceUnavailableError
-    selected = entries[start : start + PAGE_SIZE]
+    # Include the complete footer on either side of a page boundary. Only the
+    # requested page is returned. Never infer a section from a partial page.
+    end = min(start + PAGE_SIZE, count)
+    overlaps = end > count - TAIL_BLOCKS
+    lower = min(start, max(0, count - TAIL_BLOCKS)) if overlaps else start
+    selected = entries[lower : count if overlaps else end]
     rows = db.scalars(
         select(StructureBlockRow)
         .where(
@@ -81,11 +92,21 @@ def read_page(
             StructureBlockRow.ordinal.between(selected[0]["ordinal"], selected[-1]["ordinal"]),
         )
         .order_by(StructureBlockRow.ordinal)
-        .limit(PAGE_SIZE + 1)
+        .limit(PAGE_SIZE + TAIL_BLOCKS + 1)
     )
     blocks = tuple(
         verify_manifest_block(StructureBlock.model_validate(row, from_attributes=True), entry)
         for row, entry in zip(rows, selected, strict=True)
+    )
+    standard = (
+        standard_sections(
+            [
+                SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph)
+                for b in blocks[-TAIL_BLOCKS:]
+            ]
+        )
+        if overlaps
+        else {}
     )
     previous = entries[start - 1]["ordinal"] if start else -1
     if type(previous) is not int:
@@ -100,7 +121,8 @@ def read_page(
         summary.withheld_blocks,
         summary.omitted_images,
         previous,
-        blocks,
+        blocks[start - lower : end - lower],
+        frozenset(standard),
     )
 
 

@@ -455,8 +455,11 @@ export function isUpgradePreview(
     ) ||
     !isNonEmptyString(value.current_parser) ||
     !isNonEmptyString(value.target_parser) ||
+    (value.layout_change !== undefined &&
+      typeof value.layout_change !== "boolean") ||
     value.upgrade_available !==
-      (value.current_parser !== value.target_parser) ||
+      (value.current_parser !== value.target_parser ||
+        value.layout_change === true) ||
     value.preview_cost_micro_usd !== 0 ||
     !positive(value.original_bytes) ||
     !positive(value.published_blocks) ||

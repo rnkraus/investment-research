@@ -2750,6 +2750,38 @@ does not fetch filings or send document content. Local choices and unassigned
 uploads remain available independently of SEC discovery. See the
 [assignment contract](03-domain-model.md) for transaction boundaries.
 
+### 8.14.23–8.14.26 — Standard sections
+
+Classify only the last 64 published SEC HTML blocks, independently of page
+size. Recognize an About heading with an adjacent self-description, explicit
+contact labels with email addresses, and legal notices with corroborating
+language. A page number can interrupt a legal sentence. Keep tables, gaps
+and ambiguous passages intact. A forward-looking heading alone never
+suppresses an outlook. These are bounded English heuristics. Mixed blocks,
+inline headings, stylized or unusually long footers may be missed.
+
+Keep the immutable extraction, including the original About passage, available
+for citations. No profile is populated in this step. The [v2 layout](adr/0025-sec-html-chunk-mapping.md)
+filters before indexing. A layout-only upgrade is available through the
+same preview, budget and confirmation as a parser upgrade. No bulk rewrite.
+Existing search results retain their prior layout until successful promotion.
+
+Reading pages return a `standard_section` flag even for prior layouts.
+A page overlapping the tail verifies up to 64 additional manifest entries
+without returning adjacent pages. Keep the cited paragraph visible even
+when collapsed. Preserve all withheld-range notices.
+
+After authorization, rebuild the local parser and audit both existing
+samples without network access in the parser. Only aggregate counts leave
+the parser. The check rejects invalid counts and complete loss of a
+previously publishable document. Counts alone do not measure precision.
+
+```shell
+docker compose build parser
+uv run --directory backend --locked python -m scripts.verify_sec_corpus --sections
+uv run --directory backend --locked python -m scripts.verify_sec_corpus --sections --expanded
+```
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2781,6 +2813,10 @@ uploads remain available independently of SEC discovery. See the
 | 8.14.18 | SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
 | 8.14.20 | SEC import awareness | Verify scope, deletion, processing failure, filters, selection and refresh after capture. |
 | 8.14.22 | Optional company selection | Test shared PDF, text and edit choices, stale and foreign choices, rollback, and unavailable SEC discovery. |
+| 8.14.23 | Footer classification | Preserve genuine projections, table cells and gaps. |
+| 8.14.24 | Search layout v2 | Check lexical and embedding input, v1 compatibility and explicit upgrades. |
+| 8.14.25 | Reading controls | Check page boundaries, toggling, search and historical citations. |
+| 8.14.26 | Offline sample | Verify both retained samples and inspect section counts. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

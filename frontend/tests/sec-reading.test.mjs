@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readPage, joinPages } from "../src/lib/api/sec-reading.ts";
 import {
   readingUnits,
+  isStandardSection,
   findText,
 } from "../src/features/archive/reading-text.ts";
 import { ApiProtocolError } from "../src/lib/api/transport.ts";
@@ -59,6 +60,7 @@ test("Reading rejects mixed snapshots, incorrect pages, missing text and crossed
   assert.deepEqual(await readPage(send(first), source, signal), first);
   for (const bad of [
     { ...first, pages: 1 },
+    { ...first, blocks: [{ ...block, standard_section: "true" }] },
     { ...first, processing_run_id: reference },
     { ...first, document_version_id: reference },
     last,
@@ -108,4 +110,21 @@ test("A citation opens its own page and requires the exact anchored block", asyn
       ApiProtocolError,
     );
   }
+});
+
+test("collapsed sections keep historical citations at either end of a continuation", () => {
+  const pages = [first, last].map((page) => ({
+    ...page,
+    blocks: page.blocks.map((part) => ({
+      ...part,
+      standard_section: part.ordinal < 2,
+    })),
+  }));
+  const visible = (citation) =>
+    readingUnits(pages, citation).filter((unit) => !isStandardSection(unit));
+  assert.equal(findText(visible(), "million", 0).count, 0);
+  assert.equal(findText(visible(0), "million", 0).count, 1);
+  assert.equal(visible(0)[0].citationOffset, 0);
+  assert.equal(visible(1)[0].citationOffset, block.text.length + 1);
+  assert.equal(visible()[0].gap, 1);
 });

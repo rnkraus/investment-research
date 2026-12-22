@@ -20,6 +20,7 @@ from investment_research.modules.evidence.ports import StatementSupportEvaluator
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_chunking import (
+    LEGACY_HTML_CHUNK_CONFIG,
     HtmlChunk,
     Member,
     build_html_chunks,
@@ -156,7 +157,10 @@ def _bind_html(
         members.append(BoundMember(ordinal, mapping.chunk_start, block))
         ranges.append(Member(block.id, mapping.chunk_start, mapping.chunk_end))
     # Rebuild separators from physical coordinates and continuation flags.
-    plans = build_html_chunks(HtmlProcessingInput((tuple(blocks),), (), 0))
+    # Membership is already fixed. Never classify a single chunk as a document footer.
+    plans = build_html_chunks(
+        HtmlProcessingInput((tuple(blocks),), (), 0), config=LEGACY_HTML_CHUNK_CONFIG
+    )
     if (
         plans != (HtmlChunk(source.text, tuple(ranges)),)
         or members[0].block.id != source.structure_block_id
