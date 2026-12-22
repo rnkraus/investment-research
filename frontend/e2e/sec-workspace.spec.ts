@@ -105,6 +105,10 @@ test("SEC distinguishes unavailable delivery, disabled routes, temporary errors 
   await expect(panel.getByText(/temporarily unavailable/)).toBeVisible();
   response.json = ready;
   await refresh.click();
+  const info = panel.getByRole("button", { name: "Import information" });
+  await expect(panel.getByText("Import service ready")).toHaveCount(0);
+  await expect(panel.getByRole("tooltip")).toBeHidden();
+  await info.focus();
   await expect(panel.getByText("PDF", { exact: true })).toBeVisible();
   await expect(panel.getByText("100", { exact: true })).toBeVisible();
   await expect(panel.getByText("HTML size limit")).toBeHidden();
@@ -114,9 +118,13 @@ test("SEC distinguishes unavailable delivery, disabled routes, temporary errors 
     html_max_bytes: 4194304,
   };
   await refresh.click();
+  await info.hover();
+  await expect(panel.getByRole("tooltip")).toBeVisible();
   await expect(panel.getByText("PDF · HTML")).toBeVisible();
   await expect(panel.getByText("4,194,304 bytes")).toBeVisible();
   await expect(panel.getByText(/may incur indexing costs/)).toBeVisible();
+  await refresh.hover();
+  await expect(panel.getByRole("tooltip")).toBeHidden();
 });
 
 test("closing the panel cancels the pending check and reopening reads fresh limits", async ({
@@ -150,10 +158,14 @@ test("closing the panel cancels the pending check and reopening reads fresh limi
   await page.getByRole("button", { name: "Close import" }).click();
   pending = false;
   await open.click();
-  await expect(page.getByText("Import service ready")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Import information" }),
+  ).toBeVisible();
   unblock();
   await cancelled;
-  await expect(page.getByText("Import service ready")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "Import information" }),
+  ).toBeVisible();
 });
 
 test.describe("SEC discovery", () => {
@@ -233,6 +245,7 @@ test.describe("SEC discovery", () => {
     sequence: 1,
     filename: first.primary_document,
     importable: true,
+    archive_status: null,
     size_bytes: 1500,
   };
   const exhibit = {
@@ -278,7 +291,9 @@ test.describe("SEC discovery", () => {
       route.fulfill({ json: attachments }),
     );
     await panel.getByRole("button", { name: "Check again" }).click();
-    await expect(panel.getByText("Import service ready")).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Import information" }),
+    ).toBeVisible();
     await panel.getByLabel("Company name, ticker or CIK").fill("EX");
     await panel.getByRole("button", { name: "Search companies" }).click();
     await panel.getByText("Example Industries").click();
@@ -1569,7 +1584,9 @@ test.describe("SEC discovery", () => {
       }),
     );
     await panel.getByRole("button", { name: "Check again" }).click();
-    await expect(panel.getByText("Import service ready")).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Import information" }),
+    ).toBeVisible();
     const older = {
       ...second,
       primary_document: "quarter.htm",
@@ -1677,6 +1694,125 @@ test.describe("SEC discovery", () => {
     await expect(panel.getByText(/Selected documents/)).toHaveCount(0);
   });
 
+  test("archive badges distinguish failed processing and hide imported files without losing selections", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route("**" + limits, (route) =>
+      route.fulfill({ json: enabled }),
+    );
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await expect(
+      panel.getByRole("button", { name: "Import information" }),
+    ).toBeVisible();
+    const older = {
+      ...second,
+      primary_document: "older.htm",
+      is_selectable_for_discovery: true,
+    };
+    await page.route(search, (route) =>
+      route.fulfill({ json: { status: "complete", items: [first, older] } }),
+    );
+    let calls = 0;
+    await page.route(documents, (route) => {
+      calls++;
+      return route.fulfill({
+        json:
+          route.request().postDataJSON().accession_number ===
+          first.accession_number
+            ? [
+                { ...report, archive_status: "ARCHIVED" },
+                attachments[1],
+                { ...exhibit, archive_status: "PROCESSING_FAILED" },
+              ]
+            : [
+                {
+                  ...report,
+                  document_type: older.form,
+                  filename: "older.htm",
+                  accession_number: older.accession_number,
+                  archive_status: "ARCHIVED",
+                },
+              ],
+      });
+    });
+    await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const hide = panel.getByRole("checkbox", {
+      name: "Hide imported documents",
+    });
+    await expect(hide).not.toBeChecked();
+    const applyBox = await panel
+      .getByRole("button", { name: "Apply filters" })
+      .boundingBox();
+    const hideBox = await hide.locator("..").boundingBox();
+    expect(hideBox!.y).toBeGreaterThanOrEqual(applyBox!.y + applyBox!.height);
+    expect(hideBox!.x + hideBox!.width).toBeCloseTo(
+      applyBox!.x + applyBox!.width,
+      0,
+    );
+    const annual = panel.getByRole("button", { name: /Documents.*10-K/ });
+    await annual.click();
+    await expect(annual).toContainText("2 of 3 imported");
+    await expect(
+      panel.getByRole("img", { name: "Already in archive" }),
+    ).toHaveCount(2);
+    await expect(panel.getByTitle("Already in archive").first()).toBeVisible();
+    await expect(
+      panel.getByText("Processing failed", { exact: true }),
+    ).toBeVisible();
+    const results = panel.getByRole("checkbox", { name: /results.htm/ });
+    await results.check();
+    await hide.check();
+    await expect(
+      panel.getByText(/Filing indexes checked.*2 \/ 2/),
+    ).toBeVisible();
+    await expect(results).toBeChecked();
+    await expect(panel.getByText(older.accession_number)).toHaveCount(0);
+    await expect(
+      panel.getByRole("checkbox", { name: /slides.htm|annual.htm/ }),
+    ).toHaveCount(0);
+    const slides = panel.getByRole("button", { name: "EX-99.2", exact: true });
+    await slides.click();
+    await expect(panel.getByText(/No unimported documents/)).toBeVisible();
+    await hide.uncheck();
+    await expect(
+      panel.getByText("Processing failed", { exact: true }),
+    ).toBeVisible();
+    await slides.click();
+    await expect(
+      panel.getByRole("button", { name: /Documents.*10-Q/ }),
+    ).toContainText("All imported");
+    await annual.click();
+    await expect(results).toBeChecked();
+    expect(calls).toBe(2);
+  });
+
+  test("choosing more documents after import reads fresh archive status", async ({
+    page,
+  }) => {
+    await confirm(page);
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await expect(
+      panel.getByRole("heading", { name: "Import complete" }),
+    ).toBeVisible();
+    await page.route(documents, (route) =>
+      route.fulfill({
+        json: attachments.map((doc) =>
+          doc.sequence === 2 ? doc : { ...doc, archive_status: "ARCHIVED" },
+        ),
+      }),
+    );
+    await panel.getByRole("button", { name: "Choose more documents" }).click();
+    await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const button = panel.getByRole("button", { name: /Documents.*10-K/ });
+    await button.click();
+    await expect(button).toContainText("2 of 3 imported");
+  });
+
   test("exhibit filters show exact matches across pages and preserve the draft", async ({
     page,
   }) => {
@@ -1685,7 +1821,9 @@ test.describe("SEC discovery", () => {
       route.fulfill({ json: enabled }),
     );
     await panel.getByRole("button", { name: "Check again" }).click();
-    await expect(panel.getByText("Import service ready")).toBeVisible();
+    await expect(
+      panel.getByRole("button", { name: "Import information" }),
+    ).toBeVisible();
     const older = {
       ...second,
       primary_document: "quarter.htm",
@@ -1728,6 +1866,18 @@ test.describe("SEC discovery", () => {
     await panel.getByText("Example Industries").click();
     const one = panel.getByRole("button", { name: "EX-99.1", exact: true });
     const two = panel.getByRole("button", { name: "EX-99.2", exact: true });
+    await expect(
+      panel.getByRole("button", { name: "All documents", exact: true }),
+    ).toHaveCount(0);
+    const formBox = await panel
+      .getByRole("group", { name: "Form type" })
+      .getByText("10-K", { exact: true })
+      .boundingBox();
+    const firstBox = await one.boundingBox();
+    const secondBox = await two.boundingBox();
+    expect(firstBox!.x).toBeCloseTo(formBox!.x, 0);
+    expect(firstBox!.y).toBeGreaterThan(formBox!.y);
+    expect(secondBox!.y).toBeCloseTo(firstBox!.y, 0);
     await one.click();
     const results = panel.getByRole("checkbox", { name: /results.htm/ });
     await results.check();
@@ -1746,9 +1896,8 @@ test.describe("SEC discovery", () => {
     ).toHaveCount(2);
     await one.click();
     await expect(results).toHaveCount(0);
-    await panel
-      .getByRole("button", { name: "All documents", exact: true })
-      .click();
+    await two.click();
+    await expect(two).toHaveAttribute("aria-pressed", "false");
     await panel.getByRole("button", { name: /Documents.*10-K/ }).click();
     await expect(results).toBeChecked();
     await expect(
@@ -1838,6 +1987,18 @@ test.describe("SEC discovery", () => {
     expect(requests).toEqual([]);
     await panel.getByRole("button", { name: /Example Industries/ }).click();
     await expect(panel.getByText("2025-12-31")).toBeVisible();
+    const allForms = panel.getByRole("button", { name: "All forms" });
+    await expect(allForms).toBeEnabled();
+    await expect(allForms).toHaveAttribute("aria-pressed", "true");
+    await allForms.click();
+    await expect(panel.getByText("2025-12-31")).toBeVisible();
+    await panel.getByText("8-K", { exact: true }).first().click();
+    await expect(allForms).toHaveAttribute("aria-pressed", "false");
+    await allForms.click();
+    await expect(allForms).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      panel.getByRole("checkbox", { name: "8-K", exact: true }),
+    ).not.toBeChecked();
     for (const form of ["10-K", "10-Q", "8-K", "20-F", "6-K"])
       await expect(
         panel.getByRole("checkbox", { name: form, exact: true }),

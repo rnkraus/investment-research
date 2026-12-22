@@ -272,6 +272,9 @@ export function isDocuments(
         documentType(item.document_type) &&
         item.primary === forms.has(item.document_type) &&
         typeof item.importable === "boolean" &&
+        (item.archive_status === null ||
+          item.archive_status === "ARCHIVED" ||
+          item.archive_status === "PROCESSING_FAILED") &&
         (item.description == null || isNonEmptyString(item.description)) &&
         (item.size_bytes == null || isNonNegativeInteger(item.size_bytes)),
     ) &&

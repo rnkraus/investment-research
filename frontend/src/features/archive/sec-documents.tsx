@@ -92,6 +92,31 @@ function size(bytes: number) {
   return (bytes / (1024 * 1024)).toFixed(2) + " MiB";
 }
 
+function ArchiveCheck() {
+  return (
+    <span
+      role="img"
+      aria-label={copy.archived}
+      title={copy.archived}
+      className="inline-flex shrink-0 text-accent"
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 24 24"
+        className="size-4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <circle cx="12" cy="12" r="9.5" />
+        <path d="m8 12 2.5 2.5 5.5-5.5" />
+      </svg>
+    </span>
+  );
+}
+
 export function SecDocuments({
   filing,
   company,
@@ -114,6 +139,13 @@ export function SecDocuments({
   const [open, setOpen] = useState(false);
   const count = selection.count(filing);
   const badge = count ? count + " " + copy.selectedCount : "";
+  const imported =
+    documents?.filter((doc) => doc.archive_status !== null).length ?? 0;
+  const summary = !imported
+    ? ""
+    : imported === documents?.length
+      ? copy.allImported
+      : imported + " of " + documents?.length + " imported";
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -144,6 +176,7 @@ export function SecDocuments({
           filing.form,
           filing.accession_number,
           badge,
+          summary,
         ]
           .join(" ")
           .trim()}
@@ -167,6 +200,12 @@ export function SecDocuments({
           <path d="M6 3.5 10.5 8 6 12.5" />
         </svg>
         {copy.documents}
+        {summary && (
+          <span className="inline-flex items-center gap-1 text-xs">
+            {summary}
+            {imported === documents?.length && <ArchiveCheck />}
+          </span>
+        )}
         {badge && (
           <span className="rounded-full bg-accent-tint px-2 py-0.5">
             {badge}
@@ -252,11 +291,17 @@ export function SecDocumentList({
                   <span className="text-xs">
                     {doc.primary ? copy.primary : copy.exhibit}
                   </span>
+                  {doc.archive_status === "PROCESSING_FAILED" && (
+                    <span className="text-xs font-medium text-warning">
+                      {copy.progress.processingFailed}
+                    </span>
+                  )}
                   {doc.size_bytes != null && (
                     <span className="ml-auto text-xs tabular-nums">
                       {size(doc.size_bytes)}
                     </span>
                   )}
+                  {doc.archive_status && <ArchiveCheck />}
                 </span>
                 {doc.description && (
                   <span className="block break-words text-sm text-ink">

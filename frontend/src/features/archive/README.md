@@ -60,20 +60,28 @@ An unavailable selection blocks a scoped question until the user resolves it.
 
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
-reads fresh limits. A disabled route, browse-only configuration, unavailable delivery and
+reads fresh limits. Hover over or focus the information icon next to **Company filings**
+to see supported formats, import limits and the indexing notice. A disabled route, browse-only configuration, unavailable delivery and
 a failed check have separate messages. Opening the panel does not contact EDGAR. When
 discovery is available, submit a ticker, company name or CIK and choose an issuer from up
 to 20 matches. The local API owns SEC access. Selecting the issuer requests 25 filings.
 Filter by any combination of the five supported forms and inclusive filing dates.
-An empty form selection means all supported forms. Apply changes to start a fresh search.
+**All forms** is active by default and clears only the form selection. Apply changes to start a fresh search.
 **Load more filings** requests a normal next page. **Continue search** resumes interrupted
 history, even if the last response was empty. Restart an expired search with the same filters.
 Expand **Documents** to read an individual filing index. Alternatively, select
 **EX-99.1**, **EX-99.2** or both to see matching attachments directly. This checks
 indexes sequentially for up to 25 eligible filings at a time within the loaded results.
 Use **Check next 25 filings** for further loaded filings, or **Load more filings**
-to extend the search. **All documents** stops the scan and restores normal browsing.
-Changing exhibit filters preserves the draft and reuses successful index reads.
+to extend the search. Deselect both exhibit types to show all document types.
+
+A green check means **Already in archive**. A separate **Processing failed** warning
+means the original is saved but processing failed. After opening an index, collapse
+it to see the imported count. **Hide imported documents** below **Apply filters**
+also checks unopened indexes in batches of 25 and shows only remaining matches. Clear this option and
+deselect both exhibits to stop scanning. Filtering preserves the draft and
+reuses loaded indexes. After import, **Choose more documents** starts fresh.
+Use **Apply filters** to refresh cached status after changes elsewhere.
 In ready mode select eligible
 primary reports and exhibits independently. **Selected documents** lists the draft in
 selection order across companies, filters and pages. Remove individual entries or clear

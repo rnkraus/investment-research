@@ -200,6 +200,7 @@ test("filing documents bind to their issuer even when the archive CIK differs", 
     archive_cik: "0000000011",
     primary: false,
     importable: true,
+    archive_status: "ARCHIVED",
     size_bytes: 8,
   };
   const { sec, calls } = mock(
@@ -207,6 +208,8 @@ test("filing documents bind to their issuer even when the archive CIK differs", 
     [{ ...doc, cik: doc.archive_cik }],
     [doc, doc],
     [{ ...doc, sequence: 2 ** 53 }],
+    [{ ...doc, archive_status: "UNKNOWN" }],
+    [{ ...doc, archive_status: undefined }],
   );
   assert.deepEqual(await sec.filingDocuments(filing), [doc]);
   assert.deepEqual(calls[0], {
@@ -214,7 +217,7 @@ test("filing documents bind to their issuer even when the archive CIK differs", 
     method: "POST",
     body: ref,
   });
-  for (let i = 0; i < 3; i++)
+  for (let i = 0; i < 5; i++)
     await assert.rejects(sec.filingDocuments(ref), ApiProtocolError);
 });
 

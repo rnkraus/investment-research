@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useId, useEffect, useRef, useState } from "react";
 import { apiClient, ApiRequestError } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
 import { SecCompanyGroups } from "./sec-company-groups";
@@ -43,38 +43,81 @@ function ServiceStatus({ result }: { readonly result: Availability }) {
   if (result.availability === "worker_unavailable")
     return <p>{copy.workerUnavailable}</p>;
 
+  return null;
+}
+
+function ImportInfo({ result }: { readonly result: Limits }) {
+  const id = useId();
+  const [open, setOpen] = useState(false);
   return (
-    <>
-      <p className="flex items-center gap-2 font-medium text-success">
-        <span aria-hidden="true" className="size-2 rounded-full bg-current" />
-        {copy.ready}
-      </p>
-      <dl className="mt-4 flex flex-wrap gap-x-8 gap-y-3 border-t border-line pt-3">
-        <div>
-          <dt className="text-xs">{copy.formats}</dt>
-          <dd className="font-medium text-ink">
-            {result.enabled_formats.join(" · ").toUpperCase()}
-          </dd>
+    <div
+      className="relative"
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+    >
+      <button
+        type="button"
+        aria-label={copy.importInfo}
+        aria-describedby={open ? id : undefined}
+        className="grid size-6 cursor-help place-items-center rounded-full text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        onClick={() => setOpen(true)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape" && open) {
+            event.stopPropagation();
+            event.preventDefault();
+            setOpen(false);
+          }
+        }}
+      >
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 24 24"
+          className="size-4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+        >
+          <circle cx="12" cy="12" r="9.5" />
+          <path d="M12 11v5M12 8h.01" />
+        </svg>
+      </button>
+      {open && (
+        <div
+          role="tooltip"
+          id={id}
+          className="absolute -left-24 top-full z-30 w-80 max-w-[75vw] rounded-xl border border-line-strong bg-surface-raised p-4 text-sm text-muted shadow-xl"
+        >
+          <dl className="space-y-2 [&>div]:flex [&>div]:items-baseline [&>div]:justify-between [&>div]:gap-3">
+            <div>
+              <dt className="text-xs">{copy.formats}</dt>
+              <dd className="font-medium text-ink">
+                {result.enabled_formats.join(" · ").toUpperCase()}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-xs">{copy.maxItems}</dt>
+              <dd className="font-medium text-ink">{result.max_items}</dd>
+            </div>
+            {result.html_max_bytes != null && (
+              <div>
+                <dt className="text-xs">{copy.htmlLimit}</dt>
+                <dd className="font-medium text-ink">
+                  {result.html_max_bytes.toLocaleString("en-US")} bytes
+                </dd>
+              </div>
+            )}
+          </dl>
+          {result.html_max_bytes != null && (
+            <p className="mt-3 text-xs leading-5 text-muted">
+              {copy.htmlImportNotice}
+            </p>
+          )}
         </div>
-        <div>
-          <dt className="text-xs">{copy.maxItems}</dt>
-          <dd className="font-medium text-ink">{result.max_items}</dd>
-        </div>
-        {result.html_max_bytes != null && (
-          <div>
-            <dt className="text-xs">{copy.htmlLimit}</dt>
-            <dd className="font-medium text-ink">
-              {result.html_max_bytes.toLocaleString("en-US")} bytes
-            </dd>
-          </div>
-        )}
-      </dl>
-      {result.html_max_bytes != null && (
-        <p className="mt-3 text-xs leading-5 text-muted">
-          {copy.htmlImportNotice}
-        </p>
       )}
-    </>
+    </div>
   );
 }
 
@@ -192,7 +235,10 @@ export function SecWorkspace({
       className="rounded-xl border border-line bg-canvas p-5"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="text-sm font-semibold text-ink">{copy.heading}</h3>
+        <div className="flex items-center gap-1">
+          <h3 className="text-sm font-semibold text-ink">{copy.heading}</h3>
+          {limits?.availability === "ready" && <ImportInfo result={limits} />}
+        </div>
         <button
           type="button"
           className={secondary}
@@ -208,7 +254,7 @@ export function SecWorkspace({
       <div
         role="status"
         aria-atomic="true"
-        className="mt-3 text-sm leading-6 text-muted"
+        className="mt-3 text-sm leading-6 text-muted empty:hidden"
       >
         <ServiceStatus result={result} />
       </div>

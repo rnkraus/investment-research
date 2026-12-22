@@ -2315,7 +2315,7 @@ with OR semantics within the form and date results. Show matching documents
 directly using the same selection and eligibility checks. Check up to 25
 eligible filings at a time, sequentially through the existing SEC endpoint.
 Report unavailable and skipped indexes separately. Pause on throttling and
-require explicit retry for failed indexes. Returning to all documents cancels
+require explicit retry for failed indexes. Clearing all document filters cancels
 the scan. Filtering does not retrieve originals or confirm an import.
 
 The [selection](../frontend/src/features/archive/sec-selection.ts) belongs
@@ -2727,6 +2727,21 @@ continuations. Only the selected occurrence is highlighted. See the
 [archive controls](../frontend/src/features/archive/README.md#sec-reading-view).
 PostgreSQL and browser regression tests use synthetic sources.
 
+### 8.14.20 — SEC import awareness
+
+Attach a nullable archive status to each filing index entry. Resolve retained
+files in one PostgreSQL statement per accession within the authenticated workspace,
+using exact filenames and active current versions. Exclude claims and pending
+deletions. Use the same public processing order as the archive to distinguish
+`PROCESSING_FAILED` from other `ARCHIVED` originals. Keep import eligibility
+independent so a joint issuer can still be verified. Import-time verification
+remains authoritative. No extra SEC lookup is needed for an open index.
+
+Show the status and counts in the [import panel](../frontend/src/features/archive/README.md).
+The optional hide filter intersects the existing exhibit filters and uses their
+bounded index scan, including previously unopened indexes. Suppress empty
+matches without changing the draft. A new search refreshes the snapshot.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2756,6 +2771,7 @@ PostgreSQL and browser regression tests use synthetic sources.
 | 8.14.16 | Lifted marks and ordinal suffixes | Preserve exact text, exclusions and historical references. |
 | 8.14.17 | Document reprocessing controls | Preview one document and require confirmation before queuing it. |
 | 8.14.18 | SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
+| 8.14.20 | SEC import awareness | Verify scope, deletion, processing failure, filters, selection and refresh after capture. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

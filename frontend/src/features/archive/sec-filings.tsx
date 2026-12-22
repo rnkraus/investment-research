@@ -45,6 +45,7 @@ export function SecFilings({
 }: Props) {
   const { forms, filed_from: from, filed_to: to } = filters;
   const [exhibits, setExhibits] = useState<readonly string[]>([]);
+  const [hideImported, setHideImported] = useState(false);
   const invalid = !!(from && to && from > to);
   return (
     <div className="mt-4 space-y-4">
@@ -55,18 +56,25 @@ export function SecFilings({
           if (!invalid && !loading) onSearch();
         }}
       >
-        <fieldset>
-          <legend className="sr-only">{copy.forms}</legend>
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              type="button"
-              className={button}
-              aria-pressed={!forms.length}
-              disabled={!forms.length}
-              onClick={() => onChange({ ...filters, forms: [] })}
-            >
-              {copy.allForms}
-            </button>
+        <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1.5">
+          <button
+            type="button"
+            className={
+              button +
+              " cursor-pointer aria-pressed:border-accent-deep aria-pressed:bg-accent-tint aria-pressed:text-accent"
+            }
+            aria-pressed={!forms.length}
+            onClick={() => {
+              if (forms.length) onChange({ ...filters, forms: [] });
+            }}
+          >
+            {copy.allForms}
+          </button>
+          <div
+            role="group"
+            aria-label={copy.forms}
+            className="flex flex-wrap gap-1.5"
+          >
             {formTypes.map((form) => (
               <label key={form} className="cursor-pointer">
                 <input
@@ -88,35 +96,36 @@ export function SecFilings({
               </label>
             ))}
           </div>
-        </fieldset>
-        <fieldset className="flex flex-wrap items-center gap-1.5">
-          <legend className="sr-only">{copy.exhibits}</legend>
-          {["", "EX-99.1", "EX-99.2"].map((type) => {
-            const checked = type ? exhibits.includes(type) : !exhibits.length;
-            return (
-              <button
-                key={type}
-                type="button"
-                className={
-                  button +
-                  " aria-pressed:border-accent-deep aria-pressed:bg-accent-tint aria-pressed:text-accent"
-                }
-                aria-pressed={checked}
-                onClick={() =>
-                  setExhibits(
-                    !type
-                      ? []
-                      : checked
+          <div
+            role="group"
+            aria-label={copy.exhibits}
+            className="col-start-2 flex flex-wrap gap-1.5"
+          >
+            {["EX-99.1", "EX-99.2"].map((type) => {
+              const checked = exhibits.includes(type);
+              return (
+                <button
+                  key={type}
+                  type="button"
+                  className={
+                    button +
+                    " aria-pressed:border-accent-deep aria-pressed:bg-accent-tint aria-pressed:text-accent"
+                  }
+                  aria-pressed={checked}
+                  onClick={() =>
+                    setExhibits(
+                      checked
                         ? exhibits.filter((value) => value !== type)
                         : [...exhibits, type],
-                  )
-                }
-              >
-                {type || copy.allDocuments}
-              </button>
-            );
-          })}
-        </fieldset>
+                    )
+                  }
+                >
+                  {type}
+                </button>
+              );
+            })}
+          </div>
+        </div>
         <div className="flex flex-wrap items-end gap-3">
           <label className="min-w-36 flex-1 text-xs font-medium text-muted">
             {copy.from}
@@ -170,6 +179,8 @@ export function SecFilings({
             selection={selection}
             page={page}
             exhibits={exhibits}
+            hideImported={hideImported}
+            onHideImported={setHideImported}
           />
         )}
         <div className="mt-3 space-y-2 text-sm text-muted" role="status">
@@ -215,9 +226,13 @@ function FilingResults({
   selection,
   page,
   exhibits,
+  hideImported,
+  onHideImported,
 }: Pick<Props, "company" | "selection"> & {
   readonly page: Page;
   readonly exhibits: readonly string[];
+  readonly hideImported: boolean;
+  readonly onHideImported: (value: boolean) => void;
 }) {
   const [indexes, setIndexes] = useState<ReadonlyMap<string, FilingIndex>>(
     new Map(),
@@ -226,7 +241,7 @@ function FilingResults({
     ReadonlyMap<string, ReturnType<typeof indexError>>
   >(new Map());
   const [limit, setLimit] = useState(25);
-  const filtering = exhibits.length > 0;
+  const filtering = exhibits.length > 0 || hideImported;
   const eligible = page.items.filter(
     (item) => item.is_selectable_for_discovery,
   );
@@ -274,18 +289,42 @@ function FilingResults({
     const documents = indexes.get(item.accession_number);
     if (!filtering) return [{ item, documents }];
     const matches = documents?.filter(
-      (doc) => !doc.primary && exhibits.includes(doc.document_type),
+      (doc) =>
+        (!hideImported || doc.archive_status === null) &&
+        (!exhibits.length ||
+          (!doc.primary && exhibits.includes(doc.document_type))),
     );
     return matches?.length ? [{ item, documents: matches }] : [];
   });
   return (
     <>
-      {filtering && (
-        <div role="status" className="mb-3 space-y-2 text-xs text-muted">
-          <p>
-            {copy.checkedIndexes} · {indexes.size} / {eligible.length}
-            {pending ? "…" : ""}
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div role="status" className="space-y-1 text-xs text-muted">
+          {filtering && (
+            <p>
+              {copy.checkedIndexes} · {indexes.size} / {eligible.length}
+              {pending ? "…" : ""}
+            </p>
+          )}
+          <p className="font-semibold">
+            {copy.count} · {rows.length}
           </p>
+        </div>
+        <label className="flex ml-auto shrink-0 cursor-pointer items-center gap-2 text-xs text-muted">
+          <input
+            type="checkbox"
+            className="size-4 accent-accent-solid"
+            checked={hideImported}
+            onChange={(event) => onHideImported(event.target.checked)}
+          />
+          {copy.hideImported}
+        </label>
+      </div>
+      {filtering && (
+        <div
+          role="status"
+          className="mb-3 space-y-2 text-xs text-muted empty:hidden"
+        >
           {skipped > 0 && (
             <p>
               {copy.unchecked} · {skipped}
@@ -315,71 +354,64 @@ function FilingResults({
             </button>
           )}
           {!pending && !rows.length && indexes.size > 0 && (
-            <p>{copy.noExhibits}</p>
+            <p>{hideImported ? copy.noRemaining : copy.noExhibits}</p>
           )}
         </div>
       )}
       {rows.length > 0 && (
-        <>
-          <p className="mb-2 text-xs font-semibold text-muted">
-            {copy.count} · {rows.length}
-          </p>
-          <ul className="divide-y divide-line border-y border-line">
-            {rows.map(({ item, documents }) => (
-              <li
-                className="flex items-start gap-3 py-3"
-                key={item.accession_number}
-              >
-                <span className="min-w-14 rounded-md bg-surface-raised px-2 py-1 text-center text-xs font-bold text-ink">
-                  {item.form}
-                </span>
-                <div className="min-w-0 flex-1 space-y-1">
-                  <p className="flex flex-wrap gap-x-4 text-sm font-medium text-ink">
-                    <span>
-                      {copy.filed}{" "}
-                      <time dateTime={item.filing_date}>
-                        {item.filing_date}
+        <ul className="divide-y divide-line border-y border-line">
+          {rows.map(({ item, documents }) => (
+            <li
+              className="flex items-start gap-3 py-3"
+              key={item.accession_number}
+            >
+              <span className="min-w-14 rounded-md bg-surface-raised px-2 py-1 text-center text-xs font-bold text-ink">
+                {item.form}
+              </span>
+              <div className="min-w-0 flex-1 space-y-1">
+                <p className="flex flex-wrap gap-x-4 text-sm font-medium text-ink">
+                  <span>
+                    {copy.filed}{" "}
+                    <time dateTime={item.filing_date}>{item.filing_date}</time>
+                  </span>
+                  {item.report_date && (
+                    <span className="text-muted">
+                      {copy.period}{" "}
+                      <time dateTime={item.report_date}>
+                        {item.report_date}
                       </time>
                     </span>
-                    {item.report_date && (
-                      <span className="text-muted">
-                        {copy.period}{" "}
-                        <time dateTime={item.report_date}>
-                          {item.report_date}
-                        </time>
-                      </span>
-                    )}
-                  </p>
-                  <p className="break-words text-xs text-muted">
-                    {item.primary_document_description ?? item.primary_document}
-                  </p>
-                  <p className="break-all font-mono text-xs text-subtle">
-                    <span className="sr-only">{copy.accession} </span>
-                    {item.accession_number}
-                  </p>
-                  {filtering && documents ? (
-                    <SecDocumentList
-                      documents={documents}
-                      filing={item}
-                      company={company}
-                      selection={selection}
-                    />
-                  ) : item.is_selectable_for_discovery ? (
-                    <SecDocuments
-                      documents={documents}
-                      onLoaded={(list) => remember(item.accession_number, list)}
-                      filing={item}
-                      company={company}
-                      selection={selection}
-                    />
-                  ) : (
-                    <p className="text-xs text-warning">{copy.missing}</p>
                   )}
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
+                </p>
+                <p className="break-words text-xs text-muted">
+                  {item.primary_document_description ?? item.primary_document}
+                </p>
+                <p className="break-all font-mono text-xs text-subtle">
+                  <span className="sr-only">{copy.accession} </span>
+                  {item.accession_number}
+                </p>
+                {filtering && documents ? (
+                  <SecDocumentList
+                    documents={documents}
+                    filing={item}
+                    company={company}
+                    selection={selection}
+                  />
+                ) : item.is_selectable_for_discovery ? (
+                  <SecDocuments
+                    documents={documents}
+                    onLoaded={(list) => remember(item.accession_number, list)}
+                    filing={item}
+                    company={company}
+                    selection={selection}
+                  />
+                ) : (
+                  <p className="text-xs text-warning">{copy.missing}</p>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </>
   );
