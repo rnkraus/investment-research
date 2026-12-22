@@ -85,3 +85,34 @@ def test_offline_recheck_preserves_transfer_receipts(
 def test_truncated_frame(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Incomplete transfer"):
         corpus.collect(tmp_path, frame(1)[:-1])
+
+
+def test_expanded_corpus_has_separate_issuer_and_accession_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(corpus, "EXPANDED_DIRECTORY", tmp_path)
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    monkeypatch.setattr(
+        corpus,
+        "inspect_html",
+        Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump())),
+    )
+    with pytest.raises(ValueError, match="Unexpected issuer"):
+        corpus.collect(tmp_path, frame(1))
+
+    def alternate(n: int) -> bytes:
+        return frame(n).replace(b"NVDA", b"META").replace(b"0001045810", b"0001326801")
+
+    corpus.collect(tmp_path, b"".join(alternate(n) for n in range(50)))
+    corpus.verify(tmp_path)
+    assert len(list(tmp_path.rglob("*.bin"))) == 50
+    assert corpus.DIRECTORY != corpus.EXPANDED_DIRECTORY
+
+    report = json.loads((tmp_path / "manifest.json").read_bytes())
+    report["entries"][0] = {"ticker": "META", "status": "REJECTED"}
+    corpus.save_manifest(tmp_path, report)
+    corpus.verify(tmp_path)
+    report["entries"].pop()
+    corpus.save_manifest(tmp_path, report)
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        corpus.verify(tmp_path)

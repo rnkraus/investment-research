@@ -38,7 +38,8 @@ List items follow paragraph rules. Do not infer headings from typography.
   Keep a row split explicit in the mapping via the same table and row
   coordinates on adjacent chunk boundaries. Never infer units or periods.
 - Insert one LF between narrative blocks or rows, one space before a
-  paragraph continuation and one tab between table fragments in a row.
+  continuation (including v3.8 list items and same-cell continuations)
+  and one tab between other table fragments in a row.
   All separators are derived, including those between fragments of one cell.
   Never reconstruct missing cells, repeat headers or add metadata to this text.
 - The measured profile produces 3,773 chunks with no within-row breaks.

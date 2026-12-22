@@ -27,6 +27,19 @@ _ALPHA = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?", re.ASCII)
 _COMMENTS = re.compile(r"/\*.*?\*/", re.S)
 _IMPORTANT = re.compile(r"!\s*important\s*$")
 _TRACKED = {"visibility", "display", "opacity", "font-size", "color", "vertical-align"}
+_LAYOUT = {
+    "position",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "height",
+    "max-height",
+    "overflow",
+    "overflow-y",
+    "text-decoration",
+    "text-decoration-line",
+}
 _INLINE_RISK = re.compile(
     r"(?:^|;)\s*(clip(?:-path)?|filter|content-visibility|"
     r"text-indent|transform|mask|all)\s*:"
@@ -37,7 +50,8 @@ _INDENT_LIMIT = {"pt": 72, "px": 96, "in": 1, "em": 6, "rem": 6}
 
 _FONT = re.compile(
     r"(?:(?:italic|normal|bold|[1-9]00) +)?"
-    r"(?P<size>(?:[0-9]{1,3}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})(?:pt|px)) +"
+    r"(?P<size>(?:[0-9]{1,3}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})(?:pt|px))"
+    r"(?: */ *[1-9][0-9]{0,2}(?:pt|px))? +"
     r"(?P<families>.+)",
     re.ASCII,
 )
@@ -48,7 +62,7 @@ _RESERVED = {"inherit", "initial", "unset", "revert", "revert-layer", "default"}
 
 
 def _font_size(value: str) -> str | None:
-    """Only simple absolute sizes and literal families. No functions or line-height."""
+    """Absolute size and literal families, with optional integer pt/px line height."""
     if len(value) > 512 or not value.isascii():
         return None
     match = _FONT.fullmatch(re.sub(r"[ \f\t\r\n]+", " ", value))
@@ -139,6 +153,7 @@ def _bounded_indent(tag: str, style: str) -> bool:
 
 _RISK = re.compile(
     r"(?:display|visibility|opacity|font-size|color|clip(?:-path)?|filter|"
+    r"position|overflow(?:-y)?|text-decoration(?:-line)?|vertical-align|"
     r"content-visibility|text-indent|transform|mask|font|all)\s*:"
 )
 
@@ -181,6 +196,8 @@ class Visibility:
     zero: bool = False
     transparent: bool = False
     raised: bool = False
+    lifted: bool = False
+    white: bool = False
 
     @property
     def reason(self) -> str:
@@ -217,7 +234,7 @@ class Visibility:
         for rule in style.split(";"):
             prop, _, value = rule.partition(":")
             prop = prop.strip()
-            if prop not in _TRACKED and prop != "font":
+            if prop not in _TRACKED and prop not in _LAYOUT and prop != "font":
                 continue
             priority = _IMPORTANT.search(value)
             value = _IMPORTANT.sub("", value).strip()
@@ -233,8 +250,8 @@ class Visibility:
             elif prop in important:
                 continue
             values[prop] = value
-            if prop == "vertical-align":
-                # Typographic hint only. Do not introduce new visibility vetoes.
+            if prop == "vertical-align" or prop in _LAYOUT:
+                # Evaluate these together after the cascade.
                 continue
             if not value:
                 reasons.add(f"{prop}:empty")
@@ -276,6 +293,43 @@ class Visibility:
                 transparent = parsed
         elif color and color not in ("inherit", "unset", "currentcolor"):
             transparent = False
+        if tag in {"s", "strike", "del"} or any(
+            "line-through" in values.get(key, "").split()
+            for key in ("text-decoration", "text-decoration-line")
+        ):
+            reasons.add("strikethrough")
+        lifted = False
+        if values.get("position") in {"absolute", "fixed", "relative", "sticky"}:
+            for axis in ("top", "bottom", "left", "right"):
+                value = values.get(axis, "")
+                if not value.startswith("-"):
+                    continue
+                shift = _LENGTH.fullmatch(value)
+                if (
+                    axis == "top"
+                    and values["position"] == "relative"
+                    and tag in {"span", "a", "b", "font", "sup"}
+                    and shift
+                    and shift[2] in {"pt", "px"}
+                    and -8 <= float(shift[1]) < 0
+                ):
+                    lifted = True
+                elif not _ZERO.fullmatch(value):
+                    reasons.add("position")
+        if any(_ZERO.fullmatch(values.get(k, "")) for k in ("height", "max-height")) and any(
+            values.get(k) in {"hidden", "clip"} for k in ("overflow", "overflow-y")
+        ):
+            reasons.add("clipped_height")
+        if re.fullmatch(r"[0-9]*\.?[0-9]+(?:px|pt)", size) and 0 < float(size[:-2]) < 1:
+            reasons.add("tiny_font")
+        white = (
+            self.white
+            if color in {"", "inherit", "unset", "currentcolor"}
+            else (
+                re.sub(r"\s+", "", color)
+                in {"white", "#fff", "#ffffff", "rgb(255,255,255)", "rgba(255,255,255,1)"}
+            )
+        )
         # A raised inline box moves its descendants together. Cell alignment
         # and block positioning do not make a whole financial value superscript.
         raised = self.raised
@@ -292,4 +346,6 @@ class Visibility:
             "font",
         } or tag.startswith("ix:"):
             raised |= values.get("vertical-align", "super" if tag == "sup" else "") == "super"
-        return Visibility("", hidden, zero, transparent, raised), reasons
+        return Visibility(
+            "", hidden, zero, transparent, raised, self.lifted or lifted, white
+        ), reasons

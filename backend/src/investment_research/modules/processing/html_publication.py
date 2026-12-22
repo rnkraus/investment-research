@@ -97,9 +97,11 @@ def prepare_html_input(
             segments.append([])
         segment = segments[-1]
         if checked.continues_paragraph and (
-            checked.kind != "PARAGRAPH"
+            checked.kind not in {"PARAGRAPH", "LIST_ITEM", "TABLE"}
             or not segment
-            or segment[-1].block.block_type != "PARAGRAPH"
+            or segment[-1].block.block_type != checked.kind
+            or segment[-1].cell != (tuple(checked.cell) if checked.cell else None)
+            or len(segment[-1].block.text) + 1 + len(checked.text.partition(" ")[0]) <= 4000
         ):
             raise ValueError("disconnected HTML continuation")
         cell = None

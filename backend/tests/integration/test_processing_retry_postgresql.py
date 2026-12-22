@@ -225,6 +225,27 @@ def test_failed_embedding_retry(
     assert len(embeddings.embed.call_args_list) == 2
     assert embeddings.embed.call_args_list[0] == embeddings.embed.call_args_list[1]
     assert len(writer.upsert_calls) == 1
+    budget = ProviderBudgetPolicy(1000000)
+    if kind != "html":
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_html(context, version, budget)
+        return
+    with pytest.raises(ProcessingRunUnavailableError):
+        recovery.preview_html(context.model_copy(update={"workspace_id": uuid4()}), version, budget)
+    assert not recovery.preview_html(context, version, budget)["upgrade_available"]
+    # Simulate the next preview release without mutating immutable extraction records.
+    monkeypatch.setattr(
+        "investment_research.infrastructure.database.processing_retry.RUN_PARSER",
+        "sec-text-vNext:selectolax-1.0.2",
+    )
+    preview = recovery.preview_html(context, version, budget)
+    assert preview["upgrade_available"] and preview["current_parser"] == RUN_PARSER
+    assert preview["target_parser"] == "sec-text-vNext:selectolax-1.0.2"
+    assert 0 <= int(preview["remaining_micro_usd"]) <= budget.monthly_limit_micro_usd
+    assert preview["preview_cost_micro_usd"] == 0 and not preview["can_submit"]
+    assert preview == recovery.preview_html(context, version, budget)
+    assert recovery.inspect(context, version).processing_run_id == run
+    assert len(writer.upsert_calls) == 1 and embeddings.embed.call_count == 2
 
 
 @pytest.mark.parametrize("case", ["format", "sparse", "current", "previous", "tampered"])

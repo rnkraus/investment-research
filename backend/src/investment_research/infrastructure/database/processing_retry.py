@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from investment_research.modules.delivery.domain import OutboxEvent, OutboxKind
@@ -12,12 +12,19 @@ from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.domain import DocumentLifecycleState, OriginalMediaType
 from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.application import (
+    ProviderBudgetPolicy,
+    utc_month_window,
+)
 from investment_research.modules.operations.domain import (
     ProviderOperationErrorCode,
     ProviderOperationKind,
     ProviderOperationState,
 )
-from investment_research.modules.operations.persistence import ProviderOperationRow
+from investment_research.modules.operations.persistence import (
+    ProviderOperationRow,
+    SqlAlchemyProviderOperationRepository,
+)
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
     ProcessingRunConflictError,
@@ -43,12 +50,13 @@ from investment_research.modules.sec.html_extraction import (
     CSS_RETRY_RUN_PARSER,
     NORMALIZATION,
     READABLE_PARSERS,
+    RUN_PARSER,
     ExtractDiagnostics,
 )
 from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 
 from .outbox import SqlAlchemyOutboxRepository
-from .sec_extraction import html_original
+from .sec_extraction import ExtractionSummary, html_original
 from .sec_sources import lock_source_workspace
 from .session import SessionFactory
 
@@ -185,6 +193,56 @@ class PostgresProcessingRecovery:
     sessions: SessionFactory
     enabled: bool
     include_sec_html: bool
+
+    def preview_html(
+        self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
+    ) -> dict[str, str | int | bool]:
+        """Metadata only. No parser, publication, queue, provider or reservation."""
+        if not self.enabled or not self.include_sec_html:
+            raise ProcessingRunUnavailableError
+        with self.sessions.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            scope = context.workspace_id
+            original = db.scalar(html_original(scope, version))
+            row = db.scalar(
+                select(ProcessingRunRow)
+                .where(
+                    ProcessingRunRow.workspace_id == scope,
+                    ProcessingRunRow.document_version_id == version,
+                )
+                .order_by(*latest_processing_run_order())
+                .limit(1)
+            )
+            if original is None or row is None or row.state != ProcessingState.SEARCHABLE:
+                raise ProcessingRunUnavailableError
+            run = row.to_domain()
+            record = _html_record(db, run)
+            if (
+                record is None
+                or record.original_sha256 != original.checksum_sha256
+                or record.diagnostics.get("input_bytes") != original.byte_size
+                or not _published(db, run, "text/html")
+            ):
+                raise ProcessingRunUnavailableError
+            summary = ExtractionSummary.from_record(record)
+            start, end = utc_month_window(datetime.now(UTC))
+            usage = SqlAlchemyProviderOperationRepository(db).summarize_cost(
+                context, started_at_from=start, started_at_before=end
+            )
+            return dict(
+                current_parser=run.parser_version,
+                target_parser=RUN_PARSER,
+                upgrade_available=run.parser_version != RUN_PARSER,
+                original_bytes=original.byte_size,
+                published_blocks=summary.block_count,
+                withheld_blocks=summary.withheld_blocks,
+                monthly_limit_micro_usd=budget.monthly_limit_micro_usd,
+                remaining_micro_usd=max(
+                    0, budget.monthly_limit_micro_usd - usage.accounted_cost_micro_usd
+                ),
+                preview_cost_micro_usd=0,
+                can_submit=False,
+            )
 
     def inspect(self, context: WorkspaceContext, version: UUID) -> ProcessingRecovery:
         return self._check(context, version, None)

@@ -2532,6 +2532,55 @@ ordinary inline digit joins. Keep previous results immutable and retain
 the v3.5-only formatting retry. Search normalization, corpus measurement
 and reprocessing published versions are separate work.
 
+### 8.14.6.1 through 8.14.12 — SEC HTML v3.8 validation
+
+Use [ADR-0024](adr/0024-sec-html-isolation.md) for admission, visibility
+and publication rules. The v3.8 browser comparison is a candidate-text
+check. Measure publication losses separately. Do not equate retrieval
+eligibility with a correct interpretation of each table or financial fact.
+
+- **8.14.6.1–7.** Preserve raised amounts through lexical normalization.
+  Withhold ambiguous positions and struck text. Compare numeric signs,
+  percentages and tokens strictly. Additional diagnostic categories explain
+  effects of superscript folding and joined boundaries without changing scores.
+- **8.14.8.** Of 24 archived test originals, 21 passed the strict Chromium
+  check. IREN table tokens matched only after folding raised digits, Boeing
+  prose only after joining boundaries. Alphabet matched numerically but
+  required review. Final offline replay admitted 23 reports including eight
+  partial reports (132 withheld blocks). Eligible candidate characters
+  numbered 2,912,536 of 3,264,450. No automatic release on diagnostic matches.
+- **8.14.9.** Keep 4 MiB. The isolated 25 MiB trial with 600,000 nodes,
+  2,000 tables, 100,000 cells, 200,000 slots and 100,000 candidates
+  did not pass. C and MSFT reached the pattern cap, MET required review
+  and ASML exceeded the candidate cap. Peak RSS reached 257,896 KiB
+  during this incomplete trial. These figures do not qualify a larger
+  worker protocol, database manifest or production limit.
+- **8.14.10–11.** Split long cells and list entries only at normalized
+  spaces. Count hidden document text separately from technical markup.
+  Bound local pattern groups and include ancestor presentation in their
+  identity. Pattern overflow now retains a review result. No LLM is used.
+- **8.14.11.1.** Only a read-only metadata preview is available. In a
+  configured local M1.5 SEC chat API container the module
+  `investment_research.sec_reprocess_preview` accepts `--version-id`
+  for one active, searchable HTML version. Show existing block counts,
+  parser versions and remaining workspace budget. No original read,
+  price forecast, submission or reservation. Keep published runs immutable
+  until [atomic promotion](15-m2-contracts.md) is available.
+- **8.14.12.** The opt-in expanded sample used at most one document
+  per accession in a separate ignored directory. Of 50 attempts, four
+  reached a cell or slot limit and one reached the table limit. Retained
+  45 admitted originals. Final offline replay admitted 38 for text use,
+  including 21 partial reports (458 withheld blocks), with seven reviews.
+  Eligible candidate characters numbered 5,802,365 of 7,255,458 among
+  the retained files. This is a bounded convenience sample, with no
+  Chromium, indexing or model calls on the expanded sample.
+
+For offline reproduction, build the local parser image from this revision.
+From `backend/`, run `uv run python -m scripts.verify_sec_corpus --audit`
+and repeat with `--expanded`. The initial manifest counts describe collection
+time. The last line reports the current audit. Keep live collection,
+annual trials and Chromium evaluation separately authorized and outside CI.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2553,6 +2602,7 @@ and reprocessing published versions are separate work.
 | 8.14.4 | Reviewed issuer groups | Verify scoped creation, replay, group reuse, manual removal and consistent display titles. |
 | 8.14.5 | Retry reviewed SEC HTML | Check CSS visibility, sparse documents, version matching, concurrent submissions and lost responses. |
 | 8.14.6 | Preserve superscript digits | Verify amounts and markers remain distinct in canonical blocks and the worker response. |
+| 8.14.6.1–8.14.12 | Validate v3.8, local exclusions and preview | Keep strict discrepancies visible and retain size limits until all gates pass. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

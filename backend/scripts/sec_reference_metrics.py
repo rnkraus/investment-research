@@ -29,16 +29,20 @@ FAILURES = frozenset(
         "candidates",
         "missing_body",
         "parser",
+        "patterns",
     ]
 )
 WARNINGS = frozenset(
     [
         "stylesheet",
+        "ambiguous_position",
         "unsupported_css",
         "withheld_indent",
+        "withheld_css",
         "text_free_indent",
         "text_free_translation",
         "translated_text",
+        "white_text",
         "unknown_tag",
         "image_omitted",
         "external_stylesheet",
@@ -89,6 +93,10 @@ COUNTS = frozenset(
 
 # Keep this boundary independent of the parser. Never echo arbitrary keys.
 CSS_REASONS = {
+    "strikethrough",
+    "position",
+    "tiny_font",
+    "clipped_height",
     "clip",
     "clip-path",
     "filter",
@@ -194,7 +202,7 @@ def validate_candidate(payload: bytes, source: bytes) -> dict[str, Any]:
         local != dict(data["css_reasons"]).get("text-indent") or status != "SUCCESS_WITH_WARNINGS"
     ):
         raise ValueError("invalid local review")
-    affected = warnings.get("unsupported_css", 0) + local
+    affected = warnings.get("unsupported_css", 0) + local + warnings.get("withheld_css", 0)
     reasons = dict(data["css_reasons"]).values()
     if (
         not max(reasons, default=0) <= affected <= sum(reasons)
@@ -223,9 +231,11 @@ def validate_candidate(payload: bytes, source: bytes) -> dict[str, Any]:
             and set(dict(data["warnings"]))
             - {
                 "image_omitted",
+                "white_text",
                 "unknown_tag",
                 "text_free_translation",
                 "withheld_indent",
+                "withheld_css",
                 "text_free_indent",
             }
         )

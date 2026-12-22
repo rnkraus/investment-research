@@ -399,7 +399,7 @@ class ReserveProviderOperationService:
         policy = self.reranking_quota_policy
         if policy is None:
             return None
-        start, end = _utc_month_window(now)
+        start, end = utc_month_window(now)
         with self.unit_of_work_factory() as uow:
             used = uow.provider_operations.count_operations(
                 context,
@@ -427,7 +427,7 @@ class ReserveProviderOperationService:
         ):
             raise ProviderRequestQuotaUnavailableError("local reranking quota is not configured")
 
-        window_start, window_end = _utc_month_window(operation.started_at)
+        window_start, window_end = utc_month_window(operation.started_at)
         with self.unit_of_work_factory() as unit_of_work:
             repository = unit_of_work.provider_operations
             repository.acquire_budget_lock(context)
@@ -696,7 +696,7 @@ class ExecuteProviderOperationService:
             return ProviderOperationErrorCode.UNAVAILABLE
 
 
-def _utc_month_window(moment: datetime) -> tuple[datetime, datetime]:
+def utc_month_window(moment: datetime) -> tuple[datetime, datetime]:
     """Return the half-open UTC calendar month containing one aware timestamp."""
 
     if moment.tzinfo is None:

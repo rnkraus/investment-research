@@ -278,7 +278,7 @@ Under the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-o
 bind each immutable extraction to the workspace, document version, original
 SHA-256, processing run, parser and normalization versions. Store the block
 ID, ordinal, kind, canonical text and digest. Document offsets count Unicode
-code points with one LF between blocks. A paragraph continuation records
+code points with one LF between blocks. A continuation (paragraph, or from v3.8 also list item or cell) records
 that this LF represents a single normalized source space. The continuation
 retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
 the existing TABLE kind and one-based table, row and cell ordinals. These
@@ -300,8 +300,11 @@ manifest and no published text even when the candidate count is positive.
 Technical failures create no extraction record.
 
 From SEC text v3.5, a partially usable run has `SUCCESS_WITH_WARNINGS`,
-a `withheld_indent` warning and nonempty `withheld_ordinals`. The latter
-lists the omitted candidate positions in ascending order. Candidate counts
+a `withheld_indent` or (from v3.8) `withheld_css` warning and nonempty
+`withheld_ordinals`. New partial results map opaque presentation digests
+to the exact union of these ordinals. Keep superscript digits distinct
+during compatibility normalization for lexical and contextual search.
+The ordered ordinals identify the omitted candidate positions in ascending order. Candidate counts
 and document character offsets include those positions. Only eligible
 blocks receive persistent IDs and manifest entries. Never compact the
 ordinals or use a manifest array index as the source ordinal. No chunk,

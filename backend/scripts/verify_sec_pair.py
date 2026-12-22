@@ -209,7 +209,20 @@ def compare(frame: bytes, *, framed: bool = False) -> dict[str, Any]:
         [row] = item["results"]
         fields = {"policy", "status", "ms", "peak_kib", "narrative", "tables"}
         if framed:
-            fields.update(("narrative_numbers", "table_numbers"))
+            fields.update(("narrative_numbers", "table_numbers", "numeric_diagnostics"))
+            categories = row["numeric_diagnostics"]
+            if (
+                not isinstance(categories, list)
+                or len(categories) != 2
+                or any(
+                    category not in ("exact", "boundary", "raised", "both", "unresolved")
+                    or (category == "exact") != row[key]
+                    for category, key in zip(
+                        categories, ("narrative_numbers", "table_numbers"), strict=True
+                    )
+                )
+            ):
+                raise ValueError("invalid numeric diagnostics")
             if type(row["narrative_numbers"]) is not bool or type(row["table_numbers"]) is not bool:
                 raise ValueError("invalid numeric checks")
         if (

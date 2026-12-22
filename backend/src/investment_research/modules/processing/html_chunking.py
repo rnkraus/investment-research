@@ -33,7 +33,12 @@ def _render(items: list[PublishedHtmlBlock]) -> HtmlChunk:
     for i, item in enumerate(items):
         if i:
             previous = items[i - 1].cell
-            if previous and item.cell and previous[:2] == item.cell[:2]:
+            if (
+                not item.continues_paragraph
+                and previous
+                and item.cell
+                and previous[:2] == item.cell[:2]
+            ):
                 pieces.append("\t")
             else:
                 pieces.append(" " if item.continues_paragraph else "\n")

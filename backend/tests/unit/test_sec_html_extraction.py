@@ -199,3 +199,33 @@ def test_superscripts_are_canonical_before_hashing_and_offsets() -> None:
     for b in parsed.blocks:
         assert canonical[b.start_character : b.end_character] == b.text
         assert b.digest == sha256(b.text.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("start", "end"), [("<table><tr><td>", "</td></tr></table>"), ("<ul><li>", "</li></ul>")]
+)
+def test_long_unit_survives_wire(start: str, end: str) -> None:
+    text = "ab " * 1600 + "end"
+    body = f"<html><body>{start}{text}{end}</body></html>".encode()
+    request = request_for(body, len(text))
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.continues_paragraph for b in parsed.blocks] == [False, True]
+    assert parsed.blocks[0].cell == parsed.blocks[1].cell
+    assert " ".join(b.text for b in parsed.blocks) == text
+
+
+def test_local_pattern_groups_include_parent_and_cover_entire_cells() -> None:
+    bad = '<span style="font-size:0.1px">1</span>'
+    body = (
+        f"<html><body><p>safe</p><p>$500{bad}</p><p>$200{bad}</p>"
+        f'<p style="color:red">$300{bad}</p>'
+        f"<table><tr><td>before<img>{bad} after</td></tr></table></body></html>"
+    ).encode()
+    request = request_for(body, 20000)
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.text for b in parsed.publishable_blocks] == ["safe"]
+    assert sorted(parsed.diagnostics.patterns.values()) == [[1, 2], [3], [4, 5]]
+    data = parsed.model_dump()
+    data["diagnostics"]["patterns"] = {"0" * 64: [0]}
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(data)

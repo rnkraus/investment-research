@@ -47,7 +47,7 @@ def test_diagnostics_survive_blocked_reference(capsys: pytest.CaptureFixture[str
         runner.compare(len(source).to_bytes(4) + source, framed=True)
     log = capsys.readouterr().out
     assert "Private sample" not in log
-    assert json.loads(log)["warnings"] == [["mostly_excluded", 1], ["stylesheet", 1]]
+    assert json.loads(log)["warnings"] == [["stylesheet", 1]]
 
 
 def test_directive_and_css_reasons_survive_browser_stop(capsys: pytest.CaptureFixture[str]) -> None:

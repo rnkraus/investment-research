@@ -185,11 +185,28 @@ formatting and links. Respect inline declaration order and priority. A
 parenthesized numeric marker in a single text node already has delimiters
 and retains its digits. Do not treat table cell alignment as superscript.
 The parser preserves the typography without inferring footnote meaning.
-Class-based CSS, relative positioning and layout are outside this rule.
+This v3.7 rule did not interpret relative positioning.
+
+The v3.8 revision recognizes an inline relative upward shift of up to
+8 pt or px on supported elements. Convert one to three adjacent ASCII
+digits following a digit, percent sign or raised digit. Preserve numeric
+parentheses. Withhold ambiguous lifted text. Also flag negative positioned
+offsets, clipped zero heights, nonzero absolute font sizes below one px
+or pt, and strike-through markup. Known white foregrounds warn without
+assuming a background. These checks do not model a complete CSS cascade.
+Allow literal font shorthand with positive integral px or pt line height.
+Ignore technical metadata and CSS when comparing hidden and visible text.
+
+For local font, position, clipping, strike or indent uncertainty, exclude
+the enclosing delimited unit, including its continuations and cell fragments.
+Group by digest of tag, inline presentation, class and ancestor context.
+Never store raw styles or use a digest as an authorization to publish.
+Require full review on more than 64 groups or 20,000 memberships, global
+uncertainty or no usable blocks. Keep admission and production limits unchanged.
 
 On partial success the private response retains complete candidates for
 validation. Diagnostics bind sorted unique withheld ordinals to a
-`withheld_indent` warning. Publish only eligible blocks with unchanged
+`withheld_indent` or `withheld_css` warning. Publish only eligible blocks with unchanged
 ordinals and offsets. Keep gaps explicit to avoid fabricating contiguous
 evidence. The browser comparison still measures all candidates. Report
 published coverage independently and disclose omissions before research
@@ -226,10 +243,10 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.7:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.8:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.7/selectolax-1.0.2`.
-Read published v3.5 and v3.6 results only with their matching processing
+retain the exact parser string `sec-text-v3.8/selectolax-1.0.2`.
+Read published v3.5, v3.6 and v3.7 results only with their matching processing
 profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
@@ -291,9 +308,9 @@ processing run, original digest, parser/library and normalization version.
 Each block has a run-local ID, zero-based ordinal, kind, text and text digest.
 Extraction emits ordinals before persistence assigns IDs. Use one LF between
 blocks for document offsets. The separator is never a citation target.
-Split overlong paragraphs at the last normalized space within the limit.
+Split overlong paragraphs, list items and physical cells at the last normalized space within the limit.
 Mark subsequent pieces with `continues_paragraph`. Replacing the LF before
-each continuation with one space reconstructs the normalized paragraph
+each continuation with one space reconstructs the normalized unit
 without changing offsets. Preserve this distinction in the future protocol
 and storage. Never split inside a word or silently truncate a cell. Reject
 oversized unsplittable blocks. All pieces count toward the output limits.

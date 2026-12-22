@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.7/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.8/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -239,7 +239,9 @@ def test_expanded_slot_limit_is_inclusive() -> None:
     assert extract_html(source + b"<td>y").diagnostics.failure == "cells"
 
 
-@pytest.mark.parametrize("prefix", ["10pt", "12pt", "bold 10pt", "italic 14px", "700 10pt"])
+@pytest.mark.parametrize(
+    "prefix", ["10pt", "12pt", "bold 10pt", "italic 14px", "700 10pt", "10pt/12pt"]
+)
 def test_literal_font_list_and_uncompensated_centered_indent(prefix: str) -> None:
     result = extract_html(
         (
@@ -428,7 +430,7 @@ def test_long_paragraph_preserves_offsets_and_reconstructs_normalized_text() -> 
 @pytest.mark.parametrize(
     "html",
     [
-        "<table><tr><td>" + "ab " * 1600 + "</td></tr></table>",
+        "<table><tr><td>" + "x" * 4001 + "</td></tr></table>",
         "<p>before " + "x" * 4001 + "</p>",
     ],
 )
@@ -491,3 +493,80 @@ def test_raised_digits_preserve_numeric_boundaries(markup: str, expected: str) -
     result = extract_html(f"<p>{markup}</p>".encode())
     assert result.status == "SUCCESS"
     assert [b.text for b in result.blocks] == [expected]
+
+
+@pytest.mark.parametrize(
+    "css",
+    [
+        "position:absolute;left:-9999px",
+        "height:0;overflow:hidden",
+        "font-size:0.1px",
+        "position:relative;top:-40pt",
+    ],
+)
+def test_suspicious_inline_content_is_not_published(css: str) -> None:
+    result = extract_html(f'<p>Revenue $500<span style="{css}">1</span></p>'.encode())
+    assert result.status == "REVIEW_REQUIRED"
+
+
+def test_relative_marker_and_white_foreground() -> None:
+    result = extract_html(
+        b'<p>$500<span style="position:relative;top:-3.5pt">1</span></p>'
+        b'<p style="color:white;background:black">After</p>'
+    )
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert result.diagnostics.warnings == (("white_text", 1),)
+    assert [b.text for b in result.blocks] == ["$500¹", "After"]
+    assert (
+        extract_html(b'<p><span style="position:relative;top:-3pt">Revenue</span></p>').status
+        == "REVIEW_REQUIRED"
+    )
+
+
+@pytest.mark.parametrize(
+    "old",
+    [
+        "<s>$5</s>",
+        "<del>$5</del>",
+        "<strike>$5</strike>",
+        '<span style="text-decoration:line-through">$5</span>',
+    ],
+)
+def test_struck_amount_never_silently_combines_with_current(old: str) -> None:
+    result = extract_html(f"<p>Dividend {old} $4</p>".encode())
+    assert result.status == "REVIEW_REQUIRED"
+    assert ("strikethrough", 1) in result.diagnostics.css_reasons
+
+
+def test_ambiguous_marker_excludes_whole_paragraph_only() -> None:
+    result = extract_html(
+        b'<p>Revenue<span style="position:relative;top:-3pt">unclear</span></p><p>Safe</p>'
+    )
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert result.withheld_ordinals == (0,)
+    assert result.diagnostics.warnings == (("withheld_css", 1),)
+
+
+def test_pattern_cap_requires_review_instead_of_losing_the_original() -> None:
+    body = "<p>Safe</p>" + "".join(
+        f'<p class="c{i}" style="font-size:0.1px">value</p>' for i in range(65)
+    )
+    result = extract_html(body.encode())
+    assert result.status == "REVIEW_REQUIRED"
+    assert not result.patterns and not result.withheld_ordinals
+    assert result.diagnostics.warnings == (("unsupported_css", 65),)
+
+
+@pytest.mark.parametrize(
+    "style",
+    [
+        "vertical-align:super",
+        "position:absolute",
+        "text-decoration:line-through",
+        "height:0;overflow:hidden",
+    ],
+)
+def test_nonlocal_effect_cannot_be_released_as_a_local_pattern(style: str) -> None:
+    result = extract_html(f"<style>.x{{{style}}}</style><p>Safe</p><p class=x>1</p>".encode())
+    assert result.status == "REVIEW_REQUIRED"
+    assert result.diagnostics.warnings == (("stylesheet", 1),)

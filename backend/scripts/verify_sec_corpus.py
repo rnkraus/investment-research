@@ -19,7 +19,14 @@ from investment_research.modules.sec.html_transfer import (
     HtmlReceipt,
     candidate,
 )
-from scripts.sec_corpus_fetch import MAX_FILES, SAMPLE
+from scripts.sec_corpus_fetch import (
+    ANNUALS,
+    EXPANDED,
+    EXPANDED_FILES,
+    LARGE_LIMIT,
+    MAX_FILES,
+    SAMPLE,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = [
@@ -36,6 +43,7 @@ COMPOSE = [
 ]
 
 DIRECTORY = ROOT / "tmp" / "sec-test-corpus"
+EXPANDED_DIRECTORY = ROOT / "tmp" / "sec-test-corpus-expanded"
 PARSER_IMAGE = "investment-research-backend-parser:local"
 CHILD = """
 import json,signal,sys
@@ -62,7 +70,8 @@ result=extract_html(original)
 d=result.diagnostics
 held=set(result.withheld_ordinals)
 print(json.dumps(dict(receipt=receipt.model_dump(),status=result.status,blocks=d.output_blocks,
-    withheld_blocks=len(held),
+    raised_digits=sum(c in "⁰¹²³⁴⁵⁶⁷⁸⁹" for b in result.blocks for c in b.text),
+    patterns=len(result.patterns),withheld_blocks=len(held),
     withheld_characters=sum(len(b.text) for b in result.blocks if b.ordinal in held),
     characters=d.output_characters,warnings=dict(d.warnings),css_reasons=dict(d.css_reasons))))
 """
@@ -84,7 +93,36 @@ print(json.dumps(dict(parser=request.parser,status=result.status,
 """
 
 
-def inspect_html(body: bytes, size: int, *, layout: bool = False) -> dict[str, Any]:
+ANNUAL_CHILD = """
+import sys,json,time,resource,signal
+from investment_research.infrastructure.parsing.sec_html import _Reader,_RejectedError
+from investment_research.modules.sec.html_transfer import HtmlLimits,_TERMINAL
+signal.alarm(20)
+size=int(sys.argv[1])
+limits=HtmlLimits(size=25*1024*1024,nodes=600000,tables=2000,cells=100000,slots=200000,blocks=100000)
+body=sys.stdin.buffer.read(limits.size+1)
+if len(body)>limits.size:raise ValueError()
+if len(body)!=size:
+    match=_TERMINAL.search(body,max(0,len(body)-4096))
+    if not match or body.lower().count(b"<script")!=1: raise ValueError()
+    body=body[:match.start(1)]+body[match.end(1):]
+if len(body)!=size or b"<script" in body.lower():raise ValueError()
+reader=_Reader(limits)
+start=time.monotonic()
+try:
+    status=reader.parse(body)
+except _RejectedError as exc:
+    status=str(exc)
+print(json.dumps(dict(status=status,ms=int((time.monotonic()-start)*1000),
+    peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    nodes=reader.nodes,cells=reader.cells,slots=reader.slots,tables=reader.tables,
+    candidates=reader.candidates,blocks=len(reader.blocks),characters=reader.characters)))
+"""
+
+
+def inspect_html(
+    body: bytes, size: int, *, layout: bool = False, annual: bool = False
+) -> dict[str, Any]:
     """Layout mode accepts retained originals and emits only block metadata."""
     proc = subprocess.run(
         [
@@ -116,7 +154,7 @@ def inspect_html(body: bytes, size: int, *, layout: bool = False) -> dict[str, A
             PARSER_IMAGE,
             "-B",
             "-c",
-            LAYOUT_CHILD if layout else CHILD,
+            ANNUAL_CHILD if annual else LAYOUT_CHILD if layout else CHILD,
             str(size),
         ],
         input=body,
@@ -130,9 +168,9 @@ def inspect_html(body: bytes, size: int, *, layout: bool = False) -> dict[str, A
     return report
 
 
-def location(ticker: str, target: SecResolvedDocument) -> Path:
+def location(ticker: str, target: SecResolvedDocument, *, expanded: bool = False) -> Path:
     filing, doc = target.filing, target.document
-    cik, forms = SAMPLE[ticker]
+    cik, forms = (EXPANDED if expanded else SAMPLE)[ticker]
     if (
         filing.cik != normalize_cik(cik)
         or filing.form not in forms
@@ -149,6 +187,7 @@ def location(ticker: str, target: SecResolvedDocument) -> Path:
 
 
 def collect(directory: Path, frames: bytes) -> None:
+    expanded = directory == EXPANDED_DIRECTORY
     stream = BytesIO(frames)
     entries: list[dict[str, Any]] = []
     seen = set()
@@ -168,12 +207,12 @@ def collect(directory: Path, frames: bytes) -> None:
             )
             raise RuntimeError("SEC transfer stopped")
         ticker = header["ticker"]
-        if ticker not in SAMPLE:
+        if ticker not in (EXPANDED if expanded else SAMPLE):
             raise ValueError("Unexpected issuer")
         if "oversized" in header:
             oversized += header["oversized"]
             continue
-        if len(entries) >= MAX_FILES:
+        if len(entries) >= (EXPANDED_FILES if expanded else MAX_FILES):
             raise ValueError("Document budget exceeded")
         if "failure" in header:
             entries.append({"ticker": ticker, "status": "TRANSFER_FAILED"})
@@ -181,8 +220,8 @@ def collect(directory: Path, frames: bytes) -> None:
             save_manifest(directory, report)
             continue
         target = SecResolvedDocument.model_validate_json(json.dumps(header["target"]))
-        relative = location(ticker, target)
-        key = target.document.accession_number, target.document.filename
+        relative = location(ticker, target, expanded=expanded)
+        key = target.document.accession_number, "" if expanded else target.document.filename
         if key in seen:
             raise ValueError("Duplicate document")
         seen.add(key)
@@ -220,13 +259,18 @@ def save_manifest(directory: Path, report: dict[str, Any]) -> None:
 
 def verify(directory: Path) -> None:
     entries = json.loads((directory / "manifest.json").read_bytes())["entries"]
+    expanded = directory == EXPANDED_DIRECTORY
+    accessions = set()
     paths = set()
     success = 0
     for entry in entries:
         if "path" not in entry:
             continue
         target = SecResolvedDocument.model_validate_json(json.dumps(entry["target"]))
-        path = directory / location(entry["ticker"], target)
+        if expanded and target.filing.accession_number in accessions:
+            raise ValueError("Duplicate accession")
+        accessions.add(target.filing.accession_number)
+        path = directory / location(entry["ticker"], target, expanded=expanded)
         if (
             path != directory / entry["path"]
             or path.resolve() != path
@@ -235,13 +279,16 @@ def verify(directory: Path) -> None:
         ):
             raise ValueError("Invalid corpus path or size")
         paths.add(path)
-        # Only the offline reader accepts historical v3.3/v3.4 receipts. The size,
+        # Only the offline reader accepts historical v3.3-v3.7 receipts. The size,
         # range and digest constraints are identical. Never rewrite provenance.
         data = entry["receipt"]
         request = data["request"]
         if request["parser"] in {
             "sec-text-v3.3/selectolax-1.0.2",
             "sec-text-v3.4/selectolax-1.0.2",
+            "sec-text-v3.5/selectolax-1.0.2",
+            "sec-text-v3.6/selectolax-1.0.2",
+            "sec-text-v3.7/selectolax-1.0.2",
         }:
             data = {**data, "request": {**request, "parser": PARSER}}
         receipt = HtmlReceipt.model_validate(data)
@@ -253,8 +300,76 @@ def verify(directory: Path) -> None:
             raise ValueError("Invalid original")
         success += entry["status"] in ("SUCCESS", "SUCCESS_WITH_WARNINGS")
     print(json.dumps(dict(attempts=len(entries), originals=len(paths), extracted=success)))
-    if not 20 <= len(paths) <= len(entries) <= MAX_FILES:
+    if expanded:
+        if (
+            len(entries) != EXPANDED_FILES
+            or not paths
+            or any(
+                "path" not in entry and entry["status"] not in {"REJECTED", "TRANSFER_FAILED"}
+                for entry in entries
+            )
+        ):
+            raise RuntimeError("Incomplete expanded corpus")
+    elif not 20 <= len(paths) <= len(entries) <= MAX_FILES:
         raise RuntimeError("Incomplete corpus")
+
+
+def audit(directory: Path) -> None:
+    """Compare extraction outcomes without replacing historical expectations."""
+    verify(directory)
+    entries = json.loads((directory / "manifest.json").read_bytes())["entries"]
+    from collections import Counter
+
+    from scripts.sec_reference_metrics import CSS_REASONS, WARNINGS
+
+    counts: Counter[str] = Counter()
+    for index, entry in enumerate(entries):
+        if "path" not in entry:
+            continue
+        body = (directory / entry["path"]).read_bytes()
+        result = inspect_html(body, len(body))
+        if result["status"] == "REJECTED":
+            counts["rejected"] += 1
+            print(index, "REJECTED")
+            continue
+        receipt = HtmlReceipt.model_validate(result["receipt"])
+        if receipt.original_sha256 != entry["receipt"]["original_sha256"]:
+            raise ValueError("Original mismatch")
+        if result["status"] not in {"SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED"}:
+            raise ValueError("Unknown extraction status")
+
+        if not set(result["warnings"]) <= WARNINGS or not set(result["css_reasons"]) <= CSS_REASONS:
+            raise ValueError("Unknown diagnostic")
+        if not all(
+            type(count) is int and 0 <= count <= 2000000
+            for count in (
+                result["raised_digits"],
+                result["patterns"],
+                result["blocks"],
+                result["characters"],
+                result["withheld_characters"],
+                result["withheld_blocks"],
+                *result["warnings"].values(),
+                *result["css_reasons"].values(),
+            )
+        ):
+            raise ValueError("Invalid diagnostic count")
+        counts[result["status"]] += 1
+        counts["raised_digits"] += result["raised_digits"]
+        counts["patterns"] += result["patterns"]
+        counts["characters"] += result["characters"]
+        if result["status"].startswith("SUCCESS"):
+            counts["eligible_characters"] += result["characters"] - result["withheld_characters"]
+        print(
+            index,
+            result["status"],
+            result["raised_digits"],
+            result["withheld_blocks"],
+            result["warnings"],
+            result["css_reasons"],
+            flush=True,
+        )
+    print(json.dumps(dict(counts)))
 
 
 def recheck(directory: Path) -> None:
@@ -285,36 +400,100 @@ def recheck(directory: Path) -> None:
     save_manifest(directory, report)
 
 
+def measure_annuals(frames: bytes) -> None:
+    from scripts.sec_reference_metrics import FAILURES
+
+    stream = BytesIO(frames)
+    complete = True
+    for ticker, (_, _, size) in ANNUALS.items():
+        header = json.loads(stream.readline(16384))
+        length = header.get("length")
+        if (
+            header.get("ticker") != ticker
+            or type(length) is not int
+            or not size <= length <= LARGE_LIMIT
+        ):
+            raise ValueError("Unexpected annual report")
+        body = stream.read(length)
+        if len(body) != length:
+            raise ValueError("Short transfer")
+        result = inspect_html(body, size, annual=True)
+        status = result.pop("status")
+        if status not in FAILURES | {"SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED"} or (
+            set(result)
+            != {
+                "ms",
+                "peak_kib",
+                "nodes",
+                "cells",
+                "slots",
+                "tables",
+                "candidates",
+                "blocks",
+                "characters",
+            }
+            or any(type(n) is not int or not 0 <= n <= LARGE_LIMIT for n in result.values())
+        ):
+            raise ValueError("Unknown annual metric")
+        print(ticker, status, result, flush=True)
+        complete &= status.startswith("SUCCESS")
+    if stream.read(1) or not complete:
+        raise RuntimeError("Annual acceptance incomplete")
+
+
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     group = cli.add_mutually_exclusive_group(required=True)
     group.add_argument("--live", action="store_true")
+    group.add_argument("--live-annuals", action="store_true")
+    group.add_argument("--audit", action="store_true")
     group.add_argument("--verify", action="store_true")
     group.add_argument("--recheck", action="store_true")
+    cli.add_argument("--expanded", action="store_true")
     args = cli.parse_args()
-    if DIRECTORY.resolve() != DIRECTORY:
+    directory = EXPANDED_DIRECTORY if args.expanded else DIRECTORY
+    if directory.resolve() != directory:
         raise SystemExit("Unexpected corpus location")
+    if args.live_annuals:
+        if os.environ.get("CI") or args.expanded:
+            raise SystemExit(2)
+        sample = b"<html><body><p>Annual</p></body></html>"
+        if inspect_html(sample, len(sample), annual=True)["status"] != "SUCCESS":
+            raise RuntimeError("Annual preflight failed")
+        producer = subprocess.run(
+            [*COMPOSE, "run", "--rm", "--no-deps", "-T", "--pull", "never", "sec-transfer"],
+            cwd=ROOT,
+            input=b"collect-sec-annual-v1\n",
+            capture_output=True,
+            timeout=320,
+            check=True,
+        )
+        measure_annuals(producer.stdout)
+        return
     if args.live:
-        if os.environ.get("CI") or (DIRECTORY.exists() and any(DIRECTORY.iterdir())):
+        if os.environ.get("CI") or (directory.exists() and any(directory.iterdir())):
             raise SystemExit("Live collection requires a fresh local directory outside CI")
         sample = b"<html><body><p>Visible text</p></body></html>"
         if inspect_html(sample, len(sample))["status"] != "SUCCESS":
             raise RuntimeError("Parser preflight failed")
-        DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
-        (DIRECTORY / "collection.started").touch(exist_ok=False)
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        (directory / "collection.started").touch(exist_ok=False)
         producer = subprocess.run(
             [*COMPOSE, "run", "--rm", "--no-deps", "-T", "--pull", "never", "sec-transfer"],
             cwd=ROOT,
-            input=b"collect-sec-corpus-v1\n",
+            input=b"collect-sec-expanded-v1\n" if args.expanded else b"collect-sec-corpus-v1\n",
             capture_output=True,
             timeout=320,
         )
-        collect(DIRECTORY, producer.stdout)
+        collect(directory, producer.stdout)
         if producer.returncode:
             raise RuntimeError("Transfer failed. Do not retry automatically")
+    if args.audit:
+        audit(directory)
+        return
     if args.recheck:
-        recheck(DIRECTORY)
-    verify(DIRECTORY)
+        recheck(directory)
+    verify(directory)
 
 
 if __name__ == "__main__":

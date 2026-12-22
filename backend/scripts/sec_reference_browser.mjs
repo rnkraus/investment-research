@@ -76,6 +76,18 @@ function sameNumbers(reference, candidate, tokens = numericTokens) {
   const a = tokens(reference), b = tokens(candidate);
   return a.length === b.length && a.every((value, i) => value === b[i]);
 }
+// Diagnostic only. Neither transformation affects the strict pass criteria.
+function difference(reference, candidate, tokens = numericTokens) {
+  if (sameNumbers(reference, candidate, tokens)) return "exact";
+  const flat = candidate.map(s => s.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/gu, c => c.normalize("NFKC")));
+  if (sameNumbers(reference, flat, tokens)) return "raised";
+  if (sameNumbers(reference, [candidate.join(" ")], tokens)) return "boundary";
+  if (sameNumbers(reference, [flat.join(" ")], tokens)) return "both";
+  return "unresolved";
+}
+assert.equal(difference(["$501"],["$50¹"]), "raised");
+assert.equal(difference(["$ 50"],["$", "50"]), "boundary");
+assert.equal(difference(["−123"],["123"]), "unresolved");
 assert.ok(!sameNumbers(["−123"], ["123"]));
 assert.ok(!sameNumbers(["−$123"], ["$123"]));
 assert.ok(!sameNumbers(["123"], ["23"]));
@@ -164,6 +176,10 @@ try {
       const tables=score(parts.filter((_,i)=>i%2===1), cells);
       const row = {policy,status,ms,peak_kib,narrative,tables};
       if (framed) {
+        row.numeric_diagnostics = [
+          difference(parts.filter((_,i)=>i%2===0), prose),
+          difference(parts.filter((_,i)=>i%2===1), cells, tableTokens)
+        ];
         row.narrative_numbers = sameNumbers(parts.filter((_,i)=>i%2===0), prose);
         row.table_numbers = sameNumbers(parts.filter((_,i)=>i%2===1), cells, tableTokens);
       }
