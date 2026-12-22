@@ -275,10 +275,27 @@ def test_sec_history(
                 completed_at=None,
                 attempt_count=0,
             )
-            db.add(ProcessingRunRow.from_domain(ProcessingRun.model_validate(data)))
+            replacement = ProcessingRunRow.from_domain(ProcessingRun.model_validate(data))
+            replacement.replaces_run_id = previous.id
+            db.add(replacement)
         extraction = SecHtmlExtractionService(sessions, storage, RestrictedParser())
         extraction.extract(context, successor)
-        assert _publish(extraction, context, successor, indexing_lease=uuid4())
+        lease = uuid4()
+        assert _publish(extraction, context, successor, indexing_lease=lease)
+        assert probe.load(context, result) == catalog
+        # Simulate the visibility receipt. The indexing test covers provider delivery.
+        from investment_research.infrastructure.database.unit_of_work import (
+            sqlalchemy_processing_unit_of_work,
+        )
+
+        with sqlalchemy_processing_unit_of_work(sessions) as work:
+            pending = work.processing.get_run_by_id_for_update(context, successor)
+            assert pending
+            indexing = pending.begin_indexing(lease_id=lease)
+            assert work.processing.update_run(context, indexing)
+            assert work.processing.update_run(
+                context, indexing.mark_searchable(lease_id=lease, completed_at=datetime.now(UTC))
+            )
         with pytest.raises(CitableUnitError):
             probe.load(context, result)
         assert history.saved(context, answer, span.id) == first

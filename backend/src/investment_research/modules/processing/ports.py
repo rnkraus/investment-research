@@ -114,12 +114,12 @@ class ProcessingRepository(Protocol):
     def update_run(self, context: WorkspaceContext, run: ProcessingRun) -> bool:
         """Update a scoped run snapshot and report whether it existed."""
 
-    def list_active_chunks(
+    def list_indexing_chunks(
         self,
         context: WorkspaceContext,
         processing_run_id: UUID,
     ) -> Sequence[Chunk]:
-        """Return active canonical chunks for one scoped processing run in stable order."""
+        """Read chunks for the claimed indexing run, including its pending replacement."""
 
     def add_lexical_output(
         self,

@@ -314,6 +314,17 @@ quotation or context window may bridge a withheld interval. Treat an
 empty cell warning (`text_free_indent`) separately from omitted text.
 Whole-document review and partial publication are mutually exclusive.
 
+A confirmed local SEC HTML parser upgrade binds `processing_runs.replaces_run_id`
+to a searchable predecessor in the same workspace and immutable version.
+The workspace and request UUID determine the new run ID. Replays must match
+the version and predecessor. Allow one unfinished candidate for the current
+version. Keep its lexical set inactive during indexing. Pending and failed
+candidates cannot displace the active catalog status. After dense visibility
+checks, recheck source, lease and predecessor, then switch the two sets and
+mark the successor searchable in one transaction. Failure preserves the
+old set. Historical citations retain their original run and block IDs.
+Inactive vectors remain subject to canonical filtering and document purge.
+
 The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
 The block ID identifies its immutable processing run. Evidence must match
 the block's workspace, version and locator kind. The API locator contains

@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
@@ -202,47 +202,129 @@ class PostgresProcessingRecovery:
             raise ProcessingRunUnavailableError
         with self.sessions.begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            scope = context.workspace_id
-            original = db.scalar(html_original(scope, version))
-            row = db.scalar(
-                select(ProcessingRunRow)
+            return self._preview(db, context, version, budget)
+
+    def queue_html(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        budget: ProviderBudgetPolicy,
+        *,
+        expected_run: UUID,
+        request_id: UUID,
+    ) -> UUID:
+        """Submit one confirmed current-version upgrade, replaying only matching intent."""
+        if not self.enabled or not self.include_sec_html:
+            raise ProcessingRunUnavailableError
+        scope = context.workspace_id
+        key = uuid5(scope, f"sec-html-reprocess:{request_id}")
+        with self.sessions.begin() as db:
+            lock_source_workspace(db, scope)
+            if db.scalar(html_original(scope, version).with_for_update()) is None:
+                raise ProcessingRunUnavailableError
+            prior = db.scalar(
+                select(ProcessingRunRow).where(
+                    ProcessingRunRow.workspace_id == scope, ProcessingRunRow.id == key
+                )
+            )
+            if prior is not None:
+                if prior.document_version_id != version or prior.replaces_run_id != expected_run:
+                    raise ProcessingRunConflictError
+                return key
+            preview = self._preview(db, context, version, budget)
+            now = datetime.now(UTC)
+            latest = db.scalar(
+                select(ProcessingRunRow.created_at)
                 .where(
                     ProcessingRunRow.workspace_id == scope,
                     ProcessingRunRow.document_version_id == version,
                 )
-                .order_by(*latest_processing_run_order())
+                .order_by(ProcessingRunRow.created_at.desc())
                 .limit(1)
             )
-            if original is None or row is None or row.state != ProcessingState.SEARCHABLE:
-                raise ProcessingRunUnavailableError
-            run = row.to_domain()
-            record = _html_record(db, run)
             if (
-                record is None
-                or record.original_sha256 != original.checksum_sha256
-                or record.diagnostics.get("input_bytes") != original.byte_size
-                or not _published(db, run, "text/html")
+                not preview["can_submit"]
+                or preview["active_run_id"] != str(expected_run)
+                or latest is None
+                or latest >= now
             ):
-                raise ProcessingRunUnavailableError
-            summary = ExtractionSummary.from_record(record)
-            start, end = utc_month_window(datetime.now(UTC))
-            usage = SqlAlchemyProviderOperationRepository(db).summarize_cost(
-                context, started_at_from=start, started_at_before=end
+                raise ProcessingRunConflictError
+            run = create_captured_processing_run(
+                context=context,
+                document_version_id=version,
+                processing_run_id=key,
+                created_at=now,
+                profile=html_processing_profile(M1_PROCESSING_PROFILE),
             )
-            return dict(
-                current_parser=run.parser_version,
-                target_parser=RUN_PARSER,
-                upgrade_available=run.parser_version != RUN_PARSER,
-                original_bytes=original.byte_size,
-                published_blocks=summary.block_count,
-                withheld_blocks=summary.withheld_blocks,
-                monthly_limit_micro_usd=budget.monthly_limit_micro_usd,
-                remaining_micro_usd=max(
-                    0, budget.monthly_limit_micro_usd - usage.accounted_cost_micro_usd
-                ),
-                preview_cost_micro_usd=0,
-                can_submit=False,
+            candidate = ProcessingRunRow.from_domain(run)
+            candidate.replaces_run_id = expected_run
+            db.add(candidate)
+            db.flush()
+            event = OutboxEvent.for_processing(
+                workspace_id=scope, processing_run_id=key, created_at=now
             )
+            if SqlAlchemyOutboxRepository(db).add_processing_event(context, event) != event:
+                raise ProcessingRunConflictError
+            return key
+
+    def _preview(
+        self, db: Session, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
+    ) -> dict[str, str | int | bool]:
+        scope = context.workspace_id
+        original = db.scalar(html_original(scope, version))
+        row = db.scalar(
+            select(ProcessingRunRow)
+            .where(
+                ProcessingRunRow.workspace_id == scope,
+                ProcessingRunRow.document_version_id == version,
+            )
+            .order_by(*latest_processing_run_order())
+            .limit(1)
+        )
+        if original is None or row is None or row.state != ProcessingState.SEARCHABLE:
+            raise ProcessingRunUnavailableError
+        run = row.to_domain()
+        record = _html_record(db, run)
+        if (
+            record is None
+            or record.original_sha256 != original.checksum_sha256
+            or record.diagnostics.get("input_bytes") != original.byte_size
+            or not _published(db, run, "text/html")
+        ):
+            raise ProcessingRunUnavailableError
+        summary = ExtractionSummary.from_record(record)
+        start, end = utc_month_window(datetime.now(UTC))
+        usage = SqlAlchemyProviderOperationRepository(db).summarize_cost(
+            context, started_at_from=start, started_at_before=end
+        )
+        pending = db.scalar(
+            select(ProcessingRunRow.id)
+            .where(
+                ProcessingRunRow.workspace_id == scope,
+                ProcessingRunRow.document_version_id == version,
+                ProcessingRunRow.replaces_run_id.is_not(None),
+                ProcessingRunRow.state.not_in((ProcessingState.SEARCHABLE, ProcessingState.FAILED)),
+            )
+            .limit(1)
+        )
+        return dict(
+            active_run_id=str(run.id),
+            pending_run_id=str(pending) if pending else "",
+            current_parser=run.parser_version,
+            target_parser=RUN_PARSER,
+            upgrade_available=run.parser_version != RUN_PARSER,
+            original_bytes=original.byte_size,
+            published_blocks=summary.block_count,
+            withheld_blocks=summary.withheld_blocks,
+            monthly_limit_micro_usd=budget.monthly_limit_micro_usd,
+            remaining_micro_usd=max(
+                0, budget.monthly_limit_micro_usd - usage.accounted_cost_micro_usd
+            ),
+            preview_cost_micro_usd=0,
+            can_submit=pending is None
+            and run.parser_version != RUN_PARSER
+            and usage.accounted_cost_micro_usd < budget.monthly_limit_micro_usd,
+        )
 
     def inspect(self, context: WorkspaceContext, version: UUID) -> ProcessingRecovery:
         return self._check(context, version, None)

@@ -266,8 +266,16 @@ def sqlalchemy_processing_unit_of_work(
     """Commit one processing state change and its related output atomically."""
 
     with transactional_session(session_factory) as session:
+        from .sec_extraction import html_original
+
         yield SqlAlchemyProcessingRepositories(
-            processing=SqlAlchemyProcessingRepository(session),
+            processing=SqlAlchemyProcessingRepository(
+                session,
+                lock_current=lambda scope, version: (
+                    session.scalar(html_original(scope, version).with_for_update(nowait=True))
+                    is not None
+                ),
+            ),
         )
 
 

@@ -190,7 +190,8 @@ def test_processing_status_repository_ranks_scoped_versions_in_one_query() -> No
     compiled = statement.compile()
     sql = str(compiled)
     assert "row_number() OVER (PARTITION BY processing_runs.document_version_id" in sql
-    assert "ORDER BY processing_runs.created_at DESC, processing_runs.id DESC" in sql
+    assert "ORDER BY CASE WHEN (processing_runs.replaces_run_id IS NOT NULL" in sql
+    assert "END, processing_runs.created_at DESC, processing_runs.id DESC" in sql
     assert "processing_runs.document_version_id IN" in sql
     assert "ranked_processing_runs.position =" in sql
     assert list(compiled.params.values()).count(WORKSPACE_ID) == 2

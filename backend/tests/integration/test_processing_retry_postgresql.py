@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy import Engine, select
@@ -242,10 +242,76 @@ def test_failed_embedding_retry(
     assert preview["upgrade_available"] and preview["current_parser"] == RUN_PARSER
     assert preview["target_parser"] == "sec-text-vNext:selectolax-1.0.2"
     assert 0 <= int(preview["remaining_micro_usd"]) <= budget.monthly_limit_micro_usd
-    assert preview["preview_cost_micro_usd"] == 0 and not preview["can_submit"]
+    assert preview["preview_cost_micro_usd"] == 0 and preview["can_submit"]
     assert preview == recovery.preview_html(context, version, budget)
     assert recovery.inspect(context, version).processing_run_id == run
     assert len(writer.upsert_calls) == 1 and embeddings.embed.call_count == 2
+
+    from investment_research.modules.processing.persistence import SqlAlchemyProcessingRepository
+
+    predecessor = run
+
+    def queue(key: UUID, expected: UUID = predecessor) -> UUID:
+        return recovery.queue_html(context, version, budget, expected_run=expected, request_id=key)
+
+    def active(old: UUID, new: UUID) -> None:
+        assert recovery.inspect(context, version).processing_run_id == old
+        with sessions() as db:
+            repo = SqlAlchemyProcessingRepository(db)
+            assert repo.list_active_chunks(context, old)
+            assert not repo.list_active_chunks(context, new)
+
+    with pytest.raises(ProcessingRunUnavailableError):
+        recovery.queue_html(
+            context.model_copy(update={"workspace_id": uuid4()}),
+            version,
+            budget,
+            expected_run=predecessor,
+            request_id=uuid4(),
+        )
+    with pytest.raises(ProcessingRunConflictError):
+        queue(uuid4(), uuid4())
+    with pytest.raises(ProcessingRunConflictError):
+        recovery.queue_html(
+            context, version, ProviderBudgetPolicy(0), expected_run=predecessor, request_id=uuid4()
+        )
+    for fail in (True, False):
+        key = uuid4()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first, second = [pool.submit(queue, key) for _ in range(2)]
+            run = first.result(timeout=10)
+            assert second.result(timeout=10) == run
+        with sessions() as db:
+            assert list(
+                db.scalars(
+                    select(OutboxEventRow.generation).where(OutboxEventRow.processing_run_id == run)
+                )
+            ) == [0]
+        assert queue(key) == run
+        assert not recovery.preview_html(context, version, budget)["can_submit"]
+        with pytest.raises(ProcessingRunConflictError):
+            queue(key, uuid4())
+        with pytest.raises(ProcessingRunConflictError):
+            queue(uuid4())
+        deliver(0)
+        extraction.extract(context, run)
+        lease = uuid4()
+        assert _publish(extraction, context, run, indexing_lease=lease)
+        active(predecessor, run)
+        if fail:
+            embeddings.embed.side_effect = OpenAIEmbeddingProviderConfigurationError(
+                http_status=401
+            )
+            with pytest.raises(OpenAIEmbeddingProviderConfigurationError):
+                index.index(context, run, owned_lease_id=lease)
+            active(predecessor, run)
+        else:
+            embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+            assert (
+                index.index(context, run, owned_lease_id=lease).state == ProcessingState.SEARCHABLE
+            )
+            active(run, predecessor)
+        assert queue(key) == run
 
 
 @pytest.mark.parametrize("case", ["format", "sparse", "current", "previous", "tampered"])

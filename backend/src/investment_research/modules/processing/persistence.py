@@ -1,7 +1,7 @@
 """SQLAlchemy mappings and scoped repository for document processing."""
 
-from collections.abc import Sequence
-from datetime import datetime
+from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from typing import Self
 from uuid import UUID, uuid4
 
@@ -11,6 +11,7 @@ from sqlalchemy import (
     ColumnElement,
     Computed,
     DateTime,
+    FetchedValue,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -18,7 +19,9 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     and_,
+    case,
     func,
+    or_,
     select,
     text,
 )
@@ -48,8 +51,33 @@ from investment_research.modules.processing.domain import (
 class ProcessingRunRow(Base):
     """Persisted processing intent and lifecycle state."""
 
+    # Legacy migrations seed runs through this mapping before the optional
+    # predecessor exists. Ordinary inserts and reads need no such column.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
+    replaces_run_id: Mapped[UUID | None] = mapped_column(
+        PG_UUID(as_uuid=True), deferred=True, server_default=FetchedValue()
+    )
+
     __tablename__ = "processing_runs"
     __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_version_id", "replaces_run_id"],
+            [
+                "processing_runs.workspace_id",
+                "processing_runs.document_version_id",
+                "processing_runs.id",
+            ],
+            name="fk_processing_predecessor",
+        ),
+        Index(
+            "uq_processing_pending_replacement",
+            "workspace_id",
+            "document_version_id",
+            unique=True,
+            postgresql_where=text(
+                "replaces_run_id IS NOT NULL AND state NOT IN ('FAILED','SEARCHABLE')"
+            ),
+        ),
         UniqueConstraint("workspace_id", "id"),
         UniqueConstraint("workspace_id", "document_version_id", "id"),
         ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="RESTRICT"),
@@ -456,10 +484,21 @@ class ChunkRow(Base):
         )
 
 
-def latest_processing_run_order() -> tuple[ColumnElement[datetime], ColumnElement[UUID]]:
+def latest_processing_run_order() -> tuple[
+    ColumnElement[int], ColumnElement[datetime], ColumnElement[UUID]
+]:
     """Choose the same latest run in catalog and batched status reads."""
 
-    return ProcessingRunRow.created_at.desc(), ProcessingRunRow.id.desc()
+    # Pending and failed replacements never displace the public status.
+    shadow = and_(
+        ProcessingRunRow.replaces_run_id.is_not(None),
+        ProcessingRunRow.state != ProcessingState.SEARCHABLE,
+    )
+    return (
+        case((shadow, 1), else_=0),
+        ProcessingRunRow.created_at.desc(),
+        ProcessingRunRow.id.desc(),
+    )
 
 
 class ChunkSourceRangeRow(Base):
@@ -518,7 +557,10 @@ class ChunkSourceRangeRow(Base):
 class SqlAlchemyProcessingRepository:
     """Processing repository bound to one caller-owned SQLAlchemy session."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(
+        self, session: Session, *, lock_current: Callable[[UUID, UUID], bool] | None = None
+    ) -> None:
+        self._lock_current = lock_current
         self._session = session
 
     def add_run(self, context: WorkspaceContext, run: ProcessingRun) -> None:
@@ -626,8 +668,50 @@ class SqlAlchemyProcessingRepository:
         ):
             raise ProcessingRelationshipError("processing run identity or configuration changed")
 
+        if (
+            run.state == ProcessingState.SEARCHABLE
+            and row.replaces_run_id is not None
+            and row.state != ProcessingState.SEARCHABLE
+        ):
+            self._promote(row, run)
         row.apply_state(run)
         return True
+
+    def _promote(self, row: ProcessingRunRow, run: ProcessingRun) -> None:
+        """Switch only after indexing has verified visibility under the same lease."""
+        db = self._session
+        if self._lock_current is None or not self._lock_current(
+            run.workspace_id, run.document_version_id
+        ):
+            raise ProcessingRelationshipError("Replacement source is not current")
+        sets = (
+            select(ChunkSetRow)
+            .where(
+                ChunkSetRow.workspace_id == run.workspace_id,
+                ChunkSetRow.document_version_id == run.document_version_id,
+                ChunkSetRow.lexical_config_version == run.lexical_config_version,
+            )
+            .with_for_update()
+        )
+        old = db.scalars(sets.where(ChunkSetRow.is_active.is_(True))).one_or_none()
+        new = db.scalars(sets.where(ChunkSetRow.processing_run_id == run.id)).one_or_none()
+        if (
+            row.state != ProcessingState.INDEXING
+            or row.lease_expires_at is None
+            or run.completed_at is None
+            or row.lease_expires_at <= run.completed_at
+            or row.lease_expires_at <= datetime.now(UTC)
+            or old is None
+            or old.processing_run_id != row.replaces_run_id
+            or new is None
+            or new.is_active
+            or new.chunker_version != run.chunker_version
+            or new.chunking_config_version != run.chunking_config_version
+        ):
+            raise ProcessingRelationshipError("Replacement no longer eligible")
+        old.is_active = False
+        db.flush()
+        new.is_active = True
 
     def list_active_chunks(
         self,
@@ -636,6 +720,25 @@ class SqlAlchemyProcessingRepository:
     ) -> Sequence[Chunk]:
         """Return active canonical chunks for one scoped run in stable order."""
 
+        return self._chunks(context, processing_run_id, indexing=False)
+
+    def list_indexing_chunks(
+        self, context: WorkspaceContext, processing_run_id: UUID
+    ) -> Sequence[Chunk]:
+        return self._chunks(context, processing_run_id, indexing=True)
+
+    def _chunks(
+        self, context: WorkspaceContext, processing_run_id: UUID, *, indexing: bool
+    ) -> Sequence[Chunk]:
+        eligible: ColumnElement[bool] = ChunkSetRow.is_active.is_(True)
+        if indexing:
+            eligible = or_(
+                eligible,
+                and_(
+                    ProcessingRunRow.replaces_run_id.is_not(None),
+                    ProcessingRunRow.state == ProcessingState.INDEXING,
+                ),
+            )
         rows = self._session.scalars(
             select(ChunkRow)
             .join(
@@ -658,7 +761,7 @@ class SqlAlchemyProcessingRepository:
             .where(
                 ChunkRow.workspace_id == context.workspace_id,
                 ChunkRow.processing_run_id == processing_run_id,
-                ChunkSetRow.is_active.is_(True),
+                eligible,
                 ChunkSetRow.lexical_config_version == ProcessingRunRow.lexical_config_version,
             )
             .order_by(ChunkRow.ordinal, ChunkRow.id)

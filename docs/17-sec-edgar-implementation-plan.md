@@ -2559,7 +2559,7 @@ eligibility with a correct interpretation of each table or financial fact.
   spaces. Count hidden document text separately from technical markup.
   Bound local pattern groups and include ancestor presentation in their
   identity. Pattern overflow now retains a review result. No LLM is used.
-- **8.14.11.1.** Only a read-only metadata preview is available. In a
+- **8.14.11.1 (historical, extended in 8.14.15).** Initially only a read-only metadata preview was available. In a
   configured local M1.5 SEC chat API container the module
   `investment_research.sec_reprocess_preview` accepts `--version-id`
   for one active, searchable HTML version. Show existing block counts,
@@ -2614,6 +2614,47 @@ result does not establish safety on real filings or measure recovered text.
 Keep the model out of publication. An independently labeled holdout with
 ambiguous and unsafe cases is needed before evaluating a production fallback.
 
+### 8.14.14 — Offline evaluation of observed CSS categories
+
+The one-shot `sec_css_luna --observed` experiment sent twelve manually
+abstracted feature descriptions without text or raw CSS. One ledger entry
+recorded 456 input and 108 output tokens (100 micro-USD estimated).
+All twelve choices matched the predeclared labels. These were categories
+from the same sample, not independently reviewed individual blocks.
+
+Replay with `verify_sec_corpus --audit --suggestions 110000000003` and
+the corresponding `--expanded` audit. Codes in case order represent review
+(0), keep (1), raise (2) and exclude (3). Only the first two keep decisions
+can simulate relaxing an ambiguous upward shift on a mark or ordinal suffix.
+Require matching local shape, preceding digit for suffixes, no listed
+clipping flags, unchanged candidate blocks and no new exclusions.
+Never simulate a release for whole-document review.
+
+| Retained sample | Eligible documents | Withheld blocks | Potential additional blocks | Additional characters |
+| --- | ---: | ---: | ---: | ---: |
+| Original 24 | 23 | 132 | 19 | 8,889 |
+| Expanded 45 | 40 | 800 | 55 | 6,885 |
+
+The simulation changes no archived output or eligibility decision.
+The two deterministic rules explain the entire potential gain. Keep Luna
+out of ingestion and publication. A per-document model call has no
+demonstrated incremental benefit here.
+
+### 8.14.15 — Confirm one local SEC HTML upgrade
+
+The local M1.5 SEC chat command `investment_research.sec_reprocess_preview`
+with `--version-id` remains read-only. Check `active_run_id`, `pending_run_id`,
+the parser change and the remaining budget. Only explicit `--confirm-run`
+with that active ID and `--request-id` with a caller-generated UUID submit
+one upgrade. Reuse the same IDs after an uncertain response. Submission
+can incur normal embedding charges. The worker reserves costs separately.
+There is no batch, startup action or automatic retry of a failed upgrade.
+
+Follow the [domain contract](03-domain-model.md) for staging and promotion.
+Use the isolated PostgreSQL tests for submission, failure, switch and saved
+citations. A deployment needs migration 0041 and matching worker and API
+versions. This local command does not activate the broader M2 version API.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2638,6 +2679,8 @@ ambiguous and unsafe cases is needed before evaluating a production fallback.
 | 8.14.6.1–8.14.12 | Validate v3.8, local exclusions and preview | Keep strict discrepancies visible and retain size limits until all gates pass. |
 | 8.14.12.1–4 | Count and normalize local CSS groups, separate diagnostic caps | Replay both local samples and verify full exclusion at both caps. |
 | 8.14.13 | Diagnostic Luna pilot | Bound spending, score fixed cases and prohibit automatic publication. |
+| 8.14.14 | Offline simulation | Bound model input and replay only fixed categories without publication. |
+| 8.14.15 | Local single-version upgrade | Verify replay, isolation, failed indexing, atomic promotion and saved citations. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

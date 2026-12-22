@@ -196,7 +196,7 @@ class IndexProcessingRunService:
                 indexing_run,
             ):
                 raise ProcessingRunUnavailableError("processing run is unavailable")
-            chunks = tuple(unit_of_work.processing.list_active_chunks(context, processing_run_id))
+            chunks = tuple(unit_of_work.processing.list_indexing_chunks(context, processing_run_id))
         return IndexingClaim(run=indexing_run, chunks=chunks, claimed=True)
 
     def _mark_searchable(

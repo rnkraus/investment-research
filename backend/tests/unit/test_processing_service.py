@@ -134,7 +134,7 @@ class InMemoryProcessingRepository:
         self.updates.append(run)
         return True
 
-    def list_active_chunks(
+    def list_indexing_chunks(
         self,
         context: WorkspaceContext,
         processing_run_id: UUID,
