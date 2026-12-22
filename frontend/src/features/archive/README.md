@@ -224,7 +224,15 @@ selection. Unassigned documents are grouped by username or author name, with an 
 group for documents without attribution. Groups start collapsed and can be expanded individually.
 Loading more pages preserves the open state of existing groups.
 Counts reflect the loaded catalog pages.
-Permanent deletion controls remain at the top of the sidebar.
+
+The pencil beside Refresh opens **Edit companies** for 1–100 checked documents
+after the list has loaded. Each current company shows how many selected documents
+link to it. Use × to remove a company wherever it is linked. Selecting a company
+adds it to all checked documents. Keep existing entries to retain their links.
+Use **Undo removals** to restore removed links before saving. Every selected
+document must have at least one company when saving. One request applies the
+changes, then reloads the catalog. Empty groups disappear from the sidebar.
+After an uncertain response, refresh before trying again.
 
 **Search scope** comes first in the right sidebar, followed by category, format, company,
 publication date, author, optional focus documents and processing status. **Search settings** beside submit opens the available research
@@ -495,9 +503,10 @@ Rows show the group ticker on the right when available. They use the optional
 SEC sidebar title (form, exhibit if distinct, filing date) or the saved title.
 The full title remains available on hover.
 
-The catalog loads 20 entries per request. Scrolling near the end of the document sidebar
-automatically fetches the next page using the server's cursor. A short list continues loading
-until it fills the panel or reaches the final page. Failed requests leave the loaded entries
+The catalog loads 20 entries per request. While browsing, it follows the server's
+cursors sequentially in the background, even when the sidebar is full. A group's
+documents can appear on non-adjacent pages. Explicit selections with unselected
+documents hidden need no additional pages. Failed requests leave the loaded entries
 in place and offer a retry. Filter changes and refreshes cancel pending page requests.
 Titles, media, language, byte size, publication, capture, and availability dates are shown alongside
 the latest processing snapshot. Unknown dates remain unknown; displayed dates use UTC.
@@ -546,10 +555,14 @@ Untrusted titles and passages are rendered only as React text, never as HTML or 
 
 ## Manual company assignments
 
+Local searches only show companies with active documents. Moving the last
+document hides a group without deleting its identity or its SEC mapping.
+An explicit attempt to create a duplicate name also offers empty groups for reuse.
+
 Open **Edit companies** on a document to see its current links. Search by name or ticker and select
 results across pages, or create a company with an optional ticker. **Edit company details** changes
 the name or ticker from the search results. Saving an empty ticker clears it. **Save companies** replaces the
-document's set with the selected companies. Removing every selection and saving clears the links.
+document's set with the selected companies. Use × to remove individual links. Saving requires at least one company.
 On a conflicting edit, **Reload assignments** loads the latest saved selection before another save.
 
 ## Permanent local deletion

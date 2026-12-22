@@ -26,7 +26,10 @@ interface DocumentInfoProps {
   readonly onProcessingChanged: (status: ProcessingRunResult) => void;
   readonly onCategorySaved: (category: DocumentCategory) => void;
   readonly onAttributionSaved: (attribution: DocumentSourceAttribution) => void;
-  readonly onAssignmentsSaved: (companies: readonly CompanySummary[]) => void;
+  readonly onAssignmentsSaved: (
+    companies: readonly CompanySummary[],
+    revision: number,
+  ) => void;
   readonly onCompanyUpdated: (company: CompanySummary) => void;
 }
 

@@ -29,6 +29,33 @@ function companyLabel(company: CompanySummary): string {
   return company.ticker ? `${company.name} (${company.ticker})` : company.name;
 }
 
+export function CompanyChip({
+  company,
+  detail,
+  onRemove,
+}: {
+  company: CompanySummary;
+  detail?: string;
+  onRemove: () => void;
+}) {
+  return (
+    <li className="flex items-center justify-between gap-2 rounded-lg bg-surface-raised px-3 py-2">
+      <span className="min-w-0 break-words">
+        {companyLabel(company)}
+        {detail && <span className="ml-2 text-xs text-muted">{detail}</span>}
+      </span>
+      <button
+        type="button"
+        className="px-1 text-lg text-muted hover:text-ink"
+        aria-label={`Remove ${company.name}`}
+        onClick={onRemove}
+      >
+        ×
+      </button>
+    </li>
+  );
+}
+
 export function DocumentCompanyEditor({
   documentId,
   documentTitle,
@@ -39,7 +66,10 @@ export function DocumentCompanyEditor({
   readonly documentId: string;
   readonly documentTitle: string;
   readonly panelId: string;
-  readonly onAssignmentsSaved?: (companies: readonly CompanySummary[]) => void;
+  readonly onAssignmentsSaved?: (
+    companies: readonly CompanySummary[],
+    revision: number,
+  ) => void;
   readonly onCompanyUpdated?: (company: CompanySummary) => void;
 }) {
   const [snapshot, setSnapshot] = useState<DocumentCompanyAssignment | null>(
@@ -91,7 +121,8 @@ export function DocumentCompanyEditor({
       ));
 
   async function save() {
-    if (snapshot === null || isBusy || needsReload || !changed) return;
+    if (snapshot === null || !draft.count || isBusy || needsReload || !changed)
+      return;
     setError(null);
     setNotice(null);
     setPending("save");
@@ -104,7 +135,7 @@ export function DocumentCompanyEditor({
       setSnapshot(saved);
       draft.reset(saved.companies);
       setNotice("Company assignments saved.");
-      onAssignmentsSaved?.(saved.companies);
+      onAssignmentsSaved?.(saved.companies, saved.revision);
     } catch (failure) {
       setNeedsReload(true);
       setError(
@@ -165,7 +196,7 @@ export function DocumentCompanyEditor({
           <button
             type="button"
             className="rounded-lg bg-accent-solid px-3 py-2 font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-            disabled={!changed || draft.busy || draft.reviewing}
+            disabled={!changed || !draft.count || draft.busy || draft.reviewing}
             onClick={() => void save()}
           >
             {pending === "save" ? "Saving…" : "Save companies"}
@@ -180,13 +211,15 @@ export function CompanyFields({
   draft,
   onCompanyUpdated,
   editor = false,
+  required = false,
 }: {
   draft: CompanyDraft;
   onCompanyUpdated?: (company: CompanySummary) => void;
   editor?: boolean;
+  required?: boolean;
 }) {
   const { selected, setSelected, groups } = draft;
-  const atLimit = draft.count >= COMPANY_ASSIGNMENT_LIMIT;
+  const { atLimit } = draft;
   const { pending, setPending, busy: isBusy } = draft;
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -197,6 +230,7 @@ export function CompanyFields({
   const [results, setResults] = useState<{
     query: string;
     page: CompanyCatalogPage;
+    assignedOnly: boolean;
   } | null>(null);
   const [newName, setNewName] = useState("");
   const [newTicker, setNewTicker] = useState("");
@@ -205,14 +239,18 @@ export function CompanyFields({
     name: string;
     ticker: string;
   } | null>(null);
-  async function search(query: string, cursor?: string) {
+  async function search(query: string, cursor?: string, assignedOnly = true) {
     if (isBusy) return;
     setCompanyEdit(null);
     setError(null);
     setNotice(null);
     setPending("search");
     try {
-      setResults({ query, page: await apiClient.listCompanies(query, cursor) });
+      setResults({
+        query,
+        assignedOnly,
+        page: await apiClient.listCompanies(query, cursor, assignedOnly),
+      });
     } catch {
       setError(
         "Could not search companies. Run the search again to start from the first page.",
@@ -226,13 +264,11 @@ export function CompanyFields({
     setNotice(null);
     setSearchText("");
     setResults(null);
-    setSelected((current) =>
-      current.length + groups.length >= COMPANY_ASSIGNMENT_LIMIT ||
-      groups.some((g) => g.company_id === company.company_id) ||
-      current.some((item) => item.company_id === company.company_id)
-        ? current
-        : [...current, company],
-    );
+    if (
+      !groups.some((g) => g.company_id === company.company_id) &&
+      !selected.some((c) => c.company_id === company.company_id)
+    )
+      draft.choose(company);
   }
 
   async function create() {
@@ -250,7 +286,11 @@ export function CompanyFields({
       setNotice("Company created and selected.");
     } catch (failure) {
       if (failure instanceof ApiRequestError && failure.status === 409) {
-        setError("That company already exists. Search for it to select it.");
+        setSearchText(name);
+        await search(name, undefined, false);
+        setNotice(
+          "That name is already in use. Choose the existing company above, including groups without documents.",
+        );
       } else if (failure instanceof ApiRequestError && failure.status === 422) {
         setError(
           "Enter a valid company name and a ticker of up to 20 letters, numbers, dots or hyphens.",
@@ -467,6 +507,7 @@ export function CompanyFields({
                 void search(
                   results.query,
                   results.page.next_cursor ?? undefined,
+                  results.assignedOnly,
                 )
               }
             >
@@ -523,37 +564,29 @@ export function CompanyFields({
     <fieldset className="min-w-0 space-y-2" disabled={isBusy}>
       {!editor && (
         <legend className="mb-2 text-sm font-semibold text-ink">
-          Company <span className="font-normal text-muted">(optional)</span>
+          Company{" "}
+          {!required && (
+            <span className="font-normal text-muted">(optional)</span>
+          )}
         </legend>
       )}
       {!editor && selected.length === 0 ? null : draft.count === 0 ? (
-        <p className="text-muted">No companies selected.</p>
+        <p className="text-muted">Select at least one company to save.</p>
       ) : (
         <ul className="space-y-1">
           {selected.map((company) => (
-            <li
+            <CompanyChip
               key={company.company_id}
-              className="flex items-center justify-between gap-2"
-            >
-              <span className="min-w-0 break-words">
-                {companyLabel(company)}
-              </span>
-              <button
-                type="button"
-                className={buttonClass}
-                aria-label={`Remove ${company.name}`}
-                onClick={() => {
-                  setNotice(null);
-                  setSelected((current) =>
-                    current.filter(
-                      (item) => item.company_id !== company.company_id,
-                    ),
-                  );
-                }}
-              >
-                Remove
-              </button>
-            </li>
+              company={company}
+              onRemove={() => {
+                setNotice(null);
+                setSelected((current) =>
+                  current.filter(
+                    (item) => item.company_id !== company.company_id,
+                  ),
+                );
+              }}
+            />
           ))}
         </ul>
       )}

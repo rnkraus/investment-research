@@ -419,6 +419,9 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     isOptionalTimestamp(value.published_at) &&
     isOptionalTimestamp(value.available_at) &&
     hasValidSourceAttribution(value) &&
+    (value.company_revision === undefined ||
+      (Number.isSafeInteger(value.company_revision) &&
+        Number(value.company_revision) >= 0)) &&
     (value.companies === undefined ||
       isCompanyAssignmentList(value.companies)) &&
     (value.processing === null ||

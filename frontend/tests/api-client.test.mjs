@@ -44,6 +44,7 @@ test("company pagination reuses the literal search and rejects a stalled cursor"
   const client = createApiClient(async (path) => {
     const url = new URL(path, "http://local.invalid");
     assert.equal(url.pathname, "/api/v1/companies");
+    assert.equal(url.searchParams.get("assigned_only"), "true");
     assert.equal(url.searchParams.get("q"), "A&B %");
     assert.equal(url.searchParams.get("cursor"), "opaque_cursor");
     return jsonResponse({ items: [], next_cursor: "opaque_cursor" });

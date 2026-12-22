@@ -175,6 +175,7 @@ export function createApiClient(
     async listCompanies(
       query: string,
       cursor?: string,
+      assignedOnly = true,
     ): Promise<CompanyCatalogPage> {
       if (cursor !== undefined && !isCompanyCursor(cursor)) {
         throw new ApiProtocolError();
@@ -182,6 +183,7 @@ export function createApiClient(
       const params = new URLSearchParams({
         q: query,
         page_size: String(COMPANY_PAGE_SIZE),
+        assigned_only: String(assignedOnly),
       });
       if (cursor !== undefined) params.set("cursor", cursor);
       const page = await requestJson(
@@ -277,6 +279,25 @@ export function createApiClient(
         throw new ApiProtocolError("The source attribution does not match.");
       }
       return attribution;
+    },
+
+    async editDocumentCompanies(
+      command: components["schemas"]["EditDocumentCompanies"],
+    ) {
+      return requestJson(
+        fetchImplementation,
+        "/api/v1/documents/companies",
+        (value): value is components["schemas"]["CompanyEditResult"] =>
+          isRecord(value) &&
+          Number.isSafeInteger(value.changed) &&
+          Number(value.changed) >= 0 &&
+          Number(value.changed) <= command.targets.length,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(command),
+        },
+      );
     },
 
     async getDocumentCompanies(

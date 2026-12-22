@@ -40,6 +40,7 @@ import { OriginalViewer } from "./original-viewer";
 import { DocumentInfo } from "./document-info";
 import { ScopeDocuments } from "./scope-documents";
 import { ContextChips, type ContextChip } from "./context-chips";
+import { BulkCompanyEditor } from "./bulk-company-editor";
 import { DocumentCatalogRow } from "./document-catalog-row";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import {
@@ -205,17 +206,24 @@ export function ArchiveResearch({
     ...(others ?? []),
     ...(currentDoc && outsideStatusFilter ? [currentDoc] : []),
   ]);
+  const companyTargets = documents.filter((doc) =>
+    selectedIds.has(doc.document_id),
+  );
   const showNextPage = (cursor && canPaginate) || moreOthers;
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isResearching, setIsResearching] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [answerResetKey, setAnswerResetKey] = useState(0);
+  const [companyChanges, setCompanyChanges] = useState<number>();
+  useEffect(() => {
+    if (companyChanges === undefined) return;
+    const timeout = setTimeout(() => setCompanyChanges(undefined), 6000);
+    return () => clearTimeout(timeout);
+  }, [companyChanges]);
   const [updatedTitle, setUpdatedTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
   const listFailed = failed || (loadingOthers && currentPage.otherFailed);
-  const catalog = useRef<HTMLElement>(null);
-  const endOfList = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
   const visitedPages = useRef(new Set<string>());
   const [selectingGroup, setSelectingGroup] = useState(false);
@@ -264,6 +272,7 @@ export function ArchiveResearch({
         | "author_name"
         | "username"
         | "companies"
+        | "company_revision"
         | "document_type"
         | "processing"
       >
@@ -511,45 +520,18 @@ export function ArchiveResearch({
     if (!listFailed) void loadMore();
   });
 
+  // Groups span non-adjacent pages. The bottom of the list may never enter
+  // the viewport while a user is reading an expanded group near the top.
   useEffect(() => {
-    const root = catalog.current;
-    const end = endOfList.current;
-    if (
-      !root ||
-      !end ||
-      !showNextPage ||
-      isLoading ||
-      loadingMore ||
-      listFailed
-    )
-      return;
-    if (moreOthers && currentPage?.otherCursor === undefined) {
+    if (showNextPage && !isLoading && !loadingMore && !listFailed) {
       fetchNextPage();
-      return;
     }
-    let active = true;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (active && entries.some((entry) => entry.isIntersecting)) {
-          active = false;
-          observer.disconnect();
-          fetchNextPage();
-        }
-      },
-      { root, rootMargin: "0px 0px 180px 0px" },
-    );
-    observer.observe(end);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
   }, [
+    showNextPage,
     currentPage?.otherCursor,
-    moreOthers,
     isLoading,
     loadingMore,
     listFailed,
-    showNextPage,
   ]);
 
   const researchDocumentIds =
@@ -634,11 +616,10 @@ export function ArchiveResearch({
           {newDocument}
           <section
             aria-labelledby="catalog-heading"
-            ref={catalog}
             data-testid="documents-scroll"
             className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 flex-1"
           >
-            <div className="relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1">
+            <div className="relative grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1">
               <h2
                 id="catalog-heading"
                 className="text-base font-semibold tracking-tight text-ink"
@@ -667,6 +648,25 @@ export function ArchiveResearch({
                   <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
                 </svg>
               </button>
+              <BulkCompanyEditor
+                documents={companyTargets}
+                disabled={
+                  controlsLocked ||
+                  isLoading ||
+                  loadingMore ||
+                  listFailed ||
+                  !!showNextPage
+                }
+                onSaved={(changed) => {
+                  setUpdatedTitle(undefined);
+                  setCompanyChanges(changed);
+                  dispatch({
+                    type: "refresh",
+                    saved: scopeForImportRefresh(scopeState),
+                  });
+                  setRefreshCount((current) => current + 1);
+                }}
+              />
               <DocumentDeletionPanel
                 documents={deletionDocuments}
                 disabled={
@@ -822,13 +822,15 @@ export function ArchiveResearch({
                     );
                   })}
                 </div>
-                {showNextPage && (
-                  <div ref={endOfList} aria-hidden="true" className="h-px" />
-                )}
               </div>
             </fieldset>
 
             <div aria-live="polite" className="mt-3 text-sm text-muted">
+              {companyChanges !== undefined && !isLoading && (
+                <p className="text-success">
+                  Documents updated: {companyChanges}
+                </p>
+              )}
               {updatedTitle && !isLoading && (
                 <p className="wrap-anywhere text-success">
                   {archiveCopy.catalog.documentUpdated} {updatedTitle}
@@ -980,7 +982,7 @@ export function ArchiveResearch({
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}
-                    onAssignmentsSaved={(assignments) => {
+                    onAssignmentsSaved={(assignments, company_revision) => {
                       if (
                         companies.length > 0 &&
                         !assignments.some((assigned) =>
@@ -991,7 +993,10 @@ export function ArchiveResearch({
                       ) {
                         setRefreshCount((current) => current + 1);
                       } else {
-                        updateDocument(currentDoc, { companies: assignments });
+                        updateDocument(currentDoc, {
+                          companies: assignments,
+                          company_revision,
+                        });
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}

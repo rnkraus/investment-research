@@ -14,8 +14,9 @@ export const COMPANY_PAGE_SIZE = 20;
 export type DocumentAccepted = components["schemas"]["DocumentAccepted"];
 export type DocumentCatalogEntry = Omit<
   components["schemas"]["DocumentCatalogEntry"],
-  "companies"
+  "companies" | "company_revision"
 > & {
+  readonly company_revision?: number;
   // Older API builds did not project assignments on catalog entries.
   readonly companies?: readonly CompanySummary[];
 };

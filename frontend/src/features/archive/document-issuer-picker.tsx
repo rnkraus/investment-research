@@ -19,6 +19,25 @@ export function useCompanySelection() {
     null,
   );
   const count = selected.length + groups.length;
+  const atLimit = count >= COMPANY_ASSIGNMENT_LIMIT;
+  function choose(company: CompanySummary | Group) {
+    if (atLimit) return;
+    const retained = selected.filter(
+      (c) => c.company_id !== company.company_id,
+    );
+    if ("cik" in company) {
+      setSelected(retained);
+      setGroups([
+        ...groups,
+        {
+          ...company,
+          name: company.name.trim().normalize("NFC").replace(/\s+/gu, " "),
+        },
+      ]);
+    } else {
+      setSelected([...retained, company]);
+    }
+  }
   function reset(companies: readonly CompanySummary[] = []) {
     setSelected(companies);
     setGroups([]);
@@ -27,6 +46,8 @@ export function useCompanySelection() {
   return {
     selected,
     setSelected,
+    atLimit,
+    choose,
     groups,
     setGroups,
     issuer,
@@ -49,8 +70,7 @@ const button =
   "shrink-0 rounded-lg border border-line-strong px-3 py-2 text-xs font-semibold hover:border-accent-deep disabled:opacity-50";
 
 export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
-  const { groups, setGroups, selected, setSelected, issuer, setIssuer, count } =
-    draft;
+  const { groups, setGroups, issuer, setIssuer, atLimit } = draft;
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<readonly Company[]>();
   const [choice, setChoice] = useState<Group | null>(null);
@@ -95,13 +115,8 @@ export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
     );
   }
   function add(g: Group) {
-    if (duplicate(g) || count >= COMPANY_ASSIGNMENT_LIMIT) return;
-    // A reviewed CIK may replace a preselected local ID, never submit it twice.
-    setSelected(selected.filter((c) => c.company_id !== g.company_id));
-    setGroups([
-      ...groups,
-      { ...g, name: g.name.trim().normalize("NFC").replace(/\s+/gu, " ") },
-    ]);
+    if (duplicate(g) || atLimit) return;
+    draft.choose(g);
     clear();
   }
   return (
@@ -135,11 +150,7 @@ export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
             <button
               className={button}
               type="button"
-              disabled={
-                !choice?.name.trim() ||
-                duplicate(choice) ||
-                count >= COMPANY_ASSIGNMENT_LIMIT
-              }
+              disabled={!choice?.name.trim() || duplicate(choice) || atLimit}
               onClick={() => choice && add(choice)}
             >
               Add company
@@ -150,7 +161,7 @@ export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
           </div>
         </div>
       ) : (
-        count < COMPANY_ASSIGNMENT_LIMIT && (
+        !atLimit && (
           <>
             <div className="flex gap-2">
               <input
