@@ -550,3 +550,166 @@ test("company and attribution searches reset while selections accumulate", async
   await expect(hide).toBeEnabled();
   await expect(hide).not.toBeChecked();
 });
+
+const savedGroup = {
+  company_id: SECOND,
+  name: created.name,
+  ticker: created.ticker,
+  cik: "0000000042",
+};
+const issuer = {
+  name: "Blue Ridge Inc.",
+  cik: savedGroup.cik,
+  listings: [{ ticker: "BLRG", exchange: "NYSE" }],
+  suggestions: [],
+  saved_group: savedGroup,
+};
+const otherIssuer = {
+  ...issuer,
+  cik: "0000000043",
+  name: "Green Sky",
+  listings: [{ ticker: "GREEN", exchange: "NYSE" }],
+  saved_group: null,
+};
+
+for (const mode of ["text", "pdf", "offline", "editor"]) {
+  test("manual company selection · " + mode, async ({ page, context }) => {
+    const root = "/api/v1/documents";
+    const path = root + "/" + DOCUMENT + "/companies";
+    const item = {
+      document_id: DOCUMENT,
+      document_version_id: VERSION,
+      title: "Synthetic source",
+      language: "en",
+      document_type: "earnings_brief",
+      media_type: "text/plain",
+      byte_size: 42,
+      created_at: CREATED_AT,
+      captured_at: CREATED_AT,
+      processing: null,
+      original_url:
+        root + "/" + DOCUMENT + "/versions/" + VERSION + "/original",
+    };
+    const writes: string[] = [];
+    await context.route("**/api/v1/**", (route) => {
+      const req = route.request();
+      const url = new URL(req.url()).pathname;
+      if (url.endsWith("/companies/search"))
+        return mode === "offline"
+          ? route.fulfill({ status: 503 })
+          : route.fulfill({ json: { items: [issuer, otherIssuer], total: 2 } });
+      if (url.endsWith("/models"))
+        return route.fulfill({
+          json: {
+            provider_enabled: false,
+            generation_models: [],
+            support_models: [],
+          },
+        });
+      const write = req.method() !== "GET";
+      if (write) writes.push(req.postDataBuffer()?.toString() ?? "");
+      if (url === path)
+        return route.fulfill({
+          json: {
+            document_id: DOCUMENT,
+            document_version_id: VERSION,
+            revision: write ? 1 : 0,
+            companies: write ? [created] : [],
+          },
+        });
+      if (write)
+        return route.fulfill({
+          status: 202,
+          json: {
+            document_id: DOCUMENT,
+            document_version_id: VERSION,
+            processing_run_id: FIRST,
+            processing_status_url: "/api/v1/processing-runs/" + FIRST,
+          },
+        });
+      return route.fulfill({ json: { items: [item], next_cursor: null } });
+    });
+    await page.goto("/");
+    if (mode === "editor") {
+      await expandDocumentGroup(page);
+      await page.getByLabel("Actions for Synthetic source").click();
+      await page
+        .getByRole("button", { name: "Edit document info", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Edit companies for Synthetic source" })
+        .click();
+    } else {
+      await page
+        .getByRole("button", { name: "New document", exact: true })
+        .click();
+      if (mode === "pdf")
+        await page.getByLabel("PDF document").setInputFiles({
+          name: "fixture.pdf",
+          mimeType: "application/pdf",
+          buffer: Buffer.from("%PDF-1.4"),
+        });
+      else {
+        await page.getByText("Paste text", { exact: true }).click();
+        await page.getByLabel("Research text").fill("An independent note");
+        await page
+          .getByLabel("Author or organization (optional)")
+          .fill("Example author");
+      }
+      await page.getByLabel("Document title").fill("Manual title");
+    }
+    const input = page.getByRole("textbox", {
+      name: "SEC company name or ticker",
+    });
+    await input.fill("Blue");
+    await input.press("Enter");
+    const submit = page.getByRole("button", {
+      name: mode === "editor" ? "Save companies" : "Import document",
+      exact: true,
+    });
+    if (mode === "offline")
+      await expect(page.getByText(/SEC search is unavailable/)).toBeVisible();
+    else {
+      await page.getByRole("button", { name: /Blue Ridge Inc/ }).click();
+      await expect(input).toHaveValue("");
+      if (mode === "text") {
+        await input.fill("Green");
+        await page.getByRole("button", { name: "Search SEC" }).click();
+        await page.getByRole("button", { name: /Green Sky/ }).click();
+        await expect(submit).toBeDisabled();
+        await page.getByRole("button", { name: "Add company" }).click();
+      }
+    }
+    expect(writes).toEqual([]);
+    await submit.click();
+    await expect.poll(() => writes.length).toBe(1);
+    if (mode === "pdf") {
+      expect(writes[0]).toContain('name="company_selection"');
+      expect(writes[0]).toContain(savedGroup.cik);
+    } else {
+      const body = JSON.parse(writes[0]);
+      if (mode === "editor") {
+        expect(body.sec_groups).toEqual([savedGroup]);
+        await expect(
+          page.getByText("Document updated: Synthetic source"),
+        ).toBeVisible();
+      } else {
+        expect(body.author_name).toBe("Example author");
+        if (mode === "offline") expect(body.company_selection).toBeUndefined();
+        else
+          expect(body.company_selection).toEqual({
+            company_ids: [],
+            sec_groups: [
+              savedGroup,
+              {
+                company_id: null,
+                name: "Green Sky",
+                ticker: "GREEN",
+                cik: otherIssuer.cik,
+              },
+            ],
+          });
+      }
+    }
+  });
+}

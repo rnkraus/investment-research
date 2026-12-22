@@ -20,6 +20,8 @@ import {
 } from "@/lib/api/client";
 
 import { archiveCopy, fixtureDefaults } from "./copy";
+import { CompanyFields } from "./document-company-editor";
+import { useCompanySelection } from "./document-issuer-picker";
 import { DocumentCategoryOptions } from "./document-category";
 import { ProcessingRetry } from "./processing-retry";
 import { monitorProcessingRun, shouldPollProcessing } from "./processing-state";
@@ -90,6 +92,7 @@ export function DocumentWorkflow({
   onArchiveChanged,
   onClose,
 }: DocumentWorkflowProps) {
+  const companies = useCompanySelection();
   const fileInputId = useId();
   const textInputId = useId();
   const titleInputId = useId();
@@ -134,7 +137,14 @@ export function DocumentWorkflow({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (inputMode === "sec") return;
+    if (
+      inputMode === "sec" ||
+      companies.busy ||
+      companies.reviewing ||
+      isUploading
+    )
+      return;
+    const selection = companies.count ? companies.payload : undefined;
     if (inputMode === "pdf" && file === undefined) {
       setErrorMessage(archiveCopy.errors.missingFile);
       return;
@@ -171,6 +181,7 @@ export function DocumentWorkflow({
           {
             file,
             title,
+            companySelection: selection,
             language: fixtureDefaults.language,
             documentType: documentCategory,
             authorName: authorName ?? undefined,
@@ -184,6 +195,7 @@ export function DocumentWorkflow({
           {
             title,
             text,
+            company_selection: selection,
             language: fixtureDefaults.language,
             document_type: documentCategory,
             author_name: authorName ?? undefined,
@@ -194,6 +206,7 @@ export function DocumentWorkflow({
         );
       }
       if (controller.signal.aborted) return;
+      companies.reset();
       setAccepted(result);
       setProcessing({
         processing_run_id: result.processing_run_id,
@@ -361,6 +374,13 @@ export function DocumentWorkflow({
               />
             </div>
 
+            <fieldset disabled={isUploading} className="min-w-0">
+              <CompanyFields
+                draft={companies}
+                key={accepted?.document_id ?? "draft"}
+              />
+            </fieldset>
+
             <label className="grid gap-2 text-sm font-semibold text-ink">
               {archiveCopy.documentCategory.label}
               <select
@@ -413,7 +433,7 @@ export function DocumentWorkflow({
 
           <button
             className="mt-6 inline-flex w-full items-center justify-center rounded-xl bg-accent-solid px-5 py-3 text-sm font-semibold text-on-accent shadow-sm transition hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:bg-disabled sm:w-auto"
-            disabled={isUploading}
+            disabled={isUploading || companies.busy || companies.reviewing}
             type="submit"
           >
             {isUploading

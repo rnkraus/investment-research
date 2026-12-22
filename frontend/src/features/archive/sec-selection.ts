@@ -25,7 +25,7 @@ export function newGroup(company: Company): Group {
   };
 }
 
-function initialGroup(company: Company) {
+export function initialGroup(company: Company) {
   return (
     company.saved_group ??
     (company.suggestions.length > 1

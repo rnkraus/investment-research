@@ -17,7 +17,7 @@ import type { DocumentSelection } from "./sec-selection";
 
 const copy = archiveCopy.sec;
 
-function Issuer({ company }: { readonly company: Company }) {
+export function Issuer({ company }: { readonly company: Company }) {
   return (
     <span className="block min-w-0 text-left">
       <span className="block break-words text-sm font-semibold text-ink">

@@ -311,13 +311,28 @@ export function createApiClient(
       const expectedIds = new Set(
         command.company_ids.map((id) => id.toLowerCase()),
       );
+      const groups = command.sec_groups ?? [];
+      for (const group of groups)
+        if (group.company_id) expectedIds.add(group.company_id.toLowerCase());
+      const created = groups.filter((group) => !group.company_id);
       if (
         assignment.document_id !== documentId.toLowerCase() ||
         assignment.document_version_id !==
           command.expected_document_version_id.toLowerCase() ||
-        assignment.companies.length !== expectedIds.size ||
-        assignment.companies.some(
-          (company) => !expectedIds.has(company.company_id),
+        assignment.companies.length !== expectedIds.size + created.length ||
+        [...expectedIds].some(
+          (id) => !assignment.companies.some((c) => c.company_id === id),
+        ) ||
+        groups.some(
+          (group) =>
+            !assignment.companies.some(
+              (company) =>
+                (group.company_id
+                  ? company.company_id === group.company_id
+                  : !expectedIds.has(company.company_id)) &&
+                company.name === group.name &&
+                (company.ticker ?? null) === (group.ticker ?? null),
+            ),
         )
       ) {
         throw new ApiProtocolError();
@@ -493,6 +508,8 @@ export function createApiClient(
     ): Promise<DocumentAccepted> {
       const body = new FormData();
       body.set("file", input.file);
+      if (input.companySelection)
+        body.set("company_selection", JSON.stringify(input.companySelection));
       body.set("title", input.title);
       body.set("language", input.language ?? "en");
       if (input.documentType !== undefined) {

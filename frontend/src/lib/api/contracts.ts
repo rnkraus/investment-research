@@ -118,6 +118,7 @@ export type OriginalSource =
     };
 
 export interface CaptureDocumentInput {
+  readonly companySelection?: components["schemas"]["CompanySelection"];
   readonly file: File;
   readonly title: string;
   readonly language?: string;
