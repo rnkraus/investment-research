@@ -18,7 +18,9 @@ from investment_research.modules.companies.domain import CompanyNameIntegrityErr
 from investment_research.modules.documents.company_assignment import (
     CompanyAssignmentConflictError,
     CompanyAssignmentUnavailableError,
+    CompanyEditResult,
     DocumentCompanyAssignment,
+    EditDocumentCompanies,
     ReplaceDocumentCompaniesCommand,
 )
 
@@ -31,7 +33,7 @@ def require_no_query(request: Request) -> None:
 
 
 router = APIRouter(
-    prefix="/api/v1/documents/{document_id}/companies",
+    prefix="/api/v1/documents",
     tags=["documents"],
     dependencies=[Depends(require_no_query)],
 )
@@ -57,7 +59,10 @@ def translate_assignment_errors() -> Iterator[None]:
         ) from None
 
 
-@router.get("", responses={code: {"model": ErrorResponse} for code in (404, 422, 500)})
+@router.get(
+    "/{document_id}/companies",
+    responses={code: {"model": ErrorResponse} for code in (404, 422, 500)},
+)
 def get_document_companies(
     document_id: UUID,
     service: DocumentCompanyServiceDependency,
@@ -69,7 +74,10 @@ def get_document_companies(
         return service.get(context, document_id)
 
 
-@router.put("", responses={code: {"model": ErrorResponse} for code in (404, 409, 413, 422, 500)})
+@router.put(
+    "/{document_id}/companies",
+    responses={code: {"model": ErrorResponse} for code in (404, 409, 413, 422, 500)},
+)
 def replace_document_companies(
     document_id: UUID,
     payload: ReplaceDocumentCompaniesCommand,
@@ -80,3 +88,16 @@ def replace_document_companies(
 
     with translate_assignment_errors():
         return service.replace(context, document_id, payload)
+
+
+@router.put(
+    "/companies", responses={code: {"model": ErrorResponse} for code in (404, 409, 413, 422, 500)}
+)
+def edit_document_companies(
+    payload: EditDocumentCompanies,
+    service: DocumentCompanyServiceDependency,
+    context: WorkspaceContextDependency,
+) -> CompanyEditResult:
+    """Apply one confirmed company change to a versioned selection atomically."""
+    with translate_assignment_errors():
+        return service.edit_many(context, payload)

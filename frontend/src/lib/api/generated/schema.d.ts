@@ -200,6 +200,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/documents/companies": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Edit Document Companies
+         * @description Apply one confirmed company change to a versioned selection atomically.
+         */
+        readonly put: operations["edit_document_companies_api_v1_documents_companies_put"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents/deletions": {
         readonly parameters: {
             readonly query?: never;
@@ -825,6 +845,26 @@ export interface components {
             /** Next Cursor */
             readonly next_cursor?: string | null;
         };
+        /** CompanyEditResult */
+        readonly CompanyEditResult: {
+            /** Changed */
+            readonly changed: number;
+        };
+        /** CompanyEditTarget */
+        readonly CompanyEditTarget: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Expected Document Version Id
+             * Format: uuid
+             */
+            readonly expected_document_version_id: string;
+            /** Expected Revision */
+            readonly expected_revision: number;
+        };
         /**
          * CompanyInput
          * @description Accept a display name and optional ticker with server-owned identity and scope.
@@ -1185,6 +1225,11 @@ export interface components {
              */
             readonly companies: readonly components["schemas"]["CompanySummary"][];
             /**
+             * Company Revision
+             * @default 0
+             */
+            readonly company_revision: number;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1406,6 +1451,22 @@ export interface components {
             readonly document_version_id: string;
             /** Username */
             readonly username: string | null;
+        };
+        /**
+         * EditDocumentCompanies
+         * @description Apply a delta, never replace unrelated links with a common snapshot.
+         */
+        readonly EditDocumentCompanies: {
+            /** Company Ids */
+            readonly company_ids: readonly string[];
+            /** Remove Company Id */
+            readonly remove_company_id?: string | null;
+            /** Remove Company Ids */
+            readonly remove_company_ids?: readonly string[];
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
+            /** Targets */
+            readonly targets: readonly components["schemas"]["CompanyEditTarget"][];
         };
         /**
          * ErrorCode
@@ -2710,6 +2771,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly q?: string | null;
+                readonly assigned_only?: boolean;
                 readonly page_size?: number;
                 readonly cursor?: string | null;
             };
@@ -3348,6 +3410,75 @@ export interface operations {
             };
             /** @description Unsupported Media Type */
             readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly edit_document_companies_api_v1_documents_companies_put: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["EditDocumentCompanies"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CompanyEditResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            readonly 413: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

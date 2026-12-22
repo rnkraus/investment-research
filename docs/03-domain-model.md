@@ -139,6 +139,26 @@ and company summaries. `PUT` replaces the set using `expected_document_version_i
 An empty selection clears the links while retaining CIK preferences. A stale edit returns `409`.
 An unavailable document or company returns `404` without revealing workspace membership.
 
+`PUT /api/v1/documents/companies` applies a single change to 1–100 distinct
+document IDs. Each target carries its current version and the catalog's
+`company_revision` as its expected revision. The server locks active documents
+in ID order, checks workspace, versions and revisions, then resolves the shared
+company selection once. An optional `remove_company_id` must be present on every
+target. Alternatively, `remove_company_ids` removes up to 500 distinct companies
+only where linked, each present on at least one target. The two removal modes
+are mutually exclusive. Every bulk target must retain at least one company.
+Other links survive. An already assigned destination is retained once.
+Both editors require a nonempty result per document. New uploads can still
+omit companies, and the single-document API retains its explicit clear operation.
+Each changed document advances its revision once. The result counts changed
+documents. A conflict, missing target, or per-document limit violation rolls
+back the entire edit, including new SEC groups.
+
+Local company pickers use `GET /api/v1/companies?assigned_only=true` to show
+only companies linked to active documents in this workspace, before pagination.
+Removing the last link hides the group without deleting its identity or CIK
+preference. A name conflict during explicit creation can recover an empty group.
+
 A document matches the company and attribution selection when it has any selected company,
 author or handle. With no selections, this filter imposes no restriction. Date bounds,
 workspace eligibility and explicit document restrictions still apply. Exact attribution matching uses the

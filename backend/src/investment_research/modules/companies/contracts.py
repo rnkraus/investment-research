@@ -97,6 +97,7 @@ class CompanyListQuery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     q: CompanyName | None = None
+    assigned_only: bool = False
     page_size: int = Field(default=20, ge=1, le=100, strict=True)
     after: CompanyListCursor | None = None
 
@@ -121,7 +122,13 @@ class CompanyListQuery(BaseModel):
         """Bind a position to trusted scope, normalized filters, size, and fixed ordering."""
 
         payload = json.dumps(
-            [COMPANY_LIST_ORDER_VERSION, str(workspace_id), self.normalized_query, self.page_size],
+            [
+                COMPANY_LIST_ORDER_VERSION,
+                str(workspace_id),
+                self.normalized_query,
+                self.page_size,
+                self.assigned_only,
+            ],
             ensure_ascii=True,
             separators=(",", ":"),
         )

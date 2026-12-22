@@ -26,6 +26,7 @@ from investment_research.modules.documents.contracts import (
 )
 from investment_research.modules.documents.domain import DocumentLifecycleState, OriginalMediaType
 from investment_research.modules.documents.persistence import (
+    DocumentCompanyRevisionRow,
     DocumentCompanyRow,
     DocumentRow,
     DocumentSourceAttributionRow,
@@ -79,6 +80,7 @@ class PostgresDocumentCatalogReader:
                 DocumentVersionRow.id.label("document_version_id"),
                 display_title(),
                 sec_sidebar_title(),
+                func.coalesce(DocumentCompanyRevisionRow.revision, 0).label("company_revision"),
                 DocumentVersionRow.language,
                 author_name,
                 username,
@@ -108,6 +110,7 @@ class PostgresDocumentCatalogReader:
                     OriginalArtifactRow.document_version_id == DocumentVersionRow.id,
                 ),
             )
+            .outerjoin_from(DocumentRow, DocumentCompanyRevisionRow)
             .outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
             .outerjoin(latest, true())
             .where(

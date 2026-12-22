@@ -18,6 +18,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.sql import ColumnElement
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.companies.contracts import (
@@ -102,8 +103,9 @@ class CompanyRow(Base):
 class SqlAlchemyCompanyRepository:
     """Use one caller-owned session without committing or accessing other module tables."""
 
-    def __init__(self, session: Session) -> None:
+    def __init__(self, session: Session, *, assigned: ColumnElement[bool] | None = None) -> None:
         self._session = session
+        self._assigned = assigned
 
     def add(self, context: WorkspaceContext, company: Company) -> None:
         """Validate trusted ownership before staging; the database arbitrates duplicates."""
@@ -139,11 +141,16 @@ class SqlAlchemyCompanyRepository:
 
         fingerprint = query.fingerprint(context.workspace_id)
         term = query.normalized_query
+        statement = select(CompanyRow).where(CompanyRow.workspace_id == context.workspace_id)
+        if query.assigned_only:
+            if self._assigned is None:
+                raise RuntimeError("company assignment filter unavailable")
+            statement = statement.where(self._assigned)
         anchor = None
         if query.after is not None:
             if query.after.query_fingerprint != fingerprint:
                 raise InvalidCompanyCursorError("company cursor is invalid")
-            anchor = self.get_by_id(context, query.after.company_id)
+            anchor = self._session.scalar(statement.where(CompanyRow.id == query.after.company_id))
             if anchor is None or (
                 term is not None
                 and term not in anchor.normalized_name
@@ -151,11 +158,8 @@ class SqlAlchemyCompanyRepository:
             ):
                 raise InvalidCompanyCursorError("company cursor is invalid")
 
-        statement = (
-            select(CompanyRow)
-            .where(CompanyRow.workspace_id == context.workspace_id)
-            .order_by(CompanyRow.normalized_name.asc(), CompanyRow.id.asc())
-            .limit(query.page_size + 1)
+        statement = statement.order_by(CompanyRow.normalized_name.asc(), CompanyRow.id.asc()).limit(
+            query.page_size + 1
         )
         if term is not None:
             statement = statement.where(

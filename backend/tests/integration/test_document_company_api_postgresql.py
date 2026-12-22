@@ -33,6 +33,8 @@ def test_document_company_api_round_trip_conflict_and_workspace_scope(
     path = f"/api/v1/documents/{source.document.id}/companies"
 
     with TestClient(application) as client:
+        active = "/api/v1/companies?assigned_only=true"
+        assert client.get(active).json()["items"] == []
         initial = client.get(path)
         assert initial.status_code == 200
         assert initial.headers["cache-control"] == "private, no-store"
@@ -52,6 +54,7 @@ def test_document_company_api_round_trip_conflict_and_workspace_scope(
         assert saved.headers["cache-control"] == "private, no-store"
         assert saved.json()["revision"] == 1
         assert [item["company_id"] for item in saved.json()["companies"]] == [str(company)]
+        assert client.get(active).json()["items"] == saved.json()["companies"]
         assert client.get(path).json() == saved.json()
 
         stale = client.put(path, json=payload)
@@ -76,6 +79,8 @@ def test_document_company_api_round_trip_conflict_and_workspace_scope(
         cleared = client.put(path, json={**payload, "expected_revision": 1, "company_ids": []})
         assert cleared.status_code == 200
         assert cleared.json()["revision"] == 2 and cleared.json()["companies"] == []
+        assert client.get(active).json()["items"] == []
+        assert client.get("/api/v1/companies").json()["items"] == saved.json()["companies"]
         assert client.get(path).json() == cleared.json()
 
         application.dependency_overrides[get_workspace_context] = lambda: foreign.context
@@ -192,3 +197,118 @@ def test_manual_upload_and_edit_share_reviewed_issuers(
             == 409
         )
         assert client.get(path).json() == edited.json()
+
+
+def test_bulk_company_edits_are_atomic_and_preserve_unrelated_links(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine).context
+    other = persist_unclaimed_source(engine)
+    old = str(add_company(engine, owner, "Example"))
+    retained = str(add_company(engine, owner, "Unrelated"))
+    app = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    app.dependency_overrides[get_workspace_context] = lambda: owner
+    root = "/api/v1/documents"
+    path = root + "/companies"
+    with TestClient(app) as client:
+        for index, ids in enumerate(([old, retained], [old], [])):
+            assert (
+                client.post(
+                    root + "/text",
+                    json={
+                        "title": str(index),
+                        "text": "Synthetic",
+                        "company_selection": {"company_ids": ids},
+                    },
+                ).status_code
+                == 202
+            )
+
+        def catalog() -> list[dict[str, object]]:
+            return sorted(
+                [d for d in client.get(root).json()["items"] if d["title"].isdigit()],
+                key=lambda d: d["title"],
+            )
+
+        before = catalog()
+        targets = [
+            {
+                "document_id": d["document_id"],
+                "expected_document_version_id": d["document_version_id"],
+                "expected_revision": d["company_revision"],
+            }
+            for d in before
+        ]
+        sec = {"cik": "0000000044", "name": "Example Inc.", "ticker": "EX", "company_id": None}
+        command = {
+            "targets": targets[:2],
+            "company_ids": [],
+            "sec_groups": [sec],
+            "remove_company_id": old,
+        }
+        for invalid, code in [
+            ([targets[0], targets[0]], 422),
+            ([*targets[:1], {**targets[1], "expected_revision": 0}], 409),
+            ([*targets[:1], {**targets[1], "expected_document_version_id": str(uuid4())}], 409),
+            ([*targets[:1], {**targets[1], "document_id": str(other.document.id)}], 404),
+            (targets, 409),
+        ]:
+            assert client.put(path, json={**command, "targets": invalid}).status_code == code
+            assert catalog() == before
+        chips = {"targets": targets[:2], "company_ids": [], "remove_company_ids": [old]}
+        assert client.put(path, json=chips).status_code == 409
+        assert catalog() == before
+        for invalid_ids in ([old, old], [retained, retained]):
+            invalid_edit = {**chips, "remove_company_ids": invalid_ids}
+            assert client.put(path, json=invalid_edit).status_code == 422
+        assert client.put(path, json=command).json() == {"changed": 2}
+        assert client.put(path, json=command).status_code == 409
+        after = catalog()
+        assert after[2] == before[2]
+        for i in [0, 1]:
+            data = client.get(root + "/" + str(after[i]["document_id"]) + "/companies").json()
+            assert data["revision"] == after[i]["company_revision"] == 2
+            assert {c["name"] for c in data["companies"]} == (
+                {"Unrelated", "Example Inc."} if i == 0 else {"Example Inc."}
+            )
+        add = {
+            "targets": [{**t, "expected_revision": 2} for t in targets[:2]],
+            "company_ids": [retained],
+        }
+        assert client.put(path, json=add).json() == {"changed": 1}
+        remove = {
+            "targets": [
+                {**targets[0], "expected_revision": 2},
+                {**targets[1], "expected_revision": 3},
+            ],
+            "company_ids": [],
+            "remove_company_id": retained,
+        }
+        assert client.put(path, json=remove).json() == {"changed": 2}
+        example = catalog()[0]["companies"]
+        assert isinstance(example, list)
+        restore = {
+            "targets": [
+                {**targets[0], "expected_revision": 3},
+                {**targets[1], "expected_revision": 4},
+            ],
+            "company_ids": [old, retained],
+            "remove_company_ids": [example[0]["company_id"]],
+        }
+        assert client.put(path, json=restore).json() == {"changed": 2}
+        restore["targets"] = [{**targets[0], "expected_revision": 4}]
+        restore["company_ids"] = []
+        restore["remove_company_ids"] = [old]
+        assert client.put(path, json=restore).json() == {"changed": 1}
+        mixed = {
+            "targets": [{**t, "expected_revision": 5} for t in targets[:2]],
+            "company_ids": [example[0]["company_id"]],
+            "remove_company_ids": [old, retained],
+        }
+        assert client.put(path, json=mixed).json() == {"changed": 2}
+        assert all(row["companies"] == example for row in catalog()[:2])

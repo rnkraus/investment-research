@@ -698,6 +698,49 @@
         "title": "CompanyCatalogPage",
         "type": "object"
       },
+      "CompanyEditResult": {
+        "properties": {
+          "changed": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "title": "CompanyEditResult",
+        "type": "object"
+      },
+      "CompanyEditTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "expected_document_version_id": {
+            "format": "uuid",
+            "title": "Expected Document Version Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_id",
+          "expected_document_version_id",
+          "expected_revision"
+        ],
+        "title": "CompanyEditTarget",
+        "type": "object"
+      },
       "CompanyInput": {
         "additionalProperties": false,
         "description": "Accept a display name and optional ticker with server-owned identity and scope.",
@@ -1525,6 +1568,12 @@
             "title": "Companies",
             "type": "array"
           },
+          "company_revision": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Company Revision",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -2037,6 +2086,65 @@
           "document_id"
         ],
         "title": "DocumentSourceAttribution",
+        "type": "object"
+      },
+      "EditDocumentCompanies": {
+        "additionalProperties": false,
+        "description": "Apply a delta, never replace unrelated links with a common snapshot.",
+        "properties": {
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
+          "remove_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Company Id"
+          },
+          "remove_company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Remove Company Ids",
+            "type": "array"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyEditTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_ids",
+          "targets"
+        ],
+        "title": "EditDocumentCompanies",
         "type": "object"
       },
       "ErrorCode": {
@@ -5221,6 +5329,16 @@
           },
           {
             "in": "query",
+            "name": "assigned_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Assigned Only",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page_size",
             "required": false,
             "schema": {
@@ -6310,6 +6428,88 @@
           }
         },
         "summary": "Capture Document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/companies": {
+      "put": {
+        "description": "Apply one confirmed company change to a versioned selection atomically.",
+        "operationId": "edit_document_companies_api_v1_documents_companies_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDocumentCompanies"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyEditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Edit Document Companies",
         "tags": [
           "documents"
         ]

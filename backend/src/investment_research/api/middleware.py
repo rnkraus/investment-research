@@ -26,6 +26,8 @@ def _private_json_method(path: str) -> str | None:
     path = path.rstrip("/")
     if re.fullmatch(r"/api/v1/processing-runs/by-version/[^/]+/(?:retry|reprocess)", path):
         return "POST"
+    if path == "/api/v1/documents/companies":
+        return "PUT"
     if path.startswith("/api/v1/sec/"):
         return "POST"
     if path in {"/api/v1/companies", "/api/v1/archive-search"}:

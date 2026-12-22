@@ -76,6 +76,7 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/api/v1/documents/source-attributions",
         "/api/v1/documents/{document_id}/category",
         "/api/v1/documents/{document_id}/companies",
+        "/api/v1/documents/companies",
         "/api/v1/documents/{document_id}/source-attribution",
         "/api/v1/documents/{document_id}/deletion",
         "/api/v1/documents/{document_id}/versions/{version_id}/original",
@@ -117,6 +118,7 @@ def test_company_api_exposes_safe_creation_and_bounded_opaque_pagination() -> No
     }
     assert "201" in routes["post"]["responses"]
     assert {parameter["name"] for parameter in routes["get"]["parameters"]} == {
+        "assigned_only",
         "q",
         "page_size",
         "cursor",

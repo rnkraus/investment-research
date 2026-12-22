@@ -36,6 +36,7 @@ class CompanyCatalogQuery(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     q: CompanyName | None = None
+    assigned_only: bool = False
     page_size: int = Field(default=20, ge=1, le=100)
     cursor: CompanyCursorToken | None = None
 
