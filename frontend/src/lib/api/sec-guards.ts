@@ -95,6 +95,41 @@ export function isCompanyPage(
   );
 }
 
+export function isGroupChoice(
+  value: unknown,
+): value is Schema["SecGroupChoice"] {
+  return (
+    isRecord(value) &&
+    cik(value.cik) &&
+    (value.company_id === null || isUuid(value.company_id)) &&
+    isNonEmptyString(value.name) &&
+    value.name.length <= 200 &&
+    (value.ticker === null ||
+      (typeof value.ticker === "string" &&
+        /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(value.ticker)))
+  );
+}
+
+export function isArchiveCompanies(
+  value: unknown,
+  limit: number,
+): value is Schema["SecArchiveCompanies"] {
+  return (
+    isCompanyPage(value, limit) &&
+    value.items.every((item) => {
+      if (!("suggestions" in item) || !("saved_group" in item)) return false;
+      const valid = (g: unknown) =>
+        isGroupChoice(g) && g.company_id !== null && g.cik === item.cik;
+      return (
+        Array.isArray(item.suggestions) &&
+        item.suggestions.every(valid) &&
+        (item.saved_group === null ||
+          (valid(item.saved_group) && !item.suggestions.length))
+      );
+    })
+  );
+}
+
 export function isResolution(
   value: unknown,
   limit: number,

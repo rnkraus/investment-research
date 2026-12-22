@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { apiClient, ApiRequestError } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
+import { SecCompanyGroups } from "./sec-company-groups";
 import { SecCompanySearch } from "./sec-company-search";
 import {
   importRequest,
@@ -106,6 +107,7 @@ export function SecWorkspace({
   };
   const issue = confirmationIssue(items, limits);
   const reviewing = review || !!pending;
+  const missingGroup = items.some((item) => !item.group?.name.trim());
 
   useEffect(() => () => active.current?.abort(), []);
 
@@ -129,7 +131,13 @@ export function SecWorkspace({
   }, [attempt]);
 
   async function confirm() {
-    if (active.current || !reviewing || issue || receipt?.kind === "accepted")
+    if (
+      active.current ||
+      !reviewing ||
+      issue ||
+      missingGroup ||
+      receipt?.kind === "accepted"
+    )
       return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -248,6 +256,12 @@ export function SecWorkspace({
               onChange={reviewing ? undefined : setSelected}
             />
             <div className="mt-3 space-y-3 text-sm text-muted">
+              {reviewing && (
+                <SecCompanyGroups
+                  items={items}
+                  onChange={pending || busy ? undefined : setSelected}
+                />
+              )}
               {reviewing && !pending && !busy && <p>{copy.confirmHint}</p>}
               {pending && !busy && (
                 <p role="alert" className="text-warning">
@@ -282,7 +296,7 @@ export function SecWorkspace({
                   <button
                     type="button"
                     className={primary}
-                    disabled={busy || !!issue}
+                    disabled={busy || !!issue || missingGroup}
                     onClick={confirm}
                   >
                     {busy
@@ -310,6 +324,7 @@ export function SecWorkspace({
       {limits && (
         <div hidden={historyOpen || reviewing || !!receipt}>
           <SecCompanySearch
+            key={receipt?.kind === "accepted" ? receipt.importId : "draft"}
             selection={documentSelection(selected, limits, setSelected)}
           />
         </div>

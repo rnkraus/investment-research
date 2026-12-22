@@ -1,5 +1,5 @@
 import type { SecSchema } from "../../lib/api/client.ts";
-import type { Filing } from "./sec-discovery.ts";
+import type { Company, Filing } from "./sec-discovery.ts";
 
 export type Limits = SecSchema["SecImportLimits"];
 export type FilingDocument = SecSchema["SecDocumentView"];
@@ -7,12 +7,40 @@ type Source = SecSchema["SecDocumentSelection"];
 
 export interface SelectedDocument {
   readonly source: Source;
-  readonly company: string;
+  readonly company: Company;
+  readonly group: Group | null;
   readonly form: Filing["form"];
   readonly sizeBytes: FilingDocument["size_bytes"];
 }
 
 export type Draft = readonly SelectedDocument[];
+export type Group = SecSchema["SecGroupChoice"];
+
+export function newGroup(company: Company): Group {
+  return {
+    cik: company.cik,
+    name: company.name,
+    ticker: company.listings[0].ticker,
+    company_id: null,
+  };
+}
+
+function initialGroup(company: Company) {
+  return (
+    company.saved_group ??
+    (company.suggestions.length > 1
+      ? null
+      : (company.suggestions[0] ?? newGroup(company)))
+  );
+}
+
+export function issuers(items: Draft) {
+  return [...new Map(items.map((item) => [item.source.cik, item])).values()];
+}
+
+export function groups(items: Draft) {
+  return issuers(items).flatMap(({ group }) => (group ? [group] : []));
+}
 
 function sameFiling(a: Source, b: Filing) {
   return a.cik === b.cik && a.accession_number === b.accession_number;
@@ -27,6 +55,7 @@ function manifestBytes(items: Draft) {
   return jsonBytes({
     request_id: "00000000-0000-4000-8000-000000000000",
     selections: items.map(({ source }) => source),
+    company_groups: groups(items),
   });
 }
 
@@ -59,9 +88,7 @@ export function documentSelection(
   limits: Limits,
   onChange: (items: Draft) => void,
 ) {
-  const bytes = manifestBytes(items);
-
-  function choice(filing: Filing, doc: FilingDocument, company: string) {
+  function choice(filing: Filing, doc: FilingDocument, company: Company) {
     const { cik, accession_number, filing_date, form } = filing;
     const { sequence, document_type, filename } = doc;
     const source = {
@@ -81,10 +108,19 @@ export function documentSelection(
         s.document_type === document_type,
     );
 
+    const previous = items.find((item) => item.source.cik === cik);
+    const candidate = {
+      source,
+      company: previous?.company ?? company,
+      form,
+      sizeBytes: doc.size_bytes,
+      group: previous ? previous.group : initialGroup(company),
+    };
     function blocked() {
       if (selected) return;
       if (limits.availability !== "ready") return "readOnly";
       if (
+        company.cik !== cik ||
         doc.cik !== cik ||
         doc.accession_number !== accession_number ||
         !filing.is_selectable_for_discovery ||
@@ -106,10 +142,7 @@ export function documentSelection(
       )
         return "indexChanged";
       if (items.length >= limits.max_items) return "itemLimit";
-      if (
-        bytes + jsonBytes(source) + (items.length ? 1 : 0) >
-        limits.max_manifest_bytes
-      )
+      if (manifestBytes([...items, candidate]) > limits.max_manifest_bytes)
         return "manifestLimit";
     }
 
@@ -122,7 +155,7 @@ export function documentSelection(
         onChange(
           selected
             ? items.filter((item) => item !== selected)
-            : [...items, { source, company, form, sizeBytes: doc.size_bytes }],
+            : [...items, candidate],
         );
       },
     } as const;

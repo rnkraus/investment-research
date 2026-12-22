@@ -2,7 +2,8 @@ import type { components } from "./generated/sec-schema";
 import { isUuid } from "./response-guards.ts";
 import {
   isLimits,
-  isCompanyPage,
+  isArchiveCompanies,
+  isGroupChoice,
   isResolution,
   isFilingPage,
   isDocuments,
@@ -33,8 +34,12 @@ function reference({
   return { cik, accession_number, filing_date };
 }
 
-// Never forward view hints, URLs or archive identifiers as import instructions.
-function manifest({ request_id, selections }: SecSchema["SecImportRequest"]) {
+// Only the reviewed company identity may accompany the six source fields.
+function manifest({
+  request_id,
+  selections,
+  company_groups,
+}: SecSchema["SecImportRequest"]) {
   if (
     !isUuid(request_id) ||
     !Array.isArray(selections) ||
@@ -42,11 +47,31 @@ function manifest({ request_id, selections }: SecSchema["SecImportRequest"]) {
     selections.length > 100
   )
     throw new ApiProtocolError("Invalid SEC import request.");
+  const selected = new Set(selections.map((item) => item?.cik));
+  if (
+    company_groups !== undefined &&
+    (!Array.isArray(company_groups) ||
+      !company_groups.every(
+        (g) => isGroupChoice(g) && selected.delete(g.cik),
+      ) ||
+      selected.size)
+  )
+    throw new ApiProtocolError("Invalid SEC company groups.");
   const dates = new Map<string, string>();
   const sequences = new Set<string>();
   const names = new Set<string>();
   return {
     request_id,
+    ...(company_groups && {
+      company_groups: company_groups.map(
+        ({ cik, company_id, name, ticker }) => ({
+          cik,
+          company_id,
+          name,
+          ticker,
+        }),
+      ),
+    }),
     selections: selections.map((item) => {
       if (!isSelection(item))
         throw new ApiProtocolError("Invalid SEC document.");
@@ -106,7 +131,7 @@ export function secApi(send: FetchImplementation) {
     ) {
       return request(
         "/companies/search",
-        (value) => isCompanyPage(value, limit),
+        (value) => isArchiveCompanies(value, limit),
         signal,
         { term, limit },
       );

@@ -1,5 +1,5 @@
 import { ApiRequestError, type SecSchema } from "../../lib/api/client.ts";
-import type { Draft } from "./sec-selection.ts";
+import { groups, type Draft } from "./sec-selection.ts";
 
 export type PendingImport = {
   readonly kind: "pending";
@@ -22,7 +22,7 @@ export function snapshot(items: Draft): PendingImport {
   return {
     kind: "pending",
     requestId: crypto.randomUUID(),
-    items: items.map((item) => ({ ...item, source: { ...item.source } })),
+    items: structuredClone(items),
   };
 }
 
@@ -32,6 +32,7 @@ export function importRequest(
   return {
     request_id: pending.requestId,
     selections: pending.items.map((item) => item.source),
+    company_groups: groups(pending.items),
   };
 }
 

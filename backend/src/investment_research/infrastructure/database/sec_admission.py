@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.sec_company_groups import confirm_group
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
@@ -38,15 +39,16 @@ def create_sec_admission_factory(session_factory: SessionFactory) -> AdmissionFa
     def admit(context: WorkspaceContext) -> Iterator[SecImportAdmission]:
         with transactional_session(session_factory) as session:
             lock_admission_workspace(session, context.workspace_id)
-            yield _Admission(session, context.workspace_id)
+            yield _Admission(session, context)
 
     return admit
 
 
 class _Admission:
-    def __init__(self, session: Session, workspace_id: UUID) -> None:
+    def __init__(self, session: Session, context: WorkspaceContext) -> None:
         self._session = session
-        self._workspace_id = workspace_id
+        self._context = context
+        self._workspace_id = context.workspace_id
 
     def find_request(self, request_id: UUID) -> tuple[UUID, str] | None:
         if self._session.get(SecImportTombstoneRow, (self._workspace_id, request_id)) is not None:
@@ -87,6 +89,8 @@ class _Admission:
         if pending is not None:
             raise SecImportConflictError("SEC source pending deletion")
         created_at = datetime.now(UTC)
+        for group in request.company_groups:
+            confirm_group(self._session, self._context, group, created_at)
         self._session.add(
             SecImportJobRow(
                 workspace_id=self._workspace_id,

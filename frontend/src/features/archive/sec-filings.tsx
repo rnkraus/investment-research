@@ -3,6 +3,7 @@ import { SecDocuments } from "./sec-documents";
 import type { DocumentSelection } from "./sec-selection";
 import {
   formTypes,
+  type Company,
   type Filters,
   type Page,
   type searchError,
@@ -15,7 +16,7 @@ const button =
   "rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm font-semibold text-ink hover:border-accent-deep focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 interface Props {
-  readonly company: string;
+  readonly company: Company;
   readonly selection: DocumentSelection;
   readonly filters: Filters;
   readonly onChange: (filters: Filters) => void;

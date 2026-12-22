@@ -159,6 +159,8 @@ test("closing the panel cancels the pending check and reopening reads fresh limi
 test.describe("SEC discovery", () => {
   const cik = "0000000042";
   const company = {
+    saved_group: null,
+    suggestions: [],
     cik,
     name: "Example Industries",
     listings: [
@@ -1055,6 +1057,75 @@ test.describe("SEC discovery", () => {
     expect(writes).toEqual(["POST"]);
   });
 
+  test("new group name and ticker are confirmed once for both files", async ({
+    page,
+  }) => {
+    await page.route(imports, (route) =>
+      route.fulfill({ status: 202, json: accepted }),
+    );
+    const panel = await review(page);
+    const input = panel.getByLabel("New group name for Example Industries");
+    await expect(input).toHaveValue(company.name);
+    await input.fill("  ");
+    const submit = panel.getByRole("button", { name: "Confirm import" });
+    await expect(submit).toBeDisabled();
+    await input.fill("Example");
+    await panel
+      .getByLabel("Ticker for Example Industries")
+      .selectOption("EX-B");
+    const sent = page.waitForRequest(imports);
+    await submit.click();
+    expect((await sent).postDataJSON().company_groups).toEqual([
+      { cik, company_id: null, name: "Example", ticker: "EX-B" },
+    ]);
+  });
+
+  test("ambiguous company groups require a choice", async ({ page }) => {
+    const suggestions = [
+      { cik, name: "Existing", ticker: "EX", company_id: accepted.import_id },
+      {
+        cik,
+        name: "Existing B",
+        ticker: "EX-B",
+        company_id: "20000000-0000-4000-8000-000000000002",
+      },
+    ];
+    await page.route(lookup, (route) =>
+      route.fulfill({
+        json: { total: 1, items: [{ ...company, suggestions }] },
+      }),
+    );
+    const panel = await review(page);
+    const submit = panel.getByRole("button", { name: "Confirm import" });
+    await expect(submit).toBeDisabled();
+    await panel
+      .getByLabel("Company group for Example Industries")
+      .selectOption(accepted.import_id);
+    await expect(submit).toBeEnabled();
+  });
+
+  test("remembered group takes priority over public issuer details", async ({
+    page,
+  }) => {
+    const saved_group = {
+      cik,
+      name: "Existing",
+      ticker: "OLD",
+      company_id: accepted.import_id,
+    };
+    await page.route(lookup, (route) =>
+      route.fulfill({
+        json: { total: 1, items: [{ ...company, saved_group }] },
+      }),
+    );
+    const panel = await review(page);
+    await expect(panel.getByText(/Existing \(OLD\)/)).toBeVisible();
+    await expect(panel.getByLabel(/New group name/)).toHaveCount(0);
+    await expect(
+      panel.getByRole("button", { name: "Confirm import" }),
+    ).toBeEnabled();
+  });
+
   test("review and edit are read-only and a double click submits one ordered request", async ({
     page,
   }) => {
@@ -1089,6 +1160,9 @@ test.describe("SEC discovery", () => {
       request_id: expect.stringMatching(
         /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
       ),
+      company_groups: [
+        { cik, company_id: null, name: company.name, ticker: "EX" },
+      ],
       selections: [exhibit, report].map(
         ({ sequence, document_type, filename }) => ({
           cik,

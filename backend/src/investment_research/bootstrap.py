@@ -53,6 +53,7 @@ from investment_research.infrastructure.database.processing_retry import Postgre
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.sec_chunks import process_claimed_html
+from investment_research.infrastructure.database.sec_company_groups import SecGroupReader
 from investment_research.infrastructure.database.sec_execution import PostgresFilingExecution
 from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
 from investment_research.infrastructure.database.sec_sources import SecSourceReservations
@@ -341,6 +342,7 @@ def _build_object_storage(
 class SecApiServices:
     """Optional internal SEC adapter. Original transfer belongs to the worker."""
 
+    groups: SecGroupReader
     companies: SecCompanyService
     filings: SecFilingService
     confirmation: ConfirmSecImportService
@@ -835,6 +837,7 @@ def _assemble_api_container(
         redis = resources.enter_context(open_sec_redis(settings))
         reader = SecHttpClient(sec, redis=redis)
         sec_services = SecApiServices(
+            groups=SecGroupReader(database.session_factory),
             companies=SecCompanyService(reader),
             filings=SecFilingService(reader, continuations=RedisSecContinuations(redis)),
             confirmation=ConfirmSecImportService(

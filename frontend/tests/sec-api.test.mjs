@@ -40,6 +40,8 @@ const limits = {
   enabled_formats: ["pdf"],
 };
 const company = {
+  saved_group: null,
+  suggestions: [],
   cik,
   name: "Example",
   listings: [{ ticker: "EX", exchange: null }],

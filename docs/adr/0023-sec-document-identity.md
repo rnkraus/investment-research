@@ -44,7 +44,11 @@ publication instant from a date or import time.
 - Verify each requested issuer independently before adding a unique
   source-to-issuer association. A second verified joint filer may reuse the
   same original. Never infer a local company assignment or overwrite reviewed
-  assignments. Failure for one issuer must not confer access through another.
+  assignments. A user-confirmed workspace CIK mapping is explicit authorization
+  to initialize untouched documents for that verified issuer. Apply it only
+  after verification, including on reuse. A document edit, even an explicit
+  removal of all companies, takes precedence. Failure for one issuer must
+  not confer access through another.
 - On a matching retained source, return the existing capture identifiers
   and actual processing state, including failure or pending processing.
   Do not repeat download, processing or embedding. A new confirmation ID

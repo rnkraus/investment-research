@@ -379,6 +379,77 @@
         "title": "ResolvedIssuer",
         "type": "object"
       },
+      "SecArchiveCompanies": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecArchiveIssuer"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SecArchiveCompanies",
+        "type": "object"
+      },
+      "SecArchiveIssuer": {
+        "additionalProperties": false,
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/SecListing"
+            },
+            "minItems": 1,
+            "title": "Listings",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "saved_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecGroupChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggestions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SecGroupChoice"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cik",
+          "name",
+          "listings"
+        ],
+        "title": "SecArchiveIssuer",
+        "type": "object"
+      },
       "SecCompany": {
         "additionalProperties": false,
         "description": "Public issuer with all distinct listings in one directory snapshot.",
@@ -918,6 +989,56 @@
         "title": "SecFilingView",
         "type": "object"
       },
+      "SecGroupChoice": {
+        "additionalProperties": false,
+        "description": "Review the displayed identity of an existing company or confirm a new one.",
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[A-Z0-9][A-Z0-9.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "cik",
+          "company_id",
+          "name",
+          "ticker"
+        ],
+        "title": "SecGroupChoice",
+        "type": "object"
+      },
       "SecImportAccepted": {
         "additionalProperties": false,
         "properties": {
@@ -1115,6 +1236,15 @@
         "additionalProperties": false,
         "description": "Untrusted confirmation. Scope and source addresses are server-owned.",
         "properties": {
+          "company_groups": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SecGroupChoice"
+            },
+            "maxItems": 100,
+            "title": "Company Groups",
+            "type": "array"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -1826,7 +1956,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SecCompanyPage"
+                  "$ref": "#/components/schemas/SecArchiveCompanies"
                 }
               }
             },

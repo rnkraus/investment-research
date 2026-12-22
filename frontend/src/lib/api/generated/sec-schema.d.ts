@@ -345,6 +345,28 @@ export interface components {
              */
             readonly status: "RESOLVED";
         };
+        /** SecArchiveCompanies */
+        readonly SecArchiveCompanies: {
+            /** Items */
+            readonly items: readonly components["schemas"]["SecArchiveIssuer"][];
+            /** Total */
+            readonly total: number;
+        };
+        /** SecArchiveIssuer */
+        readonly SecArchiveIssuer: {
+            /** Cik */
+            readonly cik: string;
+            /** Listings */
+            readonly listings: readonly components["schemas"]["SecListing"][];
+            /** Name */
+            readonly name: string;
+            readonly saved_group?: components["schemas"]["SecGroupChoice"] | null;
+            /**
+             * Suggestions
+             * @default []
+             */
+            readonly suggestions: readonly components["schemas"]["SecGroupChoice"][];
+        };
         /**
          * SecCompany
          * @description Public issuer with all distinct listings in one directory snapshot.
@@ -524,6 +546,20 @@ export interface components {
             /** Report Date */
             readonly report_date?: string | null;
         };
+        /**
+         * SecGroupChoice
+         * @description Review the displayed identity of an existing company or confirm a new one.
+         */
+        readonly SecGroupChoice: {
+            /** Cik */
+            readonly cik: string;
+            /** Company Id */
+            readonly company_id: string | null;
+            /** Name */
+            readonly name: string;
+            /** Ticker */
+            readonly ticker: string | null;
+        };
         /** SecImportAccepted */
         readonly SecImportAccepted: {
             /**
@@ -597,6 +633,11 @@ export interface components {
          * @description Untrusted confirmation. Scope and source addresses are server-owned.
          */
         readonly SecImportRequest: {
+            /**
+             * Company Groups
+             * @default []
+             */
+            readonly company_groups: readonly components["schemas"]["SecGroupChoice"][];
             /**
              * Request Id
              * Format: uuid
@@ -934,7 +975,7 @@ export interface operations {
                     readonly [name: string]: unknown;
                 };
                 content: {
-                    readonly "application/json": components["schemas"]["SecCompanyPage"];
+                    readonly "application/json": components["schemas"]["SecArchiveCompanies"];
                 };
             };
             /** @description Not Found */

@@ -145,7 +145,7 @@ export const archiveCopy = {
     capacity:
       "Too many imports are open. Wait for one to finish, then try again.",
     conflict:
-      "This request conflicts with an existing import or deletion. Review your selection.",
+      "The company group or import has changed. Check the selection and search again.",
     rejected:
       "The server rejected this selection. Review the documents before trying again.",
     limitsChanged:

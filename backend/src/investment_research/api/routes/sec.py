@@ -36,13 +36,13 @@ from investment_research.modules.sec.confirmation import (
     SecImportConflictError,
 )
 from investment_research.modules.sec.contracts import (
-    SecCompanyPage,
     SecCompanyQuery,
     SecFilingQuery,
     SecFilingReference,
     SecResolution,
 )
 from investment_research.modules.sec.import_contracts import (
+    SecArchiveCompanies,
     SecImportRequest,
     SecImportRetry,
     SecImportSummary,
@@ -143,9 +143,13 @@ def _require_delivery(services: SecServicesDependency) -> None:
 def search_companies(
     query: Annotated[SecCompanyQuery, BeforeValidator(strict_json(SecCompanyQuery))],
     services: SecServicesDependency,
-) -> SecCompanyPage:
+    context: WorkspaceContextDependency,
+) -> SecArchiveCompanies:
     with _translate_errors():
-        return services.companies.search_companies(query)
+        page = services.companies.search_companies(query)
+        if not page.items:
+            return SecArchiveCompanies(items=(), total=page.total)
+        return services.groups.preview(context, page)
 
 
 @router.post("/companies/resolve")

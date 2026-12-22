@@ -42,7 +42,8 @@ export function SecCompanySearch({
   readonly selection: DocumentSelection;
 }) {
   const [term, setTerm] = useState("");
-  const [companies, setCompanies] = useState<SecSchema["SecCompanyPage"]>();
+  const [companies, setCompanies] =
+    useState<SecSchema["SecArchiveCompanies"]>();
   const [issuer, setIssuer] = useState<Company>();
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [page, setPage] = useState<Page>();
@@ -167,7 +168,7 @@ export function SecCompanySearch({
             </button>
           </div>
           <SecFilings
-            company={issuer.name}
+            company={issuer}
             selection={selection}
             filters={filters}
             page={page}

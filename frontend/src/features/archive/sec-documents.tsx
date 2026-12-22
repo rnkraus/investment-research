@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { apiClient, ApiRequestError } from "@/lib/api/client";
 import { archiveCopy } from "./copy";
-import type { Filing } from "./sec-discovery";
+import type { Company, Filing } from "./sec-discovery";
 import type { DocumentSelection, Draft, FilingDocument } from "./sec-selection";
 
 const copy = archiveCopy.sec;
@@ -37,7 +37,7 @@ export function SecSelectedDocuments({
             >
               <div className="min-w-0">
                 <p className="break-words font-medium">
-                  {company} · {form} · {source.filing_date}
+                  {company.name} · {form} · {source.filing_date}
                 </p>
                 <p className="break-all text-xs text-muted">
                   {source.document_type} · {source.filename} ·{" "}
@@ -50,7 +50,7 @@ export function SecSelectedDocuments({
                   className={action}
                   aria-label={[
                     copy.remove,
-                    company,
+                    company.name,
                     source.filename,
                     source.accession_number,
                   ].join(" ")}
@@ -93,7 +93,7 @@ export function SecDocuments({
   selection,
 }: {
   readonly filing: Filing;
-  readonly company: string;
+  readonly company: Company;
   readonly selection: DocumentSelection;
 }) {
   const id = useId();

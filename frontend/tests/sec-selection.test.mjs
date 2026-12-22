@@ -55,7 +55,14 @@ function draft(config = limits) {
   return {
     items: () => items,
     count: (parent) => current().count(parent),
-    choice: (doc, parent = filing) => current().choice(parent, doc, "Example"),
+    choice: (doc, parent = filing) =>
+      current().choice(parent, doc, {
+        name: "Example",
+        cik: parent.cik,
+        listings: [{ ticker: "EX" }],
+        suggestions: [],
+        saved_group: null,
+      }),
   };
 }
 
@@ -100,6 +107,10 @@ test("confirmation snapshots preserve the original order, key and source fields 
     "filing_date",
     "sequence",
   ]);
+  assert.deepEqual(first.company_groups, [
+    { cik: filing.cik, company_id: null, name: "Example", ticker: "EX" },
+  ]);
+  d.items()[0].group.name = "Changed";
   d.items()[0].source.filename = "changed.htm";
   d.items().reverse();
   assert.deepEqual(importRequest(pending), first);
@@ -204,6 +215,9 @@ test("count and serialized request limits allow exact fits and never block remov
     JSON.stringify({
       request_id: "10000000-0000-4000-8000-000000000001",
       selections: all.items().map((item) => item.source),
+      company_groups: [
+        { cik: filing.cik, name: "Example", ticker: "EX", company_id: null },
+      ],
     }),
   );
   for (const [config, reason] of [

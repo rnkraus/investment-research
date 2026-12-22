@@ -1,6 +1,6 @@
 import { ApiRequestError, type SecSchema } from "../../lib/api/client.ts";
 
-export type Company = SecSchema["SecCompany"];
+export type Company = SecSchema["SecArchiveIssuer"];
 export type Filing = SecSchema["SecFilingView"];
 export type Page = SecSchema["SecFilingPageView"];
 export type Filters = Pick<

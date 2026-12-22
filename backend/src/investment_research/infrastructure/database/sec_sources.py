@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import DateTime, func, select
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.sec_company_groups import assign_confirmed_group
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
@@ -242,6 +243,9 @@ def _record_issuer(
         )
     ):
         raise SecSourceConflictError("SEC issuer metadata conflict")
+    if source.document_id is None:
+        raise SecSourceUnavailableError
+    assign_confirmed_group(session, context, filing.cik, source.document_id, version_id)
 
 
 def provenance(receipt: HtmlReceipt) -> dict[str, str | int | None]:
