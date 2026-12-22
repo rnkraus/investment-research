@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
@@ -42,15 +42,14 @@ from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     ProcessingProfile,
     create_captured_processing_run,
+    html_processing_profile,
 )
 from investment_research.modules.processing.contracts import ProcessingJobV1
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
 from investment_research.modules.processing.ports import (
     ProcessingDispatcher,
     ProcessingDispatchError,
     ProcessingOriginal,
 )
-from investment_research.modules.sec.html_extraction import NORMALIZATION, RUN_PARSER
 
 PDF_HEADER_PATTERN: Final = re.compile(rb"%PDF-(?:1\.[0-9]|2\.0)")
 PDF_HEADER_LENGTH: Final = 8
@@ -510,13 +509,7 @@ class CaptureDocumentService:
             document_version_id=document_version_id,
             processing_run_id=processing_run_id,
             created_at=captured_at,
-            profile=replace(
-                self._processing_profile,
-                parser_version=RUN_PARSER,
-                chunker_version=HTML_CHUNKER,
-                chunking_config_version=HTML_CHUNK_CONFIG,
-                parser_config_version=NORMALIZATION,
-            )
+            profile=html_processing_profile(self._processing_profile)
             if media_type == "text/html"
             else self._processing_profile,
         )

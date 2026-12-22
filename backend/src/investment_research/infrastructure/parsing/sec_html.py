@@ -14,7 +14,7 @@ from investment_research.modules.sec.html_extraction import ExtractionResult, Ex
 
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.5/selectolax-{__version__}"
+VERSION = f"sec-text-v3.6/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 MAX_BYTES = 4 * 1024 * 1024
 _META_DIRECTIVES = {
@@ -407,7 +407,7 @@ class _Reader:
             self.kind, self.cell = old_kind, old_cell
         if (
             reasons == {"text-indent"}
-            and tag in {"td", "th"}
+            and tag in {"td", "th", "p"}
             and old_cell is None
             and first == len(self.blocks)
             and self.visible_chars == before_children

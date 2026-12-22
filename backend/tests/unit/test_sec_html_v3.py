@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.5/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.6/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -239,10 +239,60 @@ def test_expanded_slot_limit_is_inclusive() -> None:
     assert extract_html(source + b"<td>y").diagnostics.failure == "cells"
 
 
+@pytest.mark.parametrize("prefix", ["10pt", "12pt", "bold 10pt", "italic 14px", "700 10pt"])
+def test_literal_font_list_and_uncompensated_centered_indent(prefix: str) -> None:
+    result = extract_html(
+        (
+            f'<p style="font:{prefix} Times New Roman, Times, serif">Revenue</p>'
+            '<p style="font:10pt Arial; margin:0pt;text-align:center;text-indent:-0.5in">Risk</p>'
+            "<p style=\"font:12pt 'Example Serif', serif\">Sales</p>"
+        ).encode()
+    )
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert result.withheld_ordinals == (1,)
+    assert result.diagnostics.warnings == (("withheld_indent", 1),)
+    assert result.diagnostics.css_reasons == (("text-indent", 1),)
+    assert [b.text for b in result.blocks] == ["Revenue", "Risk", "Sales"]
+
+
+def test_font_shorthand_respects_visibility_inheritance_and_priority() -> None:
+    result = extract_html(b"""
+        <div style="font-size:0">hidden<span style="font:10pt Arial">Revenue</span></div>
+        <p style="font:10pt serif;font-size:0">hidden</p>
+        <p style="font-size:0 !important;font:10pt serif">hidden</p>
+        <p style="font:0px serif!important;font-size:14px">hidden</p>
+        <p style="font:0pt serif;font:10pt Arial">Sales</p>
+        <p style="font:12pt serif;display:none">hidden</p>""")
+    assert result.status == "REVIEW_REQUIRED"
+    assert result.diagnostics.warnings == (("mostly_excluded", 1),)
+    assert dict(result.diagnostics.excluded) == {"display_none": 1, "zero_font": 4}
+    assert [b.text for b in result.blocks] == ["Revenue", "Sales"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "var(--x)",
+        "10pt/0 Arial",
+        "10pt",
+        "12px unset",
+        "-1pt sans",
+        "10pt Arial,",
+        "10pt url(x)",
+        "0 serif",
+        "12pt serif;font:caption",
+    ],
+)
+def test_ambiguous_shorthands_require_review(value: str) -> None:
+    result = extract_html(f'<p style="font:{value}">Text</p>'.encode())
+    assert result.status == "REVIEW_REQUIRED"
+    assert result.diagnostics.css_reasons == (("font", 1),)
+
+
 def test_css_reasons_count_each_affected_element_once_per_reason() -> None:
     result = extract_html(b"""
-        <p style="TEXT-INDENT:4pt;text-indent:2pt;font:12pt private-font">Visible</p>
-        <div style="font:10pt serif;display:none">hidden</div>
+        <p style="TEXT-INDENT:4pt;text-indent:2pt;font:var(--size) private-font">Visible</p>
+        <div style="font:10pt/1 serif;display:none">hidden</div>
         <div hidden><p style="transform:none">excluded</p></div>
         <p style="font-size:12pt">Visible</p>""")
     assert result.status == "REVIEW_REQUIRED"
@@ -400,3 +450,16 @@ def test_bounded_envelope_preserves_original_digest() -> None:
     assert result.status == "SUCCESS"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.blocks[0].text == "x" * 4000
+
+
+def test_empty_indented_paragraph_does_not_withhold_its_neighbours() -> None:
+    result = extract_html(
+        b'<p>A</p><p style="font:10pt Arial; margin:0pt;text-align:center;text-indent:-0.5in">'
+        b"<span>&nbsp;</span></p><p>B</p>"
+    )
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert result.diagnostics.warnings == (("text_free_indent", 1),)
+    assert [b.text for b in result.blocks] == ["A", "B"]
+    assert not result.withheld_ordinals
+    blocked = extract_html(b'<p>A</p><p style="text-indent:-0.5in;clip:rect(0,0,0,0)"></p>')
+    assert blocked.status == "REVIEW_REQUIRED"

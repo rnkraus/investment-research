@@ -29,10 +29,39 @@ _IMPORTANT = re.compile(r"!\s*important\s*$")
 _TRACKED = {"visibility", "display", "opacity", "font-size", "color"}
 _INLINE_RISK = re.compile(
     r"(?:^|;)\s*(clip(?:-path)?|filter|content-visibility|"
-    r"text-indent|transform|mask|font|all)\s*:"
+    r"text-indent|transform|mask|all)\s*:"
 )
 _LENGTH = re.compile(r"([+-]?(?:[0-9]{1,3}(?:\.[0-9]{1,6})?|\.[0-9]{1,6}))(pt|px|in|em|rem)?")
 _INDENT_LIMIT = {"pt": 72, "px": 96, "in": 1, "em": 6, "rem": 6}
+
+
+_FONT = re.compile(
+    r"(?:(?:italic|normal|bold|[1-9]00) +)?"
+    r"(?P<size>(?:[0-9]{1,3}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})(?:pt|px)) +"
+    r"(?P<families>.+)",
+    re.ASCII,
+)
+_FAMILY = re.compile(
+    r"""(?:[a-z][a-z0-9_-]*(?: [a-z][a-z0-9_-]*)*|'[a-z0-9 _-]+'|"[a-z0-9 _-]+")"""
+)
+_RESERVED = {"inherit", "initial", "unset", "revert", "revert-layer", "default"}
+
+
+def _font_size(value: str) -> str | None:
+    """Only simple absolute sizes and literal families. No functions or line-height."""
+    if len(value) > 512 or not value.isascii():
+        return None
+    match = _FONT.fullmatch(re.sub(r"[ \f\t\r\n]+", " ", value))
+    if not match:
+        return None
+    families = match["families"].split(",")
+    if len(families) > 12:
+        return None
+    for family in families:
+        name = family.strip()
+        if not _FAMILY.fullmatch(name) or _RESERVED.intersection(name.split()):
+            return None
+    return match["size"]
 
 
 def _centered_indent(tag: str, style: str, spacing: dict[str, str]) -> bool:
@@ -187,13 +216,21 @@ class Visibility:
         for rule in style.split(";"):
             prop, _, value = rule.partition(":")
             prop = prop.strip()
-            if prop not in _TRACKED:
+            if prop not in _TRACKED and prop != "font":
                 continue
-            if _IMPORTANT.search(value):
+            priority = _IMPORTANT.search(value)
+            value = _IMPORTANT.sub("", value).strip()
+            if prop == "font":
+                # Shorthand and longhand compete for the same size, including !important.
+                size_value = _font_size(value)
+                if size_value is None:
+                    reasons.add("font")
+                    continue
+                prop, value = "font-size", size_value
+            if priority:
                 important.add(prop)
             elif prop in important:
                 continue
-            value = _IMPORTANT.sub("", value).strip()
             values[prop] = value
             if not value:
                 reasons.add(f"{prop}:empty")

@@ -21,9 +21,14 @@ from investment_research.modules.documents.deletion_contracts import DeleteDocum
 from investment_research.modules.documents.domain import DocumentVersion, SourceLocatorKind
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
-from investment_research.modules.processing.persistence import ChunkSetRow, ChunkSourceRangeRow
+from investment_research.modules.processing.persistence import (
+    ChunkSetRow,
+    ChunkSourceRangeRow,
+    ProcessingRunRow,
+)
 from investment_research.modules.search.contracts import LexicalSearchQuery, LexicalSearchStrategy
 from investment_research.modules.search.domain import RetrievalFilters
+from investment_research.modules.sec.html_extraction import PREVIOUS_RUN_PARSER
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser, _capture
@@ -85,6 +90,14 @@ def test_scoped_sec_search(
             probe.search(context, query.model_copy(update={"normalized_query": "12"}))[0].text
             == "12%"
         )
+
+        execution = db.get(ProcessingRunRow, run)
+        assert execution
+        execution.parser_version = PREVIOUS_RUN_PARSER
+        db.flush()
+        assert not probe.search(context, query)
+        db.rollback()
+        assert probe.search(context, query) == (hit,)
 
         def matches(filters: RetrievalFilters) -> bool:
             return bool(probe.search(context, query.model_copy(update={"filters": filters})))

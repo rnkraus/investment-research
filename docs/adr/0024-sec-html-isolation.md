@@ -168,6 +168,16 @@ warn about that indent. Keep full review for unbounded effects, global
 warnings or no remaining usable blocks. Admission and resource failures
 still reject the entire document.
 
+The 8.14.5 revision uses `sec-text-v3.6/selectolax-1.0.2`. Recognize
+simple inline `font` declarations with a literal pt or px size, an optional
+single weight or style and literal family names. Apply declaration order
+and `!important` across shorthand and `font-size`. A zero size still
+excludes text. Unresolved shorthand, functions, line heights and risky
+stylesheets still require review. Apply the empty-cell warning rule also
+to an isolated paragraph outside a cell when its only unresolved effect is
+indentation and its subtree contributes neither visible text nor a block.
+This does not admit any text from an ambiguously indented paragraph.
+
 On partial success the private response retains complete candidates for
 validation. Diagnostics bind sorted unique withheld ordinals to a
 `withheld_indent` warning. Publish only eligible blocks with unchanged
@@ -207,9 +217,11 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.5:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.6:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.5/selectolax-1.0.2`.
+retain the exact parser string `sec-text-v3.6/selectolax-1.0.2`.
+Read published v3.5 results only with their matching v3.5 processing
+profile and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
 returns a safe error. Review results persist diagnostics without any blocks.

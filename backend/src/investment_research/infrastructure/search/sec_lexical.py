@@ -3,7 +3,7 @@
 from itertools import groupby
 from uuid import UUID
 
-from sqlalchemy import Select, and_, case, exists, or_, select
+from sqlalchemy import Select, and_, case, exists, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from investment_research.infrastructure.database.document_titles import display_title
@@ -30,7 +30,7 @@ from investment_research.modules.search.contracts import (
     LexicalSearchQuery,
     QualifiedDenseHit,
 )
-from investment_research.modules.sec.html_extraction import NORMALIZATION, PARSER, RUN_PARSER
+from investment_research.modules.sec.html_extraction import NORMALIZATION, READABLE_PARSERS
 from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
@@ -64,14 +64,15 @@ class SecLexicalProbe(PostgresLexicalSearch):
             source.workspace_id == ChunkRow.workspace_id,
             source.document_version_id == ChunkRow.document_version_id,
             source.document_id == DocumentRow.id,
-            ProcessingRunRow.parser_version == RUN_PARSER,
+            tuple_(ProcessingRunRow.parser_version, extraction.parser_version).in_(
+                READABLE_PARSERS
+            ),
             ProcessingRunRow.parser_config_version == NORMALIZATION,
             ProcessingRunRow.chunker_version == HTML_CHUNKER,
             ProcessingRunRow.chunking_config_version == HTML_CHUNK_CONFIG,
             ChunkSetRow.chunker_version == HTML_CHUNKER,
             ChunkSetRow.chunking_config_version == HTML_CHUNK_CONFIG,
             extraction.status.in_(("SUCCESS", "SUCCESS_WITH_WARNINGS")),
-            extraction.parser_version == PARSER,
             extraction.normalization_version == NORMALIZATION,
             extraction.original_sha256 == original.checksum_sha256,
             original.media_type == "text/html",

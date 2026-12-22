@@ -10,8 +10,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .downloads import SecInvalidOriginalError
 
 MAX_HTML = 4 * 1024 * 1024
-type ParserVersion = Literal["sec-text-v3.5/selectolax-1.0.2"]
-PARSER: ParserVersion = "sec-text-v3.5/selectolax-1.0.2"
+type ParserVersion = Literal["sec-text-v3.6/selectolax-1.0.2"]
+PARSER: ParserVersion = "sec-text-v3.6/selectolax-1.0.2"
 type Size = Annotated[int, Field(gt=0, le=MAX_HTML)]
 type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 _TERMINAL = re.compile(

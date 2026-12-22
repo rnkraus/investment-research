@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
@@ -32,8 +32,7 @@ from investment_research.modules.processing.html_publication import verify_manif
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
-    PARSER,
-    RUN_PARSER,
+    READABLE_PARSERS,
     ExtractBlock,
     ExtractRequest,
 )
@@ -193,11 +192,12 @@ class SecCitationHistory:
                     ProcessingRunRow.workspace_id == scope,
                     ProcessingRunRow.id == block.processing_run_id,
                     ProcessingRunRow.document_version_id == version,
-                    ProcessingRunRow.parser_version == RUN_PARSER,
+                    tuple_(
+                        ProcessingRunRow.parser_version, SecHtmlExtractionRow.parser_version
+                    ).in_(READABLE_PARSERS),
                     ProcessingRunRow.parser_config_version == NORMALIZATION,
                     SecHtmlExtractionRow.workspace_id == scope,
                     SecHtmlExtractionRow.original_sha256 == OriginalArtifactRow.checksum_sha256,
-                    SecHtmlExtractionRow.parser_version == PARSER,
                     SecHtmlExtractionRow.normalization_version == NORMALIZATION,
                 )
             ).one_or_none()
