@@ -155,6 +155,19 @@ PDF and pasted text. Local HTML originals cannot be opened in the browser.
 
 ### Local SEC HTML chat
 
+For an existing workspace, use the same Compose files and project name for
+each update. Each locally built service owns a distinct image tag, including
+the four SeaweedFS roles and the scheduler and worker. Compose adds service
+labels even to builds from identical Dockerfiles. Sharing a tag can replace
+the storage containers during an unrelated rebuild and temporarily fail the
+API's bucket readiness check.
+
+When upgrading from the shared tags, let active jobs finish and stop the
+workspace before the first rebuild. Keep the existing named volumes. The
+new tags require a one-time container replacement. Subsequent unchanged
+builds can reuse the running services. Storage or configuration changes can
+still require a planned restart.
+
 For a local M1.5 workspace containing approved public material, add the chat
 overlay last. This allows selected text from SEC filings to reach the configured
 ranking, answer and support providers. Questions can incur charges.

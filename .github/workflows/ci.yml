@@ -179,6 +179,15 @@ jobs:
           def published(*overrides):
               command = ["docker", "compose", "--file", "compose.yaml", *overrides]
               config = json.loads(subprocess.check_output([*command, "config", "--format", "json"]))
+              # Compose labels each build with its service. Sharing a tag makes
+              # the winning image depend on build order and restarts storage.
+              owners = {}
+              for name, service in config["services"].items():
+                  if "build" in service and "image" in service:
+                      tag = service["image"]
+                      if tag in owners:
+                          raise SystemExit(f"Duplicate build tag for {owners[tag]} and {name}")
+                      owners[tag] = name
               return sorted(
                   (name, port["host_ip"], int(port["published"]), port["target"])
                   for name, service in config["services"].items()
