@@ -174,12 +174,17 @@ def search_filings(
 def filing_documents(
     reference: Annotated[SecFilingReference, BeforeValidator(strict_json(SecFilingReference))],
     services: SecServicesDependency,
+    context: WorkspaceContextDependency,
 ) -> tuple[SecDocumentView, ...]:
     policy = limits(services)
     with _translate_errors():
+        documents = services.filings.list_filing_documents(reference)
+        archived = services.imports.archived_files(context, reference.accession_number)
         return tuple(
-            SecDocumentView.from_document(doc, limits=policy)
-            for doc in services.filings.list_filing_documents(reference)
+            SecDocumentView.from_document(
+                doc, limits=policy, archive_status=archived.get(doc.filename)
+            )
+            for doc in documents
         )
 
 

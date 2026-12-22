@@ -48,6 +48,7 @@ BODY = MANIFEST.model_dump(mode="json")
 def api() -> Iterator[tuple[TestClient, Mock]]:
     app = create_app(ApiSettings(environment="test"), sec=SecClientSettings(contact_email=CONTACT))
     services = Mock()
+    services.imports.archived_files.return_value = {}
     services.delivery.ready.return_value = True
     services.delivery.html_max_bytes = None
     app.dependency_overrides[get_sec_services] = lambda: services
@@ -110,8 +111,14 @@ def test_discovery_preserves_continuation_and_format_hints(api: tuple[TestClient
     assert result.json()["items"][0]["is_selectable_for_discovery"]
     assert s.filings.list_filings.call_args.args[0].forms == ("6-K",)
     s.filings.list_filing_documents.return_value = DOCS
+    s.imports.archived_files.return_value = {
+        DOCS[0].filename: "ARCHIVED",
+        DOCS[2].filename: "PROCESSING_FAILED",
+    }
     docs = client.post(ROOT + "/filings/documents", json=REFERENCE.model_dump(mode="json")).json()
     assert [doc["importable"] for doc in docs] == [False, False, True]
+    s.imports.archived_files.assert_called_once_with(CONTEXT, REFERENCE.accession_number)
+    assert [doc["archive_status"] for doc in docs] == ["ARCHIVED", None, "PROCESSING_FAILED"]
     assert [doc["primary"] for doc in docs] == [True, False, False]
     s.filings.list_filing_documents.assert_called_once_with(REFERENCE)
     s.confirmation.confirm.assert_not_called()

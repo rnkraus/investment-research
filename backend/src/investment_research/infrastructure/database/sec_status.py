@@ -32,6 +32,7 @@ from investment_research.modules.sec.import_contracts import (
     SecImportSummary,
 )
 from investment_research.modules.sec.import_status import (
+    ArchiveStatus,
     RecoveryTransaction,
     SecImportNotFoundError,
     can_retry,
@@ -203,6 +204,41 @@ def _snapshot(session: Session, workspace: UUID, import_id: UUID) -> SecImportSn
 class PostgresSecImportMonitor:
     def __init__(self, sessions: SessionFactory) -> None:
         self._sessions = sessions
+
+    def archived_files(self, context: WorkspaceContext, accession: str) -> dict[str, ArchiveStatus]:
+        """Resolve all retained files for one filing independently of its issuer and job history."""
+        source, run = SecDocumentSourceRow, ProcessingRunRow
+        latest = (
+            select(run.state)
+            .where(
+                run.workspace_id == source.workspace_id,
+                run.document_version_id == source.document_version_id,
+            )
+            .order_by(*latest_processing_run_order())
+            .limit(1)
+            .correlate(source)
+            .scalar_subquery()
+        )
+        statement = (
+            select(source.filename, latest)
+            .join(
+                DocumentRow,
+                and_(
+                    DocumentRow.workspace_id == source.workspace_id,
+                    DocumentRow.id == source.document_id,
+                    DocumentRow.current_version_id == source.document_version_id,
+                    DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+                ),
+            )
+            .where(
+                source.workspace_id == context.workspace_id, source.accession_number == accession
+            )
+        )
+        with self._sessions() as session:
+            return {
+                filename: "PROCESSING_FAILED" if state == "FAILED" else "ARCHIVED"
+                for filename, state in session.execute(statement)
+            }
 
     def recent(self, context: WorkspaceContext) -> tuple[SecImportSummary, ...]:
         with self._sessions() as session:

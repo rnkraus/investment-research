@@ -20,6 +20,13 @@
         "title": "AmbiguousIssuer",
         "type": "object"
       },
+      "ArchiveStatus": {
+        "enum": [
+          "ARCHIVED",
+          "PROCESSING_FAILED"
+        ],
+        "type": "string"
+      },
       "ConfirmHtmlUpgrade": {
         "additionalProperties": false,
         "properties": {
@@ -809,6 +816,16 @@
             "title": "Archive Cik",
             "type": "string"
           },
+          "archive_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cik": {
             "title": "Cik",
             "type": "string"
@@ -886,7 +903,8 @@
           "document_type",
           "archive_cik",
           "primary",
-          "importable"
+          "importable",
+          "archive_status"
         ],
         "title": "SecDocumentView",
         "type": "object"

@@ -270,6 +270,8 @@ export interface components {
              */
             readonly status: "AMBIGUOUS";
         };
+        /** @enum {string} */
+        readonly ArchiveStatus: "ARCHIVED" | "PROCESSING_FAILED";
         /** ConfirmHtmlUpgrade */
         readonly ConfirmHtmlUpgrade: {
             /** Expected Parser */
@@ -586,6 +588,7 @@ export interface components {
             readonly accession_number: string;
             /** Archive Cik */
             readonly archive_cik: string;
+            readonly archive_status: components["schemas"]["ArchiveStatus"] | null;
             /** Cik */
             readonly cik: string;
             /** Description */

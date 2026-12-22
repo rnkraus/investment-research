@@ -16,6 +16,7 @@ from investment_research.infrastructure.database.sec_chunks import (
     publish_html_chunks,
 )
 from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
+from investment_research.infrastructure.database.sec_status import PostgresSecImportMonitor
 from investment_research.infrastructure.database.session import create_session_factory
 from investment_research.infrastructure.database.unit_of_work import (
     create_processing_unit_of_work_factory,
@@ -68,6 +69,7 @@ from investment_research.modules.sec.sources import SecSourceUnavailableError
 from tests.integration.test_processing_service_postgresql import RecordingEmbeddingProvider
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser, _capture
+from tests.unit.test_sec_filing_service import SELECTION
 
 
 @pytest.mark.parametrize("lost", [False, True])
@@ -296,6 +298,9 @@ def index_synthetic_html(
                 db.scalar(select(ProcessingRunRow.state).where(ProcessingRunRow.id == run))
                 == ProcessingState.FAILED
             )
+        assert PostgresSecImportMonitor(sessions).archived_files(
+            context, SELECTION.accession_number
+        ) == {"letter.htm": "PROCESSING_FAILED"}
         return None
 
     with pytest.raises(ProcessingRetryableError):
