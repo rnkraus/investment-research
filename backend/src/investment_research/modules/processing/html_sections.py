@@ -1,4 +1,4 @@
-"""Conservative SEC footer classification over immutable, published text only."""
+"""Conservative SEC section classification over immutable, published text only."""
 
 import re
 from collections.abc import Sequence
@@ -123,4 +123,89 @@ def standard_sections(blocks: Sequence[SectionBlock]) -> dict[int, Section]:
         prefix, _, address = text.partition(":")
         if _CONTACT.fullmatch(prefix) and _EMAIL.fullmatch(address.strip()):
             result[n] = "contact"
+    return result
+
+
+# v3 examines complete paragraphs before deciding whether their fragments may
+# be hidden. Keep v2's bounded classifier above unchanged for historical runs.
+_PROJECTION = re.compile(
+    r"\b(?:expected|expecting|anticipate[ds]?|projected|forecasted|targeted|"
+    r"guidance|outlook|will|plans? to|aims? to|on track)\b|[$€£%]|"
+    r"\d[\d,.]*\s*(?:million|billion|trillion)\b"
+)
+_INLINE_NOTICE = re.compile(
+    r"^(?:this (?:annual report|quarterly report|report|press release|news release|"
+    r"release|document|communication|presentation)|certain statements|"
+    r"statements (?:made )?in this |forward[- ]looking statements?\b)"
+    r".{0,350}forward[- \u2010\u2011\u2013]looking (?:statements?|information)\b"
+)
+_DESCRIPTION = re.compile(
+    r"\b(?:is|are|provides|offers|develops|owns|operates|designs|manufactures|"
+    r"delivers|builds|creates|serves|specializes|focuses|has been)\b"
+)
+# Legal glossaries often list these words in quotes. Do not mask phrases,
+# numbers or actual statements of management expectations.
+_GLOSSARY = re.compile(r'["“](?:outlook|will|guidance|anticipate|expected)["”]')
+SECTION_KEY = "section_v3"
+
+
+def document_sections(blocks: Sequence[SectionBlock]) -> dict[int, Section]:
+    """Classify adjacent, corroborated SEC prose without crossing tables or gaps."""
+    result: dict[int, Section] = {}
+    previous = ""
+    last = -2
+    i = 0
+    while i < len(blocks):
+        block = blocks[i]
+        n = block.ordinal
+        j = i + 1
+        while (
+            j < len(blocks)
+            and blocks[j].continuation
+            and blocks[j].ordinal == blocks[j - 1].ordinal + 1
+            and blocks[j].kind == block.kind
+        ):
+            j += 1
+        text = " ".join(b.text for b in blocks[i:j]).casefold()
+        i = j
+        if n != last + 1:
+            previous = ""
+        last = blocks[j - 1].ordinal
+        if (
+            block.kind == "TABLE"
+            or block.continuation
+            or _OUTLOOK.search(text)
+            or _PROJECTION.search(_GLOSSARY.sub("", text))
+        ):
+            previous = ""
+            continue
+        label = text.rstrip(" :.")
+        category: Section | None = None
+        prefix, _, address = text.partition(":")
+        if _CONTACT.fullmatch(prefix) and _EMAIL.fullmatch(address.strip()):
+            category = "contact"
+        elif _CONTACT.fullmatch(previous) and _EMAIL.fullmatch(text):
+            result[n - 1] = category = "contact"
+        elif (
+            block.kind == "PARAGRAPH"
+            and previous.startswith("about ")
+            and 6 < len(previous) <= 100
+            and not previous.startswith(("about the ", "about this ", "about our "))
+            and text.startswith((previous[6:] + " ", previous[6:] + ",", "the company ", "we are "))
+            and _DESCRIPTION.search(text[:180])
+        ):
+            result[n - 1] = category = "about"
+        elif _LEGAL.search(text):
+            if _NOTICE.fullmatch(previous):
+                result[n - 1] = category = "disclaimer"
+            elif _INLINE_NOTICE.search(text) or (
+                result.get(n - 1) == "disclaimer" and "forward-looking" in text
+            ):
+                category = "disclaimer"
+            elif previous.isdecimal() and len(previous) <= 3 and result.get(n - 2) == "disclaimer":
+                result[n - 1] = category = "disclaimer"
+        if category:
+            for ordinal in range(n, last + 1):
+                result[ordinal] = category
+        previous = label if n == last and len(label) <= 100 else ""
     return result

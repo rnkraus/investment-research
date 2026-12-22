@@ -9,6 +9,8 @@ from investment_research.modules.processing.contracts import M1_MAX_BLOCK_CHARAC
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.sec.html_extraction import ExtractBlock, ExtractDiagnostics
 
+from .html_sections import SECTION_KEY
+
 
 @dataclass(frozen=True, slots=True)
 class PublishedHtmlBlock:
@@ -24,6 +26,7 @@ class HtmlProcessingInput:
     segments: tuple[tuple[PublishedHtmlBlock, ...], ...] = field(repr=False)
     withheld_ordinals: tuple[int, ...]
     omitted_images: int
+    standard_ordinals: frozenset[int] | None = None
 
 
 def _check_gap(missing: int, width: int) -> None:
@@ -35,7 +38,9 @@ def _check_gap(missing: int, width: int) -> None:
 def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> ExtractBlock:
     """Check persisted block identity and the extraction digest before reuse."""
     if (
-        entry.keys() != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
+        entry.get(SECTION_KEY) not in (None, "about", "contact", "disclaimer")
+        or entry.keys() - {SECTION_KEY}
+        != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
         or entry.get("id") != str(block.id)
         or entry.get("ordinal") != block.ordinal
     ):
@@ -43,7 +48,7 @@ def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> Ex
     # Reuse the wire validator for canonical text, digest and physical cell bounds.
     return ExtractBlock.model_validate(
         {
-            **{key: value for key, value in entry.items() if key != "id"},
+            **{key: value for key, value in entry.items() if key not in ("id", SECTION_KEY)},
             "kind": block.block_type.value,
             "text": block.text,
             "start_character": block.start_character,
@@ -124,4 +129,11 @@ def prepare_html_input(
         tuple(tuple(segment) for segment in segments),
         tuple(diagnostics.withheld_ordinals),
         diagnostics.warnings.get("image_omitted", 0),
+        frozenset(
+            block.ordinal
+            for block, entry in zip(blocks, manifest, strict=True)
+            if entry.get(SECTION_KEY)
+        )
+        if SECTION_KEY in manifest[0]
+        else None,
     )

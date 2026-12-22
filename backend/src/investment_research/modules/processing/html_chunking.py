@@ -7,12 +7,13 @@ from itertools import groupby
 from uuid import UUID
 
 from .html_publication import HtmlProcessingInput, PublishedHtmlBlock
-from .html_sections import TAIL_BLOCKS, SectionBlock, standard_sections
+from .html_sections import TAIL_BLOCKS, SectionBlock, document_sections, standard_sections
 
 HTML_CHUNKER = "sec-html-blocks-v1"
 LEGACY_HTML_CHUNK_CONFIG = "sec-html-2000-64-v1"
-HTML_CHUNK_CONFIG = "sec-html-2000-64-v2"
-READABLE_CONFIGS = (LEGACY_HTML_CHUNK_CONFIG, HTML_CHUNK_CONFIG)
+FOOTER_CONFIG = "sec-html-2000-64-v2"
+HTML_CHUNK_CONFIG = "sec-html-2000-64-v3"
+READABLE_CONFIGS = (LEGACY_HTML_CHUNK_CONFIG, FOOTER_CONFIG, HTML_CHUNK_CONFIG)
 TARGET = 2000
 MEMBERS = 64
 
@@ -99,6 +100,24 @@ def build_html_chunks(
         raise ValueError("unknown HTML chunk profile")
     excluded: set[int] = set()
     if config == HTML_CHUNK_CONFIG:
+        if source.standard_ordinals is not None:
+            excluded.update(source.standard_ordinals)
+        else:
+            excluded.update(
+                document_sections(
+                    [
+                        SectionBlock(
+                            i.block.ordinal,
+                            i.block.text,
+                            i.block.block_type.value,
+                            i.continues_paragraph,
+                        )
+                        for segment in source.segments
+                        for i in segment
+                    ]
+                )
+            )
+    elif config == FOOTER_CONFIG:
         tail = deque((item for segment in source.segments for item in segment), maxlen=TAIL_BLOCKS)
         excluded.update(
             standard_sections(

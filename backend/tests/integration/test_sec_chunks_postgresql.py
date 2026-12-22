@@ -228,7 +228,14 @@ def test_footer_kept_across_reading_pages_but_not_in_index(
         record = db.get(SecHtmlExtractionRow, (context.workspace_id, run))
         assert record
         summary = ExtractionSummary.from_record(record)
+        assert [entry["section_v3"] for entry in record.block_manifest] == [
+            None,
+            "about",
+            "about",
+            None,
+        ]
         pages = [sec_reading.read_page(db, record, summary, i) for i in range(2)]
+        assert [page.standard_ordinals for page in pages] == [frozenset({1}), frozenset({2})]
         assert [
             b.text for page in pages for b in page.blocks if b.ordinal in page.standard_ordinals
         ] == ["About Example", "Example develops systems."]

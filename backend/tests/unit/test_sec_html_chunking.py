@@ -146,3 +146,103 @@ def test_do_not_suppress_outlook_tables_or_unrelated_headers() -> None:
     )
     chunks = build_html_chunks(HtmlProcessingInput((group,), (), 0))
     assert [m.block_id for c in chunks for m in c.members] == [b.block.id for b in group]
+
+
+def test_document_sections_are_versioned_and_keep_substantive_text() -> None:
+    texts = [
+        "About Example",
+        "Example develops systems.",
+        "Investor Relations: ir@example.com",
+        "This quarterly report contains forward-looking statements within the meaning of the Act.",
+        "Forward-Looking Statements",
+        "Revenue is expected to reach $100 million despite risks and uncertainties.",
+        "About the offering",
+        "The company is selling shares.",
+        *(["Operations"] * 70),
+    ]
+    blocks = tuple(make(i, text) for i, text in enumerate(texts))
+    source = HtmlProcessingInput((blocks,), (), 0)
+    for config, first in [("sec-html-2000-64-v2", 0), ("sec-html-2000-64-v3", 4)]:
+        members = [m.block_id for c in build_html_chunks(source, config=config) for m in c.members]
+        assert members == [item.block.id for item in blocks[first:]]
+
+
+def test_complete_paragraph_protects_forecasts_and_preserves_page_boundaries() -> None:
+    from investment_research.modules.processing.html_sections import SectionBlock, document_sections
+
+    blocks = [
+        SectionBlock(0, "About Example", "HEADING", False),
+        SectionBlock(1, "Example provides hosting.", "PARAGRAPH", False),
+        SectionBlock(2, "We expect growth.", "PARAGRAPH", True),
+        SectionBlock(3, "Forward-Looking Statements", "HEADING", False),
+        SectionBlock(
+            4,
+            "This release contains forward-looking statements within the meaning",
+            "PARAGRAPH",
+            False,
+        ),
+        SectionBlock(
+            5,
+            "of the Act, identified by words such as “outlook” and “anticipate”.",
+            "PARAGRAPH",
+            True,
+        ),
+        SectionBlock(6, "2", "PARAGRAPH", False),
+        SectionBlock(7, "Actual results may differ materially.", "PARAGRAPH", False),
+        SectionBlock(8, "Investor Relations", "PARAGRAPH", False),
+        SectionBlock(10, "ir@example.com", "PARAGRAPH", False),
+        SectionBlock(11, "Media: media@example.com", "TABLE", False),
+    ]
+    assert document_sections(blocks) == dict.fromkeys(range(3, 8), "disclaimer")
+
+
+def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from hashlib import sha256
+
+    from investment_research.infrastructure.database.sec_extraction import (
+        ExtractionSummary,
+        _publish,
+    )
+    from investment_research.infrastructure.evidence import sec_reading
+    from investment_research.infrastructure.parsing.sec_html import extract_original
+    from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG
+    from investment_research.modules.processing.html_publication import prepare_html_input
+    from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+    from investment_research.modules.sec.html_transfer import MAX_HTML
+
+    raw = (
+        b"<html><body><p>News</p><p>About Example</p><p>Example develops chips.</p>"
+        + b"<p>Details</p>" * 70
+        + b"</body></html>"
+    )
+    checksum = sha256(raw).hexdigest()
+    request = ExtractRequest.create(len(raw), checksum, MAX_HTML, 2000000)
+    result = ExtractionResult.checked(extract_original(raw, request), request)
+    original = Mock(workspace_id=SCOPE, document_version_id=VERSION, checksum_sha256=checksum)
+    db = Mock(spec=Session)
+    summary = _publish(db, original, RUN, result, HTML_CHUNK_CONFIG)
+    *rows, record = [call.args[0] for call in db.add.call_args_list]
+    source = prepare_html_input(
+        workspace_id=SCOPE,
+        version_id=VERSION,
+        run_id=RUN,
+        diagnostics=result.diagnostics,
+        manifest=record.block_manifest,
+        blocks=[StructureBlock.model_validate(row, from_attributes=True) for row in rows],
+    )
+    assert source and source.standard_ordinals == frozenset({1, 2})
+    assert [chunk.text for chunk in build_html_chunks(source)] == [
+        "News",
+        "\n".join(["Details"] * 64),
+        "\n".join(["Details"] * 6),
+    ]
+    monkeypatch.setattr(sec_reading, "PAGE_SIZE", 2)
+    db.scalars.return_value = rows[2:4]
+    page = sec_reading.read_page(db, record, summary, None, anchor=2)
+    assert page.standard_ordinals == {2}
+    assert page.blocks[0].text == "Example develops chips."
+    del record.block_manifest[2]["section_v3"]
+    with pytest.raises(SecSourceUnavailableError):
+        ExtractionSummary.from_record(record)

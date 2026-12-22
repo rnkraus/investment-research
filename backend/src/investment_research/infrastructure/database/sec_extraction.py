@@ -26,9 +26,15 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
+from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG
 from investment_research.modules.processing.html_publication import (
     HtmlProcessingInput,
     prepare_html_input,
+)
+from investment_research.modules.processing.html_sections import (
+    SECTION_KEY,
+    SectionBlock,
+    document_sections,
 )
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.processing.ports import ParserProtocolError, ParserTransportError
@@ -71,6 +77,10 @@ class ExtractionSummary:
             record.status != diagnostics.expected_status
             or (review and withheld)
             or any(not isinstance(item, dict) for item in record.block_manifest)
+            or any(
+                (SECTION_KEY in item) != (SECTION_KEY in record.block_manifest[0])
+                for item in record.block_manifest
+            )
             or [item.get("ordinal") for item in record.block_manifest] != expected
         ):
             raise SecSourceUnavailableError
@@ -116,7 +126,7 @@ def _source(
     *,
     allow_ready: bool = False,
     claim: ProcessingRun | None = None,
-) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None]:
+) -> tuple[OriginalArtifact, SecHtmlExtractionRow | None, str]:
     """Lock the active source and run only for snapshot or publication."""
     scope = context.workspace_id
     # Purge takes the SEC source fence before document and processing rows.
@@ -152,7 +162,7 @@ def _source(
         raise SecSourceUnavailableError
     existing = session.get(SecHtmlExtractionRow, (scope, run_id))
     if existing is None:
-        return artifact.to_domain(), None
+        return artifact.to_domain(), None, run.chunking_config_version
     if (
         existing.document_version_id != version
         or existing.original_sha256 != artifact.checksum_sha256
@@ -160,7 +170,13 @@ def _source(
         or existing.normalization_version != NORMALIZATION
     ):
         raise SecSourceUnavailableError
-    return artifact.to_domain(), existing
+    if existing.block_manifest and (
+        not isinstance(existing.block_manifest[0], dict)
+        or (SECTION_KEY in existing.block_manifest[0])
+        != (run.chunking_config_version == HTML_CHUNK_CONFIG)
+    ):
+        raise SecSourceUnavailableError
+    return artifact.to_domain(), existing, run.chunking_config_version
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,7 +205,7 @@ class SecHtmlExtractionService:
         allow_ready: bool = False,
     ) -> HtmlProcessingInput | None:
         """Hold source, run and deletion locks through the caller's publication transaction."""
-        original, record = _source(
+        original, record, _ = _source(
             session, context, run_id, allow_ready=allow_ready, claim=self.claim
         )
         if record is None:
@@ -228,7 +244,7 @@ class SecHtmlExtractionService:
 
     def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
         with transactional_session(self.sessions) as session:
-            original, existing = _source(session, context, run_id, claim=self.claim)
+            original, existing, _ = _source(session, context, run_id, claim=self.claim)
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
         request = ExtractRequest.create(
@@ -252,21 +268,33 @@ class SecHtmlExtractionService:
         if monotonic() >= deadline:
             raise ParserTransportError("SEC extraction deadline exceeded")
         with transactional_session(self.sessions) as session:
-            current, existing = _source(session, context, run_id, claim=self.claim)
+            current, existing, config = _source(session, context, run_id, claim=self.claim)
             if current != original:
                 raise SecSourceUnavailableError
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
-            return _publish(session, original, run_id, validated)
+            return _publish(session, original, run_id, validated, config)
 
 
 def _publish(
-    session: Session, original: OriginalArtifact, run_id: UUID, result: ExtractionResult
+    session: Session,
+    original: OriginalArtifact,
+    run_id: UUID,
+    result: ExtractionResult,
+    config: str,
 ) -> ExtractionSummary:
     manifest: list[dict[str, object]] = []
     now = datetime.now(UTC)
     if result.status != "REVIEW_REQUIRED":
-        for data in result.publishable_blocks:
+        blocks = result.publishable_blocks
+        sections = (
+            document_sections(
+                [SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph) for b in blocks]
+            )
+            if config == HTML_CHUNK_CONFIG
+            else None
+        )
+        for data in blocks:
             block = StructureBlock(
                 id=uuid4(),
                 workspace_id=original.workspace_id,
@@ -291,6 +319,8 @@ def _publish(
                     continues_paragraph=data.continues_paragraph,
                 )
             )
+            if sections is not None:
+                manifest[-1][SECTION_KEY] = sections.get(data.ordinal)
     record = SecHtmlExtractionRow(
         workspace_id=original.workspace_id,
         processing_run_id=run_id,

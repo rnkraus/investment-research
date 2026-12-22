@@ -19,8 +19,8 @@ duplicate search, eligibility and deletion logic.
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
 Keep the existing single-block path for PDFs and pasted text. Keep
 `sec-html-blocks-v1` as the chunker. New HTML runs use
-`sec-html-2000-64-v2` from Step 8.14.24. Existing v1 runs retain their
-original coverage and remain readable with a matching v1 chunk set. Never relabel a previously captured run.
+`sec-html-2000-64-v3`. Existing v1 and v2 runs retain their
+original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
 
 ### Standard sections in v2
@@ -31,6 +31,21 @@ embedding input. Split at exclusions. Store the complete eligible extraction
 as before. Never apply footer detection to an individual retrieval hit.
 If no searchable blocks remain, publish no index. The versioned rules and
 limitations are in the [SEC plan](../17-sec-edgar-implementation-plan.md#8142381426--standard-sections).
+
+### Document-wide standard sections in v3
+
+Classify the full ordered sequence of publishable SEC HTML blocks once at
+publication. Write `section_v3` (null, `about`, `contact` or `disclaimer`)
+on every entry of the immutable JSON block manifest in the same transaction.
+The version belongs to the layout. Extraction bytes, offsets, digests and
+parser admission rules stay unchanged. Reject mixed manifests. Use the same
+labels for packing and bounded reading pages, including pages starting inside
+a section. A label controls visibility and indexing only. It cannot confer
+evidence eligibility. Keep all v2 packing barriers and original citations.
+
+Legacy manifests lack the field and retain the bounded reader fallback.
+The v1 index remains unfiltered. Replay v2 with its original footer rules.
+Use explicit reprocessing for upgrades, never an in-place backfill.
 
 ### Packing
 
