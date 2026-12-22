@@ -1,7 +1,7 @@
-"""Explicit, attempt-bound recovery of a rejected first embedding batch."""
+"""Explicit, attempt-bound recovery of reviewed HTML or rejected indexing."""
 
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -25,6 +25,7 @@ class RetryProcessing(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     processing_run_id: UUID
+    action: Literal["reparse_html"] | None = None
     attempt: int = Field(strict=True, ge=1, lt=M1_PROCESSING_PROFILE.maximum_attempts)
 
 
@@ -63,7 +64,8 @@ def resume_indexing(
 ) -> tuple[ProcessingRun, OutboxEvent]:
     """Hand off an unowned, immediately reclaimable lease. Only the worker spends an attempt."""
     if (
-        command.processing_run_id != run.id
+        command.action is not None
+        or command.processing_run_id != run.id
         or command.attempt != run.attempt_count
         or not retry_allowed(run, event)
         or event.target_id != run.id

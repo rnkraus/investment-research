@@ -2501,6 +2501,27 @@ local name, English form label and filing month (YYYY-MM), plus the exhibit
 code for attachments. Retain the immutable version title for fallback and
 lookup. No original, embedding, publication date or citation span changes.
 
+### 8.14.5 — Retry reviewed SEC HTML
+
+Extend the [processing retry](#8143--retry-processing) endpoint with an
+explicit `action` of `reparse_html`. A missing or null action retains the
+embedding-only behavior. Show a fixed explanation in document details
+and import progress. Distinguish formatting, mostly excluded text and
+insufficient text with omitted images. No image fetching or OCR.
+
+Offer one manual upgrade from v3.5 to [v3.6](adr/0024-sec-html-isolation.md)
+only for an active, bound SEC original with matching diagnostics, no
+published chunks, no provider work on that run and unsupported inline CSS
+as the only blocking warning. Require enabled M1 processing, HTML access,
+a published delivery and remaining allowances. Recheck under the source
+and document locks. Reject stale, duplicate or wrong-action confirmations.
+
+Atomically enqueue a fresh processing run for the same version and return
+its new ID in `CAPTURED`. The worker verifies and parses the saved original.
+No new SEC transfer occurs. Normal embedding charges may apply only after
+a successful extraction. A failed upgrade cannot repeat this parser retry.
+After an interrupted POST, read the latest run by version without resubmitting.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2520,6 +2541,7 @@ lookup. No original, embedding, publication date or citation span changes.
 | 8.14.2 | Local SEC HTML chat | Explicit M1.5 opt-in, block-scoped quotes, support checks and inert saved and temporary citations. |
 | 8.14.3 | Retry processing | Resume rejected embeddings once per confirmed attempt using active chunks and bounded delivery. |
 | 8.14.4 | Reviewed issuer groups | Verify scoped creation, replay, group reuse, manual removal and consistent display titles. |
+| 8.14.5 | Retry reviewed SEC HTML | Check CSS visibility, sparse documents, version matching, concurrent submissions and lost responses. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

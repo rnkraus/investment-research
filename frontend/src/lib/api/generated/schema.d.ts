@@ -399,7 +399,7 @@ export interface paths {
         readonly put?: never;
         /**
          * Retry Processing
-         * @description Queue only the confirmed attempt, reusing already published chunks.
+         * @description Queue the confirmed attempt using archived HTML or previously published chunks.
          */
         readonly post: operations["retry_processing_api_v1_processing_runs_by_version__version_id__retry_post"];
         readonly delete?: never;
@@ -2489,6 +2489,8 @@ export interface components {
          * @description The client must confirm the specific failed attempt it observed.
          */
         readonly RetryProcessing: {
+            /** Action */
+            readonly action?: "reparse_html" | null;
             /** Attempt */
             readonly attempt: number;
             /**

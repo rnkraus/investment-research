@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from time import monotonic
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
 from investment_research.modules.documents.domain import (
@@ -82,6 +82,33 @@ class ExtractionSummary:
         )
 
 
+def html_original(scope: UUID, version: UUID) -> Select[tuple[OriginalArtifactRow]]:
+    """Bind the archived HTML to the active version and its SEC source."""
+    return (
+        select(OriginalArtifactRow)
+        .join(DocumentVersionRow, DocumentVersionRow.id == OriginalArtifactRow.document_version_id)
+        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
+        .join(
+            SecDocumentSourceRow, SecDocumentSourceRow.document_version_id == DocumentVersionRow.id
+        )
+        .where(
+            OriginalArtifactRow.workspace_id == scope,
+            OriginalArtifactRow.document_version_id == version,
+            OriginalArtifactRow.media_type == "text/html",
+            DocumentVersionRow.workspace_id == scope,
+            DocumentRow.workspace_id == scope,
+            DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+            DocumentRow.current_version_id == version,
+            SecDocumentSourceRow.workspace_id == scope,
+            SecDocumentSourceRow.document_id == DocumentRow.id,
+            SecDocumentSourceRow.html_policy == "sec-html-v1",
+            SecDocumentSourceRow.original_sha256 == OriginalArtifactRow.checksum_sha256,
+            SecDocumentSourceRow.size_bytes == OriginalArtifactRow.byte_size,
+            DocumentVersionRow.content_sha256 == OriginalArtifactRow.checksum_sha256,
+        )
+    )
+
+
 def _source(
     session: Session,
     context: WorkspaceContext,
@@ -120,30 +147,7 @@ def _source(
     ):
         raise SecSourceUnavailableError
     version = run.document_version_id
-    artifact = session.scalar(
-        select(OriginalArtifactRow)
-        .join(DocumentVersionRow, DocumentVersionRow.id == OriginalArtifactRow.document_version_id)
-        .join(DocumentRow, DocumentRow.id == DocumentVersionRow.document_id)
-        .join(
-            SecDocumentSourceRow, SecDocumentSourceRow.document_version_id == DocumentVersionRow.id
-        )
-        .where(
-            OriginalArtifactRow.workspace_id == scope,
-            OriginalArtifactRow.document_version_id == version,
-            OriginalArtifactRow.media_type == "text/html",
-            DocumentVersionRow.workspace_id == scope,
-            DocumentRow.workspace_id == scope,
-            DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
-            DocumentRow.current_version_id == version,
-            SecDocumentSourceRow.workspace_id == scope,
-            SecDocumentSourceRow.document_id == DocumentRow.id,
-            SecDocumentSourceRow.html_policy == "sec-html-v1",
-            SecDocumentSourceRow.original_sha256 == OriginalArtifactRow.checksum_sha256,
-            SecDocumentSourceRow.size_bytes == OriginalArtifactRow.byte_size,
-            DocumentVersionRow.content_sha256 == OriginalArtifactRow.checksum_sha256,
-        )
-        .with_for_update()
-    )
+    artifact = session.scalar(html_original(scope, version).with_for_update())
     if artifact is None:
         raise SecSourceUnavailableError
     existing = session.get(SecHtmlExtractionRow, (scope, run_id))

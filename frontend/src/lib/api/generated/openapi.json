@@ -4663,6 +4663,18 @@
         "additionalProperties": false,
         "description": "The client must confirm the specific failed attempt it observed.",
         "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "const": "reparse_html",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
           "attempt": {
             "exclusiveMaximum": 3.0,
             "minimum": 1.0,
@@ -6982,7 +6994,7 @@
         ]
       },
       "post": {
-        "description": "Queue only the confirmed attempt, reusing already published chunks.",
+        "description": "Queue the confirmed attempt using archived HTML or previously published chunks.",
         "operationId": "retry_processing_api_v1_processing_runs_by_version__version_id__retry_post",
         "parameters": [
           {

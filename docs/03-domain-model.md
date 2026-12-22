@@ -165,6 +165,11 @@ can resume the same active output after a rejected embedding request. It preserv
 the run identity, chunk set, original, delivery history and provider ledger. It
 creates no new extraction or document version.
 
+A [reviewed HTML retry](17-sec-edgar-implementation-plan.md#8145--retry-reviewed-sec-html)
+uses a new processing run on the same active document version. The original,
+failed run and immutable diagnostics remain unchanged. Only the newest run
+determines processing status. No unapproved output becomes searchable.
+
 ### 3.5 Research requests and retrieval
 
 | Entity | Meaning | Important properties |

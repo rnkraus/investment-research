@@ -129,6 +129,7 @@ function validCommand(value: unknown): value is RetryCommand {
   return (
     isRecord(value) &&
     isUuid(value.processing_run_id) &&
+    (value.action == null || value.action === "reparse_html") &&
     typeof value.attempt === "number" &&
     Number.isSafeInteger(value.attempt) &&
     value.attempt >= 1 &&
@@ -557,9 +558,12 @@ export function createApiClient(
             return false;
           if (command)
             return (
-              value.state === "INDEXING" &&
-              value.processing_run_id === command.processing_run_id &&
-              value.retry === null
+              value.retry === null &&
+              (command.action === "reparse_html"
+                ? value.state === "CAPTURED" &&
+                  value.processing_run_id !== command.processing_run_id
+                : value.state === "INDEXING" &&
+                  value.processing_run_id === command.processing_run_id)
             );
           return (
             value.retry === null ||
@@ -575,6 +579,7 @@ export function createApiClient(
               body: JSON.stringify({
                 processing_run_id: command.processing_run_id,
                 attempt: command.attempt,
+                ...(command.action ? { action: command.action } : {}),
               }),
               signal,
             }

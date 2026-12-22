@@ -1385,6 +1385,29 @@ test("processing recovery validates version, failed attempt and receipt before r
       ApiProtocolError,
     );
   }
+  const reparse = { ...request, action: "reparse_html" };
+  reply = accepted;
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, reparse),
+    ApiProtocolError,
+  );
+  reply = { ...accepted, state: "CAPTURED" };
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, reparse),
+    ApiProtocolError,
+  );
+  reply = { ...reply, processing_run_id: DOCUMENT_ID };
+  await client.processingRecovery(VERSION_ID, reparse);
+  assert.deepEqual(JSON.parse(calls.at(-1).body), reparse);
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, request),
+    ApiProtocolError,
+  );
+  reply = { ...failed, retry: { ...request, action: "download" } };
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, null),
+    ApiProtocolError,
+  );
   reply = { ...accepted, processing_run_id: DOCUMENT_ID };
   await assert.rejects(
     client.processingRecovery(VERSION_ID, request),

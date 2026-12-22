@@ -2,12 +2,12 @@
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from investment_research.modules.delivery.domain import OutboxKind
+from investment_research.modules.delivery.domain import OutboxEvent, OutboxKind
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.domain import DocumentLifecycleState, OriginalMediaType
 from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
@@ -19,14 +19,18 @@ from investment_research.modules.operations.domain import (
 )
 from investment_research.modules.operations.persistence import ProviderOperationRow
 from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
+    create_captured_processing_run,
+    html_processing_profile,
 )
-from investment_research.modules.processing.domain import ProcessingRun
+from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
     ProcessingRunRow,
+    SqlAlchemyProcessingRepository,
     latest_processing_run_order,
 )
 from investment_research.modules.processing.retry import (
@@ -35,30 +39,108 @@ from investment_research.modules.processing.retry import (
     resume_indexing,
     retry_allowed,
 )
-from investment_research.modules.sec.html_extraction import RUN_PARSER
+from investment_research.modules.sec.html_extraction import (
+    NORMALIZATION,
+    PREVIOUS_RUN_PARSER,
+    READABLE_PARSERS,
+    ExtractDiagnostics,
+)
 from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 
 from .outbox import SqlAlchemyOutboxRepository
+from .sec_extraction import html_original
+from .sec_sources import lock_source_workspace
 from .session import SessionFactory
+
+
+def _html_record(db: Session, run: ProcessingRun) -> SecHtmlExtractionRow | None:
+    record = db.get(SecHtmlExtractionRow, (run.workspace_id, run.id))
+    if (
+        record is None
+        or record.document_version_id != run.document_version_id
+        or (run.parser_version, record.parser_version) not in READABLE_PARSERS
+        or run.parser_config_version != NORMALIZATION
+        or record.normalization_version != NORMALIZATION
+    ):
+        return None
+    return record
+
+
+def _review(db: Session, run: ProcessingRun, record: SecHtmlExtractionRow) -> tuple[str, bool]:
+    """Explain a withheld extraction without returning stored text or CSS."""
+    unavailable = ("HTML requires review before it can be indexed.", False)
+    if record.block_manifest:
+        return unavailable
+    try:
+        diagnostic = ExtractDiagnostics.model_validate(record.diagnostics)
+    except ValueError:
+        return unavailable
+    scope, version = run.workspace_id, run.document_version_id
+    original = db.scalar(html_original(scope, version))
+    if (
+        original is None
+        or original.checksum_sha256 != record.original_sha256
+        or original.byte_size != diagnostic.input_bytes
+        or diagnostic.expected_status != record.status
+        or diagnostic.withheld_ordinals
+    ):
+        return unavailable
+    warnings = diagnostic.warnings
+    if "sparse_text" in warnings or "empty" in warnings or not diagnostic.output_characters:
+        message = "Too little searchable text."
+        if "image_omitted" in warnings:
+            message += " Text in images is not supported yet."
+        return message, False
+    if "mostly_excluded" in warnings:
+        return "Too much text was excluded to index this document reliably.", False
+
+    profile = html_processing_profile(M1_PROCESSING_PROFILE)
+    # This upgrade only targets inline formatting. Never reparse published output.
+    eligible = (
+        run.parser_version == PREVIOUS_RUN_PARSER
+        and run.chunker_version == profile.chunker_version
+        and run.chunking_config_version == profile.chunking_config_version
+        and "unsupported_css" in warnings
+        and set(warnings)
+        <= {
+            "unsupported_css",
+            "unknown_tag",
+            "image_omitted",
+            "text_free_translation",
+            "text_free_indent",
+        }
+        and db.scalar(
+            select(ChunkSetRow.id)
+            .where(ChunkSetRow.workspace_id == scope, ChunkSetRow.document_version_id == version)
+            .limit(1)
+        )
+        is None
+        and db.scalar(
+            select(ProviderOperationRow.processing_run_id)
+            .where(
+                ProviderOperationRow.workspace_id == scope,
+                ProviderOperationRow.processing_run_id == run.id,
+            )
+            .limit(1)
+        )
+        is None
+    )
+    return "HTML formatting requires review before indexing.", eligible
 
 
 def _published(db: Session, run: ProcessingRun, media: str) -> bool:
     """Only reuse active output. Never send withheld HTML or inactive chunks."""
     scope = run.workspace_id
     if media == "text/html":
-        extraction = db.scalar(
-            select(SecHtmlExtractionRow.status).where(
-                SecHtmlExtractionRow.workspace_id == scope,
-                SecHtmlExtractionRow.processing_run_id == run.id,
-                SecHtmlExtractionRow.document_version_id == run.document_version_id,
-            )
-        )
-        if run.parser_version != RUN_PARSER or extraction not in (
+        extraction = _html_record(db, run)
+        if extraction is None or extraction.status not in (
             "SUCCESS",
             "SUCCESS_WITH_WARNINGS",
         ):
             return False
-    elif run.parser_version == RUN_PARSER or media not in tuple(OriginalMediaType):
+    elif any(run.parser_version == pair[0] for pair in READABLE_PARSERS) or media not in tuple(
+        OriginalMediaType
+    ):
         return False
     return (
         db.scalar(
@@ -150,6 +232,8 @@ class PostgresProcessingRecovery:
                 .limit(1)
             )
             if command is not None:
+                if command.action == "reparse_html":
+                    lock_source_workspace(db, scope)
                 source = source.with_for_update(of=DocumentRow)
                 latest = latest.with_for_update()
                 delivery = delivery.with_for_update()
@@ -164,12 +248,43 @@ class PostgresProcessingRecovery:
             event = receipt.to_domain() if receipt else None
             retry = None
             message = run.error_summary
-            if (
-                self.enabled
-                and event is not None
-                and retry_allowed(run, event)
-                and _published(db, run, media)
-                and _rejected(db, run)
+            allowed = self.enabled and retry_allowed(run, event)
+            record = (
+                _html_record(db, run)
+                if media == "text/html" and run.state == ProcessingState.FAILED
+                else None
+            )
+            if record is not None and record.status == "REVIEW_REQUIRED":
+                message, eligible = _review(db, run, record)
+                if allowed and eligible:
+                    retry = RetryProcessing(
+                        processing_run_id=run.id, attempt=run.attempt_count, action="reparse_html"
+                    )
+                if command is not None:
+                    now = datetime.now(UTC)
+                    if command != retry or now <= run.created_at:
+                        raise ProcessingRunConflictError
+                    run = create_captured_processing_run(
+                        context=context,
+                        document_version_id=version,
+                        processing_run_id=uuid4(),
+                        created_at=now,
+                        profile=html_processing_profile(M1_PROCESSING_PROFILE),
+                    )
+                    SqlAlchemyProcessingRepository(db).add_run(context, run)
+                    db.flush()
+                    successor = OutboxEvent.for_processing(
+                        workspace_id=scope, processing_run_id=run.id, created_at=now
+                    )
+                    if (
+                        SqlAlchemyOutboxRepository(db).add_processing_event(context, successor)
+                        != successor
+                    ):
+                        raise ProcessingRunConflictError
+                    message = None
+                    retry = None
+            elif (
+                allowed and event is not None and _published(db, run, media) and _rejected(db, run)
             ):
                 if command is None:
                     retry = RetryProcessing(processing_run_id=run.id, attempt=run.attempt_count)

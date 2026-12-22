@@ -115,5 +115,5 @@ def retry_processing(
     context: WorkspaceContextDependency,
     response: Response,
 ) -> ProcessingRecovery:
-    """Queue only the confirmed attempt, reusing already published chunks."""
+    """Queue the confirmed attempt using archived HTML or previously published chunks."""
     return _recovery(version_id, container, context, response, command)

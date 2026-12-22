@@ -33,13 +33,14 @@ export function ProcessingRetry({
       (signal) => apiClient.processingRecovery(versionId, null, signal),
       () => null,
       (result) => {
-        if (runId && result.processing_run_id !== runId) {
-          setInterrupted(true);
-          return;
-        }
         setInterrupted(false);
         setView(result);
-        if (result.state !== "FAILED") notify(result);
+        // The version-scoped read also recovers a new HTML run after a lost POST.
+        if (
+          result.state !== "FAILED" ||
+          (runId && result.processing_run_id !== runId)
+        )
+          notify(result);
       },
       () => setInterrupted(true),
       setBusy,
@@ -103,7 +104,10 @@ export function ProcessingRetry({
       ) : view?.retry ? (
         <>
           <p className="text-muted">
-            Reuses saved text. Embedding charges may apply.
+            {view.retry.action === "reparse_html"
+              ? "An updated parser can read the saved HTML again without another SEC download."
+              : "Reuses saved text."}{" "}
+            Embedding charges may apply.
           </p>
           <button
             type="button"

@@ -2,6 +2,7 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
 from uuid import uuid4
@@ -53,6 +54,13 @@ from investment_research.modules.search.indexing import (
     DocumentEmbeddingAccountingProfile,
     IndexActiveChunksService,
 )
+from investment_research.modules.sec.html_extraction import (
+    NORMALIZATION,
+    PREVIOUS_PARSER,
+    PREVIOUS_RUN_PARSER,
+    RUN_PARSER,
+)
+from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 from tests.fakes import RecordingProcessingDispatcher
 from tests.integration.test_processing_service_postgresql import (
     CAPTURED_AT,
@@ -217,3 +225,109 @@ def test_failed_embedding_retry(
     assert len(embeddings.embed.call_args_list) == 2
     assert embeddings.embed.call_args_list[0] == embeddings.embed.call_args_list[1]
     assert len(writer.upsert_calls) == 1
+
+
+@pytest.mark.parametrize("case", ["format", "sparse", "current", "tampered"])
+def test_failed_html_retry(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    context, capture, _, storage, body = _capture(engine, tmp_path, monkeypatch, "font")
+    run, version = capture.processing_run_id, capture.document_version_id
+    scope = context.workspace_id
+    with sessions.begin() as db:
+        repo = SqlAlchemyOutboxDeliveryRepository(db, maximum_processing_attempts=3)
+        key = outbox_event_id(scope, OutboxKind.PROCESS_DOCUMENT, run, 0)
+        event = repo.claim_due_event(context, event_id=key, now=datetime.now(UTC))
+        assert event and event.lease_id
+        assert repo.record_published(
+            context, event_id=key, lease_id=event.lease_id, now=datetime.now(UTC)
+        )
+        row = db.get(ProcessingRunRow, run)
+        assert row
+        row.state = ProcessingState.FAILED
+        row.attempt_count = 1
+        row.started_at = row.completed_at = datetime.now(UTC)
+        row.error_summary = "SEC HTML requires review"
+        if case != "current":
+            row.parser_version = PREVIOUS_RUN_PARSER
+        warnings = {"unsupported_css": 1}
+        if case == "sparse":
+            warnings.update(sparse_text=1, image_omitted=28)
+        db.add(
+            SecHtmlExtractionRow(
+                workspace_id=scope,
+                processing_run_id=run,
+                document_version_id=version,
+                original_sha256="0" * 64 if case == "tampered" else sha256(body).hexdigest(),
+                parser_version=row.parser_version.replace(":", "/")
+                if case == "current"
+                else PREVIOUS_PARSER,
+                normalization_version=NORMALIZATION,
+                status="REVIEW_REQUIRED",
+                block_manifest=[],
+                diagnostics=dict(
+                    input_bytes=len(body),
+                    nodes=12,
+                    text_nodes=3,
+                    included_nodes=2,
+                    excluded={"hidden_attribute": 1},
+                    warnings=warnings,
+                    candidates=3,
+                    output_characters=19,
+                    output_blocks=2,
+                    withheld_ordinals=[],
+                ),
+            )
+        )
+    recovery = PostgresProcessingRecovery(sessions, enabled=True, include_sec_html=True)
+    view = recovery.inspect(context, version)
+    assert view.error_summary
+    if case != "format":
+        assert view.retry is None
+        if case == "sparse":
+            assert "images" in view.error_summary
+        return
+    assert "formatting" in view.error_summary
+    command = view.retry
+    assert command is not None and command.action == "reparse_html"
+    assert PostgresProcessingRecovery(sessions, False, True).inspect(context, version).retry is None
+    with pytest.raises(ProcessingRunUnavailableError):
+        recovery.submit(workspace(engine), version, command)
+    with pytest.raises(ProcessingRunUnavailableError):
+        PostgresProcessingRecovery(sessions, True, False).submit(context, version, command)
+    for change in ({"attempt": 2}, {"action": None}, {"processing_run_id": uuid4()}):
+        with pytest.raises(ProcessingRunConflictError):
+            recovery.submit(context, version, command.model_copy(update=change))
+
+    def click() -> bool:
+        try:
+            result = recovery.submit(context, version, command)
+            assert result.state == ProcessingState.CAPTURED and result.processing_run_id != run
+            return True
+        except ProcessingRunConflictError:
+            return False
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = [pool.submit(click) for _ in range(2)]
+        assert sorted(f.result(timeout=10) for f in results) == [False, True]
+    latest = recovery.inspect(context, version)
+    assert latest.retry is None and latest.state == ProcessingState.CAPTURED
+    new_id = latest.processing_run_id
+    with sessions() as db:
+        previous = db.get(ProcessingRunRow, run)
+        current = db.get(ProcessingRunRow, new_id)
+        assert previous and previous.state == ProcessingState.FAILED and previous.attempt_count == 1
+        assert current and current.parser_version == RUN_PARSER and current.attempt_count == 0
+        assert db.get(SecHtmlExtractionRow, (scope, run))
+        assert db.get(
+            OutboxEventRow, outbox_event_id(scope, OutboxKind.PROCESS_DOCUMENT, new_id, 0)
+        )
+        assert not db.scalar(
+            select(ProviderOperationRow).where(ProviderOperationRow.workspace_id == scope)
+        )
+    extraction = SecHtmlExtractionService(sessions, storage, RestrictedParser())
+    assert extraction.extract(context, new_id).status == "SUCCESS"
+    assert _publish(extraction, context, new_id, indexing_lease=uuid4())
+    assert not click()

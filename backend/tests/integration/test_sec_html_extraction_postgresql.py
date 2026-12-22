@@ -127,11 +127,13 @@ def _capture(
         max_upload_bytes=4096,
         processing_dispatcher=RecordingProcessingDispatcher(),
         processing_profile=M1_PROCESSING_PROFILE
-        if scenario == "dense"
+        if scenario in ("dense", "font")
         else M0_0_PROCESSING_PROFILE,
     )
     staged = fixture.SyntheticHtml()
     style = ' style="transform:rotate(30deg)"' if scenario == "review" else ""
+    if scenario == "font":
+        style = ' style="font:10pt Times New Roman, Times, serif"'
     if scenario == "indent":
         style = ' style="text-indent:-9pt"'
     images = (

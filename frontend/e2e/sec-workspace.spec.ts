@@ -781,6 +781,80 @@ test.describe("SEC discovery", () => {
     retry: null,
   };
 
+  test("HTML recovery explains sparse text and follows a new run after a lost response", async ({
+    page,
+  }) => {
+    const nextRun = "40000000-0000-4000-8000-000000000002";
+    const command = { ...failedProcessing.retry, action: "reparse_html" };
+    let sparse = true;
+    let writes = 0;
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              ...htmlEntry,
+              processing: {
+                ...htmlEntry.processing,
+                state: "FAILED",
+                error_summary: "SEC HTML requires review",
+              },
+            },
+          ],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    await page.route(retryUrl, (route) => {
+      if (route.request().method() === "POST") {
+        expect(route.request().postDataJSON()).toEqual(command);
+        writes++;
+        return route.abort("failed");
+      }
+      if (writes)
+        return route.fulfill({
+          json: { ...indexing, state: "CAPTURED", processing_run_id: nextRun },
+        });
+      return route.fulfill({
+        json: {
+          ...failedProcessing,
+          error_summary: sparse
+            ? "Too little searchable text. Text in images is not supported yet."
+            : "HTML formatting requires review before indexing.",
+          retry: sparse ? null : command,
+        },
+      });
+    });
+    await page.route("/api/v1/processing-runs/" + nextRun, (route) =>
+      route.fulfill({
+        json: { ...htmlEntry.processing, processing_run_id: nextRun },
+      }),
+    );
+    const info = page.getByTestId("document-info");
+    const retry = info.getByRole("button", { name: "Retry processing" });
+    async function openFailed() {
+      await page.reload();
+      await expandDocumentGroup(page);
+      await page
+        .getByRole("button", { name: "Synthetic filing", exact: true })
+        .click();
+    }
+    await openFailed();
+    await expect(info).toContainText("Text in images");
+    await expect(retry).toHaveCount(0);
+    sparse = false;
+    await openFailed();
+    await expect(info).toContainText("HTML formatting");
+    await expect(info).toContainText("without another SEC download");
+    await expect(info).toContainText("Embedding charges may apply");
+    expect(writes).toBe(0);
+    await retry.click();
+    await expect(info).toContainText("Searchable");
+    await expect(retry).toHaveCount(0);
+    expect(writes).toBe(1);
+  });
+
   test("document details recover a lost retry response without another write", async ({
     page,
   }) => {
