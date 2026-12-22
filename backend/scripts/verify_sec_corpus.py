@@ -183,6 +183,17 @@ print(json.dumps(flags))
 )
 
 
+RECHECK_CHILD = (
+    EXTRACTION_CHILD
+    + """
+print(json.dumps(dict(parser=request.parser, digest=request.original_sha256, status=result.status,
+    blocks=len(result.blocks), characters=result.diagnostics.output_characters,
+    withheld=len(result.diagnostics.withheld_ordinals), published=len(result.publishable_blocks),
+    empty_indents=result.diagnostics.warnings.get("text_free_indent",0))))
+"""
+)
+
+
 LAYOUT_CHILD = (
     EXTRACTION_CHILD
     + """
@@ -319,6 +330,7 @@ def inspect_html(
     sections: bool = False,
     quality: bool = False,
     review: bool = False,
+    recheck_six: bool = False,
     annual: bool = False,
     census: bool = False,
     suggestions: str | None = None,
@@ -351,10 +363,12 @@ def inspect_html(
             "64",
             "--entrypoint",
             "/app/.venv/bin/python",
-            PARSER_IMAGE,
+            "investment-research-sec-311-check:local" if recheck_six else PARSER_IMAGE,
             "-B",
             "-c",
-            Path(__file__).with_name("sec_review_child.py").read_text()
+            RECHECK_CHILD
+            if recheck_six
+            else Path(__file__).with_name("sec_review_child.py").read_text()
             if review
             else QUALITY_CHILD
             if quality
@@ -534,7 +548,7 @@ def verify(directory: Path) -> None:
         ):
             raise ValueError("Invalid corpus path or size")
         paths.add(path)
-        # Only the offline reader accepts historical v3.3-v3.9 receipts. The size,
+        # Only the offline reader accepts historical v3.3-v3.10 receipts. The size,
         # range and digest constraints are identical. Never rewrite provenance.
         data = entry["receipt"]
         request = data["request"]
@@ -546,6 +560,7 @@ def verify(directory: Path) -> None:
             "sec-text-v3.7/selectolax-1.0.2",
             "sec-text-v3.8/selectolax-1.0.2",
             "sec-text-v3.9/selectolax-1.0.2",
+            "sec-text-v3.10/selectolax-1.0.2",
         }:
             data = {**data, "request": {**request, "parser": PARSER}}
         receipt = HtmlReceipt.model_validate(data)

@@ -108,3 +108,43 @@ def test_browser_only_sees_selected_original_after_preflight(
         with pytest.raises(ValueError, match="changed"):
             reviews.main()
         assert compare.call_count == 1
+
+
+def test_six_case_replay_checks_wire_output_without_disclosing_text() -> None:
+    from scripts.verify_sec_corpus import RECHECK_CHILD
+
+    for markup, status, counts in [
+        (b'<div style="text-indent:-9pt"></div>', "SUCCESS_WITH_WARNINGS", (1, 1, 1)),
+        (b'<div style="font-size:0.1px"></div>', "REVIEW_REQUIRED", (0, 0, 0)),
+    ]:
+        body = b'<p>Confidential</p><p style="text-indent:-9pt">excluded</p>' + markup
+        child = subprocess.run(
+            [sys.executable, "-B", "-c", RECHECK_CHILD],
+            input=body,
+            capture_output=True,
+            check=True,
+            timeout=10,
+        )
+        assert b"Confidential" not in child.stdout
+        result = json.loads(child.stdout)
+        assert result["digest"] == sha256(body).hexdigest()
+        assert result["status"] == status
+        assert (result["published"], result["withheld"], result["empty_indents"]) == counts
+
+
+def test_recheck_cannot_run_chromium_or_full_corpus(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CI", raising=False)
+    args = ["test", "--offline", "--recheck-six"]
+    monkeypatch.setattr(sys, "argv", args)
+    with (
+        patch.object(reviews, "diagnose") as all_files,
+        patch.object(reviews, "recheck_six") as six,
+        patch.object(reviews, "preflight_v3") as chrome,
+    ):
+        reviews.main()
+        args.append("--chromium")
+        with pytest.raises(SystemExit):
+            reviews.main()
+        six.assert_called_once_with()
+        all_files.assert_not_called()
+        chrome.assert_not_called()

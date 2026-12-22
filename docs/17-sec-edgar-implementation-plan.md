@@ -2864,8 +2864,9 @@ uv run --directory backend --locked python -m scripts.verify_sec_reviews --offli
   Keep existing budget reservation, one-shot accounting and no automatic
   retries. Never send text, paths, digests or raw CSS.
 - **8.14.30.** Collect the independent Chromium reference in the same offline
-  command to avoid another corpus run. Require the expected one plus five
-  review-only documents and the synthetic preflight before comparison. Compare
+  command to avoid another corpus run. The baseline had one plus five
+  review-only documents. Replays require the exact expected remaining
+  identities for the selected revision and the synthetic preflight. Compare
   full candidate prose, tables and numbers. Browser text agreement alone cannot
   confirm that visually clipped or struck text is safe.
 - **8.14.31.** Compare against fixed rules on the same validated inputs. Count
@@ -2876,6 +2877,44 @@ uv run --directory backend --locked python -m scripts.verify_sec_reviews --offli
   independent evaluation demonstrates incremental benefit and safe handling
   of negative controls. A runtime model would require a separate architecture
   decision and activation approval. The diagnostic has no publication path.
+
+#### v3.10 review results and fallback decision
+
+The isolated replay identified these direct causes before local warnings
+were consolidated. Chromium 153.0.8010.12 compared all candidate blocks,
+including those that would remain withheld on partial success.
+
+| Case | Direct reason | Locally withheld blocks | Browser comparison |
+| --- | --- | ---: | --- |
+| 24-19 | One indent on a text-free div | 1 | Exact prose, tables and numbers |
+| 45-4 | One indent on a text-free div with spacing | 8 | Exact prose, tables and numbers |
+| 45-6 | Two indents on text-free divs | 6 | Exact prose, tables and numbers |
+| 45-15 | 23 transforms on spans contributing text | 63 | Exact prose, tables and numbers |
+| 45-16 | Two tiny-font warnings with geometry | 3 | 2,084 prose characters missing, nine extra, raised-number discrepancy |
+| 45-25 | More excluded than visible text | 21 | Exact prose, tables and numbers |
+
+All six had exact table coverage and table numbers. The three text-free
+indent cases have a deterministic testable condition. Text agreement cannot
+establish transformed element geometry. The tiny-font case fails the reference
+and the final case has a separate document-wide exclusion guard. No group
+qualifies for a new model call under 8.14.29. The comparison supplies no
+evidence of incremental recovery through Luna. Keep 8.14.32 disabled and
+retain all local exclusions. No paid calls or archive updates were made.
+
+#### v3.11 text-free div recheck
+
+Apply only the [text-free div rule](adr/0024-sec-html-isolation.md).
+A separate offline check binds the six v3.10 originals to the previously
+compared digests. Require unchanged candidate counts and character counts,
+exact warning counts for empty indents, and 1, 8 and 6 local exclusions
+respectively for the three affected filings. The other three must stay
+under global review. This test neither replays the other 63 originals nor
+reprocesses saved documents. Use a separate image with cached build inputs.
+
+```shell
+docker build --network=none --target parser -f backend/Dockerfile -t investment-research-sec-311-check:local backend
+uv run --directory backend --locked python -m scripts.verify_sec_reviews --offline --recheck-six
+```
 
 ### 8.15 — Desktop gate
 

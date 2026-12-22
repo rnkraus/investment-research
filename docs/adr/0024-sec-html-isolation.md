@@ -239,6 +239,13 @@ or display. This change does not enable indexing.
 The [live evaluation](../17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate)
 uses a separate browser policy. Its metadata checks do not authorize import.
 
+Revision 8.14.32 uses v3.11. Apply the existing text-free paragraph
+indent warning to div elements outside table cells. Require indentation
+to be the sole unresolved effect on that element, no increase in visible
+non-whitespace characters and no emitted block across the whole subtree.
+Preserve separate child warnings, all withheld ordinals and document-wide
+review. This exception cannot release text or change any source offsets.
+
 These are extraction controls, not admission. Before activating the private
 protocol, verify strict media, framing and active-content checks independently
 of HTML5 tree repair, including discarded nodes and malformed input.
@@ -268,10 +275,10 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.10:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.11:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.10/selectolax-1.0.2`.
-Read published v3.5, v3.6, v3.7, v3.8 and v3.9 results only with their matching processing
+retain the exact parser string `sec-text-v3.11/selectolax-1.0.2`.
+Read published v3.5, v3.6, v3.7, v3.8, v3.9 and v3.10 results only with their matching processing
 profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation

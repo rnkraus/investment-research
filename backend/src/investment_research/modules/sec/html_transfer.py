@@ -24,8 +24,8 @@ class HtmlLimits:
 
 HTML_LIMITS = HtmlLimits()
 MAX_HTML = HTML_LIMITS.size
-type ParserVersion = Literal["sec-text-v3.10/selectolax-1.0.2"]
-PARSER: ParserVersion = "sec-text-v3.10/selectolax-1.0.2"
+type ParserVersion = Literal["sec-text-v3.11/selectolax-1.0.2"]
+PARSER: ParserVersion = "sec-text-v3.11/selectolax-1.0.2"
 type Size = Annotated[int, Field(gt=0, le=MAX_HTML)]
 type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 _TERMINAL = re.compile(

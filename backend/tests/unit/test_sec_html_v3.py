@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.10/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.11/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -660,6 +660,32 @@ def test_lifted_trade_mark_does_not_clear_other_cell_exclusions() -> None:
 def test_html_parser_pairs_reject_mixed_revisions() -> None:
     from investment_research.modules.sec.html_extraction import READABLE_PARSERS
 
-    for minor in range(5, 11):
+    for minor in range(5, 12):
         version = f"sec-text-v3.{minor}/selectolax-1.0.2"
         assert [p for r, p in READABLE_PARSERS if r == version.replace("/", ":")] == [version]
+
+
+def test_empty_indented_div_only_warns_and_preserves_local_exclusions() -> None:
+    result = extract_html(
+        b'<p>A</p><div style="text-indent:-9pt"><span>&nbsp;</span></div>'
+        b'<div style="text-indent:-9pt;padding-left:1pt"><br></div>'
+        b'<div style="text-indent:-9pt"><span>ambiguous</span></div><p>B</p>'
+    )
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert dict(result.diagnostics.warnings) == {"text_free_indent": 2, "withheld_indent": 1}
+    assert [b.text for b in result.blocks] == ["A", "ambiguous", "B"]
+    assert result.withheld_ordinals == (1,)
+
+
+@pytest.mark.parametrize(
+    "markup",
+    [
+        b'<div style="text-indent:-9pt;clip:rect(0,0,0,0)"></div>',
+        b'<div style="text-indent:-9pt"><span style="filter:blur(1px)"></span></div>',
+        b'<table><tr><td>A<div style="text-indent:-9pt"></div>B</td></tr></table>',
+        b'<div style="font-size:0.1px"></div>',
+        b'<span style="transform:rotate(30deg)">42</span>',
+    ],
+)
+def test_div_exception_cannot_bypass_other_review_causes(markup: bytes) -> None:
+    assert extract_html(b"<p>News</p>" + markup).status == "REVIEW_REQUIRED"

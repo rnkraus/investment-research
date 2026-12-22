@@ -12,7 +12,8 @@ from .html_transfer import PARSER as PARSER
 
 NORMALIZATION: Final = "sec-text-normalization-v1"
 RUN_PARSER: Final = PARSER.replace("/", ":")
-PREVIOUS_PARSER: Final = "sec-text-v3.9/selectolax-1.0.2"
+PREVIOUS_PARSER: Final = "sec-text-v3.10/selectolax-1.0.2"
+_V39: Final = "sec-text-v3.9/selectolax-1.0.2"
 _V38: Final = "sec-text-v3.8/selectolax-1.0.2"
 _V37: Final = "sec-text-v3.7/selectolax-1.0.2"
 _V36: Final = "sec-text-v3.6/selectolax-1.0.2"
@@ -23,6 +24,7 @@ PREVIOUS_RUN_PARSER: Final = PREVIOUS_PARSER.replace("/", ":")
 READABLE_PARSERS: Final = (
     (RUN_PARSER, PARSER),
     (PREVIOUS_RUN_PARSER, PREVIOUS_PARSER),
+    (_V39.replace("/", ":"), _V39),
     (_V38.replace("/", ":"), _V38),
     (_V37.replace("/", ":"), _V37),
     (_V36.replace("/", ":"), _V36),

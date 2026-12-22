@@ -16,7 +16,7 @@ from investment_research.modules.sec.html_transfer import HTML_LIMITS, HtmlLimit
 from .sec_patterns import Path, fingerprint, layer
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.10/selectolax-{__version__}"
+VERSION = f"sec-text-v3.11/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 _SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARENTHESIZED = re.compile(r"\([0-9]+\)")
@@ -484,7 +484,7 @@ class _Reader:
             self.kind, self.cell = old_kind, old_cell
         if (
             reasons == {"text-indent"}
-            and tag in {"td", "th", "p"}
+            and tag in {"td", "th", "p", "div"}
             and old_cell is None
             and first == len(self.blocks)
             and self.visible_chars == before_children
