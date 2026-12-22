@@ -221,6 +221,14 @@ order and repeated same-property priorities. Do not equate these keys with
 rendering equivalence or reuse a decision to release text. No external
 model runs in extraction or publication.
 
+In v3.10, within a bounded local block, preserve isolated ®, ™ or ©
+and lowercase st, nd, rd or th immediately after a decimal digit without
+a separating space. This only exempts the ambiguous relative upward shift
+described above. Do not apply it when the element or an ancestor declares
+overflow, overflow-y, height, max-height or transform. Never remove other
+reasons for withholding a block, infer missing digits or rewrite a suffix.
+This is a typography rule, not a validation of ordinal spelling.
+
 On partial success the private response retains complete candidates for
 validation. Diagnostics bind sorted unique withheld ordinals to a
 `withheld_indent` or `withheld_css` warning. Publish only eligible blocks with unchanged
@@ -260,10 +268,10 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.9:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.10:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.9/selectolax-1.0.2`.
-Read published v3.5, v3.6, v3.7 and v3.8 results only with their matching processing
+retain the exact parser string `sec-text-v3.10/selectolax-1.0.2`.
+Read published v3.5, v3.6, v3.7, v3.8 and v3.9 results only with their matching processing
 profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation

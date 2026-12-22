@@ -39,7 +39,9 @@ def test_dry_run_and_cost_limit_cannot_create_a_request_or_call_provider() -> No
     client.with_options.assert_not_called()
 
 
-def test_observed_labels_and_offline_guard(capsys: pytest.CaptureFixture[str]) -> None:
+def test_observed_labels_and_offline_guard(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     import json
     from types import SimpleNamespace
 
@@ -68,6 +70,8 @@ def test_observed_labels_and_offline_guard(capsys: pytest.CaptureFixture[str]) -
         f"<p>abc{lifted('12')}</p><p>abc{lifted('™')}{lifted('ab')}</p>"
         f'<p style="height:5pt">abc{lifted("®")}</p><p>normal</p></body></html>'
     ).encode()
+    # Recreate the historical v3.9 baseline for this simulation only.
+    monkeypatch.setattr(sec_html, "_lifted_marker", lambda *_: False)
     for choices, n in [(None, 0), (codes, 2), ("1" * 12, 2)]:
         namespace = dict(
             original=original, json=json, result=SimpleNamespace(status="SUCCESS_WITH_WARNINGS")

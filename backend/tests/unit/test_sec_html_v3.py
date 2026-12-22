@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.9/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.10/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -582,3 +582,84 @@ def test_nonlocal_effect_cannot_be_released_as_a_local_pattern(style: str) -> No
     result = extract_html(f"<style>.x{{{style}}}</style><p>Safe</p><p class=x>1</p>".encode())
     assert result.status == "REVIEW_REQUIRED"
     assert result.diagnostics.warnings == (("stylesheet", 1),)
+
+
+@pytest.mark.parametrize(
+    "text,marker",
+    [
+        ("Brand", "®"),
+        ("Brand", "™"),
+        ("Company", "©"),
+        ("1", "st"),
+        ("22", "nd"),
+        ("3", "rd"),
+        ("14", "th"),
+    ],
+)
+def test_lifted_markers_keep_exact_blocks_and_offsets(text: str, marker: str) -> None:
+    source = (
+        f"<p>Before</p><p>{text}"
+        f'<span style="position:relative;top:-8px"><b>{marker}</b></span> report</p><p>After</p>'
+    )
+    result = extract_html(source.encode())
+    assert result.status == "SUCCESS" and not result.withheld_ordinals
+    expected = f"{text}{marker} report"
+    assert [b.text for b in result.blocks] == ["Before", expected, "After"]
+    block = result.blocks[1]
+    assert (block.start_character, block.end_character) == (7, 7 + len(expected))
+    assert result.blocks[2].start_character == block.end_character + 1
+
+
+@pytest.mark.parametrize(
+    "style",
+    ["height:8px", "max-height:2pt", "overflow:hidden", "overflow-y:clip", "transform:scale(1)"],
+)
+def test_lifted_markers_do_not_bypass_ancestor_risk(style: str) -> None:
+    result = extract_html(
+        f'<p>Safe</p><div style="{style}"><p>Brand'
+        '<span style="position:relative;top:-2pt">®</span></p></div>'.encode()
+    )
+    assert dict(result.diagnostics.css_reasons)["position"] == 1
+    assert result.status == "REVIEW_REQUIRED" or result.withheld_ordinals == (1,)
+
+
+@pytest.mark.parametrize(
+    "prefix,marker",
+    [
+        ("1 ", "st"),
+        ("1", " st"),
+        ("A", "nd"),
+        ("1", "st2"),
+        ("Brand", "®1"),
+        ("Brand", "1"),
+        ("Brand", "*"),
+    ],
+)
+def test_lifted_markers_require_standalone_symbol_or_adjacent_suffix(
+    prefix: str, marker: str
+) -> None:
+    result = extract_html(
+        f"<p>Safe</p><p>{prefix}"
+        f'<span style="position:relative;top:-2pt">{marker}</span></p>'.encode()
+    )
+    assert result.withheld_ordinals == (1,)
+
+
+def test_lifted_trade_mark_does_not_clear_other_cell_exclusions() -> None:
+    result = extract_html(
+        """<p>Safe</p><table><tr>
+        <td>Brand<span style="position:relative;top:-2pt">™</span></td>
+        <td>Brand<span style="position:relative;top:-2pt">©</span><s>$42</s></td>
+        <td>1<span style="position:relative;top:-2pt">st</span></td>
+        </tr></table>""".encode()
+    )
+    assert [b.text for b in result.blocks] == ["Safe", "Brand™", "Brand©$42", "1st"]
+    assert result.withheld_ordinals == (2,)
+
+
+def test_html_parser_pairs_reject_mixed_revisions() -> None:
+    from investment_research.modules.sec.html_extraction import READABLE_PARSERS
+
+    for minor in range(5, 11):
+        version = f"sec-text-v3.{minor}/selectolax-1.0.2"
+        assert [p for r, p in READABLE_PARSERS if r == version.replace("/", ":")] == [version]

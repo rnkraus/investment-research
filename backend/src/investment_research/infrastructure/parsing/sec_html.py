@@ -16,7 +16,7 @@ from investment_research.modules.sec.html_transfer import HTML_LIMITS, HtmlLimit
 from .sec_patterns import Path, fingerprint, layer
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.9/selectolax-{__version__}"
+VERSION = f"sec-text-v3.10/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 _SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARENTHESIZED = re.compile(r"\([0-9]+\)")
@@ -241,6 +241,20 @@ def _span(value: str | None) -> int:
     return int(value)
 
 
+def _lifted_marker(value: str, previous: str, ancestor: Path) -> bool:
+    """Only exempt the local upward shift, never a separate layout warning."""
+    item = value.strip()
+    if item not in {"®", "™", "©"} and not (
+        item in {"st", "nd", "rd", "th"} and previous.isdecimal() and value == value.lstrip()
+    ):
+        return False
+    return not any(
+        prop in {"overflow", "overflow-y", "height", "max-height", "transform"}
+        for _, properties in ancestor
+        for prop, _ in properties
+    )
+
+
 class _Reader:
     def __init__(self, limits: HtmlLimits = HTML_LIMITS) -> None:
         self.limits = limits
@@ -327,7 +341,10 @@ class _Reader:
                 and self.parts[-1].endswith(tuple("0123456789%⁰¹²³⁴⁵⁶⁷⁸⁹"))
             ):
                 value = value.translate(_SUPERSCRIPT)
-            elif not _PARENTHESIZED.fullmatch(value.strip()):
+            elif not _PARENTHESIZED.fullmatch(value.strip()) and not (
+                scope is not None
+                and _lifted_marker(value, self.parts[-1][-1:] if self.parts else "", ancestor)
+            ):
                 if scope is None:
                     self.warn("ambiguous_position")
                 else:

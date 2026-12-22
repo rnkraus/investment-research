@@ -425,7 +425,7 @@ def verify(directory: Path) -> None:
         ):
             raise ValueError("Invalid corpus path or size")
         paths.add(path)
-        # Only the offline reader accepts historical v3.3-v3.8 receipts. The size,
+        # Only the offline reader accepts historical v3.3-v3.9 receipts. The size,
         # range and digest constraints are identical. Never rewrite provenance.
         data = entry["receipt"]
         request = data["request"]
@@ -436,6 +436,7 @@ def verify(directory: Path) -> None:
             "sec-text-v3.6/selectolax-1.0.2",
             "sec-text-v3.7/selectolax-1.0.2",
             "sec-text-v3.8/selectolax-1.0.2",
+            "sec-text-v3.9/selectolax-1.0.2",
         }:
             data = {**data, "request": {**request, "parser": PARSER}}
         receipt = HtmlReceipt.model_validate(data)

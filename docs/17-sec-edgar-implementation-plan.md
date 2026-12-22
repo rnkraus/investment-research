@@ -2655,6 +2655,40 @@ Use the isolated PostgreSQL tests for submission, failure, switch and saved
 citations. A deployment needs migration 0041 and matching worker and API
 versions. This local command does not activate the broader M2 version API.
 
+### 8.14.16 — Deterministic lifted markers
+
+Apply the two bounded marker rules from 8.14.14 in v3.10 under
+[ADR-0024](adr/0024-sec-html-isolation.md). Verify exact block text, offsets,
+ancestor exclusions, mixed risks, previous parser pairs and offline coverage.
+Do not start archive upgrades or call a model.
+
+The isolated v3.10 replay of the same 69 retained originals matched the
+v3.9 simulation. Withheld blocks fell from 132 to 113 in the original sample
+and from 800 to 745 in the expanded sample. Eligible characters increased
+to 2,921,425 and 6,508,843 respectively (+15,774 overall). Usable counts
+remained 23/24 and 40/45. Two expanded reports moved from warnings to
+success. Six reports still require review. The totals compare parser
+outputs and do not establish browser visibility or financial correctness.
+The simulation above describes v3.9 only. Current audits already include
+the rules and count no further recoveries from those two choices.
+
+### 8.14.18 — SEC Reading View (planned)
+
+Open the current processed SEC HTML document from the archive and navigate
+from a citation to its exact immutable run. Use a scoped, paginated block
+reader. Recheck document access, deletion and citation eligibility on each
+request. Never silently substitute the latest run for a historical citation.
+Render application-owned text components with headings, paragraphs and
+cell coordinates where available. Show omitted ranges explicitly, including
+the beginning and end. Provide scrolling, in-document search across pages,
+and a highlight and jump to the cited range. Do not join matches across
+gaps or infer financial relationships from cell positions.
+
+Test repeated passages, Unicode, withheld intervals, reprocessing, missing
+or deleted sources, foreign workspaces and safe rendering in the browser.
+Reuse stored text without embedding or generation. Original HTML rendering,
+external resources, images, OCR and original-file downloads remain excluded.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2681,6 +2715,9 @@ versions. This local command does not activate the broader M2 version API.
 | 8.14.13 | Diagnostic Luna pilot | Bound spending, score fixed cases and prohibit automatic publication. |
 | 8.14.14 | Offline simulation | Bound model input and replay only fixed categories without publication. |
 | 8.14.15 | Local single-version upgrade | Verify replay, isolation, failed indexing, atomic promotion and saved citations. |
+| 8.14.16 | Lifted marks and ordinal suffixes | Preserve exact text, exclusions and historical references. |
+| 8.14.17 | Planned reprocessing controls | Preview one document and require confirmation before queuing it. |
+| 8.14.18 | Planned SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
