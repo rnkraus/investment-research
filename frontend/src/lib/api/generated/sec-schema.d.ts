@@ -21,6 +21,40 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/answers/{answer_id}/evidence-spans/{span_id}/reading": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Saved Page */
+        readonly get: operations["saved_page_api_v1_answers__answer_id__evidence_spans__span_id__reading_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/document-versions/{version_id}/reading/{run_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Read Current */
+        readonly get: operations["read_current_api_v1_document_versions__version_id__reading__run_id__get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/incognito/evidence-spans/{reference}": {
         readonly parameters: {
             readonly query?: never;
@@ -30,6 +64,23 @@ export interface paths {
         };
         /** Incognito */
         readonly get: operations["incognito_api_v1_incognito_evidence_spans__reference__get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/incognito/evidence-spans/{reference}/reading": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /** Temporary Page */
+        readonly get: operations["temporary_page_api_v1_incognito_evidence_spans__reference__reading_get"];
         readonly put?: never;
         readonly post?: never;
         readonly delete?: never;
@@ -427,6 +478,26 @@ export interface components {
          * @enum {string}
          */
         readonly ProcessingState: "CAPTURED" | "PARSING" | "LEXICAL_READY" | "INDEXING" | "SEARCHABLE" | "FAILED";
+        /** ReadingBlock */
+        readonly ReadingBlock: {
+            /** Cell */
+            readonly cell: readonly [
+                number,
+                number,
+                number
+            ] | null;
+            /** Continues Paragraph */
+            readonly continues_paragraph: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "PARAGRAPH" | "HEADING" | "LIST_ITEM" | "TABLE";
+            /** Ordinal */
+            readonly ordinal: number;
+            /** Text */
+            readonly text: string;
+        };
         /** ResolvedIssuer */
         readonly ResolvedIssuer: {
             readonly company: components["schemas"]["SecCompany"];
@@ -810,6 +881,35 @@ export interface components {
             /** Ticker */
             readonly ticker: string;
         };
+        /** SecReadingPage */
+        readonly SecReadingPage: {
+            /** Blocks */
+            readonly blocks: readonly components["schemas"]["ReadingBlock"][];
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Omitted Images */
+            readonly omitted_images: number;
+            /** Page */
+            readonly page: number;
+            /** Pages */
+            readonly pages: number;
+            /** Parser */
+            readonly parser: string;
+            /** Previous Ordinal */
+            readonly previous_ordinal: number;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            /** Published Blocks */
+            readonly published_blocks: number;
+            /** Withheld Blocks */
+            readonly withheld_blocks: number;
+        };
         /** SecSourceResult */
         readonly SecSourceResult: {
             /** Accession Number */
@@ -921,6 +1021,92 @@ export interface operations {
             };
         };
     };
+    readonly saved_page_api_v1_answers__answer_id__evidence_spans__span_id__reading_get: {
+        readonly parameters: {
+            readonly query?: {
+                readonly page?: number | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly answer_id: string;
+                readonly span_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecReadingPage"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly read_current_api_v1_document_versions__version_id__reading__run_id__get: {
+        readonly parameters: {
+            readonly query?: {
+                readonly page?: number;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+                readonly run_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecReadingPage"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     readonly incognito_api_v1_incognito_evidence_spans__reference__get: {
         readonly parameters: {
             readonly query?: never;
@@ -939,6 +1125,48 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["SecSourceResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly temporary_page_api_v1_incognito_evidence_spans__reference__reading_get: {
+        readonly parameters: {
+            readonly query?: {
+                readonly page?: number | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly reference: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SecReadingPage"];
                 };
             };
             /** @description Not Found */

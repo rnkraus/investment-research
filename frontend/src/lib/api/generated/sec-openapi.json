@@ -506,6 +506,69 @@
         "title": "ProcessingState",
         "type": "string"
       },
+      "ReadingBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "cell": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cell"
+          },
+          "continues_paragraph": {
+            "title": "Continues Paragraph",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "PARAGRAPH",
+              "HEADING",
+              "LIST_ITEM",
+              "TABLE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ordinal": {
+            "minimum": 0.0,
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "kind",
+          "text",
+          "continues_paragraph",
+          "cell"
+        ],
+        "title": "ReadingBlock",
+        "type": "object"
+      },
       "ResolvedIssuer": {
         "additionalProperties": false,
         "properties": {
@@ -1658,6 +1721,70 @@
         "title": "SecListing",
         "type": "object"
       },
+      "SecReadingPage": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "omitted_images": {
+            "title": "Omitted Images",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "parser": {
+            "title": "Parser",
+            "type": "string"
+          },
+          "previous_ordinal": {
+            "title": "Previous Ordinal",
+            "type": "integer"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "published_blocks": {
+            "title": "Published Blocks",
+            "type": "integer"
+          },
+          "withheld_blocks": {
+            "title": "Withheld Blocks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "parser",
+          "page",
+          "pages",
+          "published_blocks",
+          "withheld_blocks",
+          "omitted_images",
+          "previous_ordinal",
+          "blocks"
+        ],
+        "title": "SecReadingPage",
+        "type": "object"
+      },
       "SecSourceResult": {
         "additionalProperties": false,
         "properties": {
@@ -1919,6 +2046,160 @@
         ]
       }
     },
+    "/api/v1/answers/{answer_id}/evidence-spans/{span_id}/reading": {
+      "get": {
+        "operationId": "saved_page_api_v1_answers__answer_id__evidence_spans__span_id__reading_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "answer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Answer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Span Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Saved Page",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/document-versions/{version_id}/reading/{run_id}": {
+      "get": {
+        "operationId": "read_current_api_v1_document_versions__version_id__reading__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Current",
+        "tags": [
+          "SEC HTML"
+        ]
+      }
+    },
     "/api/v1/incognito/evidence-spans/{reference}": {
       "get": {
         "operationId": "incognito_api_v1_incognito_evidence_spans__reference__get",
@@ -1967,6 +2248,76 @@
           }
         },
         "summary": "Incognito",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/incognito/evidence-spans/{reference}/reading": {
+      "get": {
+        "operationId": "temporary_page_api_v1_incognito_evidence_spans__reference__reading_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Temporary Page",
         "tags": [
           "evidence"
         ]

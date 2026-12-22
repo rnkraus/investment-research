@@ -1,9 +1,9 @@
 """Opt-in SEC source router for retained answers and temporary references."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import Field
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -14,12 +14,19 @@ from investment_research.api.contracts import (
     EvidenceSpanResult,
     StrictContract,
 )
-from investment_research.api.dependencies import WorkspaceContextDependency, get_container
+from investment_research.api.dependencies import (
+    ContainerDependency,
+    WorkspaceContextDependency,
+    get_container,
+)
 from investment_research.api.errors import ApiError
 from investment_research.infrastructure.evidence.sec_history import SecCitation, SecCitationHistory
+from investment_research.infrastructure.evidence.sec_reading import ReadingPage, current_page
+from investment_research.modules.documents.ports import ObjectStorageError
 from investment_research.modules.evidence.application import EvidenceSpanUnavailableError
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.sec.html_extraction import ExtractBlock
+from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 
 class SourceBlock(StrictContract):
@@ -89,11 +96,104 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
     )
 
 
+class ReadingBlock(SourceBlock):
+    cell: tuple[int, int, int] | None
+
+
+class SecReadingPage(StrictContract):
+    document_version_id: UUID
+    processing_run_id: UUID
+    parser: str
+    page: int
+    pages: int
+    published_blocks: int
+    withheld_blocks: int
+    omitted_images: int
+    previous_ordinal: int
+    blocks: list[ReadingBlock]
+
+    @classmethod
+    def from_page(cls, data: ReadingPage) -> SecReadingPage:
+        return cls(
+            document_version_id=data.version,
+            processing_run_id=data.run,
+            parser=data.parser,
+            page=data.page,
+            pages=data.pages,
+            published_blocks=data.total,
+            withheld_blocks=data.withheld,
+            omitted_images=data.images,
+            previous_ordinal=data.previous_ordinal,
+            blocks=[
+                ReadingBlock(
+                    ordinal=b.ordinal,
+                    kind=b.kind,
+                    text=b.text,
+                    continues_paragraph=b.continues_paragraph,
+                    cell=(b.cell[0], b.cell[1], b.cell[2]) if b.cell else None,
+                )
+                for b in data.blocks
+            ],
+        )
+
+
+def _private(response: Response) -> None:
+    response.headers["cache-control"] = "private, no-store"
+    response.headers["x-content-type-options"] = "nosniff"
+
+
+def _unavailable() -> ApiError:
+    return ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="Reading view unavailable.")
+
+
+archive_reader = APIRouter(tags=["SEC HTML"], responses={404: {"model": ErrorResponse}})
+
+
+@archive_reader.get("/api/v1/document-versions/{version_id}/reading/{run_id}")
+def read_current(
+    version_id: UUID,
+    run_id: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+    page: Annotated[int, Query(ge=0)] = 0,
+) -> SecReadingPage:
+    _private(response)
+    try:
+        return SecReadingPage.from_page(
+            current_page(
+                container.session_factory,
+                container.object_storage,
+                context,
+                version_id,
+                run_id,
+                page,
+            )
+        )
+    except SecSourceUnavailableError, ValueError, TypeError, ObjectStorageError, OSError:
+        raise _unavailable() from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Reading unavailable."
+        ) from None
+
+
 def create_sec_evidence_router(history: SecCitationHistory | None = None) -> APIRouter:
     """Resolve HTML spans only in runtimes with explicit SEC research capability."""
     router = APIRouter(
         prefix="/api/v1", tags=["evidence"], responses={404: {"model": ErrorResponse}}
     )
+
+    def service(request: Request) -> SecCitationHistory:
+        reader = history
+        if reader is None:
+            container = get_container(request)
+            reader = SecCitationHistory(
+                container.session_factory,
+                container.object_storage,
+                container.resolve_evidence_span_service,
+            )
+        return reader
 
     def resolve(
         request: Request,
@@ -103,21 +203,13 @@ def create_sec_evidence_router(history: SecCitationHistory | None = None) -> API
         answer_id: UUID | None,
     ) -> SecSourceResult:
         try:
-            reader = history
-            if reader is None:
-                container = get_container(request)
-                reader = SecCitationHistory(
-                    container.session_factory,
-                    container.object_storage,
-                    container.resolve_evidence_span_service,
-                )
+            reader = service(request)
             source = (
                 reader.saved(context, answer_id, reference)
                 if answer_id is not None
                 else reader.incognito(context, reference)
             )
-            response.headers["cache-control"] = "private, no-store"
-            response.headers["x-content-type-options"] = "nosniff"
+            _private(response)
             return _view(source, reference)
         except EvidenceSpanUnavailableError:
             raise ApiError(
@@ -145,5 +237,52 @@ def create_sec_evidence_router(history: SecCitationHistory | None = None) -> API
         reference: UUID, context: WorkspaceContextDependency, response: Response, request: Request
     ) -> SecSourceResult:
         return resolve(request, context, response, reference, None)
+
+    def citation_page(
+        request: Request,
+        response: Response,
+        context: WorkspaceContext,
+        reference: UUID,
+        answer: UUID | None,
+        page: int | None,
+    ) -> SecReadingPage:
+        _private(response)
+        try:
+            reader = service(request)
+            source = (
+                reader.saved(context, answer, reference, reading=True, page=page)
+                if answer
+                else reader.incognito(context, reference, reading=True, page=page)
+            )
+            if source.reading is None:
+                raise _unavailable()
+            return SecReadingPage.from_page(source.reading)
+        except EvidenceSpanUnavailableError:
+            raise _unavailable() from None
+        except SQLAlchemyError:
+            raise ApiError(
+                status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Reading unavailable."
+            ) from None
+
+    @router.get("/answers/{answer_id}/evidence-spans/{span_id}/reading")
+    def saved_page(
+        answer_id: UUID,
+        span_id: UUID,
+        context: WorkspaceContextDependency,
+        response: Response,
+        request: Request,
+        page: Annotated[int | None, Query(ge=0)] = None,
+    ) -> SecReadingPage:
+        return citation_page(request, response, context, span_id, answer_id, page)
+
+    @router.get("/incognito/evidence-spans/{reference}/reading")
+    def temporary_page(
+        reference: UUID,
+        context: WorkspaceContextDependency,
+        response: Response,
+        request: Request,
+        page: Annotated[int | None, Query(ge=0)] = None,
+    ) -> SecReadingPage:
+        return citation_page(request, response, context, reference, None, page)
 
     return router
