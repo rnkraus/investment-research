@@ -12,7 +12,8 @@ from .html_transfer import PARSER as PARSER
 
 NORMALIZATION: Final = "sec-text-normalization-v1"
 RUN_PARSER: Final = PARSER.replace("/", ":")
-PREVIOUS_PARSER: Final = "sec-text-v3.7/selectolax-1.0.2"
+PREVIOUS_PARSER: Final = "sec-text-v3.8/selectolax-1.0.2"
+_V37: Final = "sec-text-v3.7/selectolax-1.0.2"
 _V36: Final = "sec-text-v3.6/selectolax-1.0.2"
 CSS_RETRY_PARSER: Final = "sec-text-v3.5/selectolax-1.0.2"
 CSS_RETRY_RUN_PARSER: Final = CSS_RETRY_PARSER.replace("/", ":")
@@ -21,6 +22,7 @@ PREVIOUS_RUN_PARSER: Final = PREVIOUS_PARSER.replace("/", ":")
 READABLE_PARSERS: Final = (
     (RUN_PARSER, PARSER),
     (PREVIOUS_RUN_PARSER, PREVIOUS_PARSER),
+    (_V37.replace("/", ":"), _V37),
     (_V36.replace("/", ":"), _V36),
     (CSS_RETRY_RUN_PARSER, CSS_RETRY_PARSER),
 )
@@ -150,18 +152,26 @@ class ExtractDiagnostics(_Wire):
     candidates: Annotated[int, Field(ge=0, le=HTML_LIMITS.blocks)]
     output_characters: CountOffset
     output_blocks: Annotated[int, Field(ge=0, le=HTML_LIMITS.blocks)]
+    patterns_truncated: bool = False
     patterns: dict[Digest, list[Count]] = Field(default_factory=dict, max_length=64)
     withheld_ordinals: Annotated[list[Count], Field(max_length=HTML_LIMITS.blocks)]
 
     @model_validator(mode="after")
     def check_withheld(self) -> Self:
         indices = self.withheld_ordinals
+        detailed = {i for group in self.patterns.values() for i in group}
+        memberships = sum(map(len, self.patterns.values()))
         if (
             bool(indices) != bool({"withheld_indent", "withheld_css"} & self.warnings.keys())
             or ("withheld_css" in self.warnings and not self.patterns)
-            or sum(map(len, self.patterns.values())) > 20000
+            or memberships > 20000
+            or (
+                self.patterns_truncated
+                and (not self.patterns or (len(self.patterns) < 64 and memberships < 20000))
+            )
+            or not detailed.issubset(indices)
             or any(not v or sorted(set(v)) != v for v in self.patterns.values())
-            or (self.patterns and set().union(*self.patterns.values()) != set(indices))
+            or (self.patterns and not self.patterns_truncated and detailed != set(indices))
             or indices != sorted(set(indices))
             or (indices and indices[-1] >= self.output_blocks)
             or (indices and len(indices) == self.output_blocks)

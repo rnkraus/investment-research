@@ -301,8 +301,10 @@ Technical failures create no extraction record.
 
 From SEC text v3.5, a partially usable run has `SUCCESS_WITH_WARNINGS`,
 a `withheld_indent` or (from v3.8) `withheld_css` warning and nonempty
-`withheld_ordinals`. New partial results map opaque presentation digests
-to the exact union of these ordinals. Keep superscript digits distinct
+`withheld_ordinals`. The union of diagnostic groups covers those ordinals
+in v3.8. In v3.9, `patterns_truncated` permits a subset when the detail
+budget is exhausted. Only `withheld_ordinals` determines exclusion. Never
+infer eligibility from missing group details. Keep superscript digits distinct
 during compatibility normalization for lexical and contextual search.
 The ordered ordinals identify the omitted candidate positions in ascending order. Candidate counts
 and document character offsets include those positions. Only eligible

@@ -13,9 +13,10 @@ from investment_research.modules.processing.domain import StructureBlockType as 
 from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
 from investment_research.modules.sec.html_transfer import HTML_LIMITS, HtmlLimits
 
+from .sec_patterns import Path, fingerprint, layer
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.8/selectolax-{__version__}"
+VERSION = f"sec-text-v3.9/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 _SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARENTHESIZED = re.compile(r"\([0-9]+\)")
@@ -184,6 +185,7 @@ class Extraction:
     blocks: tuple[TextBlock, ...]
     diagnostics: Diagnostics
     patterns: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    patterns_truncated: bool = False
     version: str = VERSION
     withheld_ordinals: tuple[int, ...] = ()
 
@@ -296,7 +298,7 @@ class _Reader:
         )
 
     def text(
-        self, value: str, visibility: Visibility, scope: set[str] | None, ancestor: bytes
+        self, value: str, visibility: Visibility, scope: set[str] | None, ancestor: Path
     ) -> None:
         self.text_nodes += 1
         self.characters += len(value)
@@ -331,7 +333,13 @@ class _Reader:
                 else:
                     self.css_reasons["position"] += 1
                     self.warnings["withheld_css"] += 1
-                    scope.add(sha256(ancestor + b"ambiguous_position").hexdigest())
+                    scope.add(
+                        fingerprint(
+                            ancestor,
+                            {"ambiguous_position"},
+                            adjacent=bool(self.parts and self.parts[-1][-1:].isdigit()),
+                        )
+                    )
                     self.limit_patterns(scope)
         self.included += 1
         self.visible_chars += len(value.strip())
@@ -370,7 +378,7 @@ class _Reader:
         parent: Visibility,
         depth: int,
         in_table: bool,
-        ancestor: bytes = b"",
+        ancestor: Path = (),
         scope: set[str] | None = None,
     ) -> None:
         self.nodes += 1
@@ -435,19 +443,7 @@ class _Reader:
             self.warn("image_omitted", review=False)
         if tag == "link" and "stylesheet" in (attrs.get("rel") or "").lower().split():
             self.warn("external_stylesheet")
-        # Include ancestor presentation, never document text or raw CSS in diagnostics.
-        context = sha256(
-            ancestor
-            + repr(
-                (
-                    tag,
-                    attrs.get("style"),
-                    attrs.get("class"),
-                    attrs.get("align"),
-                    attrs.get("bgcolor"),
-                )
-            ).encode()
-        ).digest()
+        context = (*ancestor, layer(tag, attrs))
         owns_scope = old_cell is None and (
             tag in _HEADINGS or tag in {"p", "li", "div", "td", "th", "pre", "blockquote"}
         )
@@ -486,27 +482,40 @@ class _Reader:
             local = reasons <= {"font", "position", "strikethrough", "tiny_font", "clipped_height"}
             if scope is not None and (indent or local) and self.visible_chars > before_children:
                 self.warnings["withheld_indent" if indent else "withheld_css"] += 1
-                scope.add(sha256(context + repr(sorted(reasons)).encode()).hexdigest())
+                scope.add(fingerprint(context, reasons))
                 self.limit_patterns(scope)
             else:
                 self.warn("unsupported_css")
-        if owns_scope and scope and not self.pattern_overflow:
-            for digest in scope:
-                self.memberships += len(self.blocks) - first
-                if self.memberships > 20000 or (
-                    len(self.patterns) >= 64 and digest not in self.patterns
-                ):
+        if owns_scope and scope:
+            # Exclusion is authoritative even when no diagnostic detail fits.
+            indices = range(first, len(self.blocks))
+            self.withheld.update(indices)
+            for digest in sorted(scope):
+                if len(self.patterns) >= 64 and digest not in self.patterns:
+                    self.pattern_overflow = True
+                    continue
+                remaining = 20000 - self.memberships
+                if not remaining:
                     self.pattern_overflow = True
                     break
-                self.patterns.setdefault(digest, set()).update(range(first, len(self.blocks)))
-            self.withheld.update(range(first, len(self.blocks)))
+                if indices:
+                    group = self.patterns.setdefault(digest, set())
+                    for index in indices:
+                        if index in group:
+                            continue
+                        if self.memberships == 20000:
+                            self.pattern_overflow = True
+                            break
+                        group.add(index)
+                        self.memberships += 1
 
     def limit_patterns(self, scope: set[str]) -> None:
-        if len(scope) > 64 or self.pattern_overflow:
+        if len(scope) > 64:
             self.pattern_overflow = True
-            scope.clear()
+            scope.remove(max(scope))
 
     def clear_local(self) -> None:
+        self.pattern_overflow = False
         self.patterns.clear()
         self.withheld.clear()
         for key in ("withheld_css", "withheld_indent"):
@@ -526,9 +535,8 @@ class _Reader:
             self.warn("mostly_excluded")
         elif len(source) >= 4096 and self.visible_chars * 1000 < len(source):
             self.warn("sparse_text")
-        if self.pattern_overflow or (
-            self.patterns
-            and (self.review or not self.withheld or len(self.withheld) == len(self.blocks))
+        if (self.warnings["withheld_indent"] or self.warnings["withheld_css"]) and (
+            self.review or not self.withheld or len(self.withheld) == len(self.blocks)
         ):
             self.clear_local()
             self.review = True
@@ -575,6 +583,7 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
         sha256(source).hexdigest() if len(source) <= MAX_BYTES else "",
         tuple(reader.blocks),
         diagnostics,
+        patterns_truncated=reader.pattern_overflow,
         patterns=tuple((key, tuple(sorted(v))) for key, v in sorted(reader.patterns.items())),
         withheld_ordinals=tuple(sorted(reader.withheld)),
     )
@@ -603,6 +612,7 @@ def extract_original(source: bytes, request: ExtractRequest) -> bytes:
                 candidates=d.candidates,
                 output_characters=d.output_characters,
                 output_blocks=d.output_blocks,
+                patterns_truncated=result.patterns_truncated,
                 patterns={k: list(v) for k, v in result.patterns},
                 withheld_ordinals=list(result.withheld_ordinals),
             ),

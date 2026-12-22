@@ -229,3 +229,42 @@ def test_local_pattern_groups_include_parent_and_cover_entire_cells() -> None:
     data["diagnostics"]["patterns"] = {"0" * 64: [0]}
     with pytest.raises(ValueError):
         ExtractionResult.model_validate(data)
+
+
+@pytest.mark.parametrize("count", [64, 65, 90])
+def test_pattern_overflow_preserves_every_exclusion(count: int) -> None:
+    suspect = "".join(
+        f'<p style="position:absolute;left:-{i}pt">value</p>' for i in range(1, count + 1)
+    )
+    body = f"<html><body><p>safe</p>{suspect}<p>after</p></body></html>".encode()
+    request = request_for(body, 20000)
+    result = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.text for b in result.publishable_blocks] == ["safe", "after"]
+    assert result.diagnostics.withheld_ordinals == list(range(1, count + 1))
+    assert len(result.diagnostics.patterns) == 64
+    assert result.diagnostics.patterns_truncated == (count > 64)
+    tampered = result.model_dump()
+    tampered["diagnostics"]["patterns"]["0" * 64] = [0]
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(tampered)
+    if count > 64:
+        tampered = result.model_dump()
+        tampered["diagnostics"]["patterns_truncated"] = False
+        with pytest.raises(ValueError):
+            ExtractionResult.model_validate(tampered)
+    for extra in ("", "<style>p{display:none}</style><p>safe</p>"):
+        invalid = f"<html><body>{suspect}{extra}</body></html>".encode()
+        query = request_for(invalid, 20000)
+        blocked = ExtractionResult.checked(extract_original(invalid, query), query)
+        assert blocked.status == "REVIEW_REQUIRED" and not blocked.publishable_blocks
+
+
+def test_membership_cap_keeps_all_nested_blocks_excluded() -> None:
+    suspect = '<div style="font-size:0.1px">' * 5 + "<p>x</p>" * 4001 + "</div>" * 5
+    body = f"<html><body><p>safe</p>{suspect}</body></html>".encode()
+    request = request_for(body, 20000)
+    result = ExtractionResult.checked(extract_original(body, request), request)
+    assert result.diagnostics.patterns_truncated
+    assert sum(map(len, result.diagnostics.patterns.values())) == 20000
+    assert result.diagnostics.withheld_ordinals == list(range(1, 4002))
+    assert [b.text for b in result.publishable_blocks] == ["safe"]

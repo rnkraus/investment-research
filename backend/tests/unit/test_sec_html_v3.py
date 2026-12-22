@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.8/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.9/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -547,14 +547,26 @@ def test_ambiguous_marker_excludes_whole_paragraph_only() -> None:
     assert result.diagnostics.warnings == (("withheld_css", 1),)
 
 
-def test_pattern_cap_requires_review_instead_of_losing_the_original() -> None:
+def test_irrelevant_classes_do_not_multiply_tiny_font_patterns() -> None:
     body = "<p>Safe</p>" + "".join(
         f'<p class="c{i}" style="font-size:0.1px">value</p>' for i in range(65)
     )
     result = extract_html(body.encode())
-    assert result.status == "REVIEW_REQUIRED"
-    assert not result.patterns and not result.withheld_ordinals
-    assert result.diagnostics.warnings == (("unsupported_css", 65),)
+    assert result.status == "SUCCESS_WITH_WARNINGS"
+    assert len(result.patterns) == 1 and not result.patterns_truncated
+    assert result.withheld_ordinals == tuple(range(1, 66))
+    assert result.diagnostics.warnings == (("withheld_css", 65),)
+
+
+def test_pattern_keys_respect_effective_position_and_ancestor_layout() -> None:
+    body = b"""<p>safe</p>
+        <p style="position:absolute;left:-3pt;color:red">a</p>
+        <p style="LEFT:-3.00PT!important;left:-8px;position: ABSOLUTE;color:blue">b</p>
+        <p style="left:-3pt;position:absolute;left:-8px">c</p>
+        <div style="width:60px"><p style="left:-3pt;position:absolute">d</p></div>"""
+    result = extract_html(body)
+    assert sorted(group for _, group in result.patterns) == [(1, 2), (3,), (4,)]
+    assert result.withheld_ordinals == (1, 2, 3, 4)
 
 
 @pytest.mark.parametrize(

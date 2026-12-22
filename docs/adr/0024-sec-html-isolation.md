@@ -201,8 +201,25 @@ For local font, position, clipping, strike or indent uncertainty, exclude
 the enclosing delimited unit, including its continuations and cell fragments.
 Group by digest of tag, inline presentation, class and ancestor context.
 Never store raw styles or use a digest as an authorization to publish.
-Require full review on more than 64 groups or 20,000 memberships, global
-uncertainty or no usable blocks. Keep admission and production limits unchanged.
+In v3.8, exceeding 64 groups or 20,000 memberships forced full review.
+The following v3.9 decision supersedes that diagnostic overflow policy.
+
+Revision 8.14.12.3 makes the complete set of withheld ordinals authoritative.
+Record each affected unit even if the diagnostic budget is exhausted. Bound
+detailed groups to 64 and their combined memberships to 20,000. Set
+`patterns_truncated` only when a bound is reached and details are omitted.
+Require sorted, unique group members within the exclusion set. Without
+truncation the union must equal that set. Even after truncation withhold
+complete cells and continuations. Global uncertainty, an unbounded problem
+or no eligible blocks still requires full review. The admission and text
+limits remain unchanged.
+
+Build diagnostic fingerprints from reason-specific inline layout properties
+and ancestor tags and properties, including immediate digit adjacency for
+ambiguous lifted runs. Canonicalize simple decimal values, declaration case,
+order and repeated same-property priorities. Do not equate these keys with
+rendering equivalence or reuse a decision to release text. No external
+model runs in extraction or publication.
 
 On partial success the private response retains complete candidates for
 validation. Diagnostics bind sorted unique withheld ordinals to a
@@ -243,10 +260,10 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.8:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.9:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.8/selectolax-1.0.2`.
-Read published v3.5, v3.6 and v3.7 results only with their matching processing
+retain the exact parser string `sec-text-v3.9/selectolax-1.0.2`.
+Read published v3.5, v3.6, v3.7 and v3.8 results only with their matching processing
 profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
