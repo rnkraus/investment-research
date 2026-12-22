@@ -1677,6 +1677,109 @@ test.describe("SEC discovery", () => {
     await expect(panel.getByText(/Selected documents/)).toHaveCount(0);
   });
 
+  test("exhibit filters show exact matches across pages and preserve the draft", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route("**" + limits, (route) =>
+      route.fulfill({ json: enabled }),
+    );
+    await panel.getByRole("button", { name: "Check again" }).click();
+    await expect(panel.getByText("Import service ready")).toBeVisible();
+    const older = {
+      ...second,
+      primary_document: "quarter.htm",
+      is_selectable_for_discovery: true,
+    };
+    await page.route(search, (route) =>
+      route.fulfill({
+        json: route.request().postDataJSON().after
+          ? { status: "complete", items: [older] }
+          : { status: "more_available", items: [first], next_cursor: next },
+      }),
+    );
+    const calls: string[] = [];
+    await page.route(documents, (route) => {
+      const accession = route.request().postDataJSON().accession_number;
+      calls.push(accession);
+      return route.fulfill({
+        json:
+          accession === first.accession_number
+            ? [
+                ...attachments,
+                {
+                  ...exhibit,
+                  sequence: 4,
+                  document_type: "EX-99.10",
+                  filename: "other.htm",
+                },
+              ]
+            : [
+                {
+                  ...exhibit,
+                  accession_number: accession,
+                  filename: "older.htm",
+                },
+              ],
+      });
+    });
+    await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    const one = panel.getByRole("button", { name: "EX-99.1", exact: true });
+    const two = panel.getByRole("button", { name: "EX-99.2", exact: true });
+    await one.click();
+    const results = panel.getByRole("checkbox", { name: /results.htm/ });
+    await results.check();
+    await expect(
+      panel.getByRole("checkbox", { name: /annual.htm|other.htm|slides.htm/ }),
+    ).toHaveCount(0);
+    await panel.getByRole("button", { name: "Load more filings" }).click();
+    await expect(
+      panel.getByText(/Filing indexes checked.*2 \/ 2/),
+    ).toBeVisible();
+    await expect(panel.getByText(older.accession_number)).toHaveCount(0);
+    await two.click();
+    await expect(results).toBeChecked();
+    await expect(
+      panel.getByRole("checkbox", { name: /older.htm|slides.htm/ }),
+    ).toHaveCount(2);
+    await one.click();
+    await expect(results).toHaveCount(0);
+    await panel
+      .getByRole("button", { name: "All documents", exact: true })
+      .click();
+    await panel.getByRole("button", { name: /Documents.*10-K/ }).click();
+    await expect(results).toBeChecked();
+    await expect(
+      panel.getByRole("checkbox", { name: /annual.htm/ }),
+    ).toBeVisible();
+    expect(calls).toEqual([first.accession_number, older.accession_number]);
+  });
+
+  test("exhibit checks pause on throttling and distinguish missing indexes from no matches", async ({
+    page,
+  }) => {
+    const panel = page.getByRole("region", { name: "Company filings" });
+    await page.route(search, (route) =>
+      route.fulfill({ json: { status: "complete", items: [first, second] } }),
+    );
+    let calls = 0;
+    await page.route(documents, (route) =>
+      route.fulfill(++calls === 1 ? { status: 429 } : { json: [report] }),
+    );
+    await panel.getByRole("button", { name: "Search companies" }).click();
+    await panel.getByText("Example Industries").click();
+    await panel.getByRole("button", { name: "EX-99.2", exact: true }).click();
+    await expect(panel.getByText(/too many requests/)).toBeVisible();
+    await expect(panel.getByText(/No matching exhibits/)).toHaveCount(0);
+    await expect(panel.getByText(/without a primary document/)).toBeVisible();
+    expect(calls).toBe(1);
+    await panel.getByRole("button", { name: "Try again" }).click();
+    await expect(panel.getByText(/No matching exhibits/)).toBeVisible();
+    expect(calls).toBe(2);
+  });
+
   test("collapsing an index cancels the request and a late response cannot replace a new one", async ({
     page,
   }) => {

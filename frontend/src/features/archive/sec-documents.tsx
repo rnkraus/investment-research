@@ -78,8 +78,13 @@ export function SecSelectedDocuments({
   );
 }
 
-type IndexResult =
-  readonly FilingDocument[] | "loading" | "documentError" | "throttled";
+export type FilingIndex = readonly FilingDocument[];
+
+export function indexError(error: unknown) {
+  return error instanceof ApiRequestError && error.status === 429
+    ? "throttled"
+    : "documentError";
+}
 
 function size(bytes: number) {
   if (bytes < 1024) return bytes + " B";
@@ -91,14 +96,21 @@ export function SecDocuments({
   filing,
   company,
   selection,
+  documents,
+  onLoaded,
 }: {
+  readonly documents?: FilingIndex;
+  readonly onLoaded: (documents: FilingIndex) => void;
   readonly filing: Filing;
   readonly company: Company;
   readonly selection: DocumentSelection;
 }) {
   const id = useId();
   const active = useRef<AbortController | null>(null);
-  const [result, setResult] = useState<IndexResult>();
+  const [status, setStatus] = useState<
+    "loading" | ReturnType<typeof indexError>
+  >();
+  const result = documents ?? status;
   const [open, setOpen] = useState(false);
   const count = selection.count(filing);
   const badge = count ? count + " " + copy.selectedCount : "";
@@ -109,20 +121,15 @@ export function SecDocuments({
     active.current?.abort();
     const controller = new AbortController();
     active.current = controller;
-    setResult("loading");
+    setStatus("loading");
     try {
       const documents = await apiClient.sec.filingDocuments(
         filing,
         controller.signal,
       );
-      if (!controller.signal.aborted) setResult(documents);
+      if (!controller.signal.aborted) onLoaded(documents);
     } catch (error) {
-      if (!controller.signal.aborted)
-        setResult(
-          error instanceof ApiRequestError && error.status === 429
-            ? "throttled"
-            : "documentError",
-        );
+      if (!controller.signal.aborted) setStatus(indexError(error));
     }
   }
 
@@ -144,7 +151,7 @@ export function SecDocuments({
         onClick={() => {
           if (open) {
             active.current?.abort();
-            if (typeof result === "string") setResult(undefined);
+            if (typeof result === "string") setStatus(undefined);
           } else if (!result) void load();
           setOpen(!open);
         }}
@@ -186,59 +193,12 @@ export function SecDocuments({
         ) : (
           result &&
           (result.length ? (
-            <ul className="divide-y divide-line">
-              {result.map((doc) => {
-                const { checked, reason, toggle } = selection.choice(
-                  filing,
-                  doc,
-                  company,
-                );
-                return (
-                  <li key={doc.sequence}>
-                    <label
-                      className={
-                        "flex items-start gap-3 py-3 " +
-                        (reason ? "cursor-not-allowed" : "cursor-pointer")
-                      }
-                    >
-                      <input
-                        type="checkbox"
-                        className="mt-1 size-4 shrink-0 accent-accent-solid focus-visible:outline-2 focus-visible:outline-accent"
-                        checked={checked}
-                        disabled={!!reason}
-                        onChange={toggle}
-                      />
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                          <span className="font-semibold text-ink">
-                            {doc.document_type}
-                          </span>
-                          <span className="text-xs">
-                            {doc.primary ? copy.primary : copy.exhibit}
-                          </span>
-                          {doc.size_bytes != null && (
-                            <span className="ml-auto text-xs tabular-nums">
-                              {size(doc.size_bytes)}
-                            </span>
-                          )}
-                        </span>
-                        {doc.description && (
-                          <span className="block break-words text-sm text-ink">
-                            {doc.description}
-                          </span>
-                        )}
-                        <span className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
-                          <span className="break-all">{doc.filename}</span>
-                          {reason && (
-                            <span className="font-medium">{copy[reason]}</span>
-                          )}
-                        </span>
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-            </ul>
+            <SecDocumentList
+              documents={result}
+              filing={filing}
+              company={company}
+              selection={selection}
+            />
           ) : (
             <p role="status" className="py-3">
               {copy.noDocuments}
@@ -247,5 +207,73 @@ export function SecDocuments({
         )}
       </div>
     </>
+  );
+}
+
+export function SecDocumentList({
+  documents,
+  filing,
+  company,
+  selection,
+}: {
+  readonly documents: FilingIndex;
+  readonly filing: Filing;
+  readonly company: Company;
+  readonly selection: DocumentSelection;
+}) {
+  return (
+    <ul className="divide-y divide-line">
+      {documents.map((doc) => {
+        const { checked, reason, toggle } = selection.choice(
+          filing,
+          doc,
+          company,
+        );
+        return (
+          <li key={doc.sequence}>
+            <label
+              className={
+                "flex items-start gap-3 py-3 " +
+                (reason ? "cursor-not-allowed" : "cursor-pointer")
+              }
+            >
+              <input
+                type="checkbox"
+                className="mt-1 size-4 shrink-0 accent-accent-solid focus-visible:outline-2 focus-visible:outline-accent"
+                checked={checked}
+                disabled={!!reason}
+                onChange={toggle}
+              />
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                  <span className="font-semibold text-ink">
+                    {doc.document_type}
+                  </span>
+                  <span className="text-xs">
+                    {doc.primary ? copy.primary : copy.exhibit}
+                  </span>
+                  {doc.size_bytes != null && (
+                    <span className="ml-auto text-xs tabular-nums">
+                      {size(doc.size_bytes)}
+                    </span>
+                  )}
+                </span>
+                {doc.description && (
+                  <span className="block break-words text-sm text-ink">
+                    {doc.description}
+                  </span>
+                )}
+                <span className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-xs">
+                  <span className="break-all">{doc.filename}</span>
+                  {reason && (
+                    <span className="font-medium">{copy[reason]}</span>
+                  )}
+                </span>
+              </span>
+            </label>
+          </li>
+        );
+      })}
+    </ul>
   );
 }

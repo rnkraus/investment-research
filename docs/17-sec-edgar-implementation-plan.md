@@ -2305,10 +2305,18 @@ Document selection and confirmation remain separate from discovery.
 ### 8.10 — Document selection
 
 Opening **Documents** loads the index for that issuer, accession and filing
-date only. Filings without a primary filename remain unavailable. Collapse,
-filter changes and issuer changes cancel pending index reads. Reopening a
-loaded row reuses its metadata while the row remains mounted. Errors are
-local to that filing and require an explicit retry.
+date only. Filings without a primary filename remain unavailable. Collapse
+cancels the manual read. A new search or issuer change cancels pending reads
+and discards the indexes. Successful reads are shared across the loaded pages
+of one search, including manual expansion and exhibit filtering.
+
+The optional EX-99.1 and EX-99.2 filters match exact non-primary index types
+with OR semantics within the form and date results. Show matching documents
+directly using the same selection and eligibility checks. Check up to 25
+eligible filings at a time, sequentially through the existing SEC endpoint.
+Report unavailable and skipped indexes separately. Pause on throttling and
+require explicit retry for failed indexes. Returning to all documents cancels
+the scan. Filtering does not retrieve originals or confirm an import.
 
 The [selection](../frontend/src/features/archive/sec-selection.ts) belongs
 to the open SEC panel. Keep one ordered draft across pages, filters and

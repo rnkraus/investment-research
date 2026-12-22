@@ -68,7 +68,13 @@ Filter by any combination of the five supported forms and inclusive filing dates
 An empty form selection means all supported forms. Apply changes to start a fresh search.
 **Load more filings** requests a normal next page. **Continue search** resumes interrupted
 history, even if the last response was empty. Restart an expired search with the same filters.
-Expand **Documents** to read an individual filing index. In ready mode select eligible
+Expand **Documents** to read an individual filing index. Alternatively, select
+**EX-99.1**, **EX-99.2** or both to see matching attachments directly. This checks
+indexes sequentially for up to 25 eligible filings at a time within the loaded results.
+Use **Check next 25 filings** for further loaded filings, or **Load more filings**
+to extend the search. **All documents** stops the scan and restores normal browsing.
+Changing exhibit filters preserves the draft and reuses successful index reads.
+In ready mode select eligible
 primary reports and exhibits independently. **Selected documents** lists the draft in
 selection order across companies, filters and pages. Remove individual entries or clear
 the draft there. Closing the panel or switching sources discards this unsubmitted draft.
