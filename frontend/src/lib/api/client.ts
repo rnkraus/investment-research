@@ -1,6 +1,11 @@
 import type { components } from "./generated/schema";
 import { conversationApi, type Admission } from "./conversations.ts";
 import { secApi } from "./sec.ts";
+export {
+  joinPages,
+  type ReadingPage,
+  type ReadingSource,
+} from "./sec-reading.ts";
 export type { SecSchema } from "./sec.ts";
 export { countKeys as secImportCountKeys } from "./sec-guards.ts";
 import {

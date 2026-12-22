@@ -103,7 +103,7 @@ Desktop uses independent, collapsible document and filter sidebars. On narrow sc
 the same controls open in drawers. The question and current result remain mounted while
 viewing a document. A PDF or pasted-text title opens its saved version in the center.
 Its menu offers a separate tab and a central editor for category, attribution and companies.
-An HTML title opens document details directly. The sidebar labels the format and hides
+An HTML title opens document details directly, including the [reading view](#sec-reading-view) for searchable filings. The sidebar labels the format and hides
 original-file actions. The **SEC HTML** list filter is available when the API advertises
 it, independently of the current page contents. This does not enable HTML uploads.
 The local import overlay supports **Search archive** and deletion. The additional
@@ -619,3 +619,17 @@ without needing a question or citation. It uses the same authorized, integrity-c
 endpoint. PDFs use a revocable object URL and offer a separate-tab fallback; text is rendered as
 escaped plain text, preserving whitespace. It has no evidence highlight and explicitly distinguishes
 the complete original from a validated cited passage. Neither viewer exposes storage URLs or keys.
+
+### SEC reading view
+
+Choose **Open reading view** in document details for the current text or in a
+saved or temporary SEC excerpt for the cited text. **Beginning** loads earlier
+pages. **Jump to citation** clears the search and restores the precise highlight.
+Scroll down to load more text. Escape closes the reader.
+
+**Find in document** loads the remaining text and searches locally. Use Enter
+or Shift+Enter to cycle through literal, case-insensitive matches. A phrase
+can span parts of a split paragraph but cannot cross separate paragraphs,
+table cells or withheld ranges. Cell labels describe physical positions.
+Gap notices count withheld blocks. The image count covers the document as
+a whole. The reader never renders the source HTML or downloads its images.

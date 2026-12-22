@@ -453,6 +453,78 @@ test.describe("SEC discovery", () => {
     expect(posts).toBe(1);
   });
 
+  test("SEC reading view searches across pages and shows withheld ranges", async ({
+    page,
+  }) => {
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [htmlEntry],
+          html_filter_enabled: true,
+          next_cursor: null,
+        },
+      }),
+    );
+    const url =
+      "/api/v1/document-versions/" +
+      htmlEntry.document_version_id +
+      "/reading/" +
+      htmlEntry.processing.processing_run_id;
+    await page.route("**" + url + "*", (route) => {
+      const n = Number(
+        new URL(route.request().url()).searchParams.get("page") ?? 0,
+      );
+      return route.fulfill({
+        json: {
+          document_version_id: htmlEntry.document_version_id,
+          processing_run_id: htmlEntry.processing.processing_run_id,
+          parser: "sec-text-v3.10",
+          page: n,
+          pages: 2,
+          published_blocks: 2,
+          withheld_blocks: 3,
+          omitted_images: 1,
+          previous_ordinal: n ? 1 : -1,
+          blocks: [
+            n
+              ? {
+                  ordinal: 3,
+                  kind: "TABLE",
+                  cell: [1, 2, 3],
+                  text: "Revenue $500",
+                  continues_paragraph: false,
+                }
+              : {
+                  ordinal: 1,
+                  kind: "PARAGRAPH",
+                  cell: null,
+                  text: "Revenue " + "detail ".repeat(500),
+                  continues_paragraph: false,
+                },
+          ],
+        },
+      });
+    });
+    await page.reload();
+    await expandDocumentGroup(page);
+    await page
+      .getByRole("button", { name: "Synthetic filing", exact: true })
+      .click();
+    await page.getByRole("button", { name: "Open reading view" }).click();
+    const dialog = page.getByRole("dialog", { name: "SEC reading view" });
+    await dialog.getByRole("searchbox").fill("revenue");
+    await expect(dialog.getByRole("status")).toHaveText("1 of 2");
+    await dialog.getByRole("button", { name: "Next match" }).click();
+    await expect(dialog.getByRole("status")).toHaveText("2 of 2");
+    await expect(dialog.locator("mark")).toBeInViewport();
+    await expect(dialog).toContainText("Table 1 · Row 2 · Cell 3");
+    await expect(dialog.getByText("1 text block omitted here")).toHaveCount(3);
+    await dialog.getByRole("searchbox").fill("detail Revenue");
+    await expect(dialog.getByRole("status")).toHaveText("No matches");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+
   const note = {
     ...htmlEntry,
     document_id: existing.document_id,

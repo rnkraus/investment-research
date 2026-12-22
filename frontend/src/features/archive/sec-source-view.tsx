@@ -1,3 +1,4 @@
+import { SecReader } from "./sec-reader";
 import type { VerifiedSecSource } from "./sec-source";
 
 function Passage({ block }: { block: VerifiedSecSource["before"] }) {
@@ -54,6 +55,11 @@ export function SecSourceView({
         <p className="text-xs text-subtle">
           Accession <span className="font-mono">{view.accession_number}</span>
         </p>
+        <SecReader
+          version={view.citation.document_version_id}
+          title={view.citation.document_title}
+          view={view}
+        />
       </header>
       <div className="space-y-4 p-4">
         {view.gap_before && gap}

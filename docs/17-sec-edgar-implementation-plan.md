@@ -2691,7 +2691,7 @@ with an in-progress or failed candidate. Reopen the preview to resume
 tracking after navigation. Browser checks use synthetic documents and
 intercepted requests.
 
-### 8.14.18 — SEC Reading View (planned)
+### 8.14.18 — SEC Reading View
 
 Open the current processed SEC HTML document from the archive and navigate
 from a citation to its exact immutable run. Use a scoped, paginated block
@@ -2707,6 +2707,17 @@ Test repeated passages, Unicode, withheld intervals, reprocessing, missing
 or deleted sources, foreign workspaces and safe rendering in the browser.
 Reuse stored text without embedding or generation. Original HTML rendering,
 external resources, images, OCR and original-file downloads remain excluded.
+
+The archive route requires the current searchable run. Saved and temporary
+citation routes reuse the evidence checks and default to the page containing
+the cited block. Each zero-based page carries up to 400 published blocks,
+the original ordinals and the preceding published ordinal. The API checks
+the manifest and original checksum again on each request. The client rejects
+mixed runs or discontinuous pages and hides the text on a failed load.
+Literal search loads all pages into the open reader and respects paragraph
+continuations. Only the selected occurrence is highlighted. See the
+[archive controls](../frontend/src/features/archive/README.md#sec-reading-view).
+PostgreSQL and browser regression tests use synthetic sources.
 
 ### Implementation order and gates
 
@@ -2736,7 +2747,7 @@ external resources, images, OCR and original-file downloads remain excluded.
 | 8.14.15 | Local single-version upgrade | Verify replay, isolation, failed indexing, atomic promotion and saved citations. |
 | 8.14.16 | Lifted marks and ordinal suffixes | Preserve exact text, exclusions and historical references. |
 | 8.14.17 | Document reprocessing controls | Preview one document and require confirmation before queuing it. |
-| 8.14.18 | Planned SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
+| 8.14.18 | SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the

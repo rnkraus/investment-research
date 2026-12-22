@@ -1,3 +1,4 @@
+import { readPage, type ReadingSource } from "./sec-reading.ts";
 import type { components } from "./generated/sec-schema";
 import { isUuid, isRecord } from "./response-guards.ts";
 import {
@@ -122,6 +123,9 @@ export function secApi(send: FetchImplementation) {
   }
 
   return {
+    readingPage(source: ReadingSource, signal: AbortSignal, page?: number) {
+      return readPage(send, source, signal, page);
+    },
     async previewUpgrade(version: string, signal?: AbortSignal) {
       return requestJson(
         send,

@@ -3,6 +3,7 @@
 import { useId, useState, useEffect, useEffectEvent } from "react";
 
 import { apiClient } from "@/lib/api/client";
+import { SecReader } from "./sec-reader";
 import { SecReprocessing } from "./sec-reprocessing";
 import { ProcessingRetry } from "./processing-retry";
 import { monitorStatus, shouldPollProcessing } from "./processing-state";
@@ -98,6 +99,15 @@ export function DocumentInfo({
           ? copy.notProcessed
           : copy.statuses[processing.state]}
       </p>
+      {document.media_type === "text/html" &&
+        processing?.state === "SEARCHABLE" && (
+          <SecReader
+            key={version}
+            version={version}
+            run={processing.processing_run_id}
+            title={document.title}
+          />
+        )}
       {document.media_type === "text/html" &&
         document.html_chat_enabled &&
         processing?.state === "SEARCHABLE" && (
