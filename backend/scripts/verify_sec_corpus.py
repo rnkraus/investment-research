@@ -318,6 +318,7 @@ def inspect_html(
     layout: bool = False,
     sections: bool = False,
     quality: bool = False,
+    review: bool = False,
     annual: bool = False,
     census: bool = False,
     suggestions: str | None = None,
@@ -353,7 +354,9 @@ def inspect_html(
             PARSER_IMAGE,
             "-B",
             "-c",
-            QUALITY_CHILD
+            Path(__file__).with_name("sec_review_child.py").read_text()
+            if review
+            else QUALITY_CHILD
             if quality
             else SECTIONS_CHILD
             if sections

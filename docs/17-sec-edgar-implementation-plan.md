@@ -2831,6 +2831,52 @@ before acceptance. Only review-only documents contribute `css_*` categories.
 Each category counts documents, not elements. Multiple causes may overlap.
 Keep review decisions unchanged. Investigate differences before release.
 
+The paired replay preserved 144,836 published blocks across 63 of 69 SEC
+originals. Eight filings had v3 labels, up from five in v2. About blocks
+stayed at eight, contacts increased from two to six and disclaimers from
+five to six. No forecast signal fired on a filtered block. The original
+exhibits lost three disclaimer labels while the expanded primary sample
+gained four. Aggregate counts cannot establish whether those changes were
+correct. Keep this difference visible during acceptance.
+
+All six review-only filings had an indent diagnostic. One also had tiny
+font. Position, strikethrough and transform each occurred in one filing.
+These counts can overlap. They do not prove which rule triggered review.
+
+### 8.14.28–8.14.32 — Evaluate remaining review cases
+
+With separate approval for the local corpus and isolated browser profile,
+run the following command using the current local parser image.
+
+```shell
+uv run --directory backend --locked python -m scripts.verify_sec_reviews --offline --chromium
+```
+
+- **8.14.28.** Verify both manifests and bind every observation to its original
+  and parser version. Inspect direct review causes before warning consolidation.
+  Report local exclusions separately. Group direct CSS decisions by issue,
+  element, text contribution, geometry and spacing on the element or its
+  ancestors. These groups are diagnostic categories. Never reuse them as
+  evidence of rendering equivalence.
+- **8.14.29.** Only previously untested, distinguishable patterns with an
+  independently checkable outcome qualify for an opt-in Luna experiment.
+  Predeclare controls and expected handling. Send only abstract features.
+  Keep existing budget reservation, one-shot accounting and no automatic
+  retries. Never send text, paths, digests or raw CSS.
+- **8.14.30.** Collect the independent Chromium reference in the same offline
+  command to avoid another corpus run. Require the expected one plus five
+  review-only documents and the synthetic preflight before comparison. Compare
+  full candidate prose, tables and numbers. Browser text agreement alone cannot
+  confirm that visually clipped or struck text is safe.
+- **8.14.31.** Compare against fixed rules on the same validated inputs. Count
+  recovered documents separately from recovered blocks. Missing references,
+  unresolved numeric differences and remaining independent review causes
+  cannot count as recoveries.
+- **8.14.32.** Retain deterministic publication under ADR-0024 unless an
+  independent evaluation demonstrates incremental benefit and safe handling
+  of negative controls. A runtime model would require a separate architecture
+  decision and activation approval. The diagnostic has no publication path.
+
 ### 8.15 — Desktop gate
 
 Run `pnpm check:full` with Docker available, including PostgreSQL, the
