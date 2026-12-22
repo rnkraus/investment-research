@@ -107,6 +107,14 @@ records the reviewer and review time. Composite foreign keys keep both ends in t
 Writes lock the active document, and permanent document deletion removes its links in the same
 transaction. Existing documents start without links.
 
+Migration `0040_sec_company_groups` remembers one reviewed local company per
+workspace and SEC CIK, including reviewer and time. This company preference
+is independent of the lifetime of an imported document. A verified capture
+or reuse can initialize its first document assignment from that preference.
+A nonzero assignment revision or any existing link prevents replacement.
+SEC display titles use the current linked company and filing month without
+mutating version metadata, source identity or evidence.
+
 The assignment service replaces up to 20 distinct companies at a time. It checks the caller's
 document version and assignment revision under an exclusive document lock. Each effective edit
 advances the revision. An identical set keeps the revision and review provenance. The revision is

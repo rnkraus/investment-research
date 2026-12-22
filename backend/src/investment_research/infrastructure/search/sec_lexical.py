@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import Select, and_, case, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from investment_research.infrastructure.database.document_titles import display_title
 from investment_research.modules.documents.domain import RESEARCH_LOCATORS, SourceLocatorKind
 from investment_research.modules.documents.persistence import (
     DocumentRow,
@@ -243,9 +244,11 @@ class MixedArchiveSearchReader(PostgresArchiveSearchReader):
             hit.document_version_id for hit in dense
         }
         rows = {
-            v.id: v
-            for v in session.scalars(
-                select(DocumentVersionRow).where(
+            version_id: (title, published_at)
+            for version_id, title, published_at in session.execute(
+                select(
+                    DocumentVersionRow.id, display_title(), DocumentVersionRow.published_at
+                ).where(
                     DocumentVersionRow.workspace_id == context.workspace_id,
                     DocumentVersionRow.id.in_(versions),
                 )
@@ -255,9 +258,7 @@ class MixedArchiveSearchReader(PostgresArchiveSearchReader):
         def attach[Hit: (LexicalSearchHit, QualifiedDenseHit)](
             hit: Hit,
         ) -> ArchiveSearchCandidate[Hit]:
-            version = rows[hit.document_version_id]
-            return ArchiveSearchCandidate(
-                hit=hit, title=version.title, published_at=version.published_at
-            )
+            title, published_at = rows[hit.document_version_id]
+            return ArchiveSearchCandidate(hit=hit, title=title, published_at=published_at)
 
         return tuple(attach(hit) for hit in lexical), tuple(attach(hit) for hit in dense)

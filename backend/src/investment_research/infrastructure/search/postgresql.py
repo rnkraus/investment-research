@@ -27,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import TSQUERY, array
 from sqlalchemy.orm import Session, aliased
 
+from investment_research.infrastructure.database.document_titles import display_title
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.domain import CompanyTicker
 from investment_research.modules.companies.persistence import CompanyRow
@@ -789,7 +790,7 @@ class PostgresArchiveSearchReader:
     ) -> tuple[ArchiveSearchCandidate[Hit], ...]:
         """Attach original metadata to either canonical lane in the same database query."""
         statement_with_metadata = statement.add_columns(
-            DocumentVersionRow.title, DocumentVersionRow.published_at
+            display_title(), DocumentVersionRow.published_at
         ).join(
             OriginalArtifactRow,
             and_(
@@ -887,11 +888,12 @@ class PostgresArchiveSearchReader:
     ) -> tuple[ArchiveDocumentHit, ...]:
         if not term:
             return ()
+        title = display_title()
         statement = (
             select(
                 DocumentRow.id.label("document_id"),
                 DocumentVersionRow.id.label("document_version_id"),
-                DocumentVersionRow.title,
+                title,
                 DocumentVersionRow.published_at,
                 (OriginalArtifactRow.media_type != "text/html").label("original_available"),
             )
@@ -915,12 +917,15 @@ class PostgresArchiveSearchReader:
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
                 true() if self._include_sec_html else OriginalArtifactRow.media_type != "text/html",
-                DocumentVersionRow.title.icontains(term, autoescape=True),
+                or_(
+                    title.icontains(term, autoescape=True),
+                    DocumentVersionRow.title.icontains(term, autoescape=True),
+                ),
                 *publication_date_predicates(filters),
             )
             .order_by(
-                (func.lower(DocumentVersionRow.title) == func.lower(term)).desc(),
-                DocumentVersionRow.title,
+                (func.lower(title) == func.lower(term)).desc(),
+                title,
                 DocumentRow.id,
             )
             .limit(ARCHIVE_SEARCH_LIMIT)

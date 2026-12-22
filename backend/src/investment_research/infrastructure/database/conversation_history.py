@@ -14,6 +14,7 @@ from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.document_titles import display_title
 from investment_research.modules.documents.domain import DocumentLifecycleState, SourceLocatorKind
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.evidence.persistence import EvidenceSpanRow, StatementEvidenceRow
@@ -134,7 +135,7 @@ class PostgresConversationHistoryReader:
                 RetrievalCandidateRow.retrieval_run_id,
                 StructureBlockRow.text,
                 StructureBlockRow.page_number,
-                DocumentVersionRow.title,
+                display_title(),
             )
             .select_from(RetrievalCandidateRow)
             .join(ChunkRow, ChunkRow.id == RetrievalCandidateRow.chunk_id)

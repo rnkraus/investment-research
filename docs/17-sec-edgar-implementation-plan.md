@@ -2331,11 +2331,11 @@ closing the review create no work. **Confirm import** checks fresh limits,
 delivery readiness, formats, HTML sizes, item count and request bytes before
 posting to `/api/v1/sec/imports`. Worker-side index verification remains
 mandatory. The [runtime modes](04-security-and-operations.md#local-sec-website-capability)
-still restrict local delivery to explicitly enabled PDF imports.
+require explicit local activation for each supported format.
 
 The [confirmation snapshot](../frontend/src/features/archive/sec-confirmation.ts)
-binds one UUID to the ordered selection. Only the six identifiers per item
-enter the request. Block repeated clicks during both the readiness check
+binds one UUID to the ordered selection and reviewed company groups.
+Each source still contributes only its six identifiers. Block repeated clicks during both the readiness check
 and submission. A definitive first rejection leaves the draft available.
 Refresh availability after HTTP 503. On a lost or malformed response,
 keep the request locked for explicit identical replay. A rejected replay
@@ -2483,6 +2483,24 @@ Test concurrent confirmations, stale attempts, unavailable providers, inactive
 outputs and reuse of identical inputs across all three formats in PostgreSQL.
 Test import status and document details, including lost responses, in Chromium.
 
+### 8.14.4 — Reviewed SEC company groups and display titles
+
+Enrich public issuer search results with scoped groups only after reading
+the public directory. Keep local metadata out of the provider cache.
+At review, show one group per CIK. Prefer the remembered company, suggest
+exact ticker or normalized name matches and require a choice on ambiguity.
+For a missing company, prefill an editable name and ticker. Confirmation
+creates the group and imports in the same admission transaction. These
+company preferences survive failed transfers and individual document deletion.
+Do not create a company during browsing. Reject stale or foreign choices.
+
+On verified capture or reuse, apply [ADR-0023](adr/0023-sec-document-identity.md)
+and preserve manual edits. The catalog, archive search and citations share
+a display title for a single matching issuer and linked company. Use the
+local name, English form label and filing month (YYYY-MM), plus the exhibit
+code for attachments. Retain the immutable version title for fallback and
+lookup. No original, embedding, publication date or citation span changes.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2501,6 +2519,7 @@ Test import status and document details, including lost responses, in Chromium.
 | 8.14.1 | Local HTML archive import | Opt in to bounded delivery and searchable text while preserving PDF and text chat. |
 | 8.14.2 | Local SEC HTML chat | Explicit M1.5 opt-in, block-scoped quotes, support checks and inert saved and temporary citations. |
 | 8.14.3 | Retry processing | Resume rejected embeddings once per confirmed attempt using active chunks and bounded delivery. |
+| 8.14.4 | Reviewed issuer groups | Verify scoped creation, replay, group reuse, manual removal and consistent display titles. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
