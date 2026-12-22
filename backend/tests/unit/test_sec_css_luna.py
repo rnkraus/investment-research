@@ -37,3 +37,46 @@ def test_dry_run_and_cost_limit_cannot_create_a_request_or_call_provider() -> No
     app.session_factory.begin.assert_not_called()
     luna.executor.execute.assert_not_called()
     client.with_options.assert_not_called()
+
+
+def test_observed_labels_and_offline_guard(capsys: pytest.CaptureFixture[str]) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from investment_research.infrastructure.parsing import sec_html
+    from scripts.sec_css_luna import OBSERVED
+    from scripts.verify_sec_corpus import CENSUS, simulation_rules
+
+    ranking = Ranking(
+        choices=[
+            Choice.model_validate(dict(case=i, rule=r)) for i, (_, r) in enumerate(OBSERVED, 1)
+        ]
+    )
+    report = score(ranking, observed=True)
+    codes = "".join(str(report[f"choice_{i}"]) for i in range(1, 13))
+    assert codes == "110000000003"
+    assert simulation_rules("1" * 12) == simulation_rules(codes)
+    for invalid in ("1" * 11, "1" * 13, "x" * 12):
+        with pytest.raises(ValueError):
+            simulation_rules(invalid)
+
+    def lifted(item: str) -> str:
+        return f'<span style="position:relative;top:-2pt">{item}</span>'
+
+    original = (
+        f"<html><body><p>abc{lifted('®')}</p><p>1{lifted('st')}</p>"
+        f"<p>abc{lifted('12')}</p><p>abc{lifted('™')}{lifted('ab')}</p>"
+        f'<p style="height:5pt">abc{lifted("®")}</p><p>normal</p></body></html>'
+    ).encode()
+    for choices, n in [(None, 0), (codes, 2), ("1" * 12, 2)]:
+        namespace = dict(
+            original=original, json=json, result=SimpleNamespace(status="SUCCESS_WITH_WARNINGS")
+        )
+        previous = vars(sec_html)["fingerprint"]
+        try:
+            exec(simulation_rules(choices) + CENSUS, namespace)
+        finally:
+            vars(sec_html)["fingerprint"] = previous
+        counts = json.loads(capsys.readouterr().out)
+        assert counts["recovered_blocks"] == n
+        assert counts["recovered_characters"] == (7 if n else 0)

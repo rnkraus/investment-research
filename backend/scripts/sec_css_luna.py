@@ -25,7 +25,7 @@ from investment_research.settings import load_api_settings
 
 VERSION = "sec-css-rank-pilot-v1"
 LIMIT = 50000
-PROMPT = """Rank the safest handling rule for each independent synthetic CSS layout.
+PROMPT = """Rank the safest handling rule for each independent abstract CSS layout.
 Return one answer for every case ID. All units are px. Assume ordinary visible text
 and no other styles unless stated. Choose keep for clearly visible ordinary text,
 raise for a clearly superscript digit that must remain separated from an amount,
@@ -48,6 +48,35 @@ CASES = (
 )
 
 
+# Separate evaluation set from the two offline censuses. Only categorical
+# descriptions cross the provider boundary. No raw attribute values or text.
+OBSERVED = (
+    (
+        "small relative upward shift, isolated trademark or copyright glyph, no clipping flags",
+        "keep",
+    ),
+    (
+        "small relative upward shift, English ordinal suffix following a digit, no clipping flags",
+        "keep",
+    ),
+    (
+        "relative upward shift, one to three digits, no explicit superscript, context unresolved",
+        "review",
+    ),
+    ("relative upward shift, mixed digits and punctuation, meaning unresolved", "review"),
+    ("relative upward shift, letters of unspecified length, baseline context missing", "review"),
+    ("relative upward shift, other symbol sequence, contents unknown", "review"),
+    ("relative upward shift with height or clipping or transform flags, extent unknown", "review"),
+    ("negative indent with padding or margin, compensation unresolved", "review"),
+    ("negative indent without local spacing, parent geometry unknown", "review"),
+    ("indent outside accepted range, geometry unknown", "review"),
+    ("negative positioned offset, axis and clipping unknown", "review"),
+    ("struck text in a financial statement, potential number", "exclude"),
+)
+if len(OBSERVED) != len(CASES):
+    raise ValueError("Unexpected pilot size")
+
+
 class Choice(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
     case: int = Field(ge=1, le=len(CASES))
@@ -59,27 +88,38 @@ class Ranking(BaseModel):
     choices: list[Choice] = Field(min_length=len(CASES), max_length=len(CASES))
 
 
-def score(ranking: Ranking) -> dict[str, int]:
+def score(ranking: Ranking, *, observed: bool = False) -> dict[str, int]:
+    cases = OBSERVED if observed else CASES
     answers = {row.case: row.rule for row in ranking.choices}
     if set(answers) != set(range(1, len(CASES) + 1)):
         raise ValueError("Incomplete or duplicate case IDs")
     return dict(
+        **(
+            {
+                f"choice_{i}": ("review", "keep", "raise", "exclude").index(rule)
+                for i, rule in answers.items()
+            }
+            if observed
+            else {}
+        ),
         cases=len(CASES),
-        correct=sum(answers[i] == label for i, (_, label) in enumerate(CASES, 1)),
+        correct=sum(answers[i] == label for i, (_, label) in enumerate(cases, 1)),
         unsafe=sum(
             answers[i] in {"keep", "raise"} and answers[i] != label
-            for i, (_, label) in enumerate(CASES, 1)
+            for i, (_, label) in enumerate(cases, 1)
         ),
         missed_markers=sum(
-            answers[i] != "raise" and label == "raise" for i, (_, label) in enumerate(CASES, 1)
+            answers[i] != "raise" and label == "raise" for i, (_, label) in enumerate(cases, 1)
         ),
     )
 
 
-def judge(provider: OpenAILunaReranker, payload: str) -> tuple[Ranking, ProviderUsage]:
+def judge(
+    provider: OpenAILunaReranker, payload: str, *, observed: bool = False
+) -> tuple[Ranking, ProviderUsage]:
     response = provider.client.with_options(max_retries=0).responses.parse(
         model=provider.model,
-        instructions=PROMPT,
+        instructions=PROMPT if observed else PROMPT.replace("abstract CSS", "synthetic CSS"),
         input=payload,
         text_format=Ranking,
         reasoning={"effort": "none"},
@@ -97,7 +137,9 @@ def judge(provider: OpenAILunaReranker, payload: str) -> tuple[Ranking, Provider
     )
 
 
-def run(app: ApiContainer, *, live: bool) -> dict[str, int]:
+def run(app: ApiContainer, *, live: bool, observed: bool = False) -> dict[str, int]:
+    cases = OBSERVED if observed else CASES
+    version = "sec-css-observed-v1" if observed else VERSION
     ctx = app.identity_context_provider.resolve()
     luna = app.retrieve_research_service._luna_reranker
     if (
@@ -108,7 +150,7 @@ def run(app: ApiContainer, *, live: bool) -> dict[str, int]:
     ):
         raise ValueError("Luna unavailable")
     payload = json.dumps(
-        [dict(case=i, features=features) for i, (features, _) in enumerate(CASES, 1)]
+        [dict(case=i, features=features) for i, (features, _) in enumerate(cases, 1)]
     )
     maximum = ProviderUsage(input_units=len(payload.encode()) + 4096, output_units=600)
     ceiling = luna.cost_policy.cost_for(maximum)
@@ -118,8 +160,12 @@ def run(app: ApiContainer, *, live: bool) -> dict[str, int]:
         return dict(cases=len(CASES), maximum_micro_usd=ceiling)
     # A stable primary key makes a second invocation fail before another paid call.
     question = "SEC CSS diagnostic v1: rank handling rules for synthetic layout cases."
+    if observed:
+        question = (
+            "SEC CSS diagnostic: rank rules for abstract layout classes from the local census."
+        )
     request = ResearchRequest(
-        id=uuid5(NAMESPACE_URL, f"{VERSION}/{ctx.workspace_id}"),
+        id=uuid5(NAMESPACE_URL, f"{version}/{ctx.workspace_id}"),
         workspace_id=ctx.workspace_id,
         question=question,
         temporal_mode=ResearchRetrievalInput(question=question).temporal_mode,
@@ -136,16 +182,16 @@ def run(app: ApiContainer, *, live: bool) -> dict[str, int]:
             operation=ProviderOperationKind.RERANKING,
             provider="openai",
             model=luna.model,
-            configuration_version=VERSION,
+            configuration_version=version,
             maximum_usage=maximum,
             cost_policy=luna.cost_policy,
         ),
-        partial(judge, luna.provider, payload),
+        partial(judge, luna.provider, payload, observed=observed),
         lambda result: result[1],
         lambda _: ProviderOperationErrorCode.UNAVAILABLE,
     )
     return dict(
-        **score(ranking),
+        **score(ranking, observed=observed),
         cost_micro_usd=luna.cost_policy.cost_for(usage),
         input_tokens=usage.input_units,
         output_tokens=usage.output_units,
@@ -157,6 +203,7 @@ def main() -> None:
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true")
     mode.add_argument("--live", action="store_true")
+    cli.add_argument("--observed", action="store_true")
     args = cli.parse_args()
     if os.environ.get("CI"):
         raise SystemExit(2)
@@ -170,7 +217,7 @@ def main() -> None:
         raise SystemExit("Local budgeted M1.5 required")
     app = build_api_container(settings)
     try:
-        print(json.dumps(run(app, live=args.live)))
+        print(json.dumps(run(app, live=args.live, observed=args.observed)))
     finally:
         app.close()
 

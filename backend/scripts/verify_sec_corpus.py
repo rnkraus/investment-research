@@ -144,19 +144,81 @@ def classify(path,reasons,*,adjacent=False):
         cases["mixed"]+=1
     return key
 sec_html.fingerprint=classify
+from dataclasses import replace
+def shape(value,previous,ancestor):
+    item=value.strip()
+    clipping={"overflow","overflow-y","height","max-height","transform"}
+    if any(k in clipping for _,props in ancestor for k,_ in props):
+        kind="layout"
+    elif item in {"®","™","©"}:
+        kind="mark"
+    elif item in {"*","†","‡"}:
+        kind="symbol"
+    elif item in {"th","st","nd","rd"} and previous.isdecimal():
+        kind="ordinal"
+    elif item.isascii() and item.isdecimal() and len(item)<=3:
+        kind="short_digits"
+    elif any(c.isdigit() for c in item):
+        kind="numeric"
+    elif item.isalpha():
+        kind="letters"
+    else:
+        kind="other"
+    return kind
+class Simulation(_Reader):
+    def text(self,value,visibility,scope,ancestor):
+        if scope is not None and visibility.lifted and not visibility.raised:
+            if visibility.reason: return super().text(value,visibility,scope,ancestor)
+            previous=self.parts[-1][-1:] if self.parts else ""
+            if shape(value,previous,ancestor) in allowed:
+                visibility=replace(visibility,lifted=False)
+        super().text(value,visibility,scope,ancestor)
 class Census(_Reader):
+    def text(self,value,visibility,scope,ancestor):
+        before=self.css_reasons["position"]
+        previous=self.parts[-1][-1:] if self.parts else ""
+        super().text(value,visibility,scope,ancestor)
+        if self.css_reasons["position"]>before:
+            kind=shape(value,previous,ancestor)
+            cases["rise_"+kind]+=1
     def limit_patterns(self,scope):
         observed.update(scope)
         super().limit_patterns(scope)
 observed=set()
 reader=Census()
 if reader.parse(original)!=result.status: raise ValueError("unstable")
-print(json.dumps(dict(observed=len(observed),overflow=int(reader.pattern_overflow),cases=cases)))
+sec_html.fingerprint=fingerprint
+recovered=set()
+if allowed and not reader.review and reader.withheld:
+    trial=Simulation()
+    trial.parse(original)
+    if trial.blocks!=reader.blocks or trial.review or not trial.withheld<=reader.withheld:
+        raise ValueError("Invalid simulation")
+    recovered=reader.withheld-trial.withheld
+print(json.dumps(dict(recovered_blocks=len(recovered),
+    recovered_characters=sum(len(reader.blocks[i].text) for i in recovered),
+    observed=len(observed),overflow=int(reader.pattern_overflow),cases=cases)))
 """
 
 
+def simulation_rules(choices: str | None) -> str:
+    """Pass only fixed, independently checked categories to the offline child."""
+    if choices is None:
+        return "allowed=()\n"
+    if len(choices) != 12 or set(choices) - set("0123"):
+        raise ValueError("Invalid pilot choices")
+    allowed = tuple(k for k, c in zip(("mark", "ordinal"), choices[:2], strict=True) if c == "1")
+    return f"allowed={allowed!r}\n"
+
+
 def inspect_html(
-    body: bytes, size: int, *, layout: bool = False, annual: bool = False, census: bool = False
+    body: bytes,
+    size: int,
+    *,
+    layout: bool = False,
+    annual: bool = False,
+    census: bool = False,
+    suggestions: str | None = None,
 ) -> dict[str, Any]:
     """Layout mode accepts retained originals and emits only block metadata."""
     proc = subprocess.run(
@@ -193,7 +255,7 @@ def inspect_html(
             if annual
             else LAYOUT_CHILD
             if layout
-            else CHILD + CENSUS
+            else CHILD + "\n" + simulation_rules(suggestions) + CENSUS
             if census
             else CHILD,
             str(size),
@@ -214,6 +276,14 @@ def inspect_html(
             not isinstance(cases, dict)
             or not set(cases)
             <= {
+                "rise_layout",
+                "rise_mark",
+                "rise_symbol",
+                "rise_ordinal",
+                "rise_short_digits",
+                "rise_numeric",
+                "rise_letters",
+                "rise_other",
                 "lifted_adjacent",
                 "lifted_other",
                 "indent_negative_spaced",
@@ -230,7 +300,11 @@ def inspect_html(
         ):
             raise ValueError("Invalid diagnostic classes")
         report["cases"] = cases
-        if set(counters) != {"observed", "overflow"} or any(
+        chars = counters.pop("recovered_characters")
+        if type(chars) is not int or not 0 <= chars <= 2000000:
+            raise ValueError("Invalid recovered character count")
+        report["recovered_characters"] = chars
+        if set(counters) != {"observed", "overflow", "recovered_blocks"} or any(
             type(v) is not int or not 0 <= v <= 100000 for v in counters.values()
         ):
             raise ValueError("Invalid pattern counts")
@@ -387,7 +461,7 @@ def verify(directory: Path) -> None:
         raise RuntimeError("Incomplete corpus")
 
 
-def audit(directory: Path) -> None:
+def audit(directory: Path, suggestions: str | None = None) -> None:
     """Compare extraction outcomes without replacing historical expectations."""
     verify(directory)
     entries = json.loads((directory / "manifest.json").read_bytes())["entries"]
@@ -400,7 +474,7 @@ def audit(directory: Path) -> None:
         if "path" not in entry:
             continue
         body = (directory / entry["path"]).read_bytes()
-        result = inspect_html(body, len(body), census=True)
+        result = inspect_html(body, len(body), census=True, suggestions=suggestions)
         if result["status"] == "REJECTED":
             counts["rejected"] += 1
             print(index, "REJECTED")
@@ -428,6 +502,8 @@ def audit(directory: Path) -> None:
         ):
             raise ValueError("Invalid diagnostic count")
         counts.update(
+            recovered_blocks=result["recovered_blocks"],
+            recovered_characters=result["recovered_characters"],
             observed=result["observed"],
             overflow=result["overflow"],
             withheld=result["withheld_blocks"],
@@ -531,7 +607,10 @@ def main() -> None:
     group.add_argument("--verify", action="store_true")
     group.add_argument("--recheck", action="store_true")
     cli.add_argument("--expanded", action="store_true")
+    cli.add_argument("--suggestions")
     args = cli.parse_args()
+    if args.suggestions is not None and not args.audit:
+        cli.error("--suggestions requires --audit")
     directory = EXPANDED_DIRECTORY if args.expanded else DIRECTORY
     if directory.resolve() != directory:
         raise SystemExit("Unexpected corpus location")
@@ -570,7 +649,7 @@ def main() -> None:
         if producer.returncode:
             raise RuntimeError("Transfer failed. Do not retry automatically")
     if args.audit:
-        audit(directory)
+        audit(directory, args.suggestions)
         return
     if args.recheck:
         recheck(directory)
