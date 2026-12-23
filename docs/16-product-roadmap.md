@@ -86,7 +86,10 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | P2.5 | Chat layout, follow-up questions and conversation context ([desktop delivered](#p25-local-desktop-acceptance)) | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
 | P3.1 | SEC EDGAR client and filing import | A | P1.3 |
-| P3.2 | Public sample corpus from SEC | A | P3.1 |
+| P3.1A | Shared document chunking and processing versions | A | P3.1 |
+| P3.1B | PDF and SEC images, OCR and chart evidence | A | P3.1A |
+| P3.1C | Table extraction and cell citations | A | P3.1B |
+| P3.2 | Public sample corpus from SEC | A | P3.1C |
 | P3.3 | Single demo command and demo video v1 | A | P2.1, P2.2, P3.2 |
 | P3.4 | XBRL normalization and financial metrics | B | P3.1 |
 | P3.5 | SEC MCP server (read-only) | B | P3.1, P3.4 |
@@ -257,6 +260,43 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   XBRL file processing and image analysis are outside the P3.1 text gate.
   Prove an isolated import, then research and citations, then website acceptance.
 - Unit tests use recorded synthetic responses; no live calls in CI.
+
+**P3.1A Shared chunking and processing versions.**
+- A.1–3 Measure PDF retrieval first. Generalize the SEC block-to-chunk mapping,
+  preserving immutable text, citations and format-specific source coordinates.
+- A.4–6 Keep slide and page boundaries, table units, transcript speakers and
+  question context. Verify exact citations for PDF, HTML and pasted text.
+- A.7–8 Show active and target parser, chunking, embedding (model, dimensions
+  and configuration), index, OCR and table versions per document. Filter by
+  update status and explain which stages are stale and why.
+- A.9 Compare the existing PDF questions, Recall@5/10, MRR, numeric accuracy,
+  citations, unsupported claims, latency, vectors and costs before activation.
+- A.10–13 Preview costs, require confirmation and support selective and batch
+  background upgrades. Reuse unchanged inputs. Re-embed existing chunks for
+  embedding-only changes. Keep incompatible vector spaces separate, verify the
+  new index generation before atomic promotion and preserve search and old
+  citations on failure. Enable after quality gates, then migrate existing PDFs
+  under budget. Reranker and answer prompt changes require no re-embedding.
+
+**P3.1B Images and OCR for presentations and SEC HTML.**
+- B.1–5 Evaluate local tools and define shared image provenance. Extract PDF
+  images and render pages in isolation. For SEC, require same-filing indexed
+  assets, controlled downloads and byte/count limits. Skip logos and duplicates.
+- B.6–9 Compare OCR with existing text, record quality and versions, and evaluate
+  optional visual interpretation of charts and maps separately. Respect private
+  upload permissions and provider budgets.
+- B.10–12 Require an approved evidence contract before indexing derived text.
+  Label OCR and interpretations, preserve original image, page, bounding box and
+  method, and verify highlights on presentations and IREN image exhibits.
+
+**P3.1C Shared table extraction and evidence.**
+- C.1–5 Evaluate tools and map native HTML (including row and column spans),
+  PDF and image tables into one versioned model with physical source anchors.
+- C.6–10 Verify multi-level headers, periods, units, currencies, scales, negative
+  values and footnotes. Withhold ambiguous associations.
+- C.11–14 Evaluate table retrieval, viewer and cell-level citations on real
+  reports. Require traceable row, column and period evidence. Structured XBRL
+  and Company Facts validation remain in P3.4.
 
 **P3.2 Public sample corpus.** A documented, reproducible list of filings for a small set of
 companies, with redistribution confirmed for every document type used.
