@@ -8,7 +8,8 @@ opt-in issuer and filing searches, [document selection](#810--document-selection
 [archive integration](#814--archive-integration). [Local HTML import](#8141--local-html-archive-import)
 and [HTML chat](#8142--local-sec-html-chat) are separate local opt-ins.
 The standard runtime keeps SEC access off.
-See the [website gates](#implementation-order-and-gates) for remaining work.
+The [Step 9 desktop acceptance](#step-9--desktop-acceptance) is pending a
+complete runtime pass.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -2990,7 +2991,40 @@ the [ADR-0024 conditions](adr/0024-sec-html-isolation.md#rollout-and-verificatio
 and [ADR-0025 rollout](adr/0025-sec-html-chunk-mapping.md#rollout) are met.
 Live SEC access, paid evaluation and product activation require separate approval.
 
-## Acceptance scenarios
+## Step 9 — Desktop acceptance
+
+Run `pnpm check:full` from the repository root with Docker and the project
+Chromium installation available. Use the disposable test stacks. No live SEC
+credentials, model calls, local archive changes or product activation are needed.
+The browser uses synthetic API responses. The PostgreSQL tests exercise the
+application services with synthetic originals and simulated providers. These
+are complementary checks, not a live browser-to-EDGAR run.
+
+| Scenario | Evidence required |
+| --- | --- |
+| Primary 10-Q | [Desktop selections](../frontend/e2e/sec-workspace.spec.ts) send sequence 1 only. [History](../backend/tests/integration/test_sec_history_postgresql.py) verifies the archived digest, form and exact narrative span. The adjacent 12% cell remains separate. [Citation checks](../backend/tests/integration/test_sec_citations_postgresql.py) supply only the literal cell to the simulated evaluator for an unsupported dated claim. |
+| 6-K exhibit | Send only EX-99.2, sequence 3. Reopen the retained passage through saved and temporary routes. [Indexing](../backend/tests/integration/test_sec_indexing_postgresql.py) verifies that reselection reuses the searchable version and its single processing run. |
+| Cancel and mixed filings | Close review before confirmation with zero submissions. Confirming instead sends just the two selected exhibits. [Worker delivery](../backend/tests/integration/test_sec_execution_postgresql.py) checks reverse delivery and replay, two source bindings and exactly two processing intents. |
+| Discovery and errors | [Form contracts](../backend/tests/unit/test_sec_filing_contracts.py) include all five forms. Desktop discovery covers both exhibits, unavailable services, throttling and disabled files. |
+| Source display and regressions | [Conversations](../frontend/e2e/conversations.spec.ts) highlights the exact occurrence without executing markup. Keep the M1 PDF and pasted-text journey and the draft-preservation test in the same gate. |
+
+**Verification record.** The offline run passed 5,136 backend and 244 frontend
+unit tests, Python and TypeScript checks, lint and an isolated frontend build.
+The backend request schema accepted the three synthetic manifests produced by
+the frontend selection and confirmation functions. Playwright collected 101
+tests. The 35 PostgreSQL cases in the five affected modules were skipped without
+a test database. Docker access and local port binding were unavailable.
+Collection and contract checks alone do not satisfy the runtime gate.
+Record a successful full run against the changed revision before closing P3.1.
+
+**Limits.** HTML import remains opt-in and limited to 4 MiB per original.
+The reader shows inert extracted text. Images are omitted, uncertain blocks
+can be withheld and review-required documents cannot become searchable.
+Standard sections may be collapsed. A cell alone does not establish a period,
+unit or financial relationship. Simulated support checks verify the evidence
+passed to the evaluator, not a live model's judgment.
+
+### Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the cited text, its
   character range in the retained block and the original digest. Exclude unsupported numerical associations.
