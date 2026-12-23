@@ -607,16 +607,12 @@ export function CompanyFields({
           {notice}
         </p>
       )}
-      {editor ? (
-        local
-      ) : (
-        <details className="text-sm">
-          <summary className="mb-2 cursor-pointer text-xs font-medium text-muted">
-            Find or create a local company
-          </summary>
-          {local}
-        </details>
-      )}
+      <details className="text-sm">
+        <summary className="mb-2 cursor-pointer text-xs font-medium text-muted">
+          Find or create a local company
+        </summary>
+        {local}
+      </details>
     </fieldset>
   );
 }

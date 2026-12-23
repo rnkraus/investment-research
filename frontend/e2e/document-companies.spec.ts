@@ -121,6 +121,11 @@ test("a document can save company selections and recover from a conflicting edit
   const editor = page.getByRole("region", {
     name: "Companies for Synthetic source",
   });
+  const manual = editor.getByText("Find or create a local company");
+  await expect(editor.getByLabel("SEC company name or ticker")).toBeVisible();
+  await expect(editor.getByLabel("Search companies")).toBeHidden();
+  await expect(editor.getByLabel("New company name")).toBeHidden();
+  await manual.click();
   await editor.getByLabel("Search companies").fill("Northstar");
   await editor.getByRole("button", { name: "Search", exact: true }).click();
   await editor
@@ -136,6 +141,8 @@ test("a document can save company selections and recover from a conflicting edit
   await editor.getByLabel("New company name").fill("Blue Ridge");
   await editor.getByLabel("Ticker (optional)").fill("BLRG");
   await editor.getByRole("button", { name: "Create and select" }).click();
+  await manual.click();
+  await expect(editor.getByLabel("New company name")).toBeHidden();
   await expect(
     editor.getByRole("button", { name: "Remove Blue Ridge" }),
   ).toBeVisible();
@@ -676,6 +683,8 @@ for (const mode of ["text", "pdf", "offline", "editor", "move", "add"]) {
     const input = page.getByRole("textbox", {
       name: "SEC company name or ticker",
     });
+    await expect(input).toBeVisible();
+    await expect(page.getByLabel("New company name")).toBeHidden();
     if (previous.length) {
       const remove = page.getByRole("button", {
         name: "Remove Northstar Grid",
@@ -941,6 +950,7 @@ test("bulk replacement preserves shared links and handles an outdated selection"
     .check();
   await edit.click();
   const dialog = page.getByRole("dialog", { name: "Edit companies" });
+  await expect(dialog.getByLabel("New company name")).toBeHidden();
   await expect(dialog.getByText("1 of 2", { exact: true })).toBeVisible();
   await expect(dialog.getByText("2 of 2", { exact: true })).toBeVisible();
   const removeOld = dialog.getByRole("button", {

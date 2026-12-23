@@ -219,8 +219,10 @@ Edit companies. Search SEC sends only the search term and result limit to the
 archive API. Choose an issuer by listing and CIK. A remembered group is selected
 immediately. Otherwise review the suggested group or create a new one and use
 **Add company**. Importing or saving commits the reviewed link. Remove a choice
-before submission to discard it. Local search and manual creation remain available
-without SEC. Manual creation adds the company to the local catalog immediately.
+before submission to discard it. For uploads, single edits and bulk edits, expand
+**Find or create a local company** below the SEC search to use local search or
+manual entry. Selected companies stay visible when collapsed. Manual creation
+adds the company to the local catalog immediately.
 Up to 20 companies can be selected in total. Authors and usernames are independent.
 
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
