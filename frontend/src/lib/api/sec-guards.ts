@@ -95,6 +95,41 @@ export function isCompanyPage(
   );
 }
 
+export function isGroupChoice(
+  value: unknown,
+): value is Schema["SecGroupChoice"] {
+  return (
+    isRecord(value) &&
+    cik(value.cik) &&
+    (value.company_id === null || isUuid(value.company_id)) &&
+    isNonEmptyString(value.name) &&
+    value.name.length <= 200 &&
+    (value.ticker === null ||
+      (typeof value.ticker === "string" &&
+        /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(value.ticker)))
+  );
+}
+
+export function isArchiveCompanies(
+  value: unknown,
+  limit: number,
+): value is Schema["SecArchiveCompanies"] {
+  return (
+    isCompanyPage(value, limit) &&
+    value.items.every((item) => {
+      if (!("suggestions" in item) || !("saved_group" in item)) return false;
+      const valid = (g: unknown) =>
+        isGroupChoice(g) && g.company_id !== null && g.cik === item.cik;
+      return (
+        Array.isArray(item.suggestions) &&
+        item.suggestions.every(valid) &&
+        (item.saved_group === null ||
+          (valid(item.saved_group) && !item.suggestions.length))
+      );
+    })
+  );
+}
+
 export function isResolution(
   value: unknown,
   limit: number,
@@ -237,6 +272,9 @@ export function isDocuments(
         documentType(item.document_type) &&
         item.primary === forms.has(item.document_type) &&
         typeof item.importable === "boolean" &&
+        (item.archive_status === null ||
+          item.archive_status === "ARCHIVED" ||
+          item.archive_status === "PROCESSING_FAILED") &&
         (item.description == null || isNonEmptyString(item.description)) &&
         (item.size_bytes == null || isNonNegativeInteger(item.size_bytes)),
     ) &&
@@ -261,7 +299,7 @@ function label(value: unknown) {
   );
 }
 
-const countKeys = {
+export const countKeys = Object.freeze({
   PENDING: "pending",
   RUNNING: "running",
   RETRY_WAIT: "retry_wait",
@@ -271,7 +309,7 @@ const countKeys = {
 } as const satisfies Record<
   Schema["SecImportItemStatus"],
   keyof Schema["SecImportProgress"]
->;
+>);
 
 function progress(
   counts: unknown,
@@ -340,6 +378,7 @@ function statusItem(item: unknown): item is Schema["SecImportStatusItem"] {
     item.manual_recoveries > 1 ||
     item.attempts > 3 + item.manual_recoveries ||
     !label(item.label) ||
+    (item.error === "SOURCE_UNAVAILABLE" && item.label !== null) ||
     typeof item.can_retry !== "boolean" ||
     typeof item.status !== "string" ||
     !Object.hasOwn(countKeys, item.status)
@@ -399,4 +438,42 @@ export function isImportStatus(
     remaining[countKeys[item.status]]--;
   }
   return Object.values(countKeys).every((key) => remaining[key] === 0);
+}
+
+export function isUpgradePreview(
+  value: unknown,
+  version: string,
+): value is Schema["HtmlUpgradePreview"] {
+  if (
+    !isRecord(value) ||
+    value.document_version_id !== version ||
+    !isUuid(value.active_run_id) ||
+    !(
+      value.pending_run_id === null ||
+      (isUuid(value.pending_run_id) &&
+        value.pending_run_id !== value.active_run_id)
+    ) ||
+    !isNonEmptyString(value.current_parser) ||
+    !isNonEmptyString(value.target_parser) ||
+    (value.layout_change !== undefined &&
+      typeof value.layout_change !== "boolean") ||
+    value.upgrade_available !==
+      (value.current_parser !== value.target_parser ||
+        value.layout_change === true) ||
+    value.preview_cost_micro_usd !== 0 ||
+    !positive(value.original_bytes) ||
+    !positive(value.published_blocks) ||
+    !isNonNegativeInteger(value.withheld_blocks) ||
+    !isNonNegativeInteger(value.monthly_limit_micro_usd) ||
+    !isNonNegativeInteger(value.remaining_micro_usd) ||
+    !Number.isSafeInteger(value.monthly_limit_micro_usd) ||
+    value.remaining_micro_usd > value.monthly_limit_micro_usd
+  )
+    return false;
+  return (
+    value.can_submit ===
+    (value.upgrade_available &&
+      value.pending_run_id === null &&
+      value.remaining_micro_usd > 0)
+  );
 }

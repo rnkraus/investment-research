@@ -100,6 +100,9 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
     original = start(engine, context)
     claim = reservations.reserve(context, original)
     assert isinstance(claim, SecSourceClaim)
+    status = SecImportStatusService(PostgresSecImportMonitor(sessions))
+    accession = SELECTION.accession_number
+    assert status.archived_files(context, accession) == {}
     result = capture.capture(
         context,
         claim,
@@ -114,7 +117,8 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
         ).all()
         assert len(keys) == 2
     confirm = ConfirmSecImportService(create_sec_admission_factory(sessions))
-    status = SecImportStatusService(PostgresSecImportMonitor(sessions))
+    assert status.archived_files(context, accession) == {SELECTION.filename: "ARCHIVED"}
+    assert status.archived_files(foreign, accession) == {}
     sibling = SELECTION.model_copy(update={"filename": "other.pdf", "sequence": 4})
     old = SecImportRequest(
         request_id=uuid4(), selections=(SELECTION, sibling) if mixed else (SELECTION,)
@@ -135,6 +139,7 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
     uow = create_document_deletion_unit_of_work_factory(sessions)
     command = DeleteDocumentsCommand(document_ids=(result.document_id,))
     RequestDocumentDeletionService(uow).request(context, command)
+    assert status.archived_files(context, accession) == {}
     fresh = SecImportRequest(request_id=uuid4(), selections=(SELECTION,))
     with pytest.raises(SecImportConflictError):
         confirm.confirm(context, fresh)
@@ -251,4 +256,5 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
     )
     worker.finish(active)
     assert new_result.document_id != result.document_id and downloader.calls == 2
+    assert status.archived_files(context, accession) == {SELECTION.filename: "ARCHIVED"}
     assert status.status(context, new_job).progress.status == "COMPLETED"

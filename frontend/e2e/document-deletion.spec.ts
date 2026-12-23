@@ -99,7 +99,7 @@ test("the trash button explains permanent deletion on hover and keyboard focus",
   await page.goto("/");
   const sidebar = page.getByRole("region", { name: "Documents", exact: true });
   const hint = sidebar.getByRole("button", {
-    name: "Delete selected",
+    name: "Delete selected documents permanently",
     exact: true,
   });
   const warning = sidebar.getByRole("tooltip");
@@ -120,10 +120,27 @@ test("the trash button explains permanent deletion on hover and keyboard focus",
   await expect(warning).toBeHidden();
   await expect(hint).toBeDisabled();
   await expect(hint.locator("svg")).toHaveCount(1);
+  const appearance = (name: string) =>
+    sidebar.getByRole("button", { name, exact: true }).evaluate((button) => {
+      const style = getComputedStyle(button);
+      return [style.color, style.opacity];
+    });
+  const clear = sidebar.getByRole("button", {
+    name: "Clear selection",
+    exact: true,
+  });
+  await expect(clear).toBeVisible();
+  await expect(clear).toBeDisabled();
+  const inactive = await appearance("Clear selection");
+  expect(Number(inactive[1])).toBeLessThan(1);
+  for (const name of [
+    "Edit companies for selected documents",
+    "Delete selected documents permanently",
+  ]) {
+    expect(await appearance(name)).toEqual(inactive);
+  }
   await hint.hover();
-  await expect(warning).toHaveText(
-    "Delete only explicitly selected documents. Permanent deletion also removes complete saved answers that used them. There is no restore.",
-  );
+  await expect(warning).toHaveText("Delete selected documents permanently");
   await expect(warning).toBeVisible();
   await sidebar
     .getByRole("heading", { name: "Documents", exact: true })
@@ -193,7 +210,7 @@ test("bulk deletion requires confirmation, clears stale answers, and waits for c
   });
   await expect(oldAnswer).toBeVisible();
   const deleteSelected = page.getByRole("button", {
-    name: "Delete selected",
+    name: "Delete selected documents permanently",
     exact: true,
   });
   await expect(deleteSelected).toBeDisabled();
@@ -305,7 +322,10 @@ for (const state of ["CAPTURED", "LEXICAL_READY"] as const) {
       page.getByRole("button", { name: "Ask the archive", exact: true }),
     ).toBeDisabled();
     await page
-      .getByRole("button", { name: "Delete selected", exact: true })
+      .getByRole("button", {
+        name: "Delete selected documents permanently",
+        exact: true,
+      })
       .click();
     expect(submissions).toBe(0);
     await page
@@ -352,7 +372,10 @@ for (const status of [404, 409, 422, 500]) {
     const result = page.getByText("No answer in this synthetic test.");
     await expect(result).toBeVisible();
     await page
-      .getByRole("button", { name: "Delete selected", exact: true })
+      .getByRole("button", {
+        name: "Delete selected documents permanently",
+        exact: true,
+      })
       .click();
     await page
       .getByRole("button", { name: "Permanently delete", exact: true })
@@ -405,7 +428,10 @@ test("a Text extracted source that is still being indexed is rejected without cl
     })
     .check();
   await page
-    .getByRole("button", { name: "Delete selected", exact: true })
+    .getByRole("button", {
+      name: "Delete selected documents permanently",
+      exact: true,
+    })
     .click();
   await page
     .getByRole("button", { name: "Permanently delete", exact: true })
@@ -446,7 +472,10 @@ test("an uncertain submission checks receipts instead of repeating the destructi
     })
     .check();
   await page
-    .getByRole("button", { name: "Delete selected", exact: true })
+    .getByRole("button", {
+      name: "Delete selected documents permanently",
+      exact: true,
+    })
     .click();
   await page
     .getByRole("button", { name: "Permanently delete", exact: true })
@@ -492,7 +521,10 @@ test("expired automatic tracking is explicit and a manual check refreshes the st
     })
     .check();
   await page
-    .getByRole("button", { name: "Delete selected", exact: true })
+    .getByRole("button", {
+      name: "Delete selected documents permanently",
+      exact: true,
+    })
     .click();
   await page
     .getByRole("button", { name: "Permanently delete", exact: true })

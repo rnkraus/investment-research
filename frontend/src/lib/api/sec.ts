@@ -1,8 +1,11 @@
+import { readPage, type ReadingSource } from "./sec-reading.ts";
 import type { components } from "./generated/sec-schema";
-import { isUuid } from "./response-guards.ts";
+import { isUuid, isRecord } from "./response-guards.ts";
 import {
   isLimits,
-  isCompanyPage,
+  isUpgradePreview,
+  isArchiveCompanies,
+  isGroupChoice,
   isResolution,
   isFilingPage,
   isDocuments,
@@ -20,6 +23,11 @@ import {
 
 export type SecSchema = components["schemas"];
 
+function upgradePath(version: string) {
+  if (!isUuid(version)) throw new ApiProtocolError();
+  return "/api/v1/processing-runs/by-version/" + version + "/reprocess";
+}
+
 function importPath(id: string) {
   if (!isUuid(id)) throw new ApiProtocolError("Invalid SEC import ID.");
   return "/imports/" + id;
@@ -33,8 +41,12 @@ function reference({
   return { cik, accession_number, filing_date };
 }
 
-// Never forward view hints, URLs or archive identifiers as import instructions.
-function manifest({ request_id, selections }: SecSchema["SecImportRequest"]) {
+// Only the reviewed company identity may accompany the six source fields.
+function manifest({
+  request_id,
+  selections,
+  company_groups,
+}: SecSchema["SecImportRequest"]) {
   if (
     !isUuid(request_id) ||
     !Array.isArray(selections) ||
@@ -42,11 +54,31 @@ function manifest({ request_id, selections }: SecSchema["SecImportRequest"]) {
     selections.length > 100
   )
     throw new ApiProtocolError("Invalid SEC import request.");
+  const selected = new Set(selections.map((item) => item?.cik));
+  if (
+    company_groups !== undefined &&
+    (!Array.isArray(company_groups) ||
+      !company_groups.every(
+        (g) => isGroupChoice(g) && selected.delete(g.cik),
+      ) ||
+      selected.size)
+  )
+    throw new ApiProtocolError("Invalid SEC company groups.");
   const dates = new Map<string, string>();
   const sequences = new Set<string>();
   const names = new Set<string>();
   return {
     request_id,
+    ...(company_groups && {
+      company_groups: company_groups.map(
+        ({ cik, company_id, name, ticker }) => ({
+          cik,
+          company_id,
+          name,
+          ticker,
+        }),
+      ),
+    }),
     selections: selections.map((item) => {
       if (!isSelection(item))
         throw new ApiProtocolError("Invalid SEC document.");
@@ -91,6 +123,53 @@ export function secApi(send: FetchImplementation) {
   }
 
   return {
+    readingPage(source: ReadingSource, signal: AbortSignal, page?: number) {
+      return readPage(send, source, signal, page);
+    },
+    async previewUpgrade(version: string, signal?: AbortSignal) {
+      return requestJson(
+        send,
+        upgradePath(version),
+        (value) => isUpgradePreview(value, version),
+        { signal, cache: "no-store", mode: "same-origin", method: "GET" },
+      );
+    },
+    async confirmUpgrade(
+      view: SecSchema["HtmlUpgradePreview"],
+      requestId: string,
+      signal?: AbortSignal,
+    ) {
+      const version = view.document_version_id;
+      if (
+        !isUpgradePreview(view, version) ||
+        !view.can_submit ||
+        !isUuid(requestId)
+      )
+        throw new ApiProtocolError();
+      const command: SecSchema["ConfirmHtmlUpgrade"] = {
+        expected_run: view.active_run_id,
+        expected_parser: view.target_parser,
+        request_id: requestId,
+      };
+      return requestJson(
+        send,
+        upgradePath(version),
+        (v): v is SecSchema["HtmlUpgradeAccepted"] =>
+          isRecord(v) &&
+          v.document_version_id === version &&
+          v.request_id === requestId &&
+          isUuid(v.processing_run_id) &&
+          v.processing_run_id !== view.active_run_id,
+        {
+          signal,
+          cache: "no-store",
+          mode: "same-origin",
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(command),
+        },
+      );
+    },
     async limits(signal?: AbortSignal) {
       try {
         return await request("/limits", isLimits, signal);
@@ -106,7 +185,7 @@ export function secApi(send: FetchImplementation) {
     ) {
       return request(
         "/companies/search",
-        (value) => isCompanyPage(value, limit),
+        (value) => isArchiveCompanies(value, limit),
         signal,
         { term, limit },
       );

@@ -1,5 +1,6 @@
 """Application helpers for deterministic bounded lexical retrieval."""
 
+import re
 from hashlib import sha256
 from unicodedata import normalize
 from uuid import UUID
@@ -36,11 +37,22 @@ class DenseIndexRelationshipError(ValueError):
     """Raised when an embedding cannot describe its claimed canonical chunk."""
 
 
+_RAISED_DIGITS = re.compile("([⁰¹²³⁴⁵⁶⁷⁸⁹]+)")
+
+
+def normalize_search_unicode(text: str) -> str:
+    """Apply compatibility folding only outside superscript runs."""
+    return "".join(
+        part if index % 2 else normalize("NFKC", part)
+        for index, part in enumerate(_RAISED_DIGITS.split(text))
+    )
+
+
 def normalize_lexical_query(query_text: str) -> str:
     """Normalize Unicode, case, and whitespace without retaining a second raw question."""
 
     validated_query = QUERY_TEXT_ADAPTER.validate_python(query_text)
-    canonical_unicode = normalize("NFKC", validated_query)
+    canonical_unicode = normalize_search_unicode(validated_query)
     collapsed_whitespace = " ".join(canonical_unicode.split())
     return NORMALIZED_QUERY_ADAPTER.validate_python(collapsed_whitespace.casefold())
 

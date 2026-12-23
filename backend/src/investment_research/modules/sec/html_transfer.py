@@ -2,6 +2,7 @@
 
 import json
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from typing import Annotated, Literal, Protocol, Self
 
@@ -9,9 +10,22 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .downloads import SecInvalidOriginalError
 
-MAX_HTML = 4 * 1024 * 1024
-type ParserVersion = Literal["sec-text-v3.5/selectolax-1.0.2"]
-PARSER: ParserVersion = "sec-text-v3.5/selectolax-1.0.2"
+
+@dataclass(frozen=True, slots=True)
+class HtmlLimits:
+    size: int = 4 * 1024 * 1024
+    nodes: int = 100000
+    tables: int = 256
+    cells: int = 20000
+    slots: int = 30000
+    blocks: int = 20000
+    characters: int = 2000000
+
+
+HTML_LIMITS = HtmlLimits()
+MAX_HTML = HTML_LIMITS.size
+type ParserVersion = Literal["sec-text-v3.11/selectolax-1.0.2"]
+PARSER: ParserVersion = "sec-text-v3.11/selectolax-1.0.2"
 type Size = Annotated[int, Field(gt=0, le=MAX_HTML)]
 type Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 _TERMINAL = re.compile(

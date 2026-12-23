@@ -1,12 +1,12 @@
 """Select reported monetary evidence for two explicitly scoped company questions."""
 
 import re
-import unicodedata
 from calendar import month_name
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from investment_research.modules.search.application import normalize_search_unicode
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
@@ -132,7 +132,7 @@ def _metric_scores(body: str, words: tuple[str, ...]) -> Iterable[MetricScore]:
     head_pattern = re.compile(rf"\b{re.escape(words[-1])}\b")
     exact = re.compile(r"\b" + r"\s+".join(map(re.escape, words)) + r"\b")
 
-    for part in _BOUNDARY.split(unicodedata.normalize("NFKC", body)):
+    for part in _BOUNDARY.split(normalize_search_unicode(body)):
         sentence = " ".join(part.casefold().split())
         for anchor in leading.finditer(sentence):
             window = sentence[anchor.start() : anchor.start() + _METRIC_WINDOW]

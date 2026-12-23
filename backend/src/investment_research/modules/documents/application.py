@@ -3,7 +3,7 @@
 import re
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from io import BytesIO
@@ -42,15 +42,14 @@ from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     ProcessingProfile,
     create_captured_processing_run,
+    html_processing_profile,
 )
 from investment_research.modules.processing.contracts import ProcessingJobV1
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
 from investment_research.modules.processing.ports import (
     ProcessingDispatcher,
     ProcessingDispatchError,
     ProcessingOriginal,
 )
-from investment_research.modules.sec.html_extraction import NORMALIZATION, RUN_PARSER
 
 PDF_HEADER_PATTERN: Final = re.compile(rb"%PDF-(?:1\.[0-9]|2\.0)")
 PDF_HEADER_LENGTH: Final = 8
@@ -265,6 +264,7 @@ class CaptureDocumentService:
         max_upload_bytes: int,
         processing_dispatcher: ProcessingDispatcher,
         processing_profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
+        review_sec_notices: bool = False,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
     ) -> None:
@@ -275,6 +275,7 @@ class CaptureDocumentService:
         self._max_upload_bytes = max_upload_bytes
         self._processing_dispatcher = processing_dispatcher
         self._processing_profile = processing_profile
+        self._review_sec_notices = review_sec_notices
         self._clock = clock
         self._identifier_factory = identifier_factory
 
@@ -510,12 +511,8 @@ class CaptureDocumentService:
             document_version_id=document_version_id,
             processing_run_id=processing_run_id,
             created_at=captured_at,
-            profile=replace(
-                self._processing_profile,
-                parser_version=RUN_PARSER,
-                chunker_version=HTML_CHUNKER,
-                chunking_config_version=HTML_CHUNK_CONFIG,
-                parser_config_version=NORMALIZATION,
+            profile=html_processing_profile(
+                self._processing_profile, review_notices=self._review_sec_notices
             )
             if media_type == "text/html"
             else self._processing_profile,
@@ -535,6 +532,20 @@ class CaptureDocumentService:
         )
         with scope as unit_of_work:
             unit_of_work.documents.add_capture(context, document, version, original)
+            if capture_input.company_selection:
+                companies = unit_of_work.companies
+                assigned = companies.resolve_selection(
+                    context, capture_input.company_selection, captured_at
+                )
+                if assigned:
+                    companies.apply_changes(
+                        context,
+                        document_id,
+                        removed=set(),
+                        added={company.company_id for company in assigned},
+                        revision=1,
+                        reviewed_at=captured_at,
+                    )
             unit_of_work.processing.add_run(context, processing_run)
             unit_of_work.outbox.add_processing_event(
                 context,

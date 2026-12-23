@@ -14,8 +14,8 @@ from investment_research.modules.processing.application import (
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
 from investment_research.modules.processing.html_chunking import (
-    HTML_CHUNK_CONFIG,
     HTML_CHUNKER,
+    READABLE_CONFIGS,
     HtmlChunk,
     build_html_chunks,
 )
@@ -24,7 +24,6 @@ from investment_research.modules.processing.persistence import (
     ChunkSetRow,
     ChunkSourceRangeRow,
     ProcessingRunRow,
-    latest_processing_run_order,
 )
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
@@ -76,7 +75,7 @@ def process_claimed_html(
     if summary.status == "REVIEW_REQUIRED":
         return None
     if _publish(owned, context, run.id, indexing_lease=run.lease_id) is None:
-        raise SecSourceUnavailableError
+        return None
     return run.mark_lexical_ready_for_indexing(lease_id=run.lease_id)
 
 
@@ -108,7 +107,7 @@ def _publish(
                 ProcessingRunRow.workspace_id == scope,
                 ProcessingRunRow.document_version_id == version,
             )
-            .order_by(*latest_processing_run_order())
+            .order_by(ProcessingRunRow.created_at.desc(), ProcessingRunRow.id.desc())
             .limit(1)
         )
         if row is None or row.id != run_id:
@@ -116,7 +115,7 @@ def _publish(
         run = row.to_domain()
         if (
             run.chunker_version != HTML_CHUNKER
-            or run.chunking_config_version != HTML_CHUNK_CONFIG
+            or run.chunking_config_version not in READABLE_CONFIGS
             or run.dense_indexing_enabled != (indexing_lease is not None)
             or (
                 indexing_lease is not None
@@ -128,7 +127,9 @@ def _publish(
             )
         ):
             raise SecSourceUnavailableError
-        plans = build_html_chunks(source)
+        plans = build_html_chunks(source, config=run.chunking_config_version)
+        if not plans:
+            return None
         active = db.scalars(
             select(ChunkSetRow)
             .where(
@@ -139,13 +140,28 @@ def _publish(
             )
             .with_for_update()
         ).one_or_none()
+        if row.replaces_run_id is not None:
+            if (
+                indexing_lease is None
+                or active is None
+                or active.processing_run_id != row.replaces_run_id
+            ):
+                raise SecSourceUnavailableError
+            active = db.scalars(
+                select(ChunkSetRow).where(
+                    ChunkSetRow.workspace_id == scope,
+                    ChunkSetRow.document_version_id == version,
+                    ChunkSetRow.processing_run_id == run_id,
+                    ChunkSetRow.is_active.is_(False),
+                )
+            ).one_or_none()
         if run.state == ProcessingState.LEXICAL_READY:
             if (
                 run.lease_id != indexing_lease
                 or active is None
                 or active.processing_run_id != run_id
                 or active.chunker_version != HTML_CHUNKER
-                or active.chunking_config_version != HTML_CHUNK_CONFIG
+                or active.chunking_config_version != run.chunking_config_version
             ):
                 raise SecSourceUnavailableError
             _verify(db, active, plans)
@@ -166,7 +182,7 @@ def _publish(
                 maximum_attempts=policy.maximum_attempts,
             )
         if active is not None:
-            if active.processing_run_id == run_id:
+            if active.processing_run_id == run_id or indexing_lease is not None:
                 raise SecSourceUnavailableError
             active.is_active = False
             db.flush()
@@ -176,9 +192,9 @@ def _publish(
             document_version_id=version,
             processing_run_id=run_id,
             chunker_version=HTML_CHUNKER,
-            chunking_config_version=HTML_CHUNK_CONFIG,
+            chunking_config_version=run.chunking_config_version,
             lexical_config_version=run.lexical_config_version,
-            is_active=True,
+            is_active=row.replaces_run_id is None,
             created_at=now,
         )
         db.add(batch)

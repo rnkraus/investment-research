@@ -200,6 +200,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/documents/companies": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Edit Document Companies
+         * @description Apply one confirmed company change to a versioned selection atomically.
+         */
+        readonly put: operations["edit_document_companies_api_v1_documents_companies_put"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents/deletions": {
         readonly parameters: {
             readonly query?: never;
@@ -378,6 +398,30 @@ export interface paths {
         readonly get: operations["resolve_evidence_span_api_v1_evidence_spans__evidence_span_id__get"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/retry": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Inspect Processing Retry
+         * @description Check current eligibility without submitting work.
+         */
+        readonly get: operations["inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get"];
+        readonly put?: never;
+        /**
+         * Retry Processing
+         * @description Queue the confirmed attempt using archived HTML or previously published chunks.
+         */
+        readonly post: operations["retry_processing_api_v1_processing_runs_by_version__version_id__retry_post"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -662,6 +706,11 @@ export interface components {
              * Format: uuid
              */
             readonly document_version_id: string;
+            /**
+             * Original Available
+             * @default true
+             */
+            readonly original_available: boolean;
             /** Published At */
             readonly published_at: string | null;
             /** Title */
@@ -749,6 +798,11 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            /**
+             * Company Selection
+             * @description JSON-encoded CompanySelection
+             */
+            readonly company_selection?: string | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -791,6 +845,26 @@ export interface components {
             /** Next Cursor */
             readonly next_cursor?: string | null;
         };
+        /** CompanyEditResult */
+        readonly CompanyEditResult: {
+            /** Changed */
+            readonly changed: number;
+        };
+        /** CompanyEditTarget */
+        readonly CompanyEditTarget: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Expected Document Version Id
+             * Format: uuid
+             */
+            readonly expected_document_version_id: string;
+            /** Expected Revision */
+            readonly expected_revision: number;
+        };
         /**
          * CompanyInput
          * @description Accept a display name and optional ticker with server-owned identity and scope.
@@ -800,6 +874,16 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /**
+         * CompanySelection
+         * @description Local groups and explicitly reviewed SEC directory choices in one bounded set.
+         */
+        readonly CompanySelection: {
+            /** Company Ids */
+            readonly company_ids: readonly string[];
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
         };
         /**
          * CompanySummary
@@ -1141,6 +1225,11 @@ export interface components {
              */
             readonly companies: readonly components["schemas"]["CompanySummary"][];
             /**
+             * Company Revision
+             * @default 0
+             */
+            readonly company_revision: number;
+            /**
              * Created At
              * Format: date-time
              */
@@ -1157,6 +1246,8 @@ export interface components {
              * Format: uuid
              */
             readonly document_version_id: string;
+            /** Html Chat Enabled */
+            readonly html_chat_enabled?: true | null;
             /**
              * Language
              * @default en
@@ -1168,6 +1259,8 @@ export interface components {
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
             /** Published At */
             readonly published_at?: string | null;
+            /** Sec Sidebar Title */
+            readonly sec_sidebar_title?: string | null;
             /** Title */
             readonly title: string;
             /** Username */
@@ -1178,6 +1271,11 @@ export interface components {
          * @description One bounded archive page; statuses are snapshots, not retrieval authorization.
          */
         readonly DocumentCatalogPage: {
+            /**
+             * Html Filter Enabled
+             * @default false
+             */
+            readonly html_filter_enabled: boolean;
             /** Items */
             readonly items: readonly components["schemas"]["DocumentCatalogEntry"][];
             readonly next_cursor?: components["schemas"]["DocumentListCursor"] | null;
@@ -1312,6 +1410,8 @@ export interface components {
              * @default null
              */
             readonly available_at: string | null;
+            /** @default null */
+            readonly company_selection: components["schemas"]["CompanySelection"] | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -1351,6 +1451,22 @@ export interface components {
             readonly document_version_id: string;
             /** Username */
             readonly username: string | null;
+        };
+        /**
+         * EditDocumentCompanies
+         * @description Apply a delta, never replace unrelated links with a common snapshot.
+         */
+        readonly EditDocumentCompanies: {
+            /** Company Ids */
+            readonly company_ids: readonly string[];
+            /** Remove Company Id */
+            readonly remove_company_id?: string | null;
+            /** Remove Company Ids */
+            readonly remove_company_ids?: readonly string[];
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
+            /** Targets */
+            readonly targets: readonly components["schemas"]["CompanyEditTarget"][];
         };
         /**
          * ErrorCode
@@ -1541,6 +1657,11 @@ export interface components {
             readonly search_question: string | null;
             readonly topic: components["schemas"]["ResolvedField_str_"];
         };
+        /** HTTPValidationError */
+        readonly HTTPValidationError: {
+            /** Detail */
+            readonly detail?: readonly components["schemas"]["ValidationError"][];
+        };
         /**
          * HealthResponse
          * @description Public health response without dependency or credential details.
@@ -1614,6 +1735,7 @@ export interface components {
             readonly author_name?: string | null;
             /** Available At */
             readonly available_at?: string | null;
+            readonly company_selection?: components["schemas"]["CompanySelection"] | null;
             /** @default earnings_brief */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
@@ -1630,6 +1752,23 @@ export interface components {
             readonly title: string;
             /** Username */
             readonly username?: string | null;
+        };
+        /** ProcessingRecovery */
+        readonly ProcessingRecovery: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Error Summary */
+            readonly error_summary: string | null;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            readonly retry: components["schemas"]["RetryProcessing"] | null;
+            readonly state: components["schemas"]["ProcessingState"];
         };
         /**
          * ProcessingRunResult
@@ -1661,7 +1800,7 @@ export interface components {
          * @description External provider operations attributable to a workspace.
          * @enum {string}
          */
-        readonly ProviderOperationKind: "DOCUMENT_EMBEDDING" | "QUERY_EMBEDDING" | "ARCHIVE_QUERY_EMBEDDING" | "FOLLOW_UP_REWRITE" | "QUERY_PLANNING" | "RERANKING" | "ANSWER_GENERATION" | "STATEMENT_SUPPORT";
+        readonly ProviderOperationKind: "SEC_NOTICE_REVIEW" | "DOCUMENT_EMBEDDING" | "QUERY_EMBEDDING" | "ARCHIVE_QUERY_EMBEDDING" | "FOLLOW_UP_REWRITE" | "QUERY_PLANNING" | "RERANKING" | "ANSWER_GENERATION" | "STATEMENT_SUPPORT";
         /**
          * QueryDecompositionMode
          * @description Control when retrieval asks the query planner for lexical refinements.
@@ -1764,6 +1903,8 @@ export interface components {
             readonly expected_document_version_id: string;
             /** Expected Revision */
             readonly expected_revision: number;
+            /** Sec Groups */
+            readonly sec_groups?: readonly components["schemas"]["ReviewedIssuer"][];
         };
         /**
          * ReplaceDocumentSourceAttribution
@@ -2427,6 +2568,35 @@ export interface components {
          */
         readonly RetrievalUsageStatus: "RECORDED" | "NONE_RECORDED" | "UNAVAILABLE";
         /**
+         * RetryProcessing
+         * @description The client must confirm the specific failed attempt it observed.
+         */
+        readonly RetryProcessing: {
+            /** Action */
+            readonly action?: "reparse_html" | null;
+            /** Attempt */
+            readonly attempt: number;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+        };
+        /**
+         * ReviewedIssuer
+         * @description Allow UUID strings from FastAPI's decoded JSON request bodies.
+         */
+        readonly ReviewedIssuer: {
+            /** Cik */
+            readonly cik: string;
+            /** Company Id */
+            readonly company_id: string | null;
+            /** Name */
+            readonly name: string;
+            /** Ticker */
+            readonly ticker: string | null;
+        };
+        /**
          * ScopeField
          * @description Independently editable groups of explicit research filters.
          * @enum {string}
@@ -2490,6 +2660,19 @@ export interface components {
         readonly UpdateCompanyTickerCommand: {
             /** Ticker */
             readonly ticker: string | null;
+        };
+        /** ValidationError */
+        readonly ValidationError: {
+            /** Context */
+            readonly ctx?: Record<string, never>;
+            /** Input */
+            readonly input?: unknown;
+            /** Location */
+            readonly loc: readonly (string | number)[];
+            /** Message */
+            readonly msg: string;
+            /** Error Type */
+            readonly type: string;
         };
         /**
          * ValidationRule
@@ -2588,6 +2771,7 @@ export interface operations {
         readonly parameters: {
             readonly query?: {
                 readonly q?: string | null;
+                readonly assigned_only?: boolean;
                 readonly page_size?: number;
                 readonly cursor?: string | null;
             };
@@ -3144,7 +3328,7 @@ export interface operations {
                 readonly published_to?: string | null;
                 readonly page_size?: number;
                 readonly document_type?: components["schemas"]["DocumentCategory"] | null;
-                readonly media_type?: components["schemas"]["OriginalMediaType"] | null;
+                readonly media_type?: components["schemas"]["StoredMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
                 readonly after_created_at?: string | null;
                 readonly after_document_id?: string | null;
@@ -3226,6 +3410,75 @@ export interface operations {
             };
             /** @description Unsupported Media Type */
             readonly 415: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly edit_document_companies_api_v1_documents_companies_put: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["EditDocumentCompanies"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["CompanyEditResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            readonly 413: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -3812,6 +4065,72 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly retry_processing_api_v1_processing_runs_by_version__version_id__retry_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["RetryProcessing"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

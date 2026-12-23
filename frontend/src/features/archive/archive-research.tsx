@@ -23,12 +23,14 @@ import {
 } from "@/lib/api/client";
 
 import { useConversations } from "./use-conversations";
+import { documentToolbarButton, inactiveSelection } from "./document-toolbar";
 import { ConversationList } from "./conversation-list";
 import {
   acceptsRestoredDocument,
   archiveScopeReducer,
   archiveScopeView,
   initialArchiveScope,
+  scopeForImportRefresh,
 } from "./archive-scope";
 import { ArchivePassageSearch } from "./archive-passage-search";
 
@@ -39,6 +41,7 @@ import { OriginalViewer } from "./original-viewer";
 import { DocumentInfo } from "./document-info";
 import { ScopeDocuments } from "./scope-documents";
 import { ContextChips, type ContextChip } from "./context-chips";
+import { BulkCompanyEditor } from "./bulk-company-editor";
 import { DocumentCatalogRow } from "./document-catalog-row";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import {
@@ -50,6 +53,7 @@ import { DEFAULT_KEYWORD_STRATEGY } from "./keyword-strategy-select";
 import {
   DOCUMENT_SELECTION_LIMIT,
   isDocumentSelectable,
+  isArchiveOnly,
   documentGroupState,
 } from "./document-selection";
 import { ResearchWorkflow } from "./research-workflow";
@@ -132,6 +136,7 @@ export function ArchiveResearch({
   } | null>(null);
   const [pageData, setPageData] = useState<{
     filters: typeof catalogFilters;
+    htmlEnabled: boolean;
     documents: readonly DocumentCatalogEntry[];
     cursor?: DocumentListCursor | null;
     others?: readonly DocumentCatalogEntry[];
@@ -141,7 +146,27 @@ export function ArchiveResearch({
   // Never apply a new filter's checkmarks to the previous request's rows.
   const currentPage =
     pageData?.filters === catalogFilters ? pageData : undefined;
-  const documents = currentPage?.documents ?? [];
+  // Status changes update the loaded row in place. Keep the open version available
+  // for inspection even after it leaves the filtered research and selection scope.
+  const isOpenVersion = (doc: DocumentCatalogEntry) =>
+    doc.document_id === panel?.id && doc.document_version_id === panel.version;
+  const currentDoc =
+    currentPage?.documents.find(isOpenVersion) ??
+    currentPage?.others?.find(isOpenVersion);
+  const statusFilter = listFilters.processing_state;
+  const { documents, others, outsideStatusFilter } = useMemo(() => {
+    const rows = currentPage?.documents ?? [];
+    const others = currentPage?.others;
+    if (statusFilter == null)
+      return { documents: rows, others, outsideStatusFilter: false };
+    const matchesStatus = (doc: DocumentCatalogEntry) =>
+      (doc.processing?.state ?? "NO_STATUS") === statusFilter;
+    return {
+      documents: rows.filter(matchesStatus),
+      others: others?.filter(matchesStatus),
+      outsideStatusFilter: currentDoc && !matchesStatus(currentDoc),
+    };
+  }, [currentPage, currentDoc, statusFilter]);
   const cursor = currentPage?.cursor;
   function updateRows(
     transform: (
@@ -164,36 +189,52 @@ export function ArchiveResearch({
     hideUnselected,
     includeOthers,
     inScopeIds,
-    visibleDocuments,
+    visibleDocuments: matches,
     canPaginate,
     documentIds,
     focusConflict,
     canAddFocus,
     focusIds,
     deletionDocuments,
-  } = archiveScopeView(scopeState, documents, currentPage?.others);
+  } = archiveScopeView(scopeState, documents, others);
+  const visibleDocuments =
+    currentDoc && outsideStatusFilter ? [...matches, currentDoc] : matches;
   // Finish the filtered result first so membership always comes from the API.
   const loadingOthers = !!currentPage && !cursor && includeOthers;
   const moreOthers = loadingOthers && currentPage.otherCursor !== null;
-  const groups = groupCatalogDocuments(visibleDocuments, companies);
+  const groups = groupCatalogDocuments(visibleDocuments, companies, [
+    ...documents,
+    ...(others ?? []),
+    ...(currentDoc && outsideStatusFilter ? [currentDoc] : []),
+  ]);
+  const companyTargets = documents.filter((doc) =>
+    selectedIds.has(doc.document_id),
+  );
   const showNextPage = (cursor && canPaginate) || moreOthers;
   const [refreshCount, setRefreshCount] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [isResearching, setIsResearching] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [answerResetKey, setAnswerResetKey] = useState(0);
+  const [companyChanges, setCompanyChanges] = useState<number>();
+  useEffect(() => {
+    if (companyChanges === undefined) return;
+    const timeout = setTimeout(() => setCompanyChanges(undefined), 6000);
+    return () => clearTimeout(timeout);
+  }, [companyChanges]);
   const [updatedTitle, setUpdatedTitle] = useState<string>();
   const [failed, setFailed] = useState(false);
   const listFailed = failed || (loadingOthers && currentPage.otherFailed);
-  const catalog = useRef<HTMLElement>(null);
-  const endOfList = useRef<HTMLDivElement>(null);
   const request = useRef<AbortController | null>(null);
   const visitedPages = useRef(new Set<string>());
   const [selectingGroup, setSelectingGroup] = useState(false);
   const controlsLocked = isResearching || isDeleting || selectingGroup;
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const pendingRestore = useEffectEvent(() => scopeState.pending);
+  const previousRefresh = useRef(refreshKey);
+  const pendingRestore = useEffectEvent((fromImport: boolean) =>
+    fromImport ? scopeForImportRefresh(scopeState) : scopeState.pending,
+  );
   const [resetVersion, bumpReset] = useState(0);
   const [canLeaveStream, setCanLeaveStream] = useState(false);
   const chat = useConversations((detail) => {
@@ -229,7 +270,12 @@ export function ArchiveResearch({
     values: Partial<
       Pick<
         DocumentCatalogEntry,
-        "author_name" | "username" | "companies" | "document_type"
+        | "author_name"
+        | "username"
+        | "companies"
+        | "company_revision"
+        | "document_type"
+        | "processing"
       >
     >,
   ) {
@@ -271,7 +317,8 @@ export function ArchiveResearch({
 
   useEffect(() => {
     const controller = new AbortController();
-    const saved = pendingRestore();
+    const saved = pendingRestore(previousRefresh.current !== refreshKey);
+    previousRefresh.current = refreshKey;
     request.current = controller;
     const visited = new Set<string>();
     visitedPages.current = visited;
@@ -283,7 +330,7 @@ export function ArchiveResearch({
       setFailed(false);
       setPageData(undefined);
       setPanel(null);
-      dispatch({ type: "refresh" });
+      dispatch({ type: "refresh", saved });
       try {
         let page = await apiClient.listDocuments(
           undefined,
@@ -330,6 +377,7 @@ export function ArchiveResearch({
           if (saved) dispatch({ type: "loaded", saved, catalog: loaded });
           setPageData({
             filters: catalogFilters,
+            htmlEnabled: page.html_filter_enabled === true,
             documents: loaded,
             cursor: page.next_cursor,
           });
@@ -352,15 +400,18 @@ export function ArchiveResearch({
   }, [refreshKey, refreshCount, catalogFilters]);
 
   function changeCatalogSelection(
-    target: { groupKey: string } | { document: DocumentCatalogEntry },
+    target:
+      | { groupKey: string; companyIds: ReadonlySet<string> }
+      | { document: DocumentCatalogEntry },
     checked: boolean,
   ) {
     if (!checked && "groupKey" in target) {
-      const company = companies.find(
-        (item) => target.groupKey === `company:${item.company_id}`,
+      const active = companies.filter((item) =>
+        target.companyIds.has(item.company_id),
       );
-      if (company) {
-        dispatch({ type: "remove-company", companyId: company.company_id });
+      if (active.length) {
+        for (const company of active)
+          dispatch({ type: "remove-company", companyId: company.company_id });
         return;
       }
     }
@@ -369,7 +420,9 @@ export function ArchiveResearch({
         "document" in target
           ? [target.document]
           : groupCatalogDocuments(all, companies).find(
-              (group) => group.key === target.groupKey,
+              (group) =>
+                group.key === target.groupKey ||
+                [...group.companyIds].some((id) => target.companyIds.has(id)),
             )?.documents;
       if (items) dispatch({ type: "check", items, checked, catalog: all });
     }
@@ -468,45 +521,18 @@ export function ArchiveResearch({
     if (!listFailed) void loadMore();
   });
 
+  // Groups span non-adjacent pages. The bottom of the list may never enter
+  // the viewport while a user is reading an expanded group near the top.
   useEffect(() => {
-    const root = catalog.current;
-    const end = endOfList.current;
-    if (
-      !root ||
-      !end ||
-      !showNextPage ||
-      isLoading ||
-      loadingMore ||
-      listFailed
-    )
-      return;
-    if (moreOthers && currentPage?.otherCursor === undefined) {
+    if (showNextPage && !isLoading && !loadingMore && !listFailed) {
       fetchNextPage();
-      return;
     }
-    let active = true;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (active && entries.some((entry) => entry.isIntersecting)) {
-          active = false;
-          observer.disconnect();
-          fetchNextPage();
-        }
-      },
-      { root, rootMargin: "0px 0px 180px 0px" },
-    );
-    observer.observe(end);
-    return () => {
-      active = false;
-      observer.disconnect();
-    };
   }, [
+    showNextPage,
     currentPage?.otherCursor,
-    moreOthers,
     isLoading,
     loadingMore,
     listFailed,
-    showNextPage,
   ]);
 
   const researchDocumentIds =
@@ -523,13 +549,6 @@ export function ArchiveResearch({
         ? undefined
         : documentIds;
 
-  const currentDoc = (
-    currentPage?.others ? [...documents, ...currentPage.others] : documents
-  ).find(
-    (doc) =>
-      doc.document_id === panel?.id &&
-      doc.document_version_id === panel.version,
-  );
   const isSelected = (doc: DocumentCatalogEntry) =>
     selectedIds.has(doc.document_id);
   const isFocused = (doc: DocumentCatalogEntry) =>
@@ -598,81 +617,100 @@ export function ArchiveResearch({
           {newDocument}
           <section
             aria-labelledby="catalog-heading"
-            ref={catalog}
             data-testid="documents-scroll"
-            className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-5 flex-1"
+            className="min-h-0 overflow-y-auto overscroll-contain scroll-pt-16 px-4 pb-5 flex-1"
           >
-            <div className="relative grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-1">
-              <h2
-                id="catalog-heading"
-                className="text-base font-semibold tracking-tight text-ink"
-              >
-                {archiveCopy.catalog.heading}
-              </h2>
-              <button
-                type="button"
-                disabled={isLoading || controlsLocked}
-                onClick={() => setRefreshCount((current) => current + 1)}
-                aria-label={archiveCopy.catalog.refresh}
-                title={archiveCopy.catalog.refresh}
-                className="grid size-8 place-items-center rounded-lg text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50"
-              >
-                <svg
-                  aria-hidden="true"
-                  width="17"
-                  height="17"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
-                </svg>
-              </button>
-              <DocumentDeletionPanel
-                documents={deletionDocuments}
-                disabled={
-                  isLoading || failed || isResearching || selectingGroup
-                }
-                onBusyChange={setIsDeleting}
-                onArchiveChanged={() => {
-                  // Purging opens a blank chat and reloads the catalog. Never widen
-                  // the deleted selection to an archive-wide search implicitly.
-                  chat.purge();
-                  dispatch({ type: "scope", scope: "SELECTED" });
-                }}
-              />
-            </div>
-            <div className="mt-2 flex items-center gap-2 whitespace-nowrap text-xs leading-5">
-              {(selection.scope === "SELECTED" || filterSelection) && (
-                <button
-                  type="button"
-                  disabled={
-                    controlsLocked || displayedSelection.documents.length === 0
-                  }
-                  onClick={() => dispatch({ type: "clear-selection" })}
-                  className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle"
-                >
-                  {archiveCopy.catalog.clearSelection}
-                </button>
+            <DocumentDeletionPanel
+              documents={deletionDocuments}
+              disabled={isLoading || failed || isResearching || selectingGroup}
+              onBusyChange={setIsDeleting}
+              onArchiveChanged={() => {
+                // Purging opens a blank chat and reloads the catalog. Never widen
+                // the deleted selection to an archive-wide search implicitly.
+                chat.purge();
+                dispatch({ type: "scope", scope: "SELECTED" });
+              }}
+              toolbar={(deleteButton) => (
+                <div className="sticky top-0 z-20 grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1 bg-surface">
+                  <h2
+                    id="catalog-heading"
+                    className="text-base font-semibold tracking-tight text-ink"
+                  >
+                    {archiveCopy.catalog.heading}
+                  </h2>
+                  <button
+                    type="button"
+                    disabled={isLoading || controlsLocked}
+                    onClick={() => setRefreshCount((current) => current + 1)}
+                    aria-label={archiveCopy.catalog.refresh}
+                    title={archiveCopy.catalog.refresh}
+                    className={documentToolbarButton}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      width="17"
+                      height="17"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
+                    </svg>
+                  </button>
+                  <BulkCompanyEditor
+                    documents={companyTargets}
+                    disabled={
+                      controlsLocked ||
+                      isLoading ||
+                      loadingMore ||
+                      listFailed ||
+                      !!showNextPage
+                    }
+                    onSaved={(changed) => {
+                      setUpdatedTitle(undefined);
+                      setCompanyChanges(changed);
+                      dispatch({
+                        type: "refresh",
+                        saved: scopeForImportRefresh(scopeState),
+                      });
+                      setRefreshCount((current) => current + 1);
+                    }}
+                  />
+                  {deleteButton}
+
+                  <div className="col-span-full mt-2 flex items-center gap-2 whitespace-nowrap text-xs leading-5">
+                    <button
+                      type="button"
+                      disabled={
+                        controlsLocked ||
+                        displayedSelection.documents.length === 0
+                      }
+                      onClick={() => dispatch({ type: "clear-selection" })}
+                      className={`font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent disabled:text-subtle disabled:no-underline disabled:cursor-not-allowed ${inactiveSelection}`}
+                    >
+                      {archiveCopy.catalog.clearSelection}
+                    </button>
+                    <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
+                      <input
+                        type="checkbox"
+                        className="size-4 accent-accent"
+                        checked={hideUnselected}
+                        onChange={(event) =>
+                          dispatch({
+                            type: "visibility",
+                            hide: event.currentTarget.checked,
+                          })
+                        }
+                      />
+                      {archiveCopy.catalog.hideUnselected}
+                    </label>
+                  </div>
+                </div>
               )}
-              <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-accent"
-                  checked={hideUnselected}
-                  onChange={(event) =>
-                    dispatch({
-                      type: "visibility",
-                      hide: event.currentTarget.checked,
-                    })
-                  }
-                />
-                {archiveCopy.catalog.hideUnselected}
-              </label>
-            </div>
+            />
             <fieldset className="min-w-0 w-full" disabled={controlsLocked}>
               <legend className="sr-only">{archiveCopy.catalog.heading}</legend>
 
@@ -710,7 +748,10 @@ export function ArchiveResearch({
                           onChange={(event) => {
                             const checked = event.currentTarget.checked;
                             changeCatalogSelection(
-                              { groupKey: group.key },
+                              {
+                                groupKey: group.key,
+                                companyIds: group.companyIds,
+                              },
                               checked,
                             );
                           }}
@@ -740,6 +781,7 @@ export function ArchiveResearch({
                             {group.documents.map((document) => {
                               return (
                                 <DocumentCatalogRow
+                                  ticker={group.ticker}
                                   key={document.document_id}
                                   document={document}
                                   active={currentDoc === document}
@@ -782,13 +824,15 @@ export function ArchiveResearch({
                     );
                   })}
                 </div>
-                {showNextPage && (
-                  <div ref={endOfList} aria-hidden="true" className="h-px" />
-                )}
               </div>
             </fieldset>
 
             <div aria-live="polite" className="mt-3 text-sm text-muted">
+              {companyChanges !== undefined && !isLoading && (
+                <p className="text-success">
+                  Documents updated: {companyChanges}
+                </p>
+              )}
               {updatedTitle && !isLoading && (
                 <p className="wrap-anywhere text-success">
                   {archiveCopy.catalog.documentUpdated} {updatedTitle}
@@ -880,21 +924,24 @@ export function ArchiveResearch({
                   <h2 className="min-w-0 flex-1 wrap-anywhere text-lg font-semibold">
                     {currentDoc.title}
                   </h2>
-                  <button
-                    className="text-sm text-accent"
-                    type="button"
-                    onClick={() =>
-                      setPanel({
-                        id: currentDoc.document_id,
-                        version: currentDoc.document_version_id,
-                        action: panel?.action === "edit" ? "original" : "edit",
-                      })
-                    }
-                  >
-                    {panel?.action === "edit"
-                      ? "Open original"
-                      : "Edit document info"}
-                  </button>
+                  {currentDoc.original_url !== null && (
+                    <button
+                      className="text-sm text-accent"
+                      type="button"
+                      onClick={() =>
+                        setPanel({
+                          id: currentDoc.document_id,
+                          version: currentDoc.document_version_id,
+                          action:
+                            panel?.action === "edit" ? "original" : "edit",
+                        })
+                      }
+                    >
+                      {panel?.action === "edit"
+                        ? "Open original"
+                        : "Edit document info"}
+                    </button>
+                  )}
                   <button
                     type="button"
                     aria-label="Close document"
@@ -904,7 +951,8 @@ export function ArchiveResearch({
                     ×
                   </button>
                 </header>
-                {panel?.action === "original" ? (
+                {panel?.action === "original" &&
+                currentDoc.original_url !== null ? (
                   <OriginalViewer
                     embedded
                     documentId={currentDoc.document_id}
@@ -913,6 +961,9 @@ export function ArchiveResearch({
                 ) : (
                   <DocumentInfo
                     document={currentDoc}
+                    onProcessingChanged={(processing) =>
+                      updateDocument(currentDoc, { processing })
+                    }
                     onCategorySaved={(documentType) => {
                       if (listFilters.document_type != null) {
                         setRefreshCount((current) => current + 1);
@@ -933,7 +984,7 @@ export function ArchiveResearch({
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}
-                    onAssignmentsSaved={(assignments) => {
+                    onAssignmentsSaved={(assignments, company_revision) => {
                       if (
                         companies.length > 0 &&
                         !assignments.some((assigned) =>
@@ -944,7 +995,10 @@ export function ArchiveResearch({
                       ) {
                         setRefreshCount((current) => current + 1);
                       } else {
-                        updateDocument(currentDoc, { companies: assignments });
+                        updateDocument(currentDoc, {
+                          companies: assignments,
+                          company_revision,
+                        });
                       }
                       setUpdatedTitle(currentDoc.title);
                     }}
@@ -1062,6 +1116,8 @@ export function ArchiveResearch({
                 )}
                 {notice === "reset" ? (
                   <p>{archiveCopy.catalog.selectionReset}</p>
+                ) : selection.documents.some(isArchiveOnly) ? (
+                  <p>{archiveCopy.catalog.htmlSelection}</p>
                 ) : documentIds === undefined ? (
                   <p>{archiveCopy.catalog.selectionRequired}</p>
                 ) : null}
@@ -1071,6 +1127,7 @@ export function ArchiveResearch({
           <div className="grid grid-cols-1 gap-4 py-5">
             <DocumentListFilterControls
               filters={listFilters}
+              htmlEnabled={!!currentPage?.htmlEnabled}
               disabled={controlsLocked}
               onChange={changeListFilters}
             />

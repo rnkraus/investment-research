@@ -1,6 +1,13 @@
+import type { components } from "./generated/schema";
 import { conversationApi, type Admission } from "./conversations.ts";
 import { secApi } from "./sec.ts";
+export {
+  joinPages,
+  type ReadingPage,
+  type ReadingSource,
+} from "./sec-reading.ts";
 export type { SecSchema } from "./sec.ts";
+export { countKeys as secImportCountKeys } from "./sec-guards.ts";
 import {
   type CompanySummary,
   type CompanyCatalogPage,
@@ -120,6 +127,21 @@ export {
   requireLocalSourcePath,
 } from "./transport.ts";
 
+export type ProcessingRecovery = components["schemas"]["ProcessingRecovery"];
+type RetryCommand = components["schemas"]["RetryProcessing"];
+
+function validCommand(value: unknown): value is RetryCommand {
+  return (
+    isRecord(value) &&
+    isUuid(value.processing_run_id) &&
+    (value.action == null || value.action === "reparse_html") &&
+    typeof value.attempt === "number" &&
+    Number.isSafeInteger(value.attempt) &&
+    value.attempt >= 1 &&
+    value.attempt < 3
+  );
+}
+
 const RESEARCH_TOTAL_TIMEOUT_MS = 10 * 60_000;
 const CAPTURE_TIMEOUT_MESSAGE =
   "The upload timed out. The document may have been saved. Refresh the document list before retrying.";
@@ -153,6 +175,7 @@ export function createApiClient(
     async listCompanies(
       query: string,
       cursor?: string,
+      assignedOnly = true,
     ): Promise<CompanyCatalogPage> {
       if (cursor !== undefined && !isCompanyCursor(cursor)) {
         throw new ApiProtocolError();
@@ -160,6 +183,7 @@ export function createApiClient(
       const params = new URLSearchParams({
         q: query,
         page_size: String(COMPANY_PAGE_SIZE),
+        assigned_only: String(assignedOnly),
       });
       if (cursor !== undefined) params.set("cursor", cursor);
       const page = await requestJson(
@@ -257,6 +281,25 @@ export function createApiClient(
       return attribution;
     },
 
+    async editDocumentCompanies(
+      command: components["schemas"]["EditDocumentCompanies"],
+    ) {
+      return requestJson(
+        fetchImplementation,
+        "/api/v1/documents/companies",
+        (value): value is components["schemas"]["CompanyEditResult"] =>
+          isRecord(value) &&
+          Number.isSafeInteger(value.changed) &&
+          Number(value.changed) >= 0 &&
+          Number(value.changed) <= command.targets.length,
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(command),
+        },
+      );
+    },
+
     async getDocumentCompanies(
       documentId: string,
       signal?: AbortSignal,
@@ -289,13 +332,28 @@ export function createApiClient(
       const expectedIds = new Set(
         command.company_ids.map((id) => id.toLowerCase()),
       );
+      const groups = command.sec_groups ?? [];
+      for (const group of groups)
+        if (group.company_id) expectedIds.add(group.company_id.toLowerCase());
+      const created = groups.filter((group) => !group.company_id);
       if (
         assignment.document_id !== documentId.toLowerCase() ||
         assignment.document_version_id !==
           command.expected_document_version_id.toLowerCase() ||
-        assignment.companies.length !== expectedIds.size ||
-        assignment.companies.some(
-          (company) => !expectedIds.has(company.company_id),
+        assignment.companies.length !== expectedIds.size + created.length ||
+        [...expectedIds].some(
+          (id) => !assignment.companies.some((c) => c.company_id === id),
+        ) ||
+        groups.some(
+          (group) =>
+            !assignment.companies.some(
+              (company) =>
+                (group.company_id
+                  ? company.company_id === group.company_id
+                  : !expectedIds.has(company.company_id)) &&
+                company.name === group.name &&
+                (company.ticker ?? null) === (group.ticker ?? null),
+            ),
         )
       ) {
         throw new ApiProtocolError();
@@ -471,6 +529,8 @@ export function createApiClient(
     ): Promise<DocumentAccepted> {
       const body = new FormData();
       body.set("file", input.file);
+      if (input.companySelection)
+        body.set("company_selection", JSON.stringify(input.companySelection));
       body.set("title", input.title);
       body.set("language", input.language ?? "en");
       if (input.documentType !== undefined) {
@@ -515,6 +575,58 @@ export function createApiClient(
         },
         EXTENDED_TIMEOUT_MS,
         CAPTURE_TIMEOUT_MESSAGE,
+      );
+    },
+
+    async processingRecovery(
+      versionId: string,
+      command: RetryCommand | null,
+      signal?: AbortSignal,
+    ): Promise<ProcessingRecovery> {
+      if (!isUuid(versionId) || (command !== null && !validCommand(command))) {
+        throw new ApiProtocolError();
+      }
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/processing-runs/by-version/${versionId}/retry`,
+        (value): value is ProcessingRecovery => {
+          if (
+            !isProcessingRunResult(value) ||
+            !("retry" in value) ||
+            value.document_version_id !== versionId ||
+            (value.state === "FAILED"
+              ? typeof value.error_summary !== "string"
+              : value.error_summary !== null)
+          )
+            return false;
+          if (command)
+            return (
+              value.retry === null &&
+              (command.action === "reparse_html"
+                ? value.state === "CAPTURED" &&
+                  value.processing_run_id !== command.processing_run_id
+                : value.state === "INDEXING" &&
+                  value.processing_run_id === command.processing_run_id)
+            );
+          return (
+            value.retry === null ||
+            (value.state === "FAILED" &&
+              validCommand(value.retry) &&
+              value.retry.processing_run_id === value.processing_run_id)
+          );
+        },
+        command
+          ? {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                processing_run_id: command.processing_run_id,
+                attempt: command.attempt,
+                ...(command.action ? { action: command.action } : {}),
+              }),
+              signal,
+            }
+          : { signal },
       );
     },
 

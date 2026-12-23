@@ -52,6 +52,7 @@ PublicUsageAmount = Annotated[int, Field(strict=True, ge=0, le=9_007_199_254_740
 class ProviderOperationKind(StrEnum):
     """External provider operations attributable to a workspace."""
 
+    SEC_NOTICE_REVIEW = "SEC_NOTICE_REVIEW"
     DOCUMENT_EMBEDDING = "DOCUMENT_EMBEDDING"
     QUERY_EMBEDDING = "QUERY_EMBEDDING"
     ARCHIVE_QUERY_EMBEDDING = "ARCHIVE_QUERY_EMBEDDING"
@@ -234,6 +235,12 @@ class ProviderOperation(BaseModel):
         elif has_research_request == has_processing_run:
             raise ValueError("exactly one of research_request_id or processing_run_id is required")
 
+        if (
+            self.operation is ProviderOperationKind.SEC_NOTICE_REVIEW
+            and not self.owner_deleted
+            and not has_processing_run
+        ):
+            raise ValueError("SEC notice review requires processing_run_id")
         research_operations = {
             ProviderOperationKind.QUERY_EMBEDDING,
             ProviderOperationKind.QUERY_PLANNING,

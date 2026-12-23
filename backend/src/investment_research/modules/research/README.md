@@ -438,9 +438,10 @@ behavior remains the default. The versioned design and remaining comparison/adop
 [M1.5 Step 2 contract](../../../../../docs/13-m1-5-rag-quality-plan.md#step-2-contract--citable-units-v1).
 
 `CitableUnitSource` pairs one selected `CanonicalCandidateSource` with its independently loaded
-`StructureBlock`. It verifies the complete block mapping, including exact text and media locator.
-The caller must already have canonically qualified the source; this pair does not prove current
-eligibility or authorization.
+`StructureBlock`. PDF and pasted text require equality with that block. For local SEC
+chat the reader verifies the extraction manifest and returns the first block plus ordered
+members from the same processing run. [ADR-0025](../../../../../docs/adr/0025-sec-html-chunk-mapping.md)
+defines the exact mappings. The caller must qualify every candidate before building the catalog.
 
 `build_citable_unit_catalog` requires the trusted `WorkspaceContext`, research-request UUID, and
 those pairs. It preserves the existing 8-source/24,000-code-point budget, splits unchanged block
@@ -454,8 +455,9 @@ sentence recognition. Overflow is rejected rather than silently dropping evidenc
 Each unit has a canonical key identifying its workspace, immutable version, block, exact range,
 and policy. UUIDv5 derives a reproducible request-scoped internal ID from that key. Repeated wording
 at different offsets gets distinct IDs; the same block found by both lanes is offered once with
-the first candidate's provenance. Unknown future partial/multi-block mappings are not assumed to
-start at zero.
+the first candidate's provenance. For HTML, the key includes a versioned candidate and member
+identity. Unit keys use block-relative coordinates. The transport preserves separators between
+blocks as context. Only an exact range inside one member can resolve to a citation.
 
 `resolve_citable_unit_ids` accepts distinct IDs for the current workspace/request up to the
 configured per-statement limit (default five, maximum ten) and

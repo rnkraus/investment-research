@@ -1075,12 +1075,54 @@ test("SEC saved and temporary citations keep markup inert and highlight the exac
   await expect(link).toHaveAttribute("href", path);
   await link.click();
   const excerpt = page.getByRole("article", { name: "SEC filing excerpt" });
+  await page.route("**/evidence-spans/" + span + "/reading", (route) =>
+    route.fulfill({
+      json: {
+        document_version_id: source.citation.document_version_id,
+        processing_run_id: id(53),
+        page: 0,
+        pages: 1,
+        published_blocks: 3,
+        previous_ordinal: -1,
+        withheld_blocks: 1,
+        omitted_images: 2,
+        parser: "sec-text-v3.10",
+        blocks: [
+          {
+            ...block,
+            ordinal: 0,
+            cell: null,
+            text: "Heading",
+            kind: "HEADING",
+          },
+          { ...block, cell: null },
+          { ...source.after, cell: [1, 1, 1] },
+        ],
+      },
+    }),
+  );
   async function checkExcerpt() {
     const mark = excerpt.getByTestId("source-highlight");
     await expect(mark).toHaveText(exact);
     expect(await mark.evaluate((el) => el.previousSibling?.textContent)).toBe(
       prefix,
     );
+    await excerpt.getByRole("button", { name: "Open reading view" }).click();
+    const reader = page.getByRole("dialog", { name: "SEC reading view" });
+    await expect(reader.locator("mark")).toHaveText(exact);
+    expect(
+      await reader
+        .locator("mark")
+        .evaluate((el) => el.previousSibling?.textContent),
+    ).toBe(prefix);
+    await expect(
+      reader.locator("a,img,script,iframe,style,object,embed"),
+    ).toHaveCount(0);
+    await reader.getByRole("searchbox").fill("Heading");
+    await expect(reader.locator("mark")).toHaveText("Heading");
+    await reader.getByRole("button", { name: "Jump to citation" }).click();
+    await expect(reader.locator("mark")).toHaveText(exact);
+    await reader.getByRole("button", { name: "Close reading view" }).click();
     await expect(excerpt).toContainText(markup);
     await expect(excerpt).toContainText(neighbor);
     await expect(excerpt).toContainText("Text omitted here");

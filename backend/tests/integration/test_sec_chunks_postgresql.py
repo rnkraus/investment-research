@@ -203,3 +203,39 @@ def test_mapping_migration(
     with pytest.raises(IntegrityError):
         command.downgrade(config, "0038_html_evidence")
     assert publish_html_chunks(service, context, capture.processing_run_id) == key
+
+
+def test_footer_kept_across_reading_pages_but_not_in_index(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
+    from investment_research.infrastructure.evidence import sec_reading
+    from investment_research.modules.sec.persistence import SecHtmlExtractionRow
+
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "footer")
+    service = SecHtmlExtractionService(create_session_factory(engine), storage, RestrictedParser())
+    run = capture.processing_run_id
+    service.extract(context, run)
+    batch = publish_html_chunks(service, context, run)
+    assert batch
+    monkeypatch.setattr(sec_reading, "PAGE_SIZE", 2)
+    with Session(engine) as db:
+        chunks = db.scalars(
+            select(ChunkRow.text).where(ChunkRow.chunk_set_id == batch).order_by(ChunkRow.ordinal)
+        ).all()
+        assert chunks == ["Revenue & profit", "12%"]
+        record = db.get(SecHtmlExtractionRow, (context.workspace_id, run))
+        assert record
+        summary = ExtractionSummary.from_record(record)
+        assert [entry["section_v4"] for entry in record.block_manifest] == [
+            None,
+            "about",
+            "about",
+            None,
+        ]
+        pages = [sec_reading.read_page(db, record, summary, i) for i in range(2)]
+        assert [page.standard_ordinals for page in pages] == [frozenset({1}), frozenset({2})]
+        assert [
+            b.text for page in pages for b in page.blocks if b.ordinal in page.standard_ordinals
+        ] == ["About Example", "Example develops systems."]

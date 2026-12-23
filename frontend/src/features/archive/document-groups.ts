@@ -5,24 +5,94 @@ import { formatSourceAttribution } from "./source-attribution.ts";
 
 export const OTHER_DOCUMENT_GROUP = "other";
 
+function companyName(name: string) {
+  const clean = name.trim().replace(/\s+/gu, " ");
+  return (
+    clean.replace(
+      /(?:[,\s]+(?:incorporated|inc|corp(?:oration)?|limited|ltd|p\.?l\.?c|l\.?l\.?c|n\.?v|s\.?a|ag|se|gmbh)\.?)+$/iu,
+      "",
+    ) || clean
+  );
+}
+
+// Resolve ticker-only labels for display. Never merge two named issuers by ticker.
+function companyLabels(catalog: readonly DocumentCatalogEntry[]) {
+  const named = new Map<string, CompanySummary | null>();
+  for (const document of catalog) {
+    for (const company of document.companies ?? []) {
+      const ticker = company.ticker?.toUpperCase();
+      if (!ticker || companyName(company.name).toUpperCase() === ticker)
+        continue;
+      const previous = named.get(ticker);
+      named.set(
+        ticker,
+        previous === undefined || previous?.company_id === company.company_id
+          ? company
+          : null,
+      );
+    }
+  }
+  return (company: CompanySummary) => {
+    const short = companyName(company.name);
+    const symbol = company.ticker?.toUpperCase();
+    const alias = symbol
+      ? short.toUpperCase() === symbol
+      : short === short.toUpperCase();
+    const issuer = (alias && named.get(short.toUpperCase())) || company;
+    const ticker = issuer.ticker?.toUpperCase() || null;
+    const name = companyName(issuer.name);
+    const formatted = name
+      .toLowerCase()
+      .replace(/(^|[\s-])\p{L}/gu, (part) => part.toUpperCase());
+    const label = ticker
+      ? name.toUpperCase() === ticker
+        ? ticker
+        : formatted + " (" + ticker + ")"
+      : formatted;
+    return { key: "company:" + issuer.company_id, label, ticker };
+  };
+}
+
 export function groupCatalogDocuments(
   documents: readonly DocumentCatalogEntry[],
   activeCompanies: readonly CompanySummary[] = [],
+  catalog: readonly DocumentCatalogEntry[] = documents,
 ) {
+  const describe = companyLabels(catalog);
   const activeIds = new Set(
     activeCompanies.map((company) => company.company_id),
   );
   const groups = new Map<
     string,
-    { key: string; label: string; documents: DocumentCatalogEntry[] }
+    {
+      key: string;
+      label: string;
+      ticker: string | null;
+      companyIds: Set<string>;
+      documents: DocumentCatalogEntry[];
+    }
   >();
 
-  function append(key: string, label: string, document: DocumentCatalogEntry) {
+  function append(
+    key: string,
+    label: string,
+    document: DocumentCatalogEntry,
+    ticker: string | null = null,
+    companyId?: string,
+  ) {
     const group = groups.get(key);
     if (group === undefined) {
-      groups.set(key, { key, label, documents: [document] });
+      groups.set(key, {
+        key,
+        label,
+        ticker,
+        companyIds: new Set(companyId ? [companyId] : []),
+        documents: [document],
+      });
     } else {
-      group.documents.push(document);
+      if (companyId) group.companyIds.add(companyId);
+      if (group.documents.at(-1)?.document_id !== document.document_id)
+        group.documents.push(document);
       if (
         key.startsWith("username:") &&
         group.label.startsWith("@") &&
@@ -41,10 +111,8 @@ export function groupCatalogDocuments(
         activeIds.has(company.company_id),
       );
       for (const company of matching.length ? matching : companies) {
-        const label = company.ticker
-          ? `${company.name} (${company.ticker})`
-          : company.name;
-        append(`company:${company.company_id}`, label, document);
+        const { key, label, ticker } = describe(company);
+        append(key, label, document, ticker, company.company_id);
       }
     } else {
       const label = formatSourceAttribution(document);

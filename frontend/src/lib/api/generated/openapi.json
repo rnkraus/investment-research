@@ -249,6 +249,11 @@
             "title": "Document Version Id",
             "type": "string"
           },
+          "original_available": {
+            "default": true,
+            "title": "Original Available",
+            "type": "boolean"
+          },
           "published_at": {
             "anyOf": [
               {
@@ -552,6 +557,19 @@
             ],
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "maxLength": 32768,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "JSON-encoded CompanySelection",
+            "title": "Company Selection"
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -680,6 +698,49 @@
         "title": "CompanyCatalogPage",
         "type": "object"
       },
+      "CompanyEditResult": {
+        "properties": {
+          "changed": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Changed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "changed"
+        ],
+        "title": "CompanyEditResult",
+        "type": "object"
+      },
+      "CompanyEditTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "expected_document_version_id": {
+            "format": "uuid",
+            "title": "Expected Document Version Id",
+            "type": "string"
+          },
+          "expected_revision": {
+            "maximum": 9.223372036854776e+18,
+            "minimum": 0.0,
+            "title": "Expected Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_id",
+          "expected_document_version_id",
+          "expected_revision"
+        ],
+        "title": "CompanyEditTarget",
+        "type": "object"
+      },
       "CompanyInput": {
         "additionalProperties": false,
         "description": "Accept a display name and optional ticker with server-owned identity and scope.",
@@ -709,6 +770,34 @@
           "name"
         ],
         "title": "CompanyInput",
+        "type": "object"
+      },
+      "CompanySelection": {
+        "additionalProperties": false,
+        "description": "Local groups and explicitly reviewed SEC directory choices in one bounded set.",
+        "properties": {
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_ids"
+        ],
+        "title": "CompanySelection",
         "type": "object"
       },
       "CompanySummary": {
@@ -1479,6 +1568,12 @@
             "title": "Companies",
             "type": "array"
           },
+          "company_revision": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Company Revision",
+            "type": "integer"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -1500,6 +1595,18 @@
             "format": "uuid",
             "title": "Document Version Id",
             "type": "string"
+          },
+          "html_chat_enabled": {
+            "anyOf": [
+              {
+                "const": true,
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Chat Enabled"
           },
           "language": {
             "default": "en",
@@ -1543,6 +1650,19 @@
             ],
             "title": "Published At"
           },
+          "sec_sidebar_title": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sec Sidebar Title"
+          },
           "title": {
             "maxLength": 300,
             "minLength": 1,
@@ -1581,6 +1701,11 @@
         "additionalProperties": false,
         "description": "One bounded archive page; statuses are snapshots, not retrieval authorization.",
         "properties": {
+          "html_filter_enabled": {
+            "default": false,
+            "title": "Html Filter Enabled",
+            "type": "boolean"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DocumentCatalogEntry"
@@ -1853,6 +1978,17 @@
             "default": null,
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanySelection"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -1950,6 +2086,65 @@
           "document_id"
         ],
         "title": "DocumentSourceAttribution",
+        "type": "object"
+      },
+      "EditDocumentCompanies": {
+        "additionalProperties": false,
+        "description": "Apply a delta, never replace unrelated links with a common snapshot.",
+        "properties": {
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Company Ids",
+            "type": "array"
+          },
+          "remove_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Company Id"
+          },
+          "remove_company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 500,
+            "title": "Remove Company Ids",
+            "type": "array"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyEditTarget"
+            },
+            "maxItems": 100,
+            "minItems": 1,
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_ids",
+          "targets"
+        ],
+        "title": "EditDocumentCompanies",
         "type": "object"
       },
       "ErrorCode": {
@@ -2417,6 +2612,19 @@
         "title": "FollowUpResolution",
         "type": "object"
       },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
       "HealthResponse": {
         "description": "Public health response without dependency or credential details.",
         "properties": {
@@ -2647,6 +2855,16 @@
             ],
             "title": "Available At"
           },
+          "company_selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanySelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
             "default": "earnings_brief"
@@ -2698,6 +2916,53 @@
           "text"
         ],
         "title": "PastedTextDocumentInput",
+        "type": "object"
+      },
+      "ProcessingRecovery": {
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "error_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Summary"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "retry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RetryProcessing"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProcessingState"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "state",
+          "error_summary",
+          "retry"
+        ],
+        "title": "ProcessingRecovery",
         "type": "object"
       },
       "ProcessingRunResult": {
@@ -2755,6 +3020,7 @@
       "ProviderOperationKind": {
         "description": "External provider operations attributable to a workspace.",
         "enum": [
+          "SEC_NOTICE_REVIEW",
           "DOCUMENT_EMBEDDING",
           "QUERY_EMBEDDING",
           "ARCHIVE_QUERY_EMBEDDING",
@@ -2993,12 +3259,20 @@
             "minimum": 0.0,
             "title": "Expected Revision",
             "type": "integer"
+          },
+          "sec_groups": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedIssuer"
+            },
+            "maxItems": 20,
+            "title": "Sec Groups",
+            "type": "array"
           }
         },
         "required": [
+          "company_ids",
           "expected_document_version_id",
-          "expected_revision",
-          "company_ids"
+          "expected_revision"
         ],
         "title": "ReplaceDocumentCompaniesCommand",
         "type": "object"
@@ -4577,6 +4851,91 @@
         "title": "RetrievalUsageStatus",
         "type": "string"
       },
+      "RetryProcessing": {
+        "additionalProperties": false,
+        "description": "The client must confirm the specific failed attempt it observed.",
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "const": "reparse_html",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "attempt": {
+            "exclusiveMaximum": 3.0,
+            "minimum": 1.0,
+            "title": "Attempt",
+            "type": "integer"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "processing_run_id",
+          "attempt"
+        ],
+        "title": "RetryProcessing",
+        "type": "object"
+      },
+      "ReviewedIssuer": {
+        "additionalProperties": false,
+        "description": "Allow UUID strings from FastAPI's decoded JSON request bodies.",
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[A-Z0-9][A-Z0-9.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "cik",
+          "company_id",
+          "name",
+          "ticker"
+        ],
+        "title": "ReviewedIssuer",
+        "type": "object"
+      },
       "ScopeField": {
         "description": "Independently editable groups of explicit research filters.",
         "enum": [
@@ -4770,6 +5129,46 @@
         "title": "UpdateCompanyTickerCommand",
         "type": "object"
       },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      },
       "ValidationRule": {
         "description": "Server-side evidence rules recorded by the M0.0 validator.",
         "enum": [
@@ -4927,6 +5326,16 @@
                 }
               ],
               "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "assigned_only",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Assigned Only",
+              "type": "boolean"
             }
           },
           {
@@ -5843,7 +6252,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/OriginalMediaType"
+                  "$ref": "#/components/schemas/StoredMediaType"
                 },
                 {
                   "type": "null"
@@ -6020,6 +6429,88 @@
           }
         },
         "summary": "Capture Document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/companies": {
+      "put": {
+        "description": "Apply one confirmed company change to a versioned selection atomically.",
+        "operationId": "edit_document_companies_api_v1_documents_companies_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditDocumentCompanies"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyEditResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Edit Document Companies",
         "tags": [
           "documents"
         ]
@@ -6790,6 +7281,102 @@
         "summary": "Resolve Evidence Span",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/retry": {
+      "get": {
+        "description": "Check current eligibility without submitting work.",
+        "operationId": "inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingRecovery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect Processing Retry",
+        "tags": [
+          "processing"
+        ]
+      },
+      "post": {
+        "description": "Queue the confirmed attempt using archived HTML or previously published chunks.",
+        "operationId": "retry_processing_api_v1_processing_runs_by_version__version_id__retry_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetryProcessing"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProcessingRecovery"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Retry Processing",
+        "tags": [
+          "processing"
         ]
       }
     },

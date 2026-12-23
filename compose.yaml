@@ -1,7 +1,7 @@
 name: investment-research-m0-0
 
 x-seaweedfs-service: &seaweedfs-service
-  image: investment-research-seaweedfs:4.47
+  # Each service owns its tag because Compose embeds the service name at build time.
   build:
     context: .
     dockerfile: docker/seaweedfs/Dockerfile
@@ -147,7 +147,7 @@ services:
 
   scheduler:
     <<: *backend-runtime
-    image: investment-research-backend-worker:local
+    image: investment-research-backend-scheduler:local
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -357,6 +357,7 @@ services:
 
   seaweedfs-master:
     <<: *seaweedfs-service
+    image: investment-research-seaweedfs-master:4.47
     command:
       - master
       - -ip=seaweedfs-master
@@ -379,6 +380,7 @@ services:
 
   seaweedfs-volume:
     <<: *seaweedfs-service
+    image: investment-research-seaweedfs-volume:4.47
     command:
       - volume
       - -master=seaweedfs-master:9333
@@ -406,6 +408,7 @@ services:
 
   seaweedfs-filer:
     <<: *seaweedfs-service
+    image: investment-research-seaweedfs-filer:4.47
     command:
       - filer
       - -master=seaweedfs-master:9333
@@ -435,6 +438,7 @@ services:
 
   seaweedfs-s3:
     <<: *seaweedfs-service
+    image: investment-research-seaweedfs-s3:4.47
     read_only: false
     entrypoint:
       - /usr/local/bin/start-seaweedfs-s3

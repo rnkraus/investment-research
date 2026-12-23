@@ -26,13 +26,56 @@ _ZERO = re.compile(r"[+-]?(?:0+(?:\.0*)?|\.0+)(?:%|[a-z]+)?")
 _ALPHA = re.compile(r"[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?%?", re.ASCII)
 _COMMENTS = re.compile(r"/\*.*?\*/", re.S)
 _IMPORTANT = re.compile(r"!\s*important\s*$")
-_TRACKED = {"visibility", "display", "opacity", "font-size", "color"}
+_TRACKED = {"visibility", "display", "opacity", "font-size", "color", "vertical-align"}
+_LAYOUT = {
+    "position",
+    "top",
+    "bottom",
+    "left",
+    "right",
+    "height",
+    "max-height",
+    "overflow",
+    "overflow-y",
+    "text-decoration",
+    "text-decoration-line",
+}
 _INLINE_RISK = re.compile(
     r"(?:^|;)\s*(clip(?:-path)?|filter|content-visibility|"
-    r"text-indent|transform|mask|font|all)\s*:"
+    r"text-indent|transform|mask|all)\s*:"
 )
 _LENGTH = re.compile(r"([+-]?(?:[0-9]{1,3}(?:\.[0-9]{1,6})?|\.[0-9]{1,6}))(pt|px|in|em|rem)?")
 _INDENT_LIMIT = {"pt": 72, "px": 96, "in": 1, "em": 6, "rem": 6}
+
+
+_FONT = re.compile(
+    r"(?:(?:italic|normal|bold|[1-9]00) +)?"
+    r"(?P<size>(?:[0-9]{1,3}(?:\.[0-9]{1,3})?|\.[0-9]{1,3})(?:pt|px))"
+    r"(?: */ *[1-9][0-9]{0,2}(?:pt|px))? +"
+    r"(?P<families>.+)",
+    re.ASCII,
+)
+_FAMILY = re.compile(
+    r"""(?:[a-z][a-z0-9_-]*(?: [a-z][a-z0-9_-]*)*|'[a-z0-9 _-]+'|"[a-z0-9 _-]+")"""
+)
+_RESERVED = {"inherit", "initial", "unset", "revert", "revert-layer", "default"}
+
+
+def _font_size(value: str) -> str | None:
+    """Absolute size and literal families, with optional integer pt/px line height."""
+    if len(value) > 512 or not value.isascii():
+        return None
+    match = _FONT.fullmatch(re.sub(r"[ \f\t\r\n]+", " ", value))
+    if not match:
+        return None
+    families = match["families"].split(",")
+    if len(families) > 12:
+        return None
+    for family in families:
+        name = family.strip()
+        if not _FAMILY.fullmatch(name) or _RESERVED.intersection(name.split()):
+            return None
+    return match["size"]
 
 
 def _centered_indent(tag: str, style: str, spacing: dict[str, str]) -> bool:
@@ -110,6 +153,7 @@ def _bounded_indent(tag: str, style: str) -> bool:
 
 _RISK = re.compile(
     r"(?:display|visibility|opacity|font-size|color|clip(?:-path)?|filter|"
+    r"position|overflow(?:-y)?|text-decoration(?:-line)?|vertical-align|"
     r"content-visibility|text-indent|transform|mask|font|all)\s*:"
 )
 
@@ -151,6 +195,9 @@ class Visibility:
     hidden: bool = False
     zero: bool = False
     transparent: bool = False
+    raised: bool = False
+    lifted: bool = False
+    white: bool = False
 
     @property
     def reason(self) -> str:
@@ -187,14 +234,25 @@ class Visibility:
         for rule in style.split(";"):
             prop, _, value = rule.partition(":")
             prop = prop.strip()
-            if prop not in _TRACKED:
+            if prop not in _TRACKED and prop not in _LAYOUT and prop != "font":
                 continue
-            if _IMPORTANT.search(value):
+            priority = _IMPORTANT.search(value)
+            value = _IMPORTANT.sub("", value).strip()
+            if prop == "font":
+                # Shorthand and longhand compete for the same size, including !important.
+                size_value = _font_size(value)
+                if size_value is None:
+                    reasons.add("font")
+                    continue
+                prop, value = "font-size", size_value
+            if priority:
                 important.add(prop)
             elif prop in important:
                 continue
-            value = _IMPORTANT.sub("", value).strip()
             values[prop] = value
+            if prop == "vertical-align" or prop in _LAYOUT:
+                # Evaluate these together after the cascade.
+                continue
             if not value:
                 reasons.add(f"{prop}:empty")
             for function in ("var", "calc", "env"):
@@ -235,4 +293,59 @@ class Visibility:
                 transparent = parsed
         elif color and color not in ("inherit", "unset", "currentcolor"):
             transparent = False
-        return Visibility("", hidden, zero, transparent), reasons
+        if tag in {"s", "strike", "del"} or any(
+            "line-through" in values.get(key, "").split()
+            for key in ("text-decoration", "text-decoration-line")
+        ):
+            reasons.add("strikethrough")
+        lifted = False
+        if values.get("position") in {"absolute", "fixed", "relative", "sticky"}:
+            for axis in ("top", "bottom", "left", "right"):
+                value = values.get(axis, "")
+                if not value.startswith("-"):
+                    continue
+                shift = _LENGTH.fullmatch(value)
+                if (
+                    axis == "top"
+                    and values["position"] == "relative"
+                    and tag in {"span", "a", "b", "font", "sup"}
+                    and shift
+                    and shift[2] in {"pt", "px"}
+                    and -8 <= float(shift[1]) < 0
+                ):
+                    lifted = True
+                elif not _ZERO.fullmatch(value):
+                    reasons.add("position")
+        if any(_ZERO.fullmatch(values.get(k, "")) for k in ("height", "max-height")) and any(
+            values.get(k) in {"hidden", "clip"} for k in ("overflow", "overflow-y")
+        ):
+            reasons.add("clipped_height")
+        if re.fullmatch(r"[0-9]*\.?[0-9]+(?:px|pt)", size) and 0 < float(size[:-2]) < 1:
+            reasons.add("tiny_font")
+        white = (
+            self.white
+            if color in {"", "inherit", "unset", "currentcolor"}
+            else (
+                re.sub(r"\s+", "", color)
+                in {"white", "#fff", "#ffffff", "rgb(255,255,255)", "rgba(255,255,255,1)"}
+            )
+        )
+        # A raised inline box moves its descendants together. Cell alignment
+        # and block positioning do not make a whole financial value superscript.
+        raised = self.raised
+        if tag in {
+            "sup",
+            "span",
+            "a",
+            "b",
+            "strong",
+            "em",
+            "i",
+            "u",
+            "small",
+            "font",
+        } or tag.startswith("ix:"):
+            raised |= values.get("vertical-align", "super" if tag == "sup" else "") == "super"
+        return Visibility(
+            "", hidden, zero, transparent, raised, self.lifted or lifted, white
+        ), reasons

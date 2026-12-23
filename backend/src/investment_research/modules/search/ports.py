@@ -42,6 +42,8 @@ class SearchProviderContractError(SearchProviderError):
 class SearchProviderConfigurationError(SearchProviderError):
     """Report provider authentication or configuration that retries cannot repair."""
 
+    http_status: int | None = None
+
 
 class SearchProviderUnavailableError(SearchProviderError):
     """Raised when a later-milestone search provider is intentionally unavailable."""

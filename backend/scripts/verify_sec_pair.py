@@ -68,7 +68,9 @@ def bundle(browser: bool) -> bytes:
     return buf.getvalue()
 
 
-def isolated(browser: bool, payload: bytes, synthetic: bool) -> bytes:
+def isolated(
+    browser: bool, payload: bytes, synthetic: bool, *, current_parser: bool = False
+) -> bytes:
     assets = bundle(browser)
     cmd = [
         "docker",
@@ -115,7 +117,12 @@ def isolated(browser: bool, payload: bytes, synthetic: bool) -> bytes:
         mode = "check-v3" if synthetic else "frame-v3"
         runner = "node sec_reference_browser.mjs " + mode
     else:
-        cmd.append("investment-research-sec-62-check:local")
+        if current_parser:
+            from scripts.verify_sec_corpus import PARSER_IMAGE
+
+            cmd.append(PARSER_IMAGE)
+        else:
+            cmd.append("investment-research-sec-62-check:local")
         runner = "/app/.venv/bin/python -B -m scripts.sec_reference_pair"
         if not synthetic:
             runner += " frame-v3"
@@ -176,13 +183,13 @@ def isolated(browser: bool, payload: bytes, synthetic: bool) -> bytes:
     return result.stdout
 
 
-def compare(frame: bytes, *, framed: bool = False) -> dict[str, Any]:
+def compare(frame: bytes, *, framed: bool = False, current_parser: bool = False) -> dict[str, Any]:
     synthetic = not framed
     if synthetic and frame != b"check-v3":
         raise ValueError("invalid reference mode")
     if framed:
         source = original(frame)
-    pair = isolated(False, frame, synthetic)
+    pair = isolated(False, frame, synthetic, current_parser=current_parser)
     if not 0 < len(pair) <= 48 * 1024 * 1024:
         raise ValueError("invalid parser response")
     if framed:
@@ -209,7 +216,20 @@ def compare(frame: bytes, *, framed: bool = False) -> dict[str, Any]:
         [row] = item["results"]
         fields = {"policy", "status", "ms", "peak_kib", "narrative", "tables"}
         if framed:
-            fields.update(("narrative_numbers", "table_numbers"))
+            fields.update(("narrative_numbers", "table_numbers", "numeric_diagnostics"))
+            categories = row["numeric_diagnostics"]
+            if (
+                not isinstance(categories, list)
+                or len(categories) != 2
+                or any(
+                    category not in ("exact", "boundary", "raised", "both", "unresolved")
+                    or (category == "exact") != row[key]
+                    for category, key in zip(
+                        categories, ("narrative_numbers", "table_numbers"), strict=True
+                    )
+                )
+            ):
+                raise ValueError("invalid numeric diagnostics")
             if type(row["narrative_numbers"]) is not bool or type(row["table_numbers"]) is not bool:
                 raise ValueError("invalid numeric checks")
         if (
@@ -246,8 +266,8 @@ def compare(frame: bytes, *, framed: bool = False) -> dict[str, Any]:
     return report
 
 
-def preflight_v3() -> None:
-    control = compare(b"check-v3")
+def preflight_v3(*, current_parser: bool = False) -> None:
+    control = compare(b"check-v3", current_parser=current_parser)
     print(json.dumps([row["results"] for row in control["metrics"]]), flush=True)
     source = (
         b'<html><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8"/>'
@@ -257,7 +277,7 @@ def preflight_v3() -> None:
     frame = len(source).to_bytes(4) + source.replace(
         b"</body>", b'<script src="/x/y"></script></body>'
     )
-    report = compare(frame, framed=True)
+    report = compare(frame, framed=True, current_parser=current_parser)
     row = report["metrics"][0]["results"][0]
     if (
         not passed(row)

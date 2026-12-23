@@ -73,8 +73,9 @@ def install_transport(
     return options
 
 
+@pytest.mark.parametrize("passage", [TEXT, 'Revenue increased by 12% in "Q3"\n€1.2 million.'])
 def test_sdk_request_ranking_usage_and_content_free_logs(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, passage: str
 ) -> None:
     requests: list[httpx.Request] = []
 
@@ -85,7 +86,7 @@ def test_sdk_request_ranking_usage_and_content_free_logs(
     options = install_transport(monkeypatch, handler)
     caplog.set_level("DEBUG")
     adapter: Reranker = create_pinecone_reranker(api_key=SecretStr(TEST_KEY))
-    request = make_request()
+    request = make_request(text=passage)
     result = adapter.rerank(request)
 
     assert [item.retrieval_candidate_id for item in result.results] == [
@@ -98,11 +99,12 @@ def test_sdk_request_ranking_usage_and_content_free_logs(
     assert result.reranker_config_version == PINECONE_RERANK_CONFIG_VERSION
     assert len(requests) == 1
     assert str(requests[0].url) == "https://api.pinecone.io/rerank"
+    assert requests[0].headers["X-Pinecone-Api-Version"] == "2026-10"
     body = json.loads(requests[0].content)
     assert body == {
         "model": "bge-reranker-v2-m3",
         "query": QUERY,
-        "documents": [{"text": TEXT} for _ in range(3)],
+        "documents": [{"text": passage} for _ in range(3)],
         "rank_fields": ["text"],
         "return_documents": False,
         "top_n": 3,
@@ -116,7 +118,7 @@ def test_sdk_request_ranking_usage_and_content_free_logs(
         "write": 20.0,
         "pool": 20.0,
     }
-    for value in (TEST_KEY, QUERY, TEXT, str(request.candidates[0].retrieval_candidate_id)):
+    for value in (TEST_KEY, QUERY, passage, str(request.candidates[0].retrieval_candidate_id)):
         assert value not in caplog.text
         assert value not in repr(adapter)
 

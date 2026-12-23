@@ -5,13 +5,17 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 
 from psycopg.errors import UniqueViolation
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from investment_research.infrastructure.database.session import (
     SessionFactory,
     transactional_session,
 )
-from investment_research.modules.companies.persistence import SqlAlchemyCompanyRepository
+from investment_research.modules.companies.persistence import (
+    CompanyRow,
+    SqlAlchemyCompanyRepository,
+)
 from investment_research.modules.companies.ports import (
     CompanyCommitUncertainError,
     CompanyNameConflictError,
@@ -19,6 +23,8 @@ from investment_research.modules.companies.ports import (
     CompanyUnitOfWork,
     CompanyUnitOfWorkFactory,
 )
+from investment_research.modules.documents.domain import DocumentLifecycleState
+from investment_research.modules.documents.persistence import DocumentCompanyRow, DocumentRow
 
 
 @dataclass(frozen=True, slots=True)
@@ -58,8 +64,21 @@ def sqlalchemy_company_read_unit_of_work(
 ) -> Iterator[CompanyUnitOfWork]:
     """Close a scoped read session without committing a write transaction."""
 
+    assigned = (
+        select(DocumentCompanyRow.document_id)
+        .join(DocumentRow, DocumentRow.id == DocumentCompanyRow.document_id)
+        .where(
+            DocumentCompanyRow.workspace_id == CompanyRow.workspace_id,
+            DocumentCompanyRow.company_id == CompanyRow.id,
+            DocumentRow.workspace_id == CompanyRow.workspace_id,
+            DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+        )
+        .exists()
+    )
     with session_factory() as session:
-        yield SqlAlchemyCompanyRepositories(companies=SqlAlchemyCompanyRepository(session))
+        yield SqlAlchemyCompanyRepositories(
+            companies=SqlAlchemyCompanyRepository(session, assigned=assigned)
+        )
 
 
 def create_company_write_unit_of_work_factory(

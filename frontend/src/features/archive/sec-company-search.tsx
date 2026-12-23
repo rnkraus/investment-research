@@ -13,10 +13,11 @@ import {
   type Page,
 } from "./sec-discovery";
 import { SecFilings } from "./sec-filings";
+import type { DocumentSelection } from "./sec-selection";
 
 const copy = archiveCopy.sec;
 
-function Issuer({ company }: { readonly company: Company }) {
+export function Issuer({ company }: { readonly company: Company }) {
   return (
     <span className="block min-w-0 text-left">
       <span className="block break-words text-sm font-semibold text-ink">
@@ -35,9 +36,14 @@ function Issuer({ company }: { readonly company: Company }) {
   );
 }
 
-export function SecCompanySearch() {
+export function SecCompanySearch({
+  selection,
+}: {
+  readonly selection: DocumentSelection;
+}) {
   const [term, setTerm] = useState("");
-  const [companies, setCompanies] = useState<SecSchema["SecCompanyPage"]>();
+  const [companies, setCompanies] =
+    useState<SecSchema["SecArchiveCompanies"]>();
   const [issuer, setIssuer] = useState<Company>();
   const [filters, setFilters] = useState<Filters>(defaultFilters);
   const [page, setPage] = useState<Page>();
@@ -162,6 +168,8 @@ export function SecCompanySearch() {
             </button>
           </div>
           <SecFilings
+            company={issuer}
+            selection={selection}
             filters={filters}
             page={page}
             loading={loading}

@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { apiClient, type DocumentCatalogEntry } from "@/lib/api/client";
 
+import { documentToolbarButton, inactiveSelection } from "./document-toolbar";
 import { archiveCopy } from "./copy";
 import {
   submitDeletionBatch,
@@ -18,22 +19,29 @@ const buttonClass =
   "rounded-xl border px-4 py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50";
 
 export function DocumentDeletionPanel({
+  toolbar,
   documents,
   disabled,
   onBusyChange,
   onArchiveChanged,
 }: {
+  readonly toolbar: (button: ReactNode) => ReactNode;
   readonly documents: readonly DocumentCatalogEntry[];
   readonly disabled: boolean;
   readonly onBusyChange: (busy: boolean) => void;
   readonly onArchiveChanged: () => void;
 }) {
   const headingId = useId();
+  const confirmationRef = useRef<HTMLElement>(null);
   const hintId = useId();
   const [hintDismissed, setHintDismissed] = useState(false);
   const [confirmation, setConfirmation] = useState<
     readonly DocumentCatalogEntry[] | null
   >(null);
+  useEffect(() => {
+    if (confirmation)
+      confirmationRef.current?.scrollIntoView({ block: "start" });
+  }, [confirmation]);
   const [batch, setBatch] = useState<DeletionBatch | null>(null);
   const [busy, setBusy] = useState(false);
   const [automaticallyUpdating, setAutomaticallyUpdating] = useState(false);
@@ -151,54 +159,57 @@ export function DocumentDeletionPanel({
 
   return (
     <>
-      <div
-        className="group/deletion-hint"
-        onPointerEnter={() => setHintDismissed(false)}
-      >
-        <button
-          type="button"
-          aria-label={archiveCopy.catalog.deleteSelected}
-          aria-disabled={unavailable}
-          aria-describedby={hintId}
-          onFocus={() => setHintDismissed(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") setHintDismissed(true);
-          }}
-          onClick={() => {
-            if (unavailable) return;
-            setHintDismissed(true);
-            setConfirmation([...documents]);
-            setRejected(false);
-            onBusyChange(true);
-          }}
-          className="grid size-8 place-items-center rounded-lg text-muted hover:bg-danger-tint hover:text-danger focus-visible:outline-2 focus-visible:outline-accent aria-disabled:cursor-not-allowed aria-disabled:text-subtle aria-disabled:hover:bg-transparent"
-        >
-          <svg
-            aria-hidden="true"
-            width="17"
-            height="17"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          >
-            <path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7" />
-          </svg>
-        </button>
+      {toolbar(
         <div
-          id={hintId}
-          role="tooltip"
-          className={`absolute inset-x-0 top-8 z-10 hidden pt-1 ${hintDismissed || confirmation ? "" : "group-hover/deletion-hint:block group-focus-within/deletion-hint:block"}`}
+          className="group/deletion-hint"
+          onPointerEnter={() => setHintDismissed(false)}
         >
-          <p className="rounded-lg border border-line-strong bg-surface-raised p-3 text-xs leading-5 text-ink shadow-lg">
-            {archiveCopy.catalog.deletionHint}
-          </p>
-        </div>
-      </div>
+          <button
+            type="button"
+            aria-label={archiveCopy.catalog.deleteSelected}
+            aria-disabled={unavailable}
+            aria-describedby={hintId}
+            onFocus={() => setHintDismissed(false)}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") setHintDismissed(true);
+            }}
+            onClick={() => {
+              if (unavailable) return;
+              setHintDismissed(true);
+              setConfirmation([...documents]);
+              setRejected(false);
+              onBusyChange(true);
+            }}
+            className={`${documentToolbarButton} ${inactiveSelection}`}
+          >
+            <svg
+              aria-hidden="true"
+              width="17"
+              height="17"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <path d="M3 6h18M9 6V3h6v3m4 0-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6m5 4v7m4-7v7" />
+            </svg>
+          </button>
+          <div
+            id={hintId}
+            role="tooltip"
+            className={`absolute inset-x-0 top-8 z-10 hidden pt-1 ${hintDismissed || confirmation ? "" : "group-hover/deletion-hint:block group-focus-within/deletion-hint:block"}`}
+          >
+            <p className="rounded-lg border border-line-strong bg-surface-raised p-3 text-xs leading-5 text-ink shadow-lg">
+              {archiveCopy.catalog.deleteSelected}
+            </p>
+          </div>
+        </div>,
+      )}
       {confirmation !== null ? (
         <section
+          ref={confirmationRef}
           aria-labelledby={headingId}
           className="col-span-full min-w-0 mt-3 rounded-xl border border-danger-line bg-danger-tint p-4"
         >

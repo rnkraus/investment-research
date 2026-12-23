@@ -3,13 +3,18 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, tuple_
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
 from investment_research.infrastructure.evidence.postgresql import (
     PostgresCanonicalEvidenceSpanReader,
+)
+from investment_research.infrastructure.evidence.sec_reading import (
+    ReadingPage,
+    read_page,
+    verify_original,
 )
 from investment_research.modules.documents.domain import (
     DocumentLifecycleState,
@@ -32,12 +37,9 @@ from investment_research.modules.processing.html_publication import verify_manif
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
-    PARSER,
-    RUN_PARSER,
+    READABLE_PARSERS,
     ExtractBlock,
-    ExtractRequest,
 )
-from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
@@ -59,6 +61,7 @@ class SecCitation:
     withheld_blocks: int
     gap_before: bool
     gap_after: bool
+    reading: ReadingPage | None = None
 
 
 def _window(
@@ -99,37 +102,57 @@ class SecCitationHistory:
     storage: ObjectStorage
     temporary: ResolveEvidenceSpanService
 
-    def saved(self, context: WorkspaceContext, answer_id: UUID, span_id: UUID) -> SecCitation:
+    def saved(
+        self,
+        context: WorkspaceContext,
+        answer_id: UUID,
+        span_id: UUID,
+        *,
+        reading: bool = False,
+        page: int | None = None,
+    ) -> SecCitation:
         if not isinstance(answer_id, UUID):
             raise EvidenceSpanUnavailableError("evidence span is unavailable")
-        return self._read(context, span_id, answer_id)
+        return self._read(context, span_id, answer_id, reading, page)
 
-    def incognito(self, context: WorkspaceContext, reference: UUID) -> SecCitation:
+    def incognito(
+        self,
+        context: WorkspaceContext,
+        reference: UUID,
+        *,
+        reading: bool = False,
+        page: int | None = None,
+    ) -> SecCitation:
         span_id = self.temporary.require_incognito_span_id(context, reference)
-        citation = self._read(context, span_id, None)
+        citation = self._read(context, span_id, None, reading, page)
         if self.temporary.require_incognito_span_id(context, reference) != span_id:
             raise EvidenceSpanUnavailableError("evidence span is unavailable")
         return citation
 
     def _read(
-        self, context: WorkspaceContext, span_id: UUID, answer_id: UUID | None
+        self,
+        context: WorkspaceContext,
+        span_id: UUID,
+        answer_id: UUID | None,
+        reading: bool,
+        page: int | None,
     ) -> SecCitation:
         try:
-            citation, original = self._snapshot(context, span_id, answer_id)
-            request = ExtractRequest.create(
-                original.byte_size, original.checksum_sha256, MAX_HTML, 2000000
-            )
-            # Do not hold a database transaction during object storage I/O.
-            with self.storage.open(context, original.storage_key) as stream:
-                request.verify(stream.read(original.byte_size + 1))
-            if self._snapshot(context, span_id, answer_id) != (citation, original):
+            citation, original = self._snapshot(context, span_id, answer_id, reading, page)
+            verify_original(self.storage, context, original)
+            if self._snapshot(context, span_id, answer_id, reading, page) != (citation, original):
                 raise SecSourceUnavailableError
             return citation
         except ValueError, TypeError, ObjectStorageError, OSError, SecSourceUnavailableError:
             raise EvidenceSpanUnavailableError("evidence span is unavailable") from None
 
     def _snapshot(
-        self, context: WorkspaceContext, span_id: UUID, answer_id: UUID | None
+        self,
+        context: WorkspaceContext,
+        span_id: UUID,
+        answer_id: UUID | None,
+        reading: bool,
+        page: int | None,
     ) -> tuple[SecCitation, OriginalArtifact]:
         scope = context.workspace_id
         with self.sessions() as db:
@@ -193,11 +216,12 @@ class SecCitationHistory:
                     ProcessingRunRow.workspace_id == scope,
                     ProcessingRunRow.id == block.processing_run_id,
                     ProcessingRunRow.document_version_id == version,
-                    ProcessingRunRow.parser_version == RUN_PARSER,
+                    tuple_(
+                        ProcessingRunRow.parser_version, SecHtmlExtractionRow.parser_version
+                    ).in_(READABLE_PARSERS),
                     ProcessingRunRow.parser_config_version == NORMALIZATION,
                     SecHtmlExtractionRow.workspace_id == scope,
                     SecHtmlExtractionRow.original_sha256 == OriginalArtifactRow.checksum_sha256,
-                    SecHtmlExtractionRow.parser_version == PARSER,
                     SecHtmlExtractionRow.normalization_version == NORMALIZATION,
                 )
             ).one_or_none()
@@ -219,6 +243,9 @@ class SecCitationHistory:
                 accession_number=accession,
                 document_type=document_type,
                 block=cited,
+                reading=read_page(db, record, summary, page, anchor=block.ordinal)
+                if reading
+                else None,
                 before=before,
                 after=after,
                 omitted_images=summary.omitted_images,

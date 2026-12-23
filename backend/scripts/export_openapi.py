@@ -7,8 +7,9 @@ from pathlib import Path
 from fastapi.openapi.utils import get_openapi
 
 from investment_research import __version__
+from investment_research.api.routes.processing import html_router
 from investment_research.api.routes.sec import router as sec_router
-from investment_research.api.routes.sec_evidence import create_sec_evidence_router
+from investment_research.api.routes.sec_evidence import archive_reader, create_sec_evidence_router
 from investment_research.main import create_app
 from investment_research.settings import ApiSettings
 
@@ -24,9 +25,14 @@ def render_sec_openapi() -> str:
         version=__version__,
         description=(
             "Discovery and import require SEC configuration. HTML evidence routes require "
-            "isolated HTML acceptance. Check runtime availability before submitting imports."
+            "HTML research capability. Check runtime availability before submitting imports."
         ),
-        routes=[*sec_router.routes, *create_sec_evidence_router().routes],
+        routes=[
+            *sec_router.routes,
+            *archive_reader.routes,
+            *create_sec_evidence_router().routes,
+            *html_router.routes,
+        ],
     )
     return f"{json.dumps(schema, indent=2, sort_keys=True)}\n"
 

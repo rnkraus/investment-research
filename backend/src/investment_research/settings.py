@@ -442,13 +442,22 @@ def _sec_runtime(file_values: dict[str, str | None]) -> SecRuntimeSettings | Non
     mode = environ.get("INVESTMENT_RESEARCH_SEC_MODE", "off")
     if mode == "off":
         return None
-    if mode not in ("browse", "pdf"):
+    if mode not in ("browse", "pdf", "local_html", "local_html_chat"):
         raise ValueError("Invalid SEC mode")
     if _configuration_value("INVESTMENT_RESEARCH_PROCESSING_PROFILE", file_values, "m1") != "m1":
         raise ValueError("SEC requires the M1 profile")
+    review = environ.get("INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW", "off")
+    if review not in ("off", "luna") or (
+        review == "luna" and mode not in ("local_html", "local_html_chat")
+    ):
+        raise ValueError("SEC notice review requires local HTML")
     contact = _configuration_value("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL", file_values)
     return SecRuntimeSettings.model_validate(
-        {"mode": mode, "client": {"contact_email": contact or ""}}
+        {
+            "mode": mode,
+            "review_notices": review == "luna",
+            "client": {"contact_email": contact or ""},
+        }
     )
 
 
@@ -573,8 +582,15 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
     sec = _sec_runtime(file_values)
     values = {
         "sec": sec,
+        "sec_notice_key": (
+            _secret_configuration_value("INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY", {})
+            if sec and sec.review_notices
+            else None
+        ),
         "sec_category": (
-            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY") if sec and sec.mode == "pdf" else None
+            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY")
+            if sec and sec.mode in ("pdf", "local_html")
+            else None
         ),
         **database_values,
         **_queue_runtime_values(file_values, database_values.get("runtime_location")),

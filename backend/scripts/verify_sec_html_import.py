@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 from scripts.docker_secrets import COMPOSE_SECRET_FILES, disposable_compose_secret_environment
@@ -41,12 +42,88 @@ def corpus_input(*, research: bool = False) -> bytes:
     return bytes(data)
 
 
+def notice_acceptance(command: list[str], env: dict[str, str], overlay: bytes) -> None:
+    """Reserve monthly capacity before starting the one disposable SEC probe."""
+    budget = Path(__file__).with_name("sec_notice_budget.py").read_text()
+    with subprocess.Popen(
+        [
+            "docker",
+            "exec",
+            "-i",
+            "investment-research-m0-0-api-1",
+            "/app/.venv/bin/python",
+            "-u",
+            "-c",
+            budget,
+            "--notice-live",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+    ) as ledger:
+        assert ledger.stdout is not None and ledger.stdin is not None
+        if ledger.stdout.readline().strip() != b"RESERVED":
+            raise RuntimeError("No acceptance reservation. No SEC transfer started.")
+        try:
+            result = subprocess.run(
+                command,
+                cwd=REPOSITORY_ROOT,
+                env=env,
+                input=overlay,
+                stdout=subprocess.PIPE,
+                timeout=360,
+            )
+            location = "unknown"
+            for line in result.stdout.splitlines():
+                if line.startswith(b'{"failure":'):
+                    frames = json.loads(line).get("lines")
+                    if isinstance(frames, list) and all(
+                        type(n) is int and 0 < n < 10000 for n in frames
+                    ):
+                        location = ",".join(map(str, frames[-5:]))
+            if result.returncode:
+                print("SEC probe lines", location)
+            for line in result.stdout.splitlines():
+                if line.startswith(b'{"notice_usage":'):
+                    counts = json.loads(line)["notice_usage"]
+                    if set(counts) != {"input_units", "output_units"} or any(
+                        type(n) is not int or n < 0 for n in counts.values()
+                    ):
+                        raise RuntimeError("Invalid notice usage")
+                    ledger.stdin.write(json.dumps(counts).encode() + b"\n")
+                    ledger.stdin.flush()
+                    cost = int(ledger.stdout.readline())
+                    if ledger.wait(timeout=30) != 0 or not 0 < cost <= 10000:
+                        raise RuntimeError("Notice accounting failed")
+                    print("Notice cost (micro-USD)", cost)
+                    break
+            else:
+                raise RuntimeError(
+                    f"No notice receipt, probe lines {location}. Do not retry the live probe."
+                )
+            result.check_returncode()
+            final = json.loads(result.stdout.splitlines()[-1])
+            if not final["purged"] or not final["chunks"]:
+                raise RuntimeError("Incomplete SEC acceptance")
+            print(json.dumps({k: final[k] for k in ("blocks", "chunks", "withheld", "purged")}))
+        finally:
+            ledger.stdin.close()
+
+
 def verify(
-    live: bool, *, corpus: bool = False, research: bool = False, references: bool = False
+    live: bool,
+    *,
+    corpus: bool = False,
+    research: bool = False,
+    references: bool = False,
+    notices: bool = False,
 ) -> None:
     if references and research:
         raise ValueError("Choose one research evaluation")
     mode = "--corpus" if corpus else "--live" if live else "--offline"
+    if notices:
+        if not live or corpus or research or references:
+            raise ValueError("Dedicated live notice check required")
+        mode = "--notice-live"
     if research or references:
         mode = "--references" if references else "--research"
         if os.environ.get("CI"):
@@ -106,6 +183,24 @@ def verify(
                         "networks": {"sec-egress": {"internal": not live}},
                     }
                 )
+            if probe and notices:
+                assert overlay
+                document = json.loads(overlay)
+                key = "openai_sec_notice_api_key"
+                document["secrets"] = {
+                    key: {
+                        "file": "${INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_SECRET_FILE:"
+                        "-.secrets/openai_sec_notice_api_key}"
+                    }
+                }
+                worker = document["services"]["worker"]
+                worker["secrets"] = [key]
+                worker["environment"]["INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_FILE"] = (
+                    "/run/secrets/" + key
+                )
+                worker["logging"] = {"driver": "none"}
+                notice_acceptance([*options, *args], config, json.dumps(document).encode())
+                return
             print("SEC HTML check", *args[:2], args[-1], flush=True)
             subprocess.run(
                 [*options, *args],
@@ -154,9 +249,16 @@ if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--offline", action="store_true")
+    mode.add_argument("--notice-live", action="store_true")
     mode.add_argument("--live", action="store_true")
     mode.add_argument("--corpus", action="store_true")
     mode.add_argument("--research", action="store_true")
     mode.add_argument("--references", action="store_true")
     args = cli.parse_args()
-    verify(args.live, corpus=args.corpus, research=args.research, references=args.references)
+    verify(
+        args.live or args.notice_live,
+        notices=args.notice_live,
+        corpus=args.corpus,
+        research=args.research,
+        references=args.references,
+    )

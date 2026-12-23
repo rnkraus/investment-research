@@ -107,6 +107,27 @@ records the reviewer and review time. Composite foreign keys keep both ends in t
 Writes lock the active document, and permanent document deletion removes its links in the same
 transaction. Existing documents start without links.
 
+Migration `0040_sec_company_groups` remembers one reviewed local company per
+workspace and SEC CIK, including reviewer and time. This company preference
+is independent of the lifetime of an imported document. A verified capture
+or reuse can initialize its first document assignment from that preference.
+A nonzero assignment revision or any existing link prevents replacement.
+SEC display titles use the current linked company and filing month without
+mutating version metadata, source identity or evidence.
+The catalog also exposes an optional `sec_sidebar_title` from the active
+version's SEC form, distinct exhibit type and full filing date. Joint filers
+must agree on this label. Otherwise the sidebar uses the regular title, as
+it does for manual uploads. Display grouping never changes company links.
+
+Manual PDF and pasted-text capture accept an optional `company_selection`
+(JSON encoded in the PDF multipart field, an object for text). It contains
+`company_ids` for local entries and optional `sec_groups` for reviewed CIK,
+company ID or null, name and ticker choices. A new group, its CIK preference,
+the initial links at revision one and the capture commit atomically. An empty
+or omitted selection leaves revision zero. Conflicting or unavailable choices
+reject capture with 409. No SEC document provenance is inferred from a company
+assignment. Creating a local company manually remains a separate catalog write.
+
 The assignment service replaces up to 20 distinct companies at a time. It checks the caller's
 document version and assignment revision under an exclusive document lock. Each effective edit
 advances the revision. An identical set keeps the revision and review provenance. The revision is
@@ -114,8 +135,29 @@ stored separately from the links so it survives clearing the set. Permanent purg
 
 `GET /api/v1/documents/{document_id}/companies` returns the current version, assignment revision,
 and company summaries. `PUT` replaces the set using `expected_document_version_id`,
-`expected_revision`, and `company_ids`. An empty list clears the set. A stale edit returns `409`.
+`expected_revision`, `company_ids` and optional `sec_groups` using the same combined limit.
+An empty selection clears the links while retaining CIK preferences. A stale edit returns `409`.
 An unavailable document or company returns `404` without revealing workspace membership.
+
+`PUT /api/v1/documents/companies` applies a single change to 1–100 distinct
+document IDs. Each target carries its current version and the catalog's
+`company_revision` as its expected revision. The server locks active documents
+in ID order, checks workspace, versions and revisions, then resolves the shared
+company selection once. An optional `remove_company_id` must be present on every
+target. Alternatively, `remove_company_ids` removes up to 500 distinct companies
+only where linked, each present on at least one target. The two removal modes
+are mutually exclusive. Every bulk target must retain at least one company.
+Other links survive. An already assigned destination is retained once.
+Both editors require a nonempty result per document. New uploads can still
+omit companies, and the single-document API retains its explicit clear operation.
+Each changed document advances its revision once. The result counts changed
+documents. A conflict, missing target, or per-document limit violation rolls
+back the entire edit, including new SEC groups.
+
+Local company pickers use `GET /api/v1/companies?assigned_only=true` to show
+only companies linked to active documents in this workspace, before pagination.
+Removing the last link hides the group without deleting its identity or CIK
+preference. A name conflict during explicit creation can recover an empty group.
 
 A document matches the company and attribution selection when it has any selected company,
 author or handle. With no selections, this filter imposes no restriction. Date bounds,
@@ -150,6 +192,17 @@ During M0, `ProcessingRun.attempt_count`, `lease_id`, and `lease_expires_at` pro
 canonical ownership needed for safe at-least-once Celery delivery. A terminal run has no lease. M2
 replaces this single-operation mechanism with the richer `ProcessingStage` retry and history model;
 the M0 lease does not prematurely create stage records.
+
+In the local M1 profile a failed run remains terminal for ordinary queue delivery.
+An explicit [indexing retry](17-sec-edgar-implementation-plan.md#8143--retry-processing)
+can resume the same active output after a rejected embedding request. It preserves
+the run identity, chunk set, original, delivery history and provider ledger. It
+creates no new extraction or document version.
+
+A [reviewed HTML retry](17-sec-edgar-implementation-plan.md#8145--retry-reviewed-sec-html)
+uses a new processing run on the same active document version. The original,
+failed run and immutable diagnostics remain unchanged. Only the newest run
+determines processing status. No unapproved output becomes searchable.
 
 ### 3.5 Research requests and retrieval
 
@@ -259,11 +312,16 @@ Under the [versioned text contract](adr/0024-sec-html-isolation.md#block-level-o
 bind each immutable extraction to the workspace, document version, original
 SHA-256, processing run, parser and normalization versions. Store the block
 ID, ordinal, kind, canonical text and digest. Document offsets count Unicode
-code points with one LF between blocks. A paragraph continuation records
+code points with one LF between blocks. A continuation (paragraph, or from v3.8 also list item or cell) records
 that this LF represents a single normalized source space. The continuation
 retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
 the existing TABLE kind and one-based table, row and cell ordinals. These
 positions describe literal source order only.
+
+From SEC text v3.7, canonical block text preserves explicit superscript
+digits such as `$500¹`. Compute offsets and digests on this representation.
+A raised digit does not establish a link to a specific footnote. Previously
+published text retains its original representation and offsets.
 
 The internal `sec_html_extractions` record is unique per workspace and
 processing run, with a composite reference including the document version.
@@ -276,14 +334,30 @@ manifest and no published text even when the candidate count is positive.
 Technical failures create no extraction record.
 
 From SEC text v3.5, a partially usable run has `SUCCESS_WITH_WARNINGS`,
-a `withheld_indent` warning and nonempty `withheld_ordinals`. The latter
-lists the omitted candidate positions in ascending order. Candidate counts
+a `withheld_indent` or (from v3.8) `withheld_css` warning and nonempty
+`withheld_ordinals`. The union of diagnostic groups covers those ordinals
+in v3.8. In v3.9, `patterns_truncated` permits a subset when the detail
+budget is exhausted. Only `withheld_ordinals` determines exclusion. Never
+infer eligibility from missing group details. Keep superscript digits distinct
+during compatibility normalization for lexical and contextual search.
+The ordered ordinals identify the omitted candidate positions in ascending order. Candidate counts
 and document character offsets include those positions. Only eligible
 blocks receive persistent IDs and manifest entries. Never compact the
 ordinals or use a manifest array index as the source ordinal. No chunk,
 quotation or context window may bridge a withheld interval. Treat an
 empty cell warning (`text_free_indent`) separately from omitted text.
 Whole-document review and partial publication are mutually exclusive.
+
+A confirmed local SEC HTML parser upgrade binds `processing_runs.replaces_run_id`
+to a searchable predecessor in the same workspace and immutable version.
+The workspace and request UUID determine the new run ID. Replays must match
+the version and predecessor. Allow one unfinished candidate for the current
+version. Keep its lexical set inactive during indexing. Pending and failed
+candidates cannot displace the active catalog status. After dense visibility
+checks, recheck source, lease and predecessor, then switch the two sets and
+mark the successor searchable in one transaction. Failure preserves the
+old set. Historical citations retain their original run and block IDs.
+Inactive vectors remain subject to canonical filtering and document purge.
 
 The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
 The block ID identifies its immutable processing run. Evidence must match

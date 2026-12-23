@@ -246,3 +246,7 @@ def test_temporal_filters_normalize_to_utc() -> None:
 def test_lexical_search_hit_rejects_invalid_values(changes: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         make_hit(**changes)
+
+
+def test_search_keeps_superscript_digits_out_of_financial_amounts() -> None:
+    assert normalize_lexical_query("\uff26\uff392026¹  $500¹² MILLION") == "fy2026¹ $500¹² million"

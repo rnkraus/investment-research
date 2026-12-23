@@ -148,7 +148,10 @@ def list_companies(
     try:
         after = None if query.cursor is None else decode_company_cursor(query.cursor)
         page = service.list_companies(
-            context, CompanyListQuery(q=query.q, page_size=query.page_size, after=after)
+            context,
+            CompanyListQuery(
+                q=query.q, page_size=query.page_size, after=after, assigned_only=query.assigned_only
+            ),
         )
     except InvalidCompanyCursorError:
         raise ApiError(

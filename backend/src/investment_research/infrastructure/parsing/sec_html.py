@@ -11,12 +11,16 @@ from selectolax.lexbor import LexborHTMLParser, LexborNode
 
 from investment_research.modules.processing.domain import StructureBlockType as Kind
 from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
+from investment_research.modules.sec.html_transfer import HTML_LIMITS, HtmlLimits
 
+from .sec_patterns import Path, fingerprint, layer
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.5/selectolax-{__version__}"
+VERSION = f"sec-text-v3.11/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
-MAX_BYTES = 4 * 1024 * 1024
+_SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+_PARENTHESIZED = re.compile(r"\([0-9]+\)")
+MAX_BYTES = HTML_LIMITS.size
 _META_DIRECTIVES = {
     "content-type",
     "refresh",
@@ -180,6 +184,8 @@ class Extraction:
     original_sha256: str
     blocks: tuple[TextBlock, ...]
     diagnostics: Diagnostics
+    patterns: tuple[tuple[str, tuple[int, ...]], ...] = ()
+    patterns_truncated: bool = False
     version: str = VERSION
     withheld_ordinals: tuple[int, ...] = ()
 
@@ -193,9 +199,9 @@ def _check(valid: bool, code: str) -> None:
         raise _RejectedError(code)
 
 
-def _html_bytes(source: bytes) -> bytes:
+def _html_bytes(source: bytes, limits: HtmlLimits = HTML_LIMITS) -> bytes:
     """Unwrap only a complete, bounded SEC envelope before HTML interpretation."""
-    _check(0 < len(source) <= MAX_BYTES, "size")
+    _check(0 < len(source) <= limits.size, "size")
     _check(b"\x00" not in source, "encoding")
     header = _ENVELOPE.match(source, 0, 4096)
     if header:
@@ -206,8 +212,8 @@ def _html_bytes(source: bytes) -> bytes:
     return source
 
 
-def _payload(source: bytes) -> str:
-    source = _html_bytes(source)
+def _payload(source: bytes, limits: HtmlLimits = HTML_LIMITS) -> str:
+    source = _html_bytes(source, limits)
     text = source.decode("utf-8-sig")
     _check(
         not re.search(
@@ -235,8 +241,23 @@ def _span(value: str | None) -> int:
     return int(value)
 
 
+def _lifted_marker(value: str, previous: str, ancestor: Path) -> bool:
+    """Only exempt the local upward shift, never a separate layout warning."""
+    item = value.strip()
+    if item not in {"®", "™", "©"} and not (
+        item in {"st", "nd", "rd", "th"} and previous.isdecimal() and value == value.lstrip()
+    ):
+        return False
+    return not any(
+        prop in {"overflow", "overflow-y", "height", "max-height", "transform"}
+        for _, properties in ancestor
+        for prop, _ in properties
+    )
+
+
 class _Reader:
-    def __init__(self) -> None:
+    def __init__(self, limits: HtmlLimits = HTML_LIMITS) -> None:
+        self.limits = limits
         self.nodes = self.text_nodes = self.included = self.characters = self.candidates = 0
         self.tables = self.cells = self.slots = self.row = self.column = 0
         self.excluded: Counter[str] = Counter()
@@ -251,7 +272,9 @@ class _Reader:
         self.cell: Position | None = None
         self.review = False
         self.withheld: set[int] = set()
-        self.withheld_cells: set[Position] = set()
+        self.patterns: dict[str, set[int]] = {}
+        self.memberships = 0
+        self.pattern_overflow = False
         self.visible_chars = 0
         self.excluded_chars = 0
 
@@ -270,7 +293,7 @@ class _Reader:
         # Search bounded windows in the same string, without copying its entire tail.
         pos = 0
         while len(text) - pos > _BLOCK_LIMIT:
-            _check(self.kind == Kind.PARAGRAPH and self.cell is None, "block_characters")
+            _check(self.kind in {Kind.PARAGRAPH, Kind.TABLE, Kind.LIST_ITEM}, "block_characters")
             end = text.rfind(" ", pos, pos + _BLOCK_LIMIT + 1)
             _check(end > pos, "block_characters")
             self.append_block(text[pos:end], continued=pos > 0)
@@ -279,35 +302,75 @@ class _Reader:
 
     def append_block(self, text: str, *, continued: bool) -> None:
         _check(bool(text.strip()) and len(text) <= _BLOCK_LIMIT, "block_characters")
-        _check(len(self.blocks) < 20000, "blocks")
+        _check(len(self.blocks) < self.limits.blocks, "blocks")
         start = self.blocks[-1].end_character + 1 if self.blocks else 0
-        _check(start + len(text) <= 2000000, "output_characters")
+        _check(start + len(text) <= self.limits.characters, "output_characters")
         self.blocks.append(
             TextBlock(
                 len(self.blocks), self.kind, start, start + len(text), text, self.cell, continued
             )
         )
 
-    def text(self, value: str, visibility: Visibility) -> None:
+    def text(
+        self, value: str, visibility: Visibility, scope: set[str] | None, ancestor: Path
+    ) -> None:
         self.text_nodes += 1
         self.characters += len(value)
-        _check(self.characters <= 2000000, "characters")
+        _check(self.characters <= self.limits.characters, "characters")
         reason = visibility.reason
         if reason:
             self.excluded[reason] += 1
-            self.excluded_chars += len(value.strip())
+            if reason in {
+                "hidden_attribute",
+                "display_none",
+                "opacity_zero",
+                "visibility_hidden",
+                "zero_font",
+                "transparent",
+            }:
+                self.excluded_chars += len(value.strip())
             if value.strip():
                 self.flush()
             return
+        if value.strip() and visibility.white:
+            self.warn("white_text", review=False)
+        if visibility.lifted and not visibility.raised and value.strip():
+            if (
+                re.fullmatch(r"[0-9]{1,3}", value.strip())
+                and self.parts
+                and self.parts[-1].endswith(tuple("0123456789%⁰¹²³⁴⁵⁶⁷⁸⁹"))
+            ):
+                value = value.translate(_SUPERSCRIPT)
+            elif not _PARENTHESIZED.fullmatch(value.strip()) and not (
+                scope is not None
+                and _lifted_marker(value, self.parts[-1][-1:] if self.parts else "", ancestor)
+            ):
+                if scope is None:
+                    self.warn("ambiguous_position")
+                else:
+                    self.css_reasons["position"] += 1
+                    self.warnings["withheld_css"] += 1
+                    scope.add(
+                        fingerprint(
+                            ancestor,
+                            {"ambiguous_position"},
+                            adjacent=bool(self.parts and self.parts[-1][-1:].isdigit()),
+                        )
+                    )
+                    self.limit_patterns(scope)
         self.included += 1
         self.visible_chars += len(value.strip())
+        # Preserve typography without deciding whether a marker is a note or
+        # an exponent. Parentheses already separate a reference from the amount.
+        if visibility.raised and not _PARENTHESIZED.fullmatch(value.strip()):
+            value = value.translate(_SUPERSCRIPT)
         self.parts.append(value)
 
     def structure(self, tag: str, attrs: dict[str, str | None], in_table: bool) -> None:
         if tag == "table":
             _check(not in_table, "nested_table")
             self.tables += 1
-            _check(self.tables <= 256, "tables")
+            _check(self.tables <= self.limits.tables, "tables")
             self.row = 0
         if tag == "tr":
             self.row += 1
@@ -316,7 +379,7 @@ class _Reader:
             self.cells += 1
             self.column += 1
             self.slots += _span(attrs.get("rowspan", "1")) * _span(attrs.get("colspan", "1"))
-            _check(self.cells <= 20000 and self.slots <= 30000, "cells")
+            _check(self.cells <= self.limits.cells and self.slots <= self.limits.slots, "cells")
             self.cell = (self.tables, self.row, self.column)
             self.kind = Kind.TABLE
         elif tag in _HEADINGS:
@@ -326,13 +389,21 @@ class _Reader:
         elif tag in _BLOCKS and self.kind != Kind.LIST_ITEM:
             self.kind = Kind.PARAGRAPH
 
-    def walk(self, node: LexborNode, parent: Visibility, depth: int, in_table: bool) -> None:
+    def walk(
+        self,
+        node: LexborNode,
+        parent: Visibility,
+        depth: int,
+        in_table: bool,
+        ancestor: Path = (),
+        scope: set[str] | None = None,
+    ) -> None:
         self.nodes += 1
-        _check(self.nodes <= 100000, "nodes")
+        _check(self.nodes <= self.limits.nodes, "nodes")
         _check(depth <= 64, "depth")
         tag = node.tag or ""
         if tag == "-text":
-            self.text(node.text_content or "", parent)
+            self.text(node.text_content or "", parent, scope, ancestor)
             return
         if tag == "-comment":
             return
@@ -381,7 +452,7 @@ class _Reader:
         first = len(self.blocks)
         if tag in _HEADINGS or tag in {"li", "p", "td", "th", "div", "pre", "blockquote"}:
             self.candidates += 1
-            _check(self.candidates <= 20000, "candidates")
+            _check(self.candidates <= self.limits.blocks, "candidates")
         if tag == "br" and not visibility.reason:
             self.parts.append(" ")
         if tag == "img" and not visibility.reason:
@@ -389,9 +460,15 @@ class _Reader:
             self.warn("image_omitted", review=False)
         if tag == "link" and "stylesheet" in (attrs.get("rel") or "").lower().split():
             self.warn("external_stylesheet")
+        context = (*ancestor, layer(tag, attrs))
+        owns_scope = old_cell is None and (
+            tag in _HEADINGS or tag in {"p", "li", "div", "td", "th", "pre", "blockquote"}
+        )
+        if owns_scope:
+            scope = set()
         child = node.first_child
         while child is not None:
-            self.walk(child, visibility, depth + 1, in_table or tag == "table")
+            self.walk(child, visibility, depth + 1, in_table or tag == "table", context, scope)
             child = child.next
         if "transform" in reasons and bounded_translation(attrs.get("style") or ""):
             if self.visible_chars == before_children:
@@ -407,28 +484,63 @@ class _Reader:
             self.kind, self.cell = old_kind, old_cell
         if (
             reasons == {"text-indent"}
-            and tag in {"td", "th"}
+            and tag in {"td", "th", "p", "div"}
             and old_cell is None
             and first == len(self.blocks)
             and self.visible_chars == before_children
         ):
             self.warn("text_free_indent", review=False)
-            return
+            reasons.clear()
         if reasons:
             self.css_reasons.update(reasons)
-            # Only a delimited subtree is local. Inside a cell even adjacent
-            # text can be part of the same block, including earlier fragments.
-            if reasons == {"text-indent"} and (tag in _HEADINGS or tag in {"p", "div", "td", "th"}):
-                self.warnings["withheld_indent"] += 1
-                if old_cell:
-                    self.withheld_cells.add(old_cell)
-                else:
-                    self.withheld.update(range(first, len(self.blocks)))
+            indent = reasons == {"text-indent"} and (
+                tag in _HEADINGS or tag in {"p", "div", "td", "th"}
+            )
+            local = reasons <= {"font", "position", "strikethrough", "tiny_font", "clipped_height"}
+            if scope is not None and (indent or local) and self.visible_chars > before_children:
+                self.warnings["withheld_indent" if indent else "withheld_css"] += 1
+                scope.add(fingerprint(context, reasons))
+                self.limit_patterns(scope)
             else:
                 self.warn("unsupported_css")
+        if owns_scope and scope:
+            # Exclusion is authoritative even when no diagnostic detail fits.
+            indices = range(first, len(self.blocks))
+            self.withheld.update(indices)
+            for digest in sorted(scope):
+                if len(self.patterns) >= 64 and digest not in self.patterns:
+                    self.pattern_overflow = True
+                    continue
+                remaining = 20000 - self.memberships
+                if not remaining:
+                    self.pattern_overflow = True
+                    break
+                if indices:
+                    group = self.patterns.setdefault(digest, set())
+                    for index in indices:
+                        if index in group:
+                            continue
+                        if self.memberships == 20000:
+                            self.pattern_overflow = True
+                            break
+                        group.add(index)
+                        self.memberships += 1
+
+    def limit_patterns(self, scope: set[str]) -> None:
+        if len(scope) > 64:
+            self.pattern_overflow = True
+            scope.remove(max(scope))
+
+    def clear_local(self) -> None:
+        self.pattern_overflow = False
+        self.patterns.clear()
+        self.withheld.clear()
+        for key in ("withheld_css", "withheld_indent"):
+            if key in self.warnings:
+                self.warnings["unsupported_css"] += self.warnings.pop(key)
 
     def parse(self, source: bytes) -> Status:
-        tree = LexborHTMLParser(_payload(source))
+        tree = LexborHTMLParser(_payload(source, self.limits))
         root = tree.root
         if root is None or tree.body is None:
             raise _RejectedError("missing_body")
@@ -440,12 +552,11 @@ class _Reader:
             self.warn("mostly_excluded")
         elif len(source) >= 4096 and self.visible_chars * 1000 < len(source):
             self.warn("sparse_text")
-        if "withheld_indent" in self.warnings:
-            self.withheld.update(b.ordinal for b in self.blocks if b.cell in self.withheld_cells)
-            if self.review or not self.withheld or len(self.withheld) == len(self.blocks):
-                self.withheld.clear()
-                self.warnings["unsupported_css"] += self.warnings.pop("withheld_indent")
-                self.review = True
+        if (self.warnings["withheld_indent"] or self.warnings["withheld_css"]) and (
+            self.review or not self.withheld or len(self.withheld) == len(self.blocks)
+        ):
+            self.clear_local()
+            self.review = True
         if self.review:
             return "REVIEW_REQUIRED"
         return "SUCCESS_WITH_WARNINGS" if self.warnings else "SUCCESS"
@@ -467,9 +578,7 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
     if failure:
         status = "FAILED"
         reader.blocks.clear()
-        reader.withheld.clear()
-        if "withheld_indent" in reader.warnings:
-            reader.warnings["unsupported_css"] += reader.warnings.pop("withheld_indent")
+        reader.clear_local()
     diagnostics = Diagnostics(
         len(source),
         reader.nodes,
@@ -491,6 +600,8 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
         sha256(source).hexdigest() if len(source) <= MAX_BYTES else "",
         tuple(reader.blocks),
         diagnostics,
+        patterns_truncated=reader.pattern_overflow,
+        patterns=tuple((key, tuple(sorted(v))) for key, v in sorted(reader.patterns.items())),
         withheld_ordinals=tuple(sorted(reader.withheld)),
     )
 
@@ -518,6 +629,8 @@ def extract_original(source: bytes, request: ExtractRequest) -> bytes:
                 candidates=d.candidates,
                 output_characters=d.output_characters,
                 output_blocks=d.output_blocks,
+                patterns_truncated=result.patterns_truncated,
+                patterns={k: list(v) for k, v in result.patterns},
                 withheld_ordinals=list(result.withheld_ordinals),
             ),
             blocks=[

@@ -87,7 +87,11 @@ from investment_research.modules.research.persistence import AnswerRow, Research
 from investment_research.modules.search.application import dense_vector_id
 from investment_research.modules.search.contracts import DenseRetrievalHit
 from investment_research.modules.search.persistence import RetrievalRunRow
-from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.modules.sec.persistence import (
+    SecDocumentSourceRow,
+    SecHtmlExtractionRow,
+    SecSourceIssuerRow,
+)
 from investment_research.settings import ApiSettings
 from tests.integration.factories import (
     RetrievalResultFixture,
@@ -105,7 +109,7 @@ from tests.integration.test_sec_hybrid_postgresql import mixed_repositories
 from tests.integration.test_sec_indexing_postgresql import index_synthetic_html
 
 
-@pytest.mark.parametrize("case", ["reprocess", "purge", "incognito"])
+@pytest.mark.parametrize("case", ["reprocess", "purge", "incognito", "quarterly"])
 def test_sec_history(
     integration_api_settings: ApiSettings,
     integration_database_engine: Engine,
@@ -114,13 +118,29 @@ def test_sec_history(
     case: str,
 ) -> None:
     engine = integration_database_engine
-    indexed = index_synthetic_html(engine, tmp_path, monkeypatch)
+    quarterly = case == "quarterly"
+    indexed = index_synthetic_html(engine, tmp_path, monkeypatch, quarterly=quarterly)
     assert indexed
     context, (prose, cell) = indexed
     sessions = create_session_factory(engine)
     storage = LocalObjectStorage(tmp_path / "objects")
     tokens = ResolveEvidenceSpanService(create_evidence_read_unit_of_work_factory(sessions))
     history = SecCitationHistory(sessions, storage, tokens)
+    from investment_research.infrastructure.evidence.sec_reading import current_page
+    from investment_research.modules.sec.sources import SecSourceUnavailableError
+
+    version_id = prose.document_version_id
+    original_run = prose.processing_run_id
+    monkeypatch.setattr("investment_research.infrastructure.evidence.sec_reading.PAGE_SIZE", 2)
+    first_page = current_page(sessions, storage, context, version_id, original_run, 0)
+    assert first_page.pages == 2 and first_page.previous_ordinal == -1
+    assert [b.text for b in first_page.blocks] == ["Revenue & profit", "📊 Operating margins grew."]
+    last = current_page(sessions, storage, context, version_id, original_run, 1)
+    assert last.previous_ordinal == 1 and last.blocks[0].cell and last.blocks[0].text == "12%"
+    with pytest.raises(SecSourceUnavailableError):
+        current_page(sessions, storage, workspace(engine), version_id, original_run, 0)
+    with pytest.raises(SecSourceUnavailableError):
+        current_page(sessions, storage, context, version_id, original_run, 2)
     reranker = RecordingReranker() if case == "purge" else None
     service = make_service(
         engine,
@@ -151,6 +171,14 @@ def test_sec_history(
         context, result, catalog, "📊 Operating margins grew.", (handle,), evaluator
     )
     assert judgment.decision.supported and ref.structure_block_id != prose.structure_block_id
+    evaluator.evaluate.assert_called_once_with(
+        "📊 Operating margins grew.", ("📊 Operating margins grew.",)
+    )
+    if quarterly:
+        # A nearby physical cell has no inferred period, metric or currency.
+        literal = next(u for u in catalog.units if u.proposal.exact_text == "12%")
+        (cell_ref,) = catalog.resolve((literal.id,))
+        assert cell_ref.structure_block_id == cell.structure_block_id
     now = datetime.now(UTC)
     with sessions.begin() as db:
         span = SqlAlchemyEvidenceRepository(db).get_or_add_span(
@@ -275,13 +303,33 @@ def test_sec_history(
                 completed_at=None,
                 attempt_count=0,
             )
-            db.add(ProcessingRunRow.from_domain(ProcessingRun.model_validate(data)))
+            replacement = ProcessingRunRow.from_domain(ProcessingRun.model_validate(data))
+            replacement.replaces_run_id = previous.id
+            db.add(replacement)
         extraction = SecHtmlExtractionService(sessions, storage, RestrictedParser())
         extraction.extract(context, successor)
-        assert _publish(extraction, context, successor, indexing_lease=uuid4())
+        lease = uuid4()
+        assert _publish(extraction, context, successor, indexing_lease=lease)
+        assert probe.load(context, result) == catalog
+        # Simulate the visibility receipt. The indexing test covers provider delivery.
+        from investment_research.infrastructure.database.unit_of_work import (
+            sqlalchemy_processing_unit_of_work,
+        )
+
+        with sqlalchemy_processing_unit_of_work(sessions) as work:
+            pending = work.processing.get_run_by_id_for_update(context, successor)
+            assert pending
+            indexing = pending.begin_indexing(lease_id=lease)
+            assert work.processing.update_run(context, indexing)
+            assert work.processing.update_run(
+                context, indexing.mark_searchable(lease_id=lease, completed_at=datetime.now(UTC))
+            )
         with pytest.raises(CitableUnitError):
             probe.load(context, result)
         assert history.saved(context, answer, span.id) == first
+        with pytest.raises(SecSourceUnavailableError):
+            current_page(sessions, storage, context, version_id, original_run, 0)
+        assert current_page(sessions, storage, context, version_id, successor, 0).run == successor
         with sessions.begin() as db:
             version = db.get(DocumentVersionRow, span.document_version_id)
             assert version
@@ -316,6 +364,15 @@ def test_sec_history(
             assert view.before and view.before.text == "Revenue & profit"
             assert view.block.text == "📊 Operating margins grew."
             assert view.after and view.after.kind == "TABLE" and view.after.text == "12%"
+            retained = client.get(path + "/reading")
+            assert retained.status_code == 200 and retained.json()["processing_run_id"] == str(
+                original_run
+            )
+            assert client.get(path + "/reading?page=1").json()["blocks"][0]["text"] == "12%"
+            assert client.get(path + "/reading?page=2").status_code == 404
+            assert (
+                client.get(path.replace(str(answer), str(uuid4())) + "/reading").status_code == 404
+            )
             assert client.get(path + "/original").status_code == 404
             assert client.get(path.replace(str(answer), str(uuid4()))).status_code == 404
             assert client.get(f"/api/v1/incognito/evidence-spans/{reference}").status_code == 404
@@ -323,6 +380,8 @@ def test_sec_history(
             history.incognito(context, reference)
         return
 
+    assert block.text[span.start_character : span.end_character] == span.exact_text
+    assert span.exact_text == "📊 Operating margins grew."
     # Follow the same imported artifact and both citation URLs through deletion.
     with sessions() as db:
         original = (
@@ -335,14 +394,48 @@ def test_sec_history(
             .one()
             .to_domain()
         )
+        source_row = db.scalars(
+            select(SecDocumentSourceRow).where(
+                SecDocumentSourceRow.workspace_id == context.workspace_id
+            )
+        ).one()
+        issuer = db.scalars(
+            select(SecSourceIssuerRow).where(
+                SecSourceIssuerRow.workspace_id == context.workspace_id
+            )
+        ).one()
+        assert source_row.document_version_id == issuer.document_version_id == version_id
+        assert issuer.form == ("10-Q" if quarterly else "6-K")
+        assert (source_row.filename, source_row.document_type, source_row.sequence) == (
+            ("quarter.htm", "10-Q", 1) if quarterly else ("letter.htm", "EX-99.2", 3)
+        )
+        with storage.open(context, original.storage_key) as stream:
+            assert (
+                sha256(stream.read()).hexdigest()
+                == original.checksum_sha256
+                == source_row.original_sha256
+            )
     app = create_app(
         integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
     )
     app.dependency_overrides[get_workspace_context] = lambda: context
     app.include_router(create_sec_evidence_router(history))
+    from investment_research.api.dependencies import get_container
+    from investment_research.api.routes.sec_evidence import archive_reader
+
+    app.include_router(archive_reader)
+    app.dependency_overrides[get_container] = lambda: Mock(
+        session_factory=sessions, object_storage=storage
+    )
+    archive_url = f"/api/v1/document-versions/{version_id}/reading/{original_run}"
     saved_url = f"/api/v1/answers/{answer}/evidence-spans/{span.id}"
     temporary_url = f"/api/v1/incognito/evidence-spans/{reference}"
     with TestClient(app) as client:
+        for address in (archive_url, saved_url + "/reading", temporary_url + "/reading"):
+            page = client.get(address)
+            assert page.status_code == 200 and "no-store" in page.headers["cache-control"]
+            assert page.json()["blocks"][1]["text"] == span.exact_text
+            assert client.get(address + "?page=-1").status_code == 422
         for url in (saved_url, temporary_url):
             response = client.get(url)
             assert response.status_code == 200
@@ -390,7 +483,13 @@ def test_sec_history(
             with pytest.raises(ObjectNotFoundError), storage.open(context, original.storage_key):
                 pytest.fail("purged SEC original is still readable")
         with TestClient(app) as client:
-            for url in (saved_url, temporary_url):
+            for url in (
+                saved_url,
+                temporary_url,
+                archive_url,
+                saved_url + "/reading",
+                temporary_url + "/reading",
+            ):
                 denied = client.get(url)
                 assert denied.status_code == 404
                 assert denied.json()["error"]["code"] == "NOT_FOUND"
@@ -499,6 +598,12 @@ def test_sec_source_window(
         assert view.before is None and view.gap_before and not view.gap_after
         assert view.after and view.after.text == "Next paragraph"
         assert view.omitted_images == view.withheld_blocks == 1
+        monkeypatch.setattr("investment_research.infrastructure.evidence.sec_reading.PAGE_SIZE", 1)
+        reading = client.get(path + "/reading")
+        assert reading.status_code == 200
+        assert reading.json()["blocks"][0]["ordinal"] == 2
+        assert reading.json()["page"] == 1 and reading.json()["previous_ordinal"] == 0
+        assert "withheld value" not in reading.text and str(span.id) not in reading.text
         for forbidden in (
             str(span.id),
             "withheld value",

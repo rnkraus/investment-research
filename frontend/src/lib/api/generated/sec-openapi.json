@@ -20,6 +20,41 @@
         "title": "AmbiguousIssuer",
         "type": "object"
       },
+      "ArchiveStatus": {
+        "enum": [
+          "ARCHIVED",
+          "PROCESSING_FAILED"
+        ],
+        "type": "string"
+      },
+      "ConfirmHtmlUpgrade": {
+        "additionalProperties": false,
+        "properties": {
+          "expected_parser": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Expected Parser",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "expected_run",
+          "expected_parser",
+          "request_id"
+        ],
+        "title": "ConfirmHtmlUpgrade",
+        "type": "object"
+      },
       "ErrorCode": {
         "description": "Stable public error categories without internal details.",
         "enum": [
@@ -347,6 +382,129 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HtmlUpgradeAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "request_id"
+        ],
+        "title": "HtmlUpgradeAccepted",
+        "type": "object"
+      },
+      "HtmlUpgradePreview": {
+        "additionalProperties": false,
+        "properties": {
+          "active_run_id": {
+            "format": "uuid",
+            "title": "Active Run Id",
+            "type": "string"
+          },
+          "can_submit": {
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "current_parser": {
+            "title": "Current Parser",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "layout_change": {
+            "default": false,
+            "title": "Layout Change",
+            "type": "boolean"
+          },
+          "monthly_limit_micro_usd": {
+            "minimum": 0.0,
+            "title": "Monthly Limit Micro Usd",
+            "type": "integer"
+          },
+          "original_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Original Bytes",
+            "type": "integer"
+          },
+          "pending_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Run Id"
+          },
+          "preview_cost_micro_usd": {
+            "maximum": 0.0,
+            "minimum": 0.0,
+            "title": "Preview Cost Micro Usd",
+            "type": "integer"
+          },
+          "published_blocks": {
+            "minimum": 0.0,
+            "title": "Published Blocks",
+            "type": "integer"
+          },
+          "remaining_micro_usd": {
+            "minimum": 0.0,
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "target_parser": {
+            "title": "Target Parser",
+            "type": "string"
+          },
+          "upgrade_available": {
+            "title": "Upgrade Available",
+            "type": "boolean"
+          },
+          "withheld_blocks": {
+            "minimum": 0.0,
+            "title": "Withheld Blocks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "active_run_id",
+          "pending_run_id",
+          "current_parser",
+          "target_parser",
+          "upgrade_available",
+          "original_bytes",
+          "published_blocks",
+          "withheld_blocks",
+          "monthly_limit_micro_usd",
+          "remaining_micro_usd",
+          "preview_cost_micro_usd",
+          "can_submit"
+        ],
+        "title": "HtmlUpgradePreview",
+        "type": "object"
+      },
       "ProcessingState": {
         "description": "Canonical states shared by lexical-only and dense-indexed processing.",
         "enum": [
@@ -359,6 +517,74 @@
         ],
         "title": "ProcessingState",
         "type": "string"
+      },
+      "ReadingBlock": {
+        "additionalProperties": false,
+        "properties": {
+          "cell": {
+            "anyOf": [
+              {
+                "maxItems": 3,
+                "minItems": 3,
+                "prefixItems": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "integer"
+                  }
+                ],
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cell"
+          },
+          "continues_paragraph": {
+            "title": "Continues Paragraph",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "PARAGRAPH",
+              "HEADING",
+              "LIST_ITEM",
+              "TABLE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "ordinal": {
+            "minimum": 0.0,
+            "title": "Ordinal",
+            "type": "integer"
+          },
+          "standard_section": {
+            "default": false,
+            "title": "Standard Section",
+            "type": "boolean"
+          },
+          "text": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ordinal",
+          "kind",
+          "text",
+          "continues_paragraph",
+          "cell"
+        ],
+        "title": "ReadingBlock",
+        "type": "object"
       },
       "ResolvedIssuer": {
         "additionalProperties": false,
@@ -377,6 +603,77 @@
           "company"
         ],
         "title": "ResolvedIssuer",
+        "type": "object"
+      },
+      "SecArchiveCompanies": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SecArchiveIssuer"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total"
+        ],
+        "title": "SecArchiveCompanies",
+        "type": "object"
+      },
+      "SecArchiveIssuer": {
+        "additionalProperties": false,
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "listings": {
+            "items": {
+              "$ref": "#/components/schemas/SecListing"
+            },
+            "minItems": 1,
+            "title": "Listings",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "saved_group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecGroupChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "suggestions": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SecGroupChoice"
+            },
+            "title": "Suggestions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "cik",
+          "name",
+          "listings"
+        ],
+        "title": "SecArchiveIssuer",
         "type": "object"
       },
       "SecCompany": {
@@ -529,6 +826,16 @@
             "title": "Archive Cik",
             "type": "string"
           },
+          "archive_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "cik": {
             "title": "Cik",
             "type": "string"
@@ -606,7 +913,8 @@
           "document_type",
           "archive_cik",
           "primary",
-          "importable"
+          "importable",
+          "archive_status"
         ],
         "title": "SecDocumentView",
         "type": "object"
@@ -918,6 +1226,56 @@
         "title": "SecFilingView",
         "type": "object"
       },
+      "SecGroupChoice": {
+        "additionalProperties": false,
+        "description": "Review the displayed identity of an existing company or confirm a new one.",
+        "properties": {
+          "cik": {
+            "title": "Cik",
+            "type": "string"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "name": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "ticker": {
+            "anyOf": [
+              {
+                "maxLength": 20,
+                "minLength": 1,
+                "pattern": "^[A-Z0-9][A-Z0-9.-]*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ticker"
+          }
+        },
+        "required": [
+          "cik",
+          "company_id",
+          "name",
+          "ticker"
+        ],
+        "title": "SecGroupChoice",
+        "type": "object"
+      },
       "SecImportAccepted": {
         "additionalProperties": false,
         "properties": {
@@ -1115,6 +1473,15 @@
         "additionalProperties": false,
         "description": "Untrusted confirmation. Scope and source addresses are server-owned.",
         "properties": {
+          "company_groups": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/SecGroupChoice"
+            },
+            "maxItems": 100,
+            "title": "Company Groups",
+            "type": "array"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -1382,6 +1749,70 @@
         "title": "SecListing",
         "type": "object"
       },
+      "SecReadingPage": {
+        "additionalProperties": false,
+        "properties": {
+          "blocks": {
+            "items": {
+              "$ref": "#/components/schemas/ReadingBlock"
+            },
+            "title": "Blocks",
+            "type": "array"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "omitted_images": {
+            "title": "Omitted Images",
+            "type": "integer"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "pages": {
+            "title": "Pages",
+            "type": "integer"
+          },
+          "parser": {
+            "title": "Parser",
+            "type": "string"
+          },
+          "previous_ordinal": {
+            "title": "Previous Ordinal",
+            "type": "integer"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "published_blocks": {
+            "title": "Published Blocks",
+            "type": "integer"
+          },
+          "withheld_blocks": {
+            "title": "Withheld Blocks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "parser",
+          "page",
+          "pages",
+          "published_blocks",
+          "withheld_blocks",
+          "omitted_images",
+          "previous_ordinal",
+          "blocks"
+        ],
+        "title": "SecReadingPage",
+        "type": "object"
+      },
       "SecSourceResult": {
         "additionalProperties": false,
         "properties": {
@@ -1574,7 +2005,7 @@
     }
   },
   "info": {
-    "description": "Discovery and import require SEC configuration. HTML evidence routes require isolated HTML acceptance. Check runtime availability before submitting imports.",
+    "description": "Discovery and import require SEC configuration. HTML evidence routes require HTML research capability. Check runtime availability before submitting imports.",
     "title": "Investment Research Archive - optional SEC endpoints",
     "version": "0.0.0"
   },
@@ -1643,6 +2074,160 @@
         ]
       }
     },
+    "/api/v1/answers/{answer_id}/evidence-spans/{span_id}/reading": {
+      "get": {
+        "operationId": "saved_page_api_v1_answers__answer_id__evidence_spans__span_id__reading_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "answer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Answer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Span Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Saved Page",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/document-versions/{version_id}/reading/{run_id}": {
+      "get": {
+        "operationId": "read_current_api_v1_document_versions__version_id__reading__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Page",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Current",
+        "tags": [
+          "SEC HTML"
+        ]
+      }
+    },
     "/api/v1/incognito/evidence-spans/{reference}": {
       "get": {
         "operationId": "incognito_api_v1_incognito_evidence_spans__reference__get",
@@ -1693,6 +2278,172 @@
         "summary": "Incognito",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/incognito/evidence-spans/{reference}/reading": {
+      "get": {
+        "operationId": "temporary_page_api_v1_incognito_evidence_spans__reference__reading_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Reference",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Page"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecReadingPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Temporary Page",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/reprocess": {
+      "get": {
+        "description": "Inspect one searchable SEC HTML version without queueing or reserving funds.",
+        "operationId": "preview_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HtmlUpgradePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Html Upgrade",
+        "tags": [
+          "SEC HTML"
+        ]
+      },
+      "post": {
+        "description": "Queue only the confirmed parser upgrade, preserving the active search version.",
+        "operationId": "confirm_html_upgrade_api_v1_processing_runs_by_version__version_id__reprocess_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmHtmlUpgrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HtmlUpgradeAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Html Upgrade",
+        "tags": [
+          "SEC HTML"
         ]
       }
     },
@@ -1826,7 +2577,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SecCompanyPage"
+                  "$ref": "#/components/schemas/SecArchiveCompanies"
                 }
               }
             },

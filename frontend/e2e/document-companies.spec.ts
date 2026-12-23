@@ -121,6 +121,11 @@ test("a document can save company selections and recover from a conflicting edit
   const editor = page.getByRole("region", {
     name: "Companies for Synthetic source",
   });
+  const manual = editor.getByText("Find or create a local company");
+  await expect(editor.getByLabel("SEC company name or ticker")).toBeVisible();
+  await expect(editor.getByLabel("Search companies")).toBeHidden();
+  await expect(editor.getByLabel("New company name")).toBeHidden();
+  await manual.click();
   await editor.getByLabel("Search companies").fill("Northstar");
   await editor.getByRole("button", { name: "Search", exact: true }).click();
   await editor
@@ -136,10 +141,14 @@ test("a document can save company selections and recover from a conflicting edit
   await editor.getByLabel("New company name").fill("Blue Ridge");
   await editor.getByLabel("Ticker (optional)").fill("BLRG");
   await editor.getByRole("button", { name: "Create and select" }).click();
+  await manual.click();
+  await expect(editor.getByLabel("New company name")).toBeHidden();
   await expect(
     editor.getByRole("button", { name: "Remove Blue Ridge" }),
   ).toBeVisible();
-  await expect(editor.getByText("Blue Ridge (BLRG)")).toBeVisible();
+  await expect(
+    editor.getByText("Blue Ridge (BLRG)", { exact: true }),
+  ).toBeVisible();
   expect(writes).toHaveLength(0);
   const save = editor.getByRole("button", { name: "Save companies" });
   await save.click();
@@ -501,7 +510,10 @@ test("company and attribution searches reset while selections accumulate", async
   await expect(pat).toBeChecked();
   await expect(blue).toBeChecked();
   await expect(
-    page.getByRole("button", { name: "Delete selected", exact: true }),
+    page.getByRole("button", {
+      name: "Delete selected documents permanently",
+      exact: true,
+    }),
   ).toBeDisabled();
   await expandDocumentGroup(page, "@Pat");
   const report = page.getByRole("checkbox", {
@@ -549,4 +561,457 @@ test("company and attribution searches reset while selections accumulate", async
   await clearAuthor.click();
   await expect(hide).toBeEnabled();
   await expect(hide).not.toBeChecked();
+});
+
+const savedGroup = {
+  company_id: SECOND,
+  name: created.name,
+  ticker: created.ticker,
+  cik: "0000000042",
+};
+const issuer = {
+  name: "Blue Ridge Inc.",
+  cik: savedGroup.cik,
+  listings: [{ ticker: "BLRG", exchange: "NYSE" }],
+  suggestions: [],
+  saved_group: savedGroup,
+};
+const otherIssuer = {
+  ...issuer,
+  cik: "0000000043",
+  name: "Green Sky",
+  listings: [{ ticker: "GREEN", exchange: "NYSE" }],
+  saved_group: null,
+};
+
+for (const mode of ["text", "pdf", "offline", "editor", "move", "add"]) {
+  test("manual company selection · " + mode, async ({ page, context }) => {
+    const editing = ["editor", "move", "add"].includes(mode);
+    const previous = mode === "move" || mode === "add" ? [initialCompany] : [];
+    const root = "/api/v1/documents";
+    const path = root + "/" + DOCUMENT + "/companies";
+    const item = {
+      document_id: DOCUMENT,
+      document_version_id: VERSION,
+      title: "Synthetic source",
+      companies: previous,
+      language: "en",
+      document_type: "earnings_brief",
+      media_type: "text/plain",
+      byte_size: 42,
+      created_at: CREATED_AT,
+      captured_at: CREATED_AT,
+      processing: null,
+      original_url:
+        root + "/" + DOCUMENT + "/versions/" + VERSION + "/original",
+    };
+    const writes: string[] = [];
+    await context.route("**/api/v1/**", (route) => {
+      const req = route.request();
+      const url = new URL(req.url()).pathname;
+      if (url.endsWith("/companies/search"))
+        return mode === "offline"
+          ? route.fulfill({ status: 503 })
+          : route.fulfill({ json: { items: [issuer, otherIssuer], total: 2 } });
+      if (url.endsWith("/models"))
+        return route.fulfill({
+          json: {
+            provider_enabled: false,
+            generation_models: [],
+            support_models: [],
+          },
+        });
+      const write = req.method() !== "GET";
+      if (write) writes.push(req.postDataBuffer()?.toString() ?? "");
+      if (url === path)
+        return route.fulfill({
+          json: {
+            document_id: DOCUMENT,
+            document_version_id: VERSION,
+            revision: write ? 1 : 0,
+            companies: write
+              ? mode === "add"
+                ? [initialCompany, created]
+                : [created]
+              : previous,
+          },
+        });
+      if (write)
+        return route.fulfill({
+          status: 202,
+          json: {
+            document_id: DOCUMENT,
+            document_version_id: VERSION,
+            processing_run_id: FIRST,
+            processing_status_url: "/api/v1/processing-runs/" + FIRST,
+          },
+        });
+      return route.fulfill({ json: { items: [item], next_cursor: null } });
+    });
+    await page.goto("/");
+    if (editing) {
+      await expandDocumentGroup(
+        page,
+        previous.length ? "Northstar Grid" : "Other sources",
+      );
+      await page.getByLabel("Actions for Synthetic source").click();
+      await page
+        .getByRole("button", { name: "Edit document info", exact: true })
+        .click();
+      await page
+        .getByRole("button", { name: "Edit companies for Synthetic source" })
+        .click();
+    } else {
+      await page
+        .getByRole("button", { name: "New document", exact: true })
+        .click();
+      if (mode === "pdf")
+        await page.getByLabel("PDF document").setInputFiles({
+          name: "fixture.pdf",
+          mimeType: "application/pdf",
+          buffer: Buffer.from("%PDF-1.4"),
+        });
+      else {
+        await page.getByText("Paste text", { exact: true }).click();
+        await page.getByLabel("Research text").fill("An independent note");
+        await page
+          .getByLabel("Author or organization (optional)")
+          .fill("Example author");
+      }
+      await page.getByLabel("Document title").fill("Manual title");
+    }
+    const form = editing
+      ? page.getByRole("region", { name: "Companies for Synthetic source" })
+      : page.getByLabel("Document import and processing");
+    const input = form.getByRole("textbox", {
+      name: "SEC company name or ticker",
+    });
+    await expect(input).toBeVisible();
+    const manualName = form.getByLabel("New company name");
+    await expect(manualName).toHaveCount(1);
+    await expect(manualName).toBeHidden();
+    if (previous.length) {
+      const remove = page.getByRole("button", {
+        name: "Remove Northstar Grid",
+      });
+      await expect(remove).toBeVisible();
+      if (mode === "move") {
+        await remove.click();
+        await expect(
+          page.getByRole("button", { name: "Save companies" }),
+        ).toBeDisabled();
+      }
+    }
+    await input.fill("Blue");
+    await input.press("Enter");
+    const submit = page.getByRole("button", {
+      name: editing ? "Save companies" : "Import document",
+      exact: true,
+    });
+    if (mode === "offline")
+      await expect(page.getByText(/SEC search is unavailable/)).toBeVisible();
+    else {
+      await page.getByRole("button", { name: /Blue Ridge Inc/ }).click();
+      await expect(input).toHaveValue("");
+      if (mode === "text" || editing) {
+        await input.fill("Green");
+        await page.getByRole("button", { name: "Search SEC" }).click();
+        await page.getByRole("button", { name: /Green Sky/ }).click();
+        if (editing) {
+          await expect(input).toHaveValue("");
+          await expect(submit).toBeEnabled();
+          await page.getByRole("button", { name: "Remove Green Sky" }).click();
+        } else {
+          await expect(submit).toBeDisabled();
+          await page.getByRole("button", { name: "Add company" }).click();
+        }
+      }
+    }
+    expect(writes).toEqual([]);
+    await submit.click();
+    await expect.poll(() => writes.length).toBe(1);
+    if (mode === "pdf") {
+      expect(writes[0]).toContain('name="company_selection"');
+      expect(writes[0]).toContain(savedGroup.cik);
+    } else {
+      const body = JSON.parse(writes[0]);
+      if (editing) {
+        expect(body.company_ids).toEqual(mode === "add" ? [FIRST] : []);
+        expect(body.sec_groups).toEqual([savedGroup]);
+        await expect(
+          page.getByText("Document updated: Synthetic source"),
+        ).toBeVisible();
+        if (previous.length) {
+          const old = page.getByRole("checkbox", {
+            name: "Select group: Northstar Grid",
+          });
+          await expect(old).toHaveCount(mode === "move" ? 0 : 1);
+          await expect(
+            page.getByRole("checkbox", {
+              name: "Select group: Blue Ridge (BLRG)",
+            }),
+          ).toBeVisible();
+        }
+      } else {
+        expect(body.author_name).toBe("Example author");
+        if (mode === "offline") expect(body.company_selection).toBeUndefined();
+        else
+          expect(body.company_selection).toEqual({
+            company_ids: [],
+            sec_groups: [
+              savedGroup,
+              {
+                company_id: null,
+                name: "Green Sky",
+                ticker: "GREEN",
+                cik: otherIssuer.cik,
+              },
+            ],
+          });
+      }
+    }
+  });
+}
+
+test("refresh fills company groups across non-adjacent pages without scrolling", async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 600 });
+  const id = (n: number) =>
+    "10000000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const rows = Array.from({ length: 61 }, (_, index) => {
+    const n = index + 10;
+    const company = {
+      ...initialCompany,
+      company_id: id(n + 100),
+      name: "Supplier " + n,
+    };
+    return {
+      document_id: id(n),
+      document_version_id: VERSION,
+      title: "Report " + n,
+      language: "en",
+      document_type: "earnings_brief",
+      media_type: "text/plain",
+      byte_size: 42,
+      created_at: CREATED_AT,
+      captured_at: CREATED_AT,
+      processing: null,
+      original_url:
+        "/api/v1/documents/" + id(n) + "/versions/" + VERSION + "/original",
+      companies:
+        index === 0
+          ? [initialCompany, created]
+          : index === 40 || index === 60
+            ? [initialCompany]
+            : [company],
+    };
+  });
+  await context.route("**/api/v1/research-requests/models", (route) =>
+    route.fulfill({
+      json: {
+        provider_enabled: false,
+        generation_models: [],
+        support_models: [],
+      },
+    }),
+  );
+  await context.route("**/api/v1/documents?*", (route) => {
+    const after = new URL(route.request().url()).searchParams.get(
+      "after_document_id",
+    );
+    const start = after
+      ? rows.findIndex((row) => row.document_id === after) + 1
+      : 0;
+    const items = rows.slice(start, start + 20);
+    const last = items[items.length - 1]!;
+    return route.fulfill({
+      json: {
+        items,
+        next_cursor:
+          start + items.length < rows.length
+            ? { created_at: last.created_at, document_id: last.document_id }
+            : null,
+      },
+    });
+  });
+  await page.goto("/");
+  const list = page.getByTestId("documents-scroll");
+  const group = list.locator("details").filter({
+    has: page.locator("summary").getByText("Northstar Grid", { exact: true }),
+  });
+  for (const reload of [false, true]) {
+    if (reload) await page.reload();
+    await expect(group.locator("li")).toHaveCount(3);
+    await expect(list.locator("details[open]")).toHaveCount(0);
+    expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
+    await expandDocumentGroup(page, "Northstar Grid");
+    await expect(group.getByText("Report 70", { exact: true })).toBeVisible();
+    await expect(
+      list
+        .locator("details")
+        .filter({
+          has: page
+            .locator("summary")
+            .getByText("Blue Ridge (BLRG)", { exact: true }),
+        })
+        .locator("li"),
+    ).toHaveCount(1);
+  }
+  const toolbar = [
+    list.getByRole("checkbox", { name: "Hide unselected" }),
+    list.getByRole("button", { name: "Clear selection", exact: true }),
+    list.getByRole("heading", { name: "Documents", exact: true }),
+    ...[
+      "Refresh documents",
+      "Edit companies for selected documents",
+      "Delete selected documents permanently",
+    ].map((name) => list.getByRole("button", { name, exact: true })),
+  ];
+  const positions = () =>
+    Promise.all(toolbar.map((item) => item.boundingBox()));
+  const initial = await positions();
+  await list.evaluate((el) => {
+    el.scrollTop = el.scrollHeight;
+  });
+  expect(await list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  for (const item of toolbar) await expect(item).toBeInViewport({ ratio: 1 });
+  expect(await positions()).toEqual(initial);
+});
+
+test("bulk replacement preserves shared links and handles an outdated selection", async ({
+  page,
+  context,
+}) => {
+  const root = "/api/v1/documents";
+  const ids = [DOCUMENT, VERSION];
+  const make = (id: string, i: number) => ({
+    document_id: id,
+    document_version_id: i ? FIRST : SECOND,
+    title: "Report " + i,
+    language: "en",
+    document_type: "earnings_brief",
+    media_type: "text/plain",
+    byte_size: 42,
+    created_at: CREATED_AT,
+    captured_at: CREATED_AT,
+    processing: null,
+    original_url:
+      root + "/" + id + "/versions/" + (i ? FIRST : SECOND) + "/original",
+    companies: i ? [initialCompany, created] : [initialCompany],
+    company_revision: i + 1,
+  });
+  const rows = ids.map(make);
+  let writes = 0;
+  await context.route("**/api/v1/**", (route) => {
+    const req = route.request();
+    const path = new URL(req.url()).pathname;
+    if (path.endsWith("/models"))
+      return route.fulfill({
+        json: {
+          provider_enabled: false,
+          generation_models: [],
+          support_models: [],
+        },
+      });
+    if (path.endsWith("/companies/search"))
+      return route.fulfill({
+        json: { items: [issuer, otherIssuer], total: 2 },
+      });
+    if (path === "/api/v1/companies")
+      return route.fulfill({
+        json: { items: [initialCompany], next_cursor: null },
+      });
+    if (path === root + "/companies") {
+      expect(req.method()).toBe("PUT");
+      const body = req.postDataJSON();
+      expect(body.targets).toEqual(
+        rows.map((d) => ({
+          document_id: d.document_id,
+          expected_document_version_id: d.document_version_id,
+          expected_revision: d.company_revision,
+        })),
+      );
+      writes++;
+      if (writes === 1) {
+        expect(body.remove_company_ids).toEqual([FIRST]);
+        expect(body.sec_groups).toEqual([savedGroup]);
+        for (const row of rows) {
+          row.companies = [created];
+          row.company_revision++;
+        }
+        return route.fulfill({ json: { changed: 2 } });
+      }
+      expect(body.remove_company_ids).toEqual([SECOND]);
+      expect(body.company_ids).toEqual([FIRST]);
+      expect(body.sec_groups).toBeUndefined();
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "CONFLICT", message: "Changed" } },
+      });
+    }
+    return route.fulfill({ json: { items: rows, next_cursor: null } });
+  });
+  await page.goto("/");
+  const edit = page.getByRole("button", {
+    name: "Edit companies for selected documents",
+  });
+  await expect(edit).toBeDisabled();
+  await page
+    .getByRole("checkbox", { name: "Select group: Northstar Grid" })
+    .check();
+  await edit.click();
+  const dialog = page.getByRole("dialog", { name: "Edit companies" });
+  await expect(dialog.getByLabel("New company name")).toBeHidden();
+  await expect(dialog.getByText("1 of 2", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("2 of 2", { exact: true })).toBeVisible();
+  const removeOld = dialog.getByRole("button", {
+    name: "Remove Northstar Grid",
+  });
+  await removeOld.click();
+  await expect(
+    dialog.getByText(/1 of 2 documents would have no company/),
+  ).toBeVisible();
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeDisabled();
+  await dialog.getByRole("button", { name: "Undo removals" }).click();
+  await removeOld.click();
+  await dialog.getByLabel("SEC company name or ticker").fill("Green");
+  await dialog.getByRole("button", { name: "Search SEC" }).click();
+  await dialog.getByRole("button", { name: /Green Sky/ }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeEnabled();
+  await dialog.getByRole("button", { name: "Remove Green Sky" }).click();
+  await dialog.getByLabel("SEC company name or ticker").fill("Blue");
+  await dialog.getByRole("button", { name: "Search SEC" }).click();
+  await dialog.getByRole("button", { name: /Blue Ridge Inc/ }).click();
+  await expect(dialog.getByText("Documents in this edit · 2")).toBeVisible();
+  expect(writes).toBe(0);
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText("Documents updated: 2")).toBeVisible();
+  await expect(
+    page.getByRole("checkbox", { name: "Select group: Northstar Grid" }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("checkbox", { name: "Select group: Blue Ridge (BLRG)" }),
+  ).toBeChecked();
+  await edit.click();
+  await dialog.getByRole("button", { name: "Remove Blue Ridge" }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeDisabled();
+  await dialog.getByText("Find or create a local company").click();
+  await dialog.getByLabel("Search companies").fill("Northstar");
+  await dialog.getByRole("button", { name: "Search", exact: true }).click();
+  await dialog.getByRole("button", { name: "Select Northstar Grid" }).click();
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("No documents changed");
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeDisabled();
+  expect(writes).toBe(2);
 });

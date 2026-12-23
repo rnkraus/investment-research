@@ -15,6 +15,7 @@ from investment_research.modules.sec.import_contracts import (
     SecImportStatus,
 )
 from investment_research.modules.sec.import_limits import MAX_IMPORT_ITEMS, MAX_MANIFEST_BYTES
+from investment_research.modules.sec.import_status import ArchiveStatus
 
 
 def strict_json[T: BaseModel](model: type[T]) -> Callable[[object], T]:
@@ -70,10 +71,15 @@ class SecFilingPageView(SecFilingPage):
 class SecDocumentView(SecFilingDocument):
     primary: bool
     importable: bool
+    archive_status: ArchiveStatus | None
 
     @classmethod
     def from_document(
-        cls, document: SecFilingDocument, *, limits: SecImportLimits
+        cls,
+        document: SecFilingDocument,
+        *,
+        limits: SecImportLimits,
+        archive_status: ArchiveStatus | None,
     ) -> SecDocumentView:
         pdf = document.filename.lower().endswith(".pdf")
         allowed = pdf or (
@@ -84,6 +90,7 @@ class SecDocumentView(SecFilingDocument):
         return cls(
             **document.model_dump(),
             primary=document.is_primary,
+            archive_status=archive_status,
             importable=limits.availability == "ready" and allowed and document.is_selectable,
         )
 

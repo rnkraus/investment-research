@@ -17,6 +17,9 @@ from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.company_assignment import (
     COMPANY_ASSIGNMENT_LIMIT,
+    CompanyAssignmentConflictError,
+    CompanyAssignmentUnavailableError,
+    CompanySelection,
     DocumentCompanyAssignment,
     DocumentCompanyRepository,
     DocumentCompanyService,
@@ -75,16 +78,43 @@ class PostgresDocumentCompanyRepository:
             companies=companies,
         )
 
-    def find_companies(
-        self, context: WorkspaceContext, company_ids: tuple[UUID, ...]
+    def resolve_selection(
+        self, context: WorkspaceContext, selection: CompanySelection, now: datetime
     ) -> tuple[CompanySummary, ...]:
+        # Flush a newly captured document before inserting its links.
+        self._session.flush()
+        company_ids = selection.company_ids
+        if selection.sec_groups:
+            company_ids += self._confirm_groups(context, selection, now)
         if not company_ids:
             return ()
-        return self._summaries(
+        companies = self._summaries(
             select(CompanyRow).where(
                 CompanyRow.workspace_id == context.workspace_id, CompanyRow.id.in_(company_ids)
             )
         )
+        if len(companies) != len(company_ids):
+            raise CompanyAssignmentUnavailableError("company is unavailable")
+        return companies
+
+    def _confirm_groups(
+        self, context: WorkspaceContext, selection: CompanySelection, now: datetime
+    ) -> tuple[UUID, ...]:
+
+        from investment_research.infrastructure.database.sec_admission import (
+            lock_admission_workspace,
+        )
+        from investment_research.infrastructure.database.sec_company_groups import confirm_group
+        from investment_research.modules.sec.confirmation import SecImportConflictError
+
+        lock_admission_workspace(self._session, context.workspace_id)
+        try:
+            resolved = tuple(
+                confirm_group(self._session, context, group, now) for group in selection.sec_groups
+            )
+        except SecImportConflictError as error:
+            raise CompanyAssignmentConflictError("company choice changed") from error
+        return resolved
 
     def _summaries(self, statement: Select[tuple[CompanyRow]]) -> tuple[CompanySummary, ...]:
         rows = self._session.scalars(statement.order_by(CompanyRow.normalized_name, CompanyRow.id))

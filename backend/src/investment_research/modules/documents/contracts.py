@@ -14,13 +14,15 @@ from pydantic import (
 )
 
 from investment_research.modules.companies.contracts import CompanySummary
-from investment_research.modules.documents.company_assignment import COMPANY_ASSIGNMENT_LIMIT
+from investment_research.modules.documents.company_assignment import (
+    COMPANY_ASSIGNMENT_LIMIT,
+    CompanySelection,
+)
 from investment_research.modules.documents.domain import (
     DocumentCategory,
     DocumentTitle,
     DocumentType,
     LanguageCode,
-    OriginalMediaType,
     SourceAttributionKind,
     SourceAttributionScope,
     SourceAuthorName,
@@ -73,6 +75,7 @@ class CaptureMetadata(ImmutableContract):
 class DocumentCaptureMetadata(CaptureMetadata):
     """Capture fields that also apply to the logical document."""
 
+    company_selection: CompanySelection | None = None
     document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
 
 
@@ -125,7 +128,7 @@ class DocumentListQuery(ImmutableContract, PublicationDateBounds, SourceAttribut
     page_size: int = Field(default=20, ge=1, le=100, strict=True)
     after: DocumentListCursor | None = None
     document_type: DocumentCategory | None = None
-    media_type: OriginalMediaType | None = None
+    media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
 
 
@@ -170,6 +173,10 @@ class DocumentListEntry(CaptureMetadata):
     created_at: AwareDatetime
     captured_at: AwareDatetime
     processing: DocumentProcessingSnapshot | None = None
+    company_revision: int = Field(default=0, ge=0)
+    sec_sidebar_title: str | None = Field(
+        default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None
+    )
     companies: tuple[CompanySummary, ...] = Field(default=(), max_length=COMPANY_ASSIGNMENT_LIMIT)
 
     @field_validator("created_at", "captured_at")

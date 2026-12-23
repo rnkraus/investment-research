@@ -2,7 +2,7 @@
 
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Literal, Protocol
 from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -41,7 +41,13 @@ class RecoveryTransaction(Protocol):
     def schedule(self, positions: tuple[int, ...]) -> None: ...
 
 
+type ArchiveStatus = Literal["ARCHIVED", "PROCESSING_FAILED"]
+
+
 class SecImportMonitor(Protocol):
+    def archived_files(
+        self, context: WorkspaceContext, accession: str
+    ) -> dict[str, ArchiveStatus]: ...
     def recent(self, context: WorkspaceContext) -> tuple[SecImportSummary, ...]: ...
     def read(self, context: WorkspaceContext, import_id: UUID) -> SecImportSnapshot: ...
     def recovery(
@@ -52,6 +58,9 @@ class SecImportMonitor(Protocol):
 @dataclass(frozen=True, slots=True)
 class SecImportStatusService:
     store: SecImportMonitor
+
+    def archived_files(self, context: WorkspaceContext, accession: str) -> dict[str, ArchiveStatus]:
+        return self.store.archived_files(context, accession)
 
     def recent(self, context: WorkspaceContext) -> tuple[SecImportSummary, ...]:
         return self.store.recent(context)

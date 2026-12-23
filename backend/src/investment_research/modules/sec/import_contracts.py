@@ -7,8 +7,11 @@ from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
+from investment_research.modules.companies.domain import CompanyName, CompanyTicker
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.sec.contracts import (
+    SecCik,
+    SecCompany,
     SecDocumentSelection,
     SecDocumentType,
     SecFilingReference,
@@ -43,11 +46,32 @@ class SecImportFiling(_ImportRecord):
         return self
 
 
+class SecGroupChoice(_ImportRecord):
+    """Review the displayed identity of an existing company or confirm a new one."""
+
+    cik: SecCik
+    company_id: UUID | None
+    name: CompanyName
+    ticker: CompanyTicker | None
+
+
+class SecArchiveIssuer(SecCompany):
+    saved_group: SecGroupChoice | None = None
+    suggestions: tuple[SecGroupChoice, ...] = ()
+
+
+class SecArchiveCompanies(_ImportRecord):
+    items: tuple[SecArchiveIssuer, ...]
+    total: int = Field(ge=0)
+
+
 class SecImportRequest(_ImportRecord):
     """Untrusted confirmation. Scope and source addresses are server-owned."""
 
     request_id: UUID
     selections: tuple[SecDocumentSelection, ...] = Field(min_length=1, max_length=MAX_IMPORT_ITEMS)
+
+    company_groups: tuple[SecGroupChoice, ...] = Field(default=(), max_length=MAX_IMPORT_ITEMS)
 
     @classmethod
     def from_body(cls, body: bytes) -> Self:
@@ -60,6 +84,10 @@ class SecImportRequest(_ImportRecord):
         # Confirmation persists the EDGAR sequence in a signed PostgreSQL BIGINT.
         if any(selection.sequence > 2**63 - 1 for selection in self.selections):
             raise ValueError("SEC sequence exceeds the import limit")
+        if self.company_groups:
+            keys = {group.cik for group in self.company_groups}
+            if len(keys) != len(self.company_groups) or keys != {s.cik for s in self.selections}:
+                raise ValueError("Confirm one company per selected issuer")
         group_selections(self.selections)
         return self
 
@@ -73,6 +101,9 @@ class SecImportRequest(_ImportRecord):
     @property
     def fingerprint(self) -> str:
         """Versioned normalized selection only. Scope and request ID form the replay key."""
+        if self.company_groups:
+            payload = self.model_dump_json(include={"selections", "company_groups"}).encode()
+            return sha256(b"sec-import.v2\n" + payload).hexdigest()
         payload = self.model_dump_json(include={"selections"}).encode()
         return sha256(b"sec-import.v1\n" + payload).hexdigest()
 

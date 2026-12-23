@@ -22,6 +22,7 @@ import {
   archiveScopeReducer as reduceScope,
   archiveScopeView as view,
   initialArchiveScope as initialScope,
+  scopeForImportRefresh,
 } from "../src/features/archive/archive-scope.ts";
 import {
   selectionFilters,
@@ -71,6 +72,15 @@ test("archive search posts filters privately and validates all result groups", a
     return new Response(JSON.stringify(payload));
   });
   assert.deepEqual(await client.searchArchive(input), payload);
+  hit.source_locator_kind = "HTML_BLOCK";
+  await assert.rejects(client.searchArchive(input), ApiProtocolError);
+  hit.page_number = null;
+  document.original_available = false;
+  assert.deepEqual(await client.searchArchive(input), payload);
+  document.original_available = "false";
+  await assert.rejects(client.searchArchive(input), ApiProtocolError);
+  delete document.original_available;
+  hit.source_locator_kind = "PDF_PAGE";
   hit.page_number = 0;
   await assert.rejects(client.searchArchive(input), ApiProtocolError);
   hit.page_number = 2;
@@ -105,6 +115,44 @@ function entry(overrides = {}) {
   };
 }
 
+test("company groups retain distinct issuers and show shared documents once per group", () => {
+  const full = {
+    company_id: RUN_ID,
+    name: "ADVANCED MICRO DEVICES, INC.",
+    ticker: "AMD",
+  };
+  const short = { company_id: VERSION_ID, name: "AMD", ticker: null };
+  const shared = entry({ companies: [short, full] });
+  const [group] = groupCatalogDocuments([shared]);
+  assert.equal(group.label, "Advanced Micro Devices (AMD)");
+  assert.equal(group.ticker, "AMD");
+  assert.deepEqual(group.documents, [shared]);
+  assert.deepEqual([...group.companyIds], [VERSION_ID, RUN_ID]);
+  const other = {
+    company_id: DOCUMENT_ID,
+    name: "Another COMPANY Corp.",
+    ticker: "AMD",
+  };
+  const groups = groupCatalogDocuments([
+    shared,
+    entry({ document_id: RUN_ID, companies: [other] }),
+  ]);
+  assert.equal(groups.length, 3);
+  assert.ok(groups.some((item) => item.label === "Another Company (AMD)"));
+  const multi = groupCatalogDocuments([
+    entry({ companies: [full, { ...other, ticker: "OTHER" }] }),
+  ]);
+  assert.deepEqual(
+    multi.map((item) => item.ticker),
+    ["AMD", "OTHER"],
+  );
+  const [plain] = groupCatalogDocuments([
+    entry({ companies: [{ ...short, name: "INC Research Ltd." }] }),
+  ]);
+  assert.equal(plain.label, "Inc Research");
+  assert.equal(plain.ticker, null);
+});
+
 function clientWithPage(page) {
   return createApiClient(
     async () =>
@@ -113,6 +161,28 @@ function clientWithPage(page) {
       }),
   );
 }
+
+test("HTML metadata requires a null original link and a typed filter capability", async () => {
+  const html = entry({ media_type: "text/html", original_url: null });
+  const page = { items: [html], html_filter_enabled: true };
+  assert.deepEqual(await clientWithPage(page).listDocuments(), page);
+  for (const invalid of [
+    { ...page, html_filter_enabled: "false" },
+    { items: [{ ...html, html_chat_enabled: "true" }] },
+    { items: [entry({ html_chat_enabled: true })] },
+    { items: [entry({ sec_sidebar_title: 1 })] },
+    { items: [entry({ media_type: "text/plain", sec_sidebar_title: "10-K" })] },
+    { items: [{ ...html, original_url: undefined }] },
+    { items: [{ ...html, original_url: "https://example.test/filing" }] },
+    { items: [entry({ original_url: null })] },
+    { items: [entry({ media_type: "text/plain", original_url: null })] },
+    { items: [entry({ media_type: ["text/plain"] })] },
+  ])
+    await assert.rejects(
+      clientWithPage(invalid).listDocuments(),
+      ApiProtocolError,
+    );
+});
 
 test("catalog sends filters with both exact cursor fields, no cache, and cancellation", async () => {
   const cursor = {
@@ -342,6 +412,49 @@ test("all-source scope is explicit; empty focused scope never expands to all sou
     scope: "SELECTED",
     documents: [],
   });
+});
+
+test("HTML chat requires the server capability and a searchable version", async () => {
+  const html = entry({
+    media_type: "text/html",
+    original_url: null,
+    html_chat_enabled: true,
+  });
+  const result = await clientWithPage({ items: [html] }).listDocuments();
+  assert.deepEqual(result.items, [html]);
+  const selected = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, html);
+  assert.deepEqual(getResearchDocumentIds(selected), [DOCUMENT_ID]);
+  assert.equal(view(initialScope, [html]).canAddFocus(html), true);
+  const pending = {
+    ...html,
+    processing: { ...html.processing, state: "CAPTURED" },
+  };
+  assert.equal(view(initialScope, [pending]).canAddFocus(pending), false);
+  assert.equal(
+    getResearchDocumentIds({ scope: "SELECTED", documents: [pending] }),
+    undefined,
+  );
+});
+
+test("HTML stays selectable for deletion without widening an explicit chat scope", () => {
+  const html = entry({ media_type: "text/html", original_url: null });
+  const selected = toggleDocumentSelection(EMPTY_DOCUMENT_SELECTION, html);
+  assert.deepEqual(getDeletionDocumentIds(selected), [DOCUMENT_ID]);
+  assert.equal(getResearchDocumentIds(selected), undefined);
+  const mixed = toggleDocumentSelection(
+    selected,
+    entry({ document_id: VERSION_ID }),
+  );
+  assert.equal(getResearchDocumentIds(mixed), undefined);
+  assert.equal(view(initialScope, [html]).canAddFocus(html), false);
+  assert.equal(
+    reduceScope(initialScope, { type: "focus", document: html }),
+    initialScope,
+  );
+  assert.deepEqual(
+    getResearchDocumentIds(toggleDocumentSelection(mixed, html)),
+    [VERSION_ID],
+  );
 });
 
 test("multiple selected sources preserve their exact IDs independently of the visible page", () => {
@@ -697,6 +810,37 @@ test("dates reset document IDs while list filters and refresh preserve explicit 
     assert.equal(state.notice, "reset");
     assert.deepEqual(view(state, matches).deletionDocuments, []);
   }
+});
+
+test("automatic import refresh revalidates exact selected and focused versions without broadening scope", () => {
+  const selected = reduceScope(initialScope, checkFirst);
+  const focused = reduceScope(selected, {
+    type: "focus",
+    document: matches[0],
+  });
+  const saved = scopeForImportRefresh(focused);
+  const loading = reduceScope(focused, { type: "refresh", saved });
+  assert.equal(scopeForImportRefresh(loading), saved);
+  assert.equal(view(loading, []).documentIds, undefined);
+  const catalog = [matches[1], { ...matches[0], title: "Updated title" }];
+  const restored = reduceScope(loading, { type: "loaded", saved, catalog });
+  assert.deepEqual(view(restored, catalog).documentIds, [DOCUMENT_ID]);
+  assert.deepEqual(view(restored, catalog).focusIds, [DOCUMENT_ID]);
+  assert.equal(restored.focus[0].title, "Updated title");
+  for (const replacement of [[], [entry({ document_version_id: RUN_ID })]]) {
+    const invalid = reduceScope(loading, {
+      type: "loaded",
+      saved,
+      catalog: replacement,
+    });
+    assert.equal(invalid.scopeWarning, true);
+    assert.equal(view(invalid, replacement).documentIds, undefined);
+    assert.equal(scopeForImportRefresh(invalid), undefined);
+  }
+  assert.equal(
+    scopeForImportRefresh(reduceScope(initialScope, companyFilter)),
+    undefined,
+  );
 });
 
 test("focus and eligibility follow selection, version changes and the three-document cap", () => {

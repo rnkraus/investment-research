@@ -383,20 +383,49 @@ class SecRuntimeSettings(BaseModel):
     """Local website opt-in, independent from the standalone SEC diagnostics."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
-    mode: Literal["browse", "pdf", "test_html"]
+    mode: Literal["browse", "pdf", "local_html", "local_html_chat", "test_html"]
     client: SecClientSettings = Field(repr=False)
+    review_notices: bool = False
 
     def permits_html(self, settings: ApiSettings | WorkerSettings) -> bool:
-        """Only explicit in-process composition with the isolated M1 index."""
-        if self.mode != "test_html":
+        """Allow local archive import separately from the isolated research path."""
+        if self.mode == "test_html":
+            if (
+                settings.environment != "test"
+                or settings.processing_profile != "m1"
+                or settings.acceptance_dense_index_path is None
+            ):
+                raise ValueError("SEC HTML requires isolated M1 acceptance")
+            return True
+        if self.mode not in ("local_html", "local_html_chat"):
             return False
         if (
-            settings.environment != "test"
+            settings.environment != "development"
+            or settings.runtime_location != "container"
             or settings.processing_profile != "m1"
-            or settings.acceptance_dense_index_path is None
+            or settings.acceptance_dense_index_path is not None
+            or settings.provider_monthly_budget_micro_usd is None
         ):
-            raise ValueError("SEC HTML requires isolated M1 acceptance")
+            raise ValueError("Local SEC HTML requires budgeted M1 development containers")
+        if self.mode == "local_html_chat" and (
+            not isinstance(settings, ApiSettings)
+            or settings.research_profile != "m1-5-citable-units"
+        ):
+            raise ValueError("Local SEC HTML chat requires the M1.5 citable API")
+        if isinstance(settings, WorkerSettings):
+            if (
+                settings.indexing_providers is None
+                or settings.parser_endpoint_url != "http://parser:8100"
+                or settings.sec_category is None
+            ):
+                raise ValueError("Local SEC HTML requires indexing, isolated parser and category")
+        elif settings.query_providers is None or settings.generation_provider is None:
+            raise ValueError("Local SEC HTML requires the live M1 API configuration")
         return True
+
+    def permits_html_research(self, settings: ApiSettings | WorkerSettings) -> bool:
+        """Separate local provider-backed chat from the in-process acceptance index."""
+        return self.mode in ("test_html", "local_html_chat") and self.permits_html(settings)
 
 
 class EmbeddingProviderSettings(BaseModel):
@@ -683,6 +712,7 @@ class WorkerSettings(ObjectStorageSettings):
     """Least-privilege configuration available to the Celery worker."""
 
     sec: SecRuntimeSettings | None = Field(default=None, repr=False)
+    sec_notice_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
     sec_category: Literal["earnings_brief", "transcript"] | None = None
     processing_profile: ProcessingProfileName = "m1"
     parser_endpoint_url: str | None = None
@@ -742,6 +772,27 @@ class WorkerSettings(ObjectStorageSettings):
             raise ValueError(
                 "M1 worker provider configuration requires the monthly provider budget"
             )
+        return self
+
+    @model_validator(mode="after")
+    def restrict_notice_key(self) -> WorkerSettings:
+        enabled = bool(self.sec and self.sec.review_notices)
+        if enabled != (self.sec_notice_key is not None):
+            raise ValueError("SEC notice review requires a dedicated worker secret")
+        if enabled:
+            if not self.sec or self.sec.mode != "local_html" or not self.sec.permits_html(self):
+                raise ValueError("SEC notice review requires a local HTML worker")
+            assert self.sec_notice_key is not None
+            value = self.sec_notice_key.get_secret_value()
+            if (
+                not value
+                or value.strip() != value
+                or (
+                    self.indexing_providers
+                    and self.sec_notice_key == self.indexing_providers.embedding.api_key
+                )
+            ):
+                raise ValueError("Invalid or shared SEC notice secret")
         return self
 
     def require_m1_processing_configuration(self) -> int:

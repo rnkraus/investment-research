@@ -17,10 +17,10 @@ dependencies = [
   "opentelemetry-api==1.45.2",
   "opentelemetry-exporter-otlp-proto-http==1.45.2",
   "opentelemetry-sdk==1.45.2",
-  "pinecone==10.0.0",
+  "pinecone==11.1.0",
   "psycopg[binary]>=3.3,<4",
   "pydantic>=2.11,<3",
-  "pypdf==7.0.1",
+  "pypdf==7.4.2",
   "python-dotenv>=1.2.3,<2",
   "python-multipart>=0.0.32,<0.1",
   "redis>=6.4,<6.5",
@@ -41,8 +41,13 @@ dev = [
 [tool.uv]
 required-version = ">=0.12.7,<0.13"
 exclude-newer = "7 days"
-# Temporary security exception for the pinned pypdf 7.0.1 release from November 10.
-exclude-newer-package = { openai = "2026-09-16T00:00:00Z", pypdf = "2026-11-11T00:00:00Z" }
+
+[tool.uv.exclude-newer-package]
+openai = "2026-09-16T00:00:00Z"
+# Pinecone 11.1.0 removes vulnerable orjson. Limit the exception to the December 18 release.
+pinecone = "2026-12-19T00:00:00Z"
+# Pinned pypdf 7.4.2 fixes the ASCII85Decode memory limit (GHSA-rv89-cpj4-746j).
+pypdf = "2026-12-20T00:00:00Z"
 
 [tool.uv.audit]
 malware-check = true

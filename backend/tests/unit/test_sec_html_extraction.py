@@ -181,3 +181,90 @@ def test_review_diagnostics_and_stale_worker_response(monkeypatch: pytest.Monkey
     assert client.extract(body, request, deadline=monotonic() + 10) == parsed
     with pytest.raises(ParserProtocolError):
         client.extract(BODY, request_for(BODY), deadline=monotonic() + 10)
+
+
+def test_superscripts_are_canonical_before_hashing_and_offsets() -> None:
+    body = (
+        "<p>📊 $500<sup>1</sup></p><table><tr>"
+        '<td>1,234<span style="vertical-align:super">2</span></td>'
+        '<td style="vertical-align:super">56</td></tr></table><p>After</p>'
+    ).encode()
+    request = request_for(body)
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert parsed.status == "SUCCESS"
+    expected = ["📊 $500¹", "1,234²", "56", "After"]
+    canonical = "\n".join(expected)
+    assert [b.text for b in parsed.blocks] == expected
+    assert parsed.blocks[1].cell == [1, 1, 1]
+    for b in parsed.blocks:
+        assert canonical[b.start_character : b.end_character] == b.text
+        assert b.digest == sha256(b.text.encode()).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("start", "end"), [("<table><tr><td>", "</td></tr></table>"), ("<ul><li>", "</li></ul>")]
+)
+def test_long_unit_survives_wire(start: str, end: str) -> None:
+    text = "ab " * 1600 + "end"
+    body = f"<html><body>{start}{text}{end}</body></html>".encode()
+    request = request_for(body, len(text))
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.continues_paragraph for b in parsed.blocks] == [False, True]
+    assert parsed.blocks[0].cell == parsed.blocks[1].cell
+    assert " ".join(b.text for b in parsed.blocks) == text
+
+
+def test_local_pattern_groups_include_parent_and_cover_entire_cells() -> None:
+    bad = '<span style="font-size:0.1px">1</span>'
+    body = (
+        f"<html><body><p>safe</p><p>$500{bad}</p><p>$200{bad}</p>"
+        f'<p style="color:red">$300{bad}</p>'
+        f"<table><tr><td>before<img>{bad} after</td></tr></table></body></html>"
+    ).encode()
+    request = request_for(body, 20000)
+    parsed = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.text for b in parsed.publishable_blocks] == ["safe"]
+    assert sorted(parsed.diagnostics.patterns.values()) == [[1, 2], [3], [4, 5]]
+    data = parsed.model_dump()
+    data["diagnostics"]["patterns"] = {"0" * 64: [0]}
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(data)
+
+
+@pytest.mark.parametrize("count", [64, 65, 90])
+def test_pattern_overflow_preserves_every_exclusion(count: int) -> None:
+    suspect = "".join(
+        f'<p style="position:absolute;left:-{i}pt">value</p>' for i in range(1, count + 1)
+    )
+    body = f"<html><body><p>safe</p>{suspect}<p>after</p></body></html>".encode()
+    request = request_for(body, 20000)
+    result = ExtractionResult.checked(extract_original(body, request), request)
+    assert [b.text for b in result.publishable_blocks] == ["safe", "after"]
+    assert result.diagnostics.withheld_ordinals == list(range(1, count + 1))
+    assert len(result.diagnostics.patterns) == 64
+    assert result.diagnostics.patterns_truncated == (count > 64)
+    tampered = result.model_dump()
+    tampered["diagnostics"]["patterns"]["0" * 64] = [0]
+    with pytest.raises(ValueError):
+        ExtractionResult.model_validate(tampered)
+    if count > 64:
+        tampered = result.model_dump()
+        tampered["diagnostics"]["patterns_truncated"] = False
+        with pytest.raises(ValueError):
+            ExtractionResult.model_validate(tampered)
+    for extra in ("", "<style>p{display:none}</style><p>safe</p>"):
+        invalid = f"<html><body>{suspect}{extra}</body></html>".encode()
+        query = request_for(invalid, 20000)
+        blocked = ExtractionResult.checked(extract_original(invalid, query), query)
+        assert blocked.status == "REVIEW_REQUIRED" and not blocked.publishable_blocks
+
+
+def test_membership_cap_keeps_all_nested_blocks_excluded() -> None:
+    suspect = '<div style="font-size:0.1px">' * 5 + "<p>x</p>" * 4001 + "</div>" * 5
+    body = f"<html><body><p>safe</p>{suspect}</body></html>".encode()
+    request = request_for(body, 20000)
+    result = ExtractionResult.checked(extract_original(body, request), request)
+    assert result.diagnostics.patterns_truncated
+    assert sum(map(len, result.diagnostics.patterns.values())) == 20000
+    assert result.diagnostics.withheld_ordinals == list(range(1, 4002))
+    assert [b.text for b in result.publishable_blocks] == ["safe"]

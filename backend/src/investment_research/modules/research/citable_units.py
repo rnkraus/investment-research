@@ -132,7 +132,7 @@ def build_citable_unit_catalog(
                 kind="source_count", observed=len(sources), limit=MAX_CONTEXT_CHUNKS
             ),
         )
-    characters = sum(len(item.block.text) for item in sources)
+    characters = sum(len(item.source.text) for item in sources)
     if characters > M1_CONTEXT_CHARACTER_LIMIT:
         raise CitableUnitLimitError(
             "source-unit preparation exceeds the context character limit",
@@ -157,6 +157,8 @@ def build_citable_unit_catalog(
         if previous_block is not None:
             if (
                 previous_block.block != item.block
+                or previous_block.html_tail != item.html_tail
+                or previous_block.source.text != item.source.text
                 or previous_block.source.document_id != item.source.document_id
             ):
                 raise CitableUnitError("source-unit preparation has inconsistent block provenance")
@@ -164,31 +166,38 @@ def build_citable_unit_catalog(
             continue
         by_block[item.block.id] = item
         retained.append(item)
-        for start, end in citable_source_ranges(
-            item.block.text, pdf=item.block.source_locator_kind is SourceLocatorKind.PDF_PAGE
-        ):
-            if len(units) == M1_5_CITABLE_UNIT_LIMIT:
-                raise CitableUnitLimitError(
-                    "source-unit preparation exceeds the unit limit",
-                    details=CitableUnitLimitDetails(
-                        kind="unit_count", observed=len(units) + 1, limit=M1_5_CITABLE_UNIT_LIMIT
-                    ),
+        for ordinal, (offset, block) in enumerate(item.blocks()):
+            for start, end in citable_source_ranges(
+                block.text, pdf=block.source_locator_kind is SourceLocatorKind.PDF_PAGE
+            ):
+                if len(units) == M1_5_CITABLE_UNIT_LIMIT:
+                    raise CitableUnitLimitError(
+                        "source-unit preparation exceeds the unit limit",
+                        details=CitableUnitLimitDetails(
+                            kind="unit_count",
+                            observed=len(units) + 1,
+                            limit=M1_5_CITABLE_UNIT_LIMIT,
+                        ),
+                    )
+                key = CitableUnitKey(
+                    workspace_id=context.workspace_id,
+                    document_version_id=block.document_version_id,
+                    structure_block_id=block.id,
+                    html_member=(candidate_id, ordinal)
+                    if block.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+                    else None,
+                    start_character=start,
+                    end_character=end,
                 )
-            key = CitableUnitKey(
-                workspace_id=context.workspace_id,
-                document_version_id=item.block.document_version_id,
-                structure_block_id=item.block.id,
-                start_character=start,
-                end_character=end,
-            )
-            units.append(
-                CitableSourceUnit(
-                    source_unit_id=key.request_scoped_id(research_request_id),
-                    key=key,
-                    retrieval_candidate_id=candidate_id,
-                    text=item.block.text[start:end],
+                units.append(
+                    CitableSourceUnit(
+                        source_unit_id=key.request_scoped_id(research_request_id),
+                        key=key,
+                        member_offset=offset,
+                        retrieval_candidate_id=candidate_id,
+                        text=block.text[start:end],
+                    )
                 )
-            )
     return CitableUnitCatalog(
         workspace_id=context.workspace_id,
         research_request_id=research_request_id,
@@ -227,8 +236,8 @@ def resolve_citable_unit_ids(
         references.append(
             UnvalidatedEvidenceReference(
                 retrieval_candidate_id=unit.retrieval_candidate_id,
-                start_character=unit.key.start_character,
-                end_character=unit.key.end_character,
+                start_character=unit.chunk_start,
+                end_character=unit.chunk_end,
                 exact_text=unit.text,
             )
         )

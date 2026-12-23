@@ -25,6 +25,7 @@ from investment_research.api.contracts import (
 )
 from investment_research.api.dependencies import (
     CaptureDocumentServiceDependency,
+    ContainerDependency,
     DocumentCategoryWriterDependency,
     ListDocumentsServiceDependency,
     OpenOriginalServiceDependency,
@@ -39,6 +40,11 @@ from investment_research.modules.documents.application import (
     OriginalUnavailableError,
     UnsupportedDocumentTypeError,
     UploadTooLargeError,
+)
+from investment_research.modules.documents.company_assignment import (
+    CompanyAssignmentConflictError,
+    CompanyAssignmentUnavailableError,
+    CompanySelection,
 )
 from investment_research.modules.documents.contracts import (
     DocumentListCursor,
@@ -71,6 +77,9 @@ router = APIRouter(prefix="/api/v1/documents", tags=["documents"])
 async def document_metadata_from_form(
     request: Request,
     title: Annotated[TrimmedTitle, Form()],
+    company_selection: Annotated[
+        str | None, Form(max_length=32768, description="JSON-encoded CompanySelection")
+    ] = None,
     language: Annotated[LanguageCode, Form()] = "en",
     published_at: Annotated[AwareDatetime | None, Form()] = None,
     available_at: Annotated[AwareDatetime | None, Form()] = None,
@@ -86,8 +95,19 @@ async def document_metadata_from_form(
             code=ErrorCode.INVALID_REQUEST,
             message="Reload the page and try importing again.",
         )
+    try:
+        selection = (
+            CompanySelection.model_validate_json(company_selection)
+            if company_selection is not None
+            else None
+        )
+    except ValidationError:
+        raise ApiError(
+            status_code=422, code=ErrorCode.INVALID_REQUEST, message="Invalid company selection"
+        ) from None
     return DocumentMetadataInput(
         title=title,
+        company_selection=selection,
         language=language,
         document_type=document_type,
         author_name=author_name,
@@ -103,6 +123,17 @@ DocumentMetadataDependency = Annotated[
 ]
 
 
+def catalog_html_chat_enabled(container: ContainerDependency) -> bool:
+    settings = container.settings
+    return settings.sec is not None and settings.sec.permits_html_research(settings)
+
+
+def catalog_html_enabled(container: ContainerDependency) -> bool:
+    """Use the same gate as the scoped catalog reader, independent of delivery."""
+    settings = container.settings
+    return settings.sec is not None and settings.sec.permits_html(settings)
+
+
 @router.get(
     "",
     response_model=DocumentCatalogPage,
@@ -116,9 +147,17 @@ def list_documents(
     service: ListDocumentsServiceDependency,
     context: WorkspaceContextDependency,
     response: Response,
+    html_enabled: Annotated[bool, Depends(catalog_html_enabled)],
+    html_chat_enabled: Annotated[bool, Depends(catalog_html_chat_enabled)],
 ) -> DocumentCatalogPage:
     """Return current metadata and processing status from the same scoped catalog page."""
 
+    if query.media_type == "text/html" and not html_enabled:
+        raise ApiError(
+            status_code=422,
+            code=ErrorCode.INVALID_REQUEST,
+            message="HTML filtering is unavailable",
+        )
     cursor = (
         DocumentListCursor(created_at=query.after_created_at, document_id=query.after_document_id)
         if query.after_created_at is not None and query.after_document_id is not None
@@ -152,10 +191,14 @@ def list_documents(
 
     response.headers["cache-control"] = "private, no-store"
     return DocumentCatalogPage(
+        html_filter_enabled=html_enabled,
         items=tuple(
             DocumentCatalogEntry.model_validate(
                 {
                     **entry.model_dump(),
+                    "html_chat_enabled": True
+                    if html_chat_enabled and entry.media_type == "text/html"
+                    else None,
                     "original_url": None
                     if entry.media_type == "text/html"
                     else (
@@ -274,6 +317,7 @@ def capture_document(
             filename=file.filename or "",
             media_type=file.content_type or "",
             title=metadata.title,
+            company_selection=metadata.company_selection,
             language=metadata.language,
             document_type=metadata.document_type,
             author_name=metadata.author_name,
@@ -300,6 +344,12 @@ def capture_document(
             code=ErrorCode.UNSUPPORTED_MEDIA_TYPE,
             message="uploaded file is not a supported PDF",
         ) from error
+    except CompanyAssignmentUnavailableError, CompanyAssignmentConflictError:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Review the selected companies and try again.",
+        ) from None
     except ObjectAlreadyExistsError as error:
         raise ApiError(
             status_code=status.HTTP_409_CONFLICT,
@@ -344,6 +394,7 @@ def capture_pasted_text(
             context,
             PastedTextCaptureInput(
                 title=payload.title,
+                company_selection=payload.company_selection,
                 language=payload.language,
                 document_type=payload.document_type,
                 author_name=payload.author_name,
@@ -371,6 +422,12 @@ def capture_pasted_text(
             code=ErrorCode.PAYLOAD_TOO_LARGE,
             message="submitted text exceeds the configured size limit",
         ) from error
+    except CompanyAssignmentUnavailableError, CompanyAssignmentConflictError:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Review the selected companies and try again.",
+        ) from None
     except ObjectAlreadyExistsError as error:
         raise ApiError(
             status_code=status.HTTP_409_CONFLICT,

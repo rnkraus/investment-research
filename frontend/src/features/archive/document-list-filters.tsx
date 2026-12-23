@@ -16,7 +16,8 @@ export function DocumentListFilterControls({
   filters,
   disabled,
   onChange,
-}: ListFilterProps) {
+  htmlEnabled,
+}: ListFilterProps & { readonly htmlEnabled: boolean }) {
   return (
     <fieldset
       disabled={disabled}
@@ -57,6 +58,9 @@ export function DocumentListFilterControls({
           <option value="">All formats</option>
           <option value="application/pdf">PDF</option>
           <option value="text/plain">Pasted text</option>
+          {(htmlEnabled || filters.media_type === "text/html") && (
+            <option value="text/html">{archiveCopy.catalog.html}</option>
+          )}
         </select>
       </label>
       <p className="text-xs leading-5 text-subtle">

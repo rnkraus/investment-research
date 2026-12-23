@@ -2,7 +2,11 @@
 
 **Status:** Approved in P3.1 block 6.2 for gated implementation. The
 [versioned text contract](#block-level-original-verification) supersedes
-the B+ byte-range design from 6.1.29–32. Product HTML import remains disabled.
+the B+ byte-range design from 6.1.29–32. [Block 8.14.1](../17-sec-edgar-implementation-plan.md#8141--local-html-archive-import)
+authorizes local opt-in SEC HTML capture, isolated processing, indexing and
+archive text search. [Block 8.14.2](../17-sec-edgar-implementation-plan.md#8142--local-sec-html-chat)
+authorizes provider-backed research on eligible extracted text in the explicitly
+enabled local M1.5 API. General HTML uploads and raw reads remain disabled.
 
 ## Context
 
@@ -164,15 +168,83 @@ warn about that indent. Keep full review for unbounded effects, global
 warnings or no remaining usable blocks. Admission and resource failures
 still reject the entire document.
 
+The 8.14.5 revision uses `sec-text-v3.6/selectolax-1.0.2`. Recognize
+simple inline `font` declarations with a literal pt or px size, an optional
+single weight or style and literal family names. Apply declaration order
+and `!important` across shorthand and `font-size`. A zero size still
+excludes text. Unresolved shorthand, functions, line heights and risky
+stylesheets still require review. Apply the empty-cell warning rule also
+to an isolated paragraph outside a cell when its only unresolved effect is
+indentation and its subtree contributes neither visible text nor a block.
+This does not admit any text from an ambiguously indented paragraph.
+
+Revision 8.14.6 preserves raised ASCII digits as Unicode superscript digits
+in visible text before block creation. Recognize `sup` and direct inline
+`vertical-align: super` on supported inline elements, including nested
+formatting and links. Respect inline declaration order and priority. A
+parenthesized numeric marker in a single text node already has delimiters
+and retains its digits. Do not treat table cell alignment as superscript.
+The parser preserves the typography without inferring footnote meaning.
+This v3.7 rule did not interpret relative positioning.
+
+The v3.8 revision recognizes an inline relative upward shift of up to
+8 pt or px on supported elements. Convert one to three adjacent ASCII
+digits following a digit, percent sign or raised digit. Preserve numeric
+parentheses. Withhold ambiguous lifted text. Also flag negative positioned
+offsets, clipped zero heights, nonzero absolute font sizes below one px
+or pt, and strike-through markup. Known white foregrounds warn without
+assuming a background. These checks do not model a complete CSS cascade.
+Allow literal font shorthand with positive integral px or pt line height.
+Ignore technical metadata and CSS when comparing hidden and visible text.
+
+For local font, position, clipping, strike or indent uncertainty, exclude
+the enclosing delimited unit, including its continuations and cell fragments.
+Group by digest of tag, inline presentation, class and ancestor context.
+Never store raw styles or use a digest as an authorization to publish.
+In v3.8, exceeding 64 groups or 20,000 memberships forced full review.
+The following v3.9 decision supersedes that diagnostic overflow policy.
+
+Revision 8.14.12.3 makes the complete set of withheld ordinals authoritative.
+Record each affected unit even if the diagnostic budget is exhausted. Bound
+detailed groups to 64 and their combined memberships to 20,000. Set
+`patterns_truncated` only when a bound is reached and details are omitted.
+Require sorted, unique group members within the exclusion set. Without
+truncation the union must equal that set. Even after truncation withhold
+complete cells and continuations. Global uncertainty, an unbounded problem
+or no eligible blocks still requires full review. The admission and text
+limits remain unchanged.
+
+Build diagnostic fingerprints from reason-specific inline layout properties
+and ancestor tags and properties, including immediate digit adjacency for
+ambiguous lifted runs. Canonicalize simple decimal values, declaration case,
+order and repeated same-property priorities. Do not equate these keys with
+rendering equivalence or reuse a decision to release text. No external
+model runs in extraction or publication.
+
+In v3.10, within a bounded local block, preserve isolated ®, ™ or ©
+and lowercase st, nd, rd or th immediately after a decimal digit without
+a separating space. This only exempts the ambiguous relative upward shift
+described above. Do not apply it when the element or an ancestor declares
+overflow, overflow-y, height, max-height or transform. Never remove other
+reasons for withholding a block, infer missing digits or rewrite a suffix.
+This is a typography rule, not a validation of ordinal spelling.
+
 On partial success the private response retains complete candidates for
 validation. Diagnostics bind sorted unique withheld ordinals to a
-`withheld_indent` warning. Publish only eligible blocks with unchanged
+`withheld_indent` or `withheld_css` warning. Publish only eligible blocks with unchanged
 ordinals and offsets. Keep gaps explicit to avoid fabricating contiguous
 evidence. The browser comparison still measures all candidates. Report
 published coverage independently and disclose omissions before research
 or display. This change does not enable indexing.
 The [live evaluation](../17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate)
 uses a separate browser policy. Its metadata checks do not authorize import.
+
+Revision 8.14.32 uses v3.11. Apply the existing text-free paragraph
+indent warning to div elements outside table cells. Require indentation
+to be the sole unresolved effect on that element, no increase in visible
+non-whitespace characters and no emitted block across the whole subtree.
+Preserve separate child warnings, all withheld ordinals and document-wide
+review. This exception cannot release text or change any source offsets.
 
 These are extraction controls, not admission. Before activating the private
 protocol, verify strict media, framing and active-content checks independently
@@ -203,9 +275,11 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.5:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.11:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.5/selectolax-1.0.2`.
+retain the exact parser string `sec-text-v3.11/selectolax-1.0.2`.
+Read published v3.5, v3.6, v3.7, v3.8, v3.9 and v3.10 results only with their matching processing
+profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
 returns a safe error. Review results persist diagnostics without any blocks.
@@ -266,9 +340,9 @@ processing run, original digest, parser/library and normalization version.
 Each block has a run-local ID, zero-based ordinal, kind, text and text digest.
 Extraction emits ordinals before persistence assigns IDs. Use one LF between
 blocks for document offsets. The separator is never a citation target.
-Split overlong paragraphs at the last normalized space within the limit.
+Split overlong paragraphs, list items and physical cells at the last normalized space within the limit.
 Mark subsequent pieces with `continues_paragraph`. Replacing the LF before
-each continuation with one space reconstructs the normalized paragraph
+each continuation with one space reconstructs the normalized unit
 without changing offsets. Preserve this distinction in the future protocol
 and storage. Never split inside a word or silently truncate a cell. Reject
 oversized unsplittable blocks. All pieces count toward the output limits.

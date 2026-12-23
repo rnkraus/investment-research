@@ -11,6 +11,7 @@ from investment_research.infrastructure.database.sec_extraction import Extractio
 from investment_research.infrastructure.database.session import SessionFactory
 from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
 from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.evidence.application import eligible_dual_lane_origin
 from investment_research.modules.evidence.contracts import (
     StatementSupportJudgment,
     ValidatedEvidenceReference,
@@ -19,6 +20,7 @@ from investment_research.modules.evidence.ports import StatementSupportEvaluator
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_chunking import (
+    LEGACY_HTML_CHUNK_CONFIG,
     HtmlChunk,
     Member,
     build_html_chunks,
@@ -56,7 +58,7 @@ from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     DenseRetrievalHit,
 )
-from investment_research.modules.search.domain import RetrievalMode, RetrievalOrigin
+from investment_research.modules.search.domain import RetrievalMode
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 from investment_research.modules.search.persistence import RetrievalCandidateRow, RetrievalRunRow
 from investment_research.modules.sec.persistence import SecHtmlExtractionRow
@@ -112,9 +114,8 @@ def selected_members(
         raise CitableUnitError("incomplete retrieval")
     sources = []
     for rank, (candidate, hit) in enumerate(zip(selected, current, strict=True), 1):
-        if candidate.selection_rank != rank or candidate.origin not in (
-            RetrievalOrigin.LEXICAL,
-            RetrievalOrigin.DENSE,
+        if candidate.selection_rank != rank or not eligible_dual_lane_origin(
+            candidate.origin, run.selector_config_version, hit.source_locator_kind
         ):
             raise CitableUnitError("changed candidate")
         sources.append(
@@ -156,7 +157,10 @@ def _bind_html(
         members.append(BoundMember(ordinal, mapping.chunk_start, block))
         ranges.append(Member(block.id, mapping.chunk_start, mapping.chunk_end))
     # Rebuild separators from physical coordinates and continuation flags.
-    plans = build_html_chunks(HtmlProcessingInput((tuple(blocks),), (), 0))
+    # Membership is already fixed. Never classify a single chunk as a document footer.
+    plans = build_html_chunks(
+        HtmlProcessingInput((tuple(blocks),), (), 0), config=LEGACY_HTML_CHUNK_CONFIG
+    )
     if (
         plans != (HtmlChunk(source.text, tuple(ranges)),)
         or members[0].block.id != source.structure_block_id

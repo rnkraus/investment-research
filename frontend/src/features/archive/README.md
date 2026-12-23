@@ -19,11 +19,18 @@ PostgreSQL, or parse document content.
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
 | `document-deletion-panel.tsx`   | Confirms permanent deletion and displays pending, uncertain, and completed cleanup.    |
 | `document-workflow.tsx`         | Captures one PDF or pasted-text original and polls its background-processing status.   |
-| `sec-workspace.tsx`             | Shows SEC EDGAR availability and the formats and limits reported by the API.           |
+| `sec-workspace.tsx`             | Checks availability and manages SEC review and confirmation.                           |
+| `sec-confirmation.ts`           | Preserves ordered request identities and distinguishes rejection from lost responses.  |
+| `sec-import-progress.tsx`       | Shows the accepted job, individual outcomes and processing readiness.                  |
+| `sec-import-history.tsx`        | Lists recent workspace imports and opens the selected job in the progress view.        |
+| `sec-recovery.ts`               | Rechecks availability and retry eligibility for the selected original positions.       |
+| `sec-progress.ts`               | Derives progress totals and the next status check from a validated snapshot.           |
 | `sec-company-search.tsx`        | Handles explicit issuer selection and cancels superseded searches.                     |
 | `sec-filings.tsx`               | Presents SEC form and date filters, history controls and filing metadata.              |
+| `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
+| `sec-selection.ts`              | Derives checkbox state and selection limits from the current draft and API hints.      |
 | `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
-| `processing-state.ts`           | Defines polling completion and fail-closed research admission.                         |
+| `processing-state.ts`           | Coordinates cancellable status reads for uploads and SEC imports.                      |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
 | `research-workflow.tsx`         | Coordinates the question, spelling check, research stream, and answer display.         |
@@ -46,26 +53,91 @@ The home page is a dark research workspace with separate **Research** and **Sear
 views. Switching views keeps the question draft and search state. The left sidebar
 offers **New document**, which opens an inline import panel and moves keyboard focus to it. Closing
 returns focus to the trigger. The panel stays mounted while hidden: import drafts, selected dates,
-active uploads, and processing polls are preserved. The stable workspace callback refreshes the
-catalog after capture and observed processing-state transitions.
+active PDF/text uploads and their processing polls are preserved. The workspace refreshes
+the catalog after capture and observed processing transitions. On automatic refresh,
+revalidate selected and focused document versions across pages with the active filters.
+An unavailable selection blocks a scoped question until the user resolves it.
 
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
-reads fresh limits. A disabled route, browse-only configuration, unavailable delivery and
+reads fresh limits. Hover over or focus the information icon next to **Company filings**
+to see supported formats, import limits and the indexing notice. A disabled route, browse-only configuration, unavailable delivery and
 a failed check have separate messages. Opening the panel does not contact EDGAR. When
 discovery is available, submit a ticker, company name or CIK and choose an issuer from up
 to 20 matches. The local API owns SEC access. Selecting the issuer requests 25 filings.
 Filter by any combination of the five supported forms and inclusive filing dates.
-An empty form selection means all supported forms. Apply changes to start a fresh search.
+**All forms** is active by default and clears only the form selection. Apply changes to start a fresh search.
 **Load more filings** requests a normal next page. **Continue search** resumes interrupted
 history, even if the last response was empty. Restart an expired search with the same filters.
+Expand **Documents** to read an individual filing index. Alternatively, select
+**EX-99.1**, **EX-99.2** or both to see matching attachments directly. This checks
+indexes sequentially for up to 25 eligible filings at a time within the loaded results.
+Use **Check next 25 filings** for further loaded filings, or **Load more filings**
+to extend the search. Deselect both exhibit types to show all document types.
+
+A green check means **Already in archive**. A separate **Processing failed** warning
+means the original is saved but processing failed. After opening an index, collapse
+it to see the imported count. **Hide imported documents** below **Apply filters**
+also checks unopened indexes in batches of 25 and shows only remaining matches. Clear this option and
+deselect both exhibits to stop scanning. Filtering preserves the draft and
+reuses loaded indexes. After import, **Choose more documents** starts fresh.
+Use **Apply filters** to refresh cached status after changes elsewhere.
+In ready mode select eligible
+primary reports and exhibits independently. **Selected documents** lists the draft in
+selection order across companies, filters and pages. Remove individual entries or clear
+the draft there. Closing the panel or switching sources discards this unsubmitted draft.
 Browsing does not submit imports, refresh the archive or change the research scope.
+**Review import** opens the ordered list without submitting it. **Edit selection**
+returns to the draft. **Confirm import** checks readiness and limits again before
+submitting. After an uncertain response, **Retry confirmation** sends the same
+request ID and document order. The page keeps this pending request or the accepted
+import ID across panel closes and source changes. A full reload clears page memory.
+An accepted job continues on the server and may still fail individual file checks.
+**Import progress** counts newly saved, already archived and failed files as settled.
+**Searchable** counts only saved or existing versions that finished processing.
+While the panel is open, it tracks both stages and shows scheduled retries in UTC.
+Closing it stops updates. Reopening it reads the accepted job again. After a read
+error, **Refresh status** resumes tracking without resubmitting the import.
+Each open progress view refreshes the catalog when the set of saved versions or
+their processing states changes. Unchanged snapshots and updated retry times
+cause no extra catalog reads. Reopening an import checks for captures that
+finished while the panel was closed.
+
+Open **Recent imports** to find up to 20 jobs after a reload, with active jobs first.
+Select a job to read current file outcomes. **Back to recent imports** updates the list.
+**Back to import** returns to the current draft, pending confirmation or accepted job.
+History reads also work in browse-only mode and while delivery is unavailable.
+When delivery is ready, check eligible failed files and choose **Retry selected**.
+The client rechecks delivery and the complete selection before submitting positions.
+Each file has one manual attempt. After an uncertain response the panel reads status
+again and leaves any further action to the user.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
-Desktop uses independent, collapsible document and filter sidebars. On narrow screens
+Desktop uses independent, collapsible document and filter sidebars. The Documents
+heading, toolbar, **Clear selection** and **Hide unselected** stay visible while
+the list scrolls. Without a selection, Clear selection, company editing and deletion
+stay visible and disabled. Confirmation and status messages scroll with the list.
+On narrow screens
 the same controls open in drawers. The question and current result remain mounted while
-viewing a document. The document title opens its saved version in the center. The three-dot
-menu also offers a separate tab and a central editor for category, attribution and companies.
+viewing a document. A PDF or pasted-text title opens its saved version in the center.
+Its menu offers a separate tab and a central editor for category, attribution and companies.
+An HTML title opens document details directly, including the [reading view](#sec-reading-view) for searchable filings. The sidebar labels the format and hides
+original-file actions. The **SEC HTML** list filter is available when the API advertises
+it, independently of the current page contents. This does not enable HTML uploads.
+The local import overlay supports **Search archive** and deletion. The additional
+[chat overlay](../../../../docs/development.md#local-sec-html-chat) advertises
+`html_chat_enabled: true` for HTML entries. Only searchable entries with this flag
+can be focused or selected for chat. Mixed selections with an archive-only item
+block submission until the user changes the scope. Context and source lists display
+escaped HTML passages without original-file links.
+
+For a searchable HTML chat source, **Preview reprocessing** opens a free
+metadata check in document details. It shows the current block counts and
+remaining monthly budget. A search update can exclude standard sections even
+if the parser version is unchanged. Only **Confirm reprocessing** queues an upgrade
+and may incur embedding costs. The current text stays searchable during
+indexing. Reopen the preview to check an outstanding job. The client
+reads status after uncertain delivery and never resends automatically.
 
 The [archive scope reducer](./archive-scope.ts) owns applied filters, explicit selection,
 focus and the manual visibility preference. The document list, checkboxes, focus
@@ -131,23 +203,45 @@ A plus sign indicates additional passages. Keyword and hybrid results highlight 
 query terms. **Show more** expands long passages without another search.
 
 Selecting a company applies its filter. Filter changes preserve the query and clear stale
-results. A title opens the authorized original in the center column at the matching PDF
+results. A PDF or pasted-text title opens the authorized original in the center column at the matching PDF
 page when available. **Back to results** restores the list and keyboard focus.
 **Open original** opens a separate full view. Company labels use matching document versions
-already available in the catalog.
+already available in the catalog. SEC HTML results display plain titles and escaped
+passage text. They provide no original-file links, even outside the loaded catalog pages.
 **Semantic** searches for passages by meaning. **Hybrid** combines keyword and semantic passage
 ranks using reciprocal rank fusion (RRF). Both use the configured embedding provider under the
 shared workspace budget. **Keyword** and **Hybrid** default to **Weighted OR** and also offer
-**Simple OR** and **Websearch** under **Search settings**. All three modes link to original passages and run without answer
+**Simple OR** and **Websearch** under **Search settings**. All three modes run without answer
 generation. Changing modes preserves the query and clears the previous results. Provider
 unavailability and budget exhaustion leave keyword search available.
+**Company (optional)** on Upload PDF and Paste text shares the SEC picker with
+Edit companies. Search SEC sends only the search term and result limit to the
+archive API. Choose an issuer by listing and CIK. A remembered group is selected
+immediately. When editing one or more documents, clicking an unambiguous
+SEC result also selects it immediately. Review the selected name, ticker and
+CIK before saving. For ambiguous choices or new links during upload, review
+the group and use **Add company**. Importing or saving commits the reviewed link. Remove a choice
+before submission to discard it. For uploads, single edits and bulk edits, expand
+**Find or create a local company** below the SEC search to use local search or
+manual entry. Selected companies stay visible when collapsed. Manual creation
+adds the company to the local catalog immediately.
+Up to 20 companies can be selected in total. Authors and usernames are independent.
+
 The sidebar groups the loaded catalog pages by assigned company, including its ticker when
 available. A document with several company assignments appears under each company and shares one
 selection. Unassigned documents are grouped by username or author name, with an **Other sources**
 group for documents without attribution. Groups start collapsed and can be expanded individually.
 Loading more pages preserves the open state of existing groups.
 Counts reflect the loaded catalog pages.
-Permanent deletion controls remain at the top of the sidebar.
+
+The pencil beside Refresh opens **Edit companies** for 1–100 checked documents
+after the list has loaded. Each current company shows how many selected documents
+link to it. Use × to remove a company wherever it is linked. Selecting a company
+adds it to all checked documents. Keep existing entries to retain their links.
+Use **Undo removals** to restore removed links before saving. Every selected
+document must have at least one company when saving. One request applies the
+changes, then reloads the catalog. Empty groups disappear from the sidebar.
+After an uncertain response, refresh before trying again.
 
 **Search scope** comes first in the right sidebar, followed by category, format, company,
 publication date, author, optional focus documents and processing status. **Search settings** beside submit opens the available research
@@ -410,9 +504,18 @@ flowchart LR
 `research-workspace.tsx` always mounts `ArchiveResearch`, including after a page reload with no new
 upload, and keeps `DocumentWorkflow` mounted behind the import toggle. Capture and each observed
 processing-state transition notify the workspace to refresh the catalog.
-The catalog loads 20 entries per request. Scrolling near the end of the document sidebar
-automatically fetches the next page using the server's cursor. A short list continues loading
-until it fills the panel or reaches the final page. Failed requests leave the loaded entries
+The sidebar formats company names in title case without trailing legal suffixes.
+A ticker-only name can share a group with one uniquely named issuer in the loaded
+catalog. Distinct named companies retain separate groups even if their tickers
+match. Group selection uses the underlying IDs and counts each document once.
+Rows show the group ticker on the right when available. They use the optional
+SEC sidebar title (form, exhibit if distinct, filing date) or the saved title.
+The full title remains available on hover.
+
+The catalog loads 20 entries per request. While browsing, it follows the server's
+cursors sequentially in the background, even when the sidebar is full. A group's
+documents can appear on non-adjacent pages. Explicit selections with unselected
+documents hidden need no additional pages. Failed requests leave the loaded entries
 in place and offer a retry. Filter changes and refreshes cancel pending page requests.
 Titles, media, language, byte size, publication, capture, and availability dates are shown alongside
 the latest processing snapshot. Unknown dates remain unknown; displayed dates use UTC.
@@ -461,16 +564,21 @@ Untrusted titles and passages are rendered only as React text, never as HTML or 
 
 ## Manual company assignments
 
+Local searches only show companies with active documents. Moving the last
+document hides a group without deleting its identity or its SEC mapping.
+An explicit attempt to create a duplicate name also offers empty groups for reuse.
+
 Open **Edit companies** on a document to see its current links. Search by name or ticker and select
 results across pages, or create a company with an optional ticker. **Edit company details** changes
 the name or ticker from the search results. Saving an empty ticker clears it. **Save companies** replaces the
-document's set with the selected companies. Removing every selection and saving clears the links.
+document's set with the selected companies. Use × to remove individual links. Saving requires at least one company.
 On a conflicting edit, **Reload assignments** loads the latest saved selection before another save.
 
 ## Permanent local deletion
 
-The trash button sits beside Refresh in the Documents header. Hover over it or focus it
-to read what permanent deletion removes, even with no selection. Escape hides the hint. Collapsing the sidebar also hides its controls
+The trash button in the Documents header shows **Delete selected documents permanently**
+on hover or keyboard focus, even with no selection. Escape hides the hint.
+Collapsing the sidebar also hides its controls
 without cancelling accepted cleanup; reopening restores its tracked status. All-source scope,
 empty selection, failed catalog reads, and ongoing research disable deletion. A second explicit
 confirmation lists the frozen selection and explains irreversible source/dependent-answer removal
@@ -565,3 +673,20 @@ without needing a question or citation. It uses the same authorized, integrity-c
 endpoint. PDFs use a revocable object URL and offer a separate-tab fallback; text is rendered as
 escaped plain text, preserving whitespace. It has no evidence highlight and explicitly distinguishes
 the complete original from a validated cited passage. Neither viewer exposes storage URLs or keys.
+
+### SEC reading view
+
+Choose **Open reading view** in document details for the current text or in a
+saved or temporary SEC excerpt for the cited text. **Beginning** loads earlier
+pages. **Jump to citation** clears the search and restores the precise highlight.
+Scroll down to load more text. Escape closes the reader.
+
+**Show standard sections** appears when a loaded page contains recognized
+footer text. It reveals company descriptions, contact details and legal
+notices without changing the index. A cited paragraph stays visible.
+**Find in document** loads the remaining text and searches visible sections locally. Use Enter
+or Shift+Enter to cycle through literal, case-insensitive matches. A phrase
+can span parts of a split paragraph but cannot cross separate paragraphs,
+table cells or withheld ranges. Cell labels describe physical positions.
+Gap notices count withheld blocks. The image count covers the document as
+a whole. The reader never renders the source HTML or downloads its images.

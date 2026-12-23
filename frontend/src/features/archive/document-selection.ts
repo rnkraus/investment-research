@@ -104,6 +104,18 @@ export function resetDocumentSelection(
   return { scope: selection.scope, documents: [] };
 }
 
+export function isArchiveOnly(document: DocumentCatalogEntry): boolean {
+  return (
+    document.media_type === "text/html" && document.html_chat_enabled !== true
+  );
+}
+
+export function isChatSource(document: DocumentCatalogEntry): boolean {
+  return (
+    !isArchiveOnly(document) && document.processing?.state === "SEARCHABLE"
+  );
+}
+
 export function getResearchDocumentIds(
   selection: DocumentSelection,
 ): readonly string[] | undefined {
@@ -113,7 +125,7 @@ export function getResearchDocumentIds(
   if (
     selection.documents.length === 0 ||
     selection.documents.length > DOCUMENT_SELECTION_LIMIT ||
-    selection.documents.some((item) => item.processing?.state !== "SEARCHABLE")
+    selection.documents.some((item) => !isChatSource(item))
   ) {
     return undefined;
   }

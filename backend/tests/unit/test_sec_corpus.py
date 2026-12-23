@@ -85,3 +85,174 @@ def test_offline_recheck_preserves_transfer_receipts(
 def test_truncated_frame(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="Incomplete transfer"):
         corpus.collect(tmp_path, frame(1)[:-1])
+
+
+def test_expanded_corpus_has_separate_issuer_and_accession_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(corpus, "EXPANDED_DIRECTORY", tmp_path)
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    monkeypatch.setattr(
+        corpus,
+        "inspect_html",
+        Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump())),
+    )
+    with pytest.raises(ValueError, match="Unexpected issuer"):
+        corpus.collect(tmp_path, frame(1))
+
+    def alternate(n: int) -> bytes:
+        return frame(n).replace(b"NVDA", b"META").replace(b"0001045810", b"0001326801")
+
+    corpus.collect(tmp_path, b"".join(alternate(n) for n in range(50)))
+    corpus.verify(tmp_path)
+    assert len(list(tmp_path.rglob("*.bin"))) == 50
+    assert corpus.DIRECTORY != corpus.EXPANDED_DIRECTORY
+
+    report = json.loads((tmp_path / "manifest.json").read_bytes())
+    report["entries"][0] = {"ticker": "META", "status": "REJECTED"}
+    corpus.save_manifest(tmp_path, report)
+    corpus.verify(tmp_path)
+    report["entries"].pop()
+    corpus.save_manifest(tmp_path, report)
+    with pytest.raises(RuntimeError, match="Incomplete"):
+        corpus.verify(tmp_path)
+
+
+def test_footer_replay_only_releases_valid_aggregates(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    parser = Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump()))
+    monkeypatch.setattr(corpus, "inspect_html", parser)
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    parser.return_value = dict(published=4, about=2, contact=0, disclaimer=0, footer=0)
+    corpus.audit_sections(tmp_path)
+    assert parser.call_args.kwargs == {"sections": True}
+    assert json.loads(capsys.readouterr().out.splitlines()[-1])["about"] == 40
+    parser.return_value = dict(published=2, about=2, contact=0, disclaimer=0, footer=0)
+    with pytest.raises(ValueError, match="Invalid footer coverage"):
+        corpus.audit_sections(tmp_path)
+
+
+def test_isolated_footer_command_with_synthetic_filing() -> None:
+    import subprocess
+    import sys
+
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", corpus.SECTIONS_CHILD],
+        input=(
+            b"<html><body><p>We expect strong growth next year.</p>"
+            b"<p>About Example</p><p>Example develops systems.</p>"
+            b"<p>Media: test@example.com</p></body></html>"
+        ),
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    assert json.loads(child.stdout) == dict(published=4, about=2, contact=1, disclaimer=0, footer=0)
+
+
+def test_quality_checks_all_blocks_and_separates_signals_from_exclusions() -> None:
+    import subprocess
+    import sys
+
+    child = subprocess.run(
+        [sys.executable, "-B", "-c", corpus.QUALITY_CHILD],
+        input=(
+            b"<html><body><p>Safe harbor</p>"
+            + b"<p>Operating margin</p>" * 70
+            + b"<table><tr><td>Investor relations</td></tr></table>"
+            b"<p>About Example</p><p>Example develops systems.</p>"
+            b"<p>Forward-Looking Statements</p><p>We expect growth of 15%.</p></body></html>"
+        ),
+        capture_output=True,
+        check=True,
+        timeout=20,
+    )
+    flags = json.loads(child.stdout)
+    assert flags["about_matched"] == flags["about_filtered"] == 1
+    assert flags["disclaimer_early"] == flags["disclaimer_tail"] == 1
+    assert flags["contact_table"] == 1
+    assert flags["notice_exact_only"] == flags["heading_1"] == 1
+    assert flags["notice_new_heading"] == flags["notice_next_forecast"] == 1
+    assert "forecast_check" not in flags
+    assert b"Example" not in child.stdout
+
+
+def test_quality_summary_rejects_unexpected_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, receipt = candidate(RAW, HtmlAdmission.create(RAW, len(BODY), MAX_HTML, 2000000))
+    parser = Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump()))
+    monkeypatch.setattr(corpus, "inspect_html", parser)
+    corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
+    parser.return_value = dict(published=0, review_only=1, review_sparse_text=1)
+    corpus.audit_sections(tmp_path, quality=True)
+    summary = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert summary == {
+        "primary": dict(documents=20, published=0, review_only=20, review_sparse_text=20)
+    }
+    for bad in [dict(raw_text=1), dict(about_filtered=2), dict(review_only=0)]:
+        parser.return_value = dict(published=0, review_only=1) | bad
+        with pytest.raises(ValueError, match="Invalid quality metrics"):
+            corpus.audit_sections(tmp_path, quality=True)
+
+
+def test_quality_compares_same_blocks_and_reports_only_css_categories() -> None:
+    import subprocess
+    import sys
+
+    def metrics(html: bytes) -> dict[str, int]:
+        child = subprocess.run(
+            [sys.executable, "-B", "-c", corpus.QUALITY_CHILD],
+            input=b"<html><body>" + html + b"</body></html>",
+            capture_output=True,
+            check=True,
+            timeout=20,
+        )
+        report: dict[str, int] = json.loads(child.stdout)
+        return report
+
+    data = metrics(b"<p>About Example</p><p>Example develops systems.</p>" + b"<p>Revenue</p>" * 70)
+    assert data["about_v2_blocks"] == 0
+    assert data["about_v3_blocks"] == 2
+    assert data["affected_v3"] == 1
+    assert data["affected_v4"] == 1 and data["about_v4_blocks"] == 2
+    assert data["v3_chunks"] == data["v4_chunks"] == 2
+    assert data["v3_words"] == data["v4_words"] == 70
+    diff = metrics(
+        b"<p>News</p><p>About Example Example develops chips.</p>"
+        b"<p>Safe Harbor</p><p>Risks and uncertainties concern anticipated future events.</p>"
+        b"<p>Copyright 2026 Example. All rights reserved.</p>"
+    )
+    assert diff["v4_characters"] == 4 < diff["v3_characters"]
+    assert diff["v4_words"] == 1 and diff["footer_v4_blocks"] == 1
+    assert diff["disclaimer_v4_blocks"] == 2 and diff["about_v4_blocks"] == 1
+    assert diff["notice_v4_only"] == 1
+    headings = metrics(
+        b"<p>News</p>"
+        + b"".join(
+            f"<p>{title.upper()}</p><p>Actual results may differ.</p>".encode()
+            for title in corpus.NOTICE_HEADINGS
+        )
+    )
+    assert headings["notice_both"] == headings["notice_same_block"] == 1
+    assert "notice_new_heading" not in headings
+    assert all(headings[f"heading_{i}"] == 1 for i in range(1, 9))
+    mention = metrics(b"<p>See Forward-Looking Statements.</p><p>Safe Harbor Statement:</p>")
+    assert mention["notice_v4_only"] == 1
+    assert not any(key.startswith("heading_") for key in mention)
+    review = metrics(b'<p style="filter:blur(2px)">Sensitive</p>')
+    assert review["css_filter"] == review["review_only"] == 1
+    assert review["published"] == review["affected_v3"] == 0
+
+
+def test_holdout_rejects_calibration_issuer_and_bounds_transfers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(corpus, "HOLDOUT_DIRECTORY", tmp_path)
+    with pytest.raises(ValueError, match="Unexpected issuer"):
+        corpus.collect(tmp_path, frame(1))
+    failed = b'{"ticker":"CAT","failure":"SecAccessError"}\n'
+    with pytest.raises(ValueError, match="budget exceeded"):
+        corpus.collect(tmp_path, failed * 21)

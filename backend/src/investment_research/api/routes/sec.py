@@ -36,13 +36,13 @@ from investment_research.modules.sec.confirmation import (
     SecImportConflictError,
 )
 from investment_research.modules.sec.contracts import (
-    SecCompanyPage,
     SecCompanyQuery,
     SecFilingQuery,
     SecFilingReference,
     SecResolution,
 )
 from investment_research.modules.sec.import_contracts import (
+    SecArchiveCompanies,
     SecImportRequest,
     SecImportRetry,
     SecImportSummary,
@@ -143,9 +143,13 @@ def _require_delivery(services: SecServicesDependency) -> None:
 def search_companies(
     query: Annotated[SecCompanyQuery, BeforeValidator(strict_json(SecCompanyQuery))],
     services: SecServicesDependency,
-) -> SecCompanyPage:
+    context: WorkspaceContextDependency,
+) -> SecArchiveCompanies:
     with _translate_errors():
-        return services.companies.search_companies(query)
+        page = services.companies.search_companies(query)
+        if not page.items:
+            return SecArchiveCompanies(items=(), total=page.total)
+        return services.groups.preview(context, page)
 
 
 @router.post("/companies/resolve")
@@ -170,12 +174,17 @@ def search_filings(
 def filing_documents(
     reference: Annotated[SecFilingReference, BeforeValidator(strict_json(SecFilingReference))],
     services: SecServicesDependency,
+    context: WorkspaceContextDependency,
 ) -> tuple[SecDocumentView, ...]:
     policy = limits(services)
     with _translate_errors():
+        documents = services.filings.list_filing_documents(reference)
+        archived = services.imports.archived_files(context, reference.accession_number)
         return tuple(
-            SecDocumentView.from_document(doc, limits=policy)
-            for doc in services.filings.list_filing_documents(reference)
+            SecDocumentView.from_document(
+                doc, limits=policy, archive_status=archived.get(doc.filename)
+            )
+            for doc in documents
         )
 
 

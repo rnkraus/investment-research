@@ -1,6 +1,8 @@
 # ADR-0025 — Map SEC HTML retrieval chunks to ordered source blocks
 
-**Status** — Accepted for gated implementation in P3.1. Product activation remains pending.
+**Status** — Accepted for gated implementation in P3.1. [Block 8.14.1](../17-sec-edgar-implementation-plan.md#8141--local-html-archive-import)
+enables local archive indexing and text search. [Block 8.14.2](../17-sec-edgar-implementation-plan.md#8142--local-sec-html-chat)
+enables local M1.5 answers and citation replay under a separate opt-in.
 
 ## Context and alternatives
 
@@ -15,10 +17,88 @@ duplicate search, eligibility and deletion logic.
 ## Decision for the first HTML profile
 
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
-Keep the existing single-block path for PDFs and pasted text. Register
-`sec-html-blocks-v1` as the chunker and `sec-html-2000-64-v1` as its
-configuration on new HTML runs. Never relabel a previously captured run.
+Keep the existing single-block path for PDFs and pasted text. Keep
+`sec-html-blocks-v1` as the chunker. New HTML runs default to
+`sec-html-2000-64-v4` unless local v5 review is enabled. Existing v1, v2 and v3 runs retain their
+original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
+
+### Standard sections in v2
+
+Classify the last 64 published blocks before packing. Exclude only identified
+company descriptions, legal notices and contact details from lexical and
+embedding input. Split at exclusions. Store the complete eligible extraction
+as before. Never apply footer detection to an individual retrieval hit.
+If no searchable blocks remain, publish no index. The versioned rules and
+limitations are in the [SEC plan](../17-sec-edgar-implementation-plan.md#8142381426--standard-sections).
+
+### Document-wide standard sections in v3
+
+Classify the full ordered sequence of publishable SEC HTML blocks once at
+publication. Write `section_v3` (null, `about`, `contact` or `disclaimer`)
+on every entry of the immutable JSON block manifest in the same transaction.
+The version belongs to the layout. Extraction bytes, offsets, digests and
+parser admission rules stay unchanged. Reject mixed manifests. Use the same
+labels for packing and bounded reading pages, including pages starting inside
+a section. A label controls visibility and indexing only. It cannot confer
+evidence eligibility. Keep all v2 packing barriers and original citations.
+
+Legacy manifests lack the field and retain the bounded reader fallback.
+The v1 index remains unfiltered. Replay v2 with its original footer rules.
+Use explicit reprocessing for upgrades, never an in-place backfill.
+
+### SEC release notices and footers in v4
+
+Persist `section_v4` instead of `section_v3` for the new layout. It adds
+`footer` to the existing categories. Reject mixed keys, unknown labels and
+a layout mismatch. Use the same ordinals for search and the reader. A reader
+can reveal collapsed text and must still show any cited passage. The original,
+extraction order, text, digests and evidence coordinates remain immutable.
+
+Check the entire paragraph before excluding any continuation. Only in a
+corroborated legal notice, ignore isolated quoted glossary words with internal
+punctuation and fixed references to anticipated future events or use of
+proceeds when checking for projections. Never rewrite the paragraph. Preserve
+tables, gaps, ambiguous text and forecast signals. Accept repeated company
+names in an inline About heading with an immediate descriptive verb, and
+explicitly labeled contact addresses. Require a complete copyright notice
+or a page marker next to contact or rights material for a footer. An
+intervening page number can also link two verified legal paragraphs.
+
+These are English heuristics. Neither the presence of a heading nor the
+absence of a forecast signal establishes that all subsequent content is
+boilerplate. Keep older runs on their original rules until a separately
+confirmed reprocessing succeeds.
+
+### Opt-in local v5 notice review
+
+The [9.2 evaluation](../17-sec-edgar-implementation-plan.md#92--evaluate-contextual-sec-boilerplate-classification)
+reserves `sec-html-2000-64-v5` and `section_v5` for the
+`sec-notice-meta-v2` GPT-6 Luna prompt and deterministic guard policy.
+Until P3.6, a v5 About label is informational. Include those blocks in
+search, chunking and the default reading view. Earlier layouts retain
+their own behavior. The holdout uses a separate billing namespace.
+Changing that policy, prompt or model requires a new profile. The local
+notice overlay enables the profile on API and worker together. The worker
+alone receives a dedicated restricted credential. The isolated parser
+remains offline. Migration 0042 enforces a single processing-owned
+`SEC_NOTICE_REVIEW` reservation per run, including failed attempts.
+Reserve against the monthly budget before disclosure, disable provider
+retries and preserve content if the reservation or classification fails.
+On deletion detach the ledger owner and retain accounting. Disabling the
+overlay leaves stored v5 decisions readable.
+
+On validated published text only, find inline signals across all three
+categories and collect one preceding and four following blocks without
+crossing a withheld gap. Deduplicate and prioritize direct hits before
+context, with 96 whole blocks and 48,000 serialized bytes at most. Issue
+at most one optional request. Keep content on missing or invalid responses,
+including duplicate, missing or foreign IDs. Retain tables, continued
+paragraphs, protected forecast signals and all text if nothing would remain.
+Only deterministic v4 footer labels survive independently of the model.
+Store the final ordinal labels with the extraction. Recheck source identity
+and ownership after the external step. Never call a model on reader or
+chunk replay. Do not infer labels for a missing snapshot.
 
 ### Packing
 
@@ -36,7 +116,8 @@ List items follow paragraph rules. Do not infer headings from typography.
   Keep a row split explicit in the mapping via the same table and row
   coordinates on adjacent chunk boundaries. Never infer units or periods.
 - Insert one LF between narrative blocks or rows, one space before a
-  paragraph continuation and one tab between table fragments in a row.
+  continuation (including v3.8 list items and same-cell continuations)
+  and one tab between other table fragments in a row.
   All separators are derived, including those between fragments of one cell.
   Never reconstruct missing cells, repeat headers or add metadata to this text.
 - The measured profile produces 3,773 chunks with no within-row breaks.
@@ -81,8 +162,8 @@ and report reduced coverage. Resolve the seven observed continuation breaks
 through optional separately eligible adjacent context within the same
 segment, subject to the same budget. Never join evidence across the break.
 
-The current candidate-keyed single-block catalog cannot represent these
-members. Use a versioned HTML catalog keyed by candidate and member ordinal.
+The M1.5 catalog uses `sec-html-citable-v1` for HTML handles. Extend the
+existing key with candidate ID and member ordinal for HTML only.
 Bind each server-issued unit ID to one canonical block and its local range.
 Validate the whole mapping and exact block slice before accepting a quote.
 A range touching a separator or two blocks is invalid. Claims requiring

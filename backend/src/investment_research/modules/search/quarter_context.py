@@ -1,13 +1,13 @@
 """Fill missing evidence for explicitly requested reporting quarters."""
 
 import re
-import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
 from investment_research.modules.documents.domain import DocumentCategory
+from investment_research.modules.search.application import normalize_search_unicode
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
@@ -213,7 +213,7 @@ class QuarterPassage:
 
 
 def _normalized(text: str) -> str:
-    return " ".join(unicodedata.normalize("NFKC", text).casefold().split())
+    return " ".join(normalize_search_unicode(text).casefold().split())
 
 
 def _year(value: str) -> int:

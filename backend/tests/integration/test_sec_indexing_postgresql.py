@@ -16,6 +16,7 @@ from investment_research.infrastructure.database.sec_chunks import (
     publish_html_chunks,
 )
 from investment_research.infrastructure.database.sec_extraction import SecHtmlExtractionService
+from investment_research.infrastructure.database.sec_status import PostgresSecImportMonitor
 from investment_research.infrastructure.database.session import create_session_factory
 from investment_research.infrastructure.database.unit_of_work import (
     create_processing_unit_of_work_factory,
@@ -64,10 +65,12 @@ from investment_research.modules.search.indexing import (
 from investment_research.modules.search.ports import SearchProviderTransientError
 from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
 from investment_research.modules.sec.persistence import SecHtmlExtractionRow
-from investment_research.modules.sec.sources import SecSourceUnavailableError
+from investment_research.modules.sec.sources import SecSourceReuse, SecSourceUnavailableError
 from tests.integration.test_processing_service_postgresql import RecordingEmbeddingProvider
 from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.integration.test_sec_html_extraction_postgresql import RestrictedParser, _capture
+from tests.integration.test_sec_sources_postgresql import service, start
+from tests.unit.test_sec_filing_service import SELECTION
 
 
 @pytest.mark.parametrize("lost", [False, True])
@@ -180,6 +183,23 @@ def test_sec_dense_indexing(
 ) -> None:
     result = index_synthetic_html(integration_database_engine, tmp_path, monkeypatch, blocked)
     assert (result is None) == blocked
+    if result:
+        context, (prose, _) = result
+        replay = service(integration_database_engine).reserve(
+            context, start(integration_database_engine, context, html=True)
+        )
+        assert isinstance(replay, SecSourceReuse)
+        assert replay.document_version_id == prose.document_version_id
+        assert replay.processing_state == ProcessingState.SEARCHABLE
+        with Session(integration_database_engine) as db:
+            assert (
+                db.scalars(
+                    select(ProcessingRunRow.id).where(
+                        ProcessingRunRow.document_version_id == replay.document_version_id
+                    )
+                ).one()
+                == prose.processing_run_id
+            )
 
 
 def index_synthetic_html(
@@ -189,10 +209,11 @@ def index_synthetic_html(
     blocked: bool = False,
     *,
     cell_text: str = "12%",
+    quarterly: bool = False,
 ) -> tuple[WorkspaceContext, tuple[ChunkRow, ...]] | None:
     """Return only fully indexed HTML chunks for downstream retrieval probes."""
     context, capture, _, storage, _ = _capture(
-        engine, tmp_path, monkeypatch, "dense", cell_text=cell_text
+        engine, tmp_path, monkeypatch, "dense", cell_text=cell_text, quarterly=quarterly
     )
     sessions = create_session_factory(engine)
     service = SecHtmlExtractionService(sessions, storage, RestrictedParser())
@@ -296,6 +317,9 @@ def index_synthetic_html(
                 db.scalar(select(ProcessingRunRow.state).where(ProcessingRunRow.id == run))
                 == ProcessingState.FAILED
             )
+        assert PostgresSecImportMonitor(sessions).archived_files(
+            context, SELECTION.accession_number
+        ) == {"letter.htm": "PROCESSING_FAILED"}
         return None
 
     with pytest.raises(ProcessingRetryableError):

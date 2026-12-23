@@ -24,6 +24,7 @@ from investment_research.modules.documents.application import (
     UnsupportedDocumentTypeError,
     UploadTooLargeError,
 )
+from investment_research.modules.documents.company_assignment import DocumentCompanyRepository
 from investment_research.modules.documents.contracts import (
     MAX_PASTED_TEXT_CHARACTERS,
     PastedTextCaptureInput,
@@ -64,6 +65,9 @@ class RecordingUnitOfWork:
     """Expose mocked repositories through the application-owned transaction contract."""
 
     def __init__(self) -> None:
+        self.companies = cast(
+            DocumentCompanyRepository, create_autospec(DocumentCompanyRepository, instance=True)
+        )
         self.document_mock = create_autospec(DocumentRepository, instance=True)
         self.processing_mock = create_autospec(ProcessingRepository, instance=True)
         self.outbox_mock = create_autospec(OutboxRepository, instance=True)

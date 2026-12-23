@@ -91,7 +91,8 @@ class CitableGenerationInputBuilder:
                 report_title = (
                     canonical.document_title
                     if canonical.document_category is not None
-                    and canonical.source_locator_kind is SourceLocatorKind.PDF_PAGE
+                    and canonical.source_locator_kind
+                    in (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.HTML_BLOCK)
                     else None
                 )
                 if requested_report is not None and company_documents is not None:
@@ -107,9 +108,17 @@ class CitableGenerationInputBuilder:
                     ):
                         continue
                     report_title = canonical.document_title
-                block = unit_of_work.sources.get_structure_block(
-                    context, selected.structure_block_id
-                )
+                tail: tuple[StructureBlock, ...] = ()
+                if selected.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
+                    binding = canonical.html_binding
+                    if binding is None or binding.source != selected or not binding.members:
+                        raise CitableUnitError("selected HTML source has no matching binding")
+                    block: StructureBlock | None = binding.members[0].block
+                    tail = tuple(member.block for member in binding.members[1:])
+                else:
+                    block = unit_of_work.sources.get_structure_block(
+                        context, selected.structure_block_id
+                    )
                 if block is None or (
                     block.workspace_id != context.workspace_id
                     or block.start_character != canonical.structure_block_start_character
@@ -121,6 +130,7 @@ class CitableGenerationInputBuilder:
                         CitableUnitSource(
                             source=selected,
                             block=block,
+                            html_tail=tail,
                             transcript_contexts=canonical.transcript_contexts,
                             table_unit_header=canonical.table_unit_header,
                             report_title=report_title,

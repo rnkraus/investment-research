@@ -66,7 +66,8 @@ class ProviderOperationRow(Base):
             "(owner_deleted IS TRUE AND operation NOT IN ('ARCHIVE_QUERY_EMBEDDING', "
             "'FOLLOW_UP_REWRITE') "
             "AND research_request_id IS NULL AND processing_run_id IS NULL) OR "
-            "(owner_deleted IS FALSE AND ((operation = 'DOCUMENT_EMBEDDING' "
+            "(owner_deleted IS FALSE AND ((operation IN ('DOCUMENT_EMBEDDING', "
+            "'SEC_NOTICE_REVIEW') "
             "AND processing_run_id IS NOT NULL AND research_request_id IS NULL) OR "
             "(operation IN ('QUERY_EMBEDDING', 'ANSWER_GENERATION', 'STATEMENT_SUPPORT', "
             "'RERANKING', 'QUERY_PLANNING') "
@@ -76,7 +77,7 @@ class ProviderOperationRow(Base):
             name="coherent_owner",
         ),
         CheckConstraint(
-            "operation IN ('DOCUMENT_EMBEDDING', 'QUERY_EMBEDDING', "
+            "operation IN ('DOCUMENT_EMBEDDING', 'SEC_NOTICE_REVIEW', 'QUERY_EMBEDDING', "
             "'ANSWER_GENERATION', 'STATEMENT_SUPPORT', 'RERANKING', 'ARCHIVE_QUERY_EMBEDDING', "
             "'QUERY_PLANNING', 'FOLLOW_UP_REWRITE')",
             name="operation",
@@ -135,6 +136,13 @@ class ProviderOperationRow(Base):
             name="safe_error_code",
         ),
         Index(None, "workspace_id", "correlation_id", "started_at"),
+        Index(
+            "uq_provider_sec_notice_run",
+            "workspace_id",
+            "processing_run_id",
+            unique=True,
+            postgresql_where=text("operation = 'SEC_NOTICE_REVIEW'"),
+        ),
         Index(None, "workspace_id", "started_at"),
     )
 

@@ -1,10 +1,15 @@
 # P3.1 — SEC EDGAR client and manual filing import
 
 **Status:** The [website discovery flow](#8789--website-discovery) supports
-opt-in issuer and filing searches. Document selection and import confirmation
-are pending. The isolated HTML capture, text extraction and research paths
-have separate activation gates. The standard runtime keeps SEC access off.
-See the [website gates](#implementation-order-and-gates) for remaining work.
+opt-in issuer and filing searches, [document selection](#810--document-selection),
+[explicit confirmation](#811--import-confirmation),
+[import progress](#812--import-progress),
+[selective recovery](#813--recent-imports-and-selective-recovery) and
+[archive integration](#814--archive-integration). [Local HTML import](#8141--local-html-archive-import)
+and [HTML chat](#8142--local-sec-html-chat) are separate local opt-ins.
+The standard runtime keeps SEC access off.
+The [Step 9 desktop acceptance](#step-9--desktop-acceptance) is pending a
+complete runtime pass.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -2172,8 +2177,8 @@ omit SEC routes when disabled. See the [optional contract](#86--offline-contract
 | --- | --- |
 | Route absent (404) | SEC disabled. Do not treat other HTTP failures as disabled. |
 | `browse_only` | Read discovery metadata, recent imports and individual status. No import formats. |
-| `worker_unavailable` | PDF mode without a matching recent delivery signal. No import formats. |
-| `ready` | PDF candidates only. Recheck at confirmation and retry. |
+| `worker_unavailable` | Import mode without a matching recent delivery signal. No import formats. |
+| `ready` | Only the advertised formats. Recheck at confirmation and retry. |
 
 Use the server's document hint and refresh availability after a 503.
 The [routes](../backend/src/investment_research/api/routes/sec.py) reject
@@ -2196,8 +2201,8 @@ The [queue verifier](../backend/scripts/verify_queue_recovery.py) first checks
 PDF-only delivery and unsupported HTML rejection. A second application and
 worker pair uses the same queue and local acceptance index with an explicit
 test-only capability. The [probe](../backend/scripts/sec_import_probe.py)
-replaces HTTPS with synthetic responses. Neither Compose overlay nor the
-process mode loader enables HTML. The API reports `html_max_bytes` only for
+replaces HTTPS with synthetic responses. The process loader never enables the test-only
+capability. See [8.14.1](#8141--local-html-archive-import) for local delivery. The API reports `html_max_bytes` only for
 the matching ready HTML worker (otherwise null). Require a known, positive
 index size within the smaller of the configured upload bound and 4 MiB.
 The worker independently verifies the selected filing, transfer and receipt.
@@ -2220,8 +2225,8 @@ The worker independently verifies the selected filing, transfer and receipt.
 
 ### 8.4 — Isolated mixed research
 
-Only explicit `test_html` composition with the local M1 acceptance index
-enables these reads. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
+The isolated test uses explicit `test_html` composition with the local M1 acceptance index.
+[8.14.2](#8142--local-sec-html-chat) covers the separate provider-backed path. The [transaction tests](../backend/tests/integration/test_sec_research_postgresql.py)
 use synthetic HTML, PDF and pasted text with simulated providers.
 
 1. Requalify lexical and dense hits against canonical workspace, filters,
@@ -2237,7 +2242,7 @@ use synthetic HTML, PDF and pasted text with simulated providers.
    Verify the original and return inert text only. Keep the existing
    [history and purge checks](../backend/tests/integration/test_sec_history_postgresql.py).
 4. List stored HTML metadata with `original_url: null`. Keep raw downloads,
-   direct uploads and ordinary runtime HTML reads disabled. The generated
+   direct uploads and external HTML answer generation disabled. The generated
    catalog schema reflects the nullable link. Client handling and external
    model integration are outside this isolated check.
 
@@ -2298,6 +2303,647 @@ An expired checkpoint requires a fresh search with the same filters.
 The [browser tests](../frontend/e2e/sec-workspace.spec.ts) use simulated metadata.
 Document selection and confirmation remain separate from discovery.
 
+### 8.10 — Document selection
+
+Opening **Documents** loads the index for that issuer, accession and filing
+date only. Filings without a primary filename remain unavailable. Collapse
+cancels the manual read. A new search or issuer change cancels pending reads
+and discards the indexes. Successful reads are shared across the loaded pages
+of one search, including manual expansion and exhibit filtering.
+
+The optional EX-99.1 and EX-99.2 filters match exact non-primary index types
+with OR semantics within the form and date results. Show matching documents
+directly using the same selection and eligibility checks. Check up to 25
+eligible filings at a time, sequentially through the existing SEC endpoint.
+Report unavailable and skipped indexes separately. Pause on throttling and
+require explicit retry for failed indexes. Clearing all document filters cancels
+the scan. Filtering does not retrieve originals or confirm an import.
+
+The [selection](../frontend/src/features/archive/sec-selection.ts) belongs
+to the open SEC panel. Keep one ordered draft across pages, filters and
+issuers. Derive checkboxes and per-filing counts from it. Keep the requested
+CIK for joint filers. Project only the six selection fields for later
+confirmation. Reject conflicting dates, sequences or filenames within the
+same issuer and filing. Reserve room for the request UUID when checking
+the manifest byte limit. Removal remains available at either limit.
+
+Require ready delivery, an affirmative server hint and a supported format
+before adding a row. Respect the advertised HTML size limit. Browse-only
+and unavailable workers still allow metadata reads. Closing or switching
+sources discards the draft. No selection event submits an import or changes
+chat scope.
+
+### 8.11 — Import confirmation
+
+Review the ordered documents before submission. Editing the selection and
+closing the review create no work. **Confirm import** checks fresh limits,
+delivery readiness, formats, HTML sizes, item count and request bytes before
+posting to `/api/v1/sec/imports`. Worker-side index verification remains
+mandatory. The [runtime modes](04-security-and-operations.md#local-sec-website-capability)
+require explicit local activation for each supported format.
+
+The [confirmation snapshot](../frontend/src/features/archive/sec-confirmation.ts)
+binds one UUID to the ordered selection and reviewed company groups.
+Each source still contributes only its six identifiers. Block repeated clicks during both the readiness check
+and submission. A definitive first rejection leaves the draft available.
+Refresh availability after HTTP 503. On a lost or malformed response,
+keep the request locked for explicit identical replay. A rejected replay
+cannot by itself establish the outcome of an earlier request.
+
+Keep the pending snapshot or accepted job ID in page memory across panel
+closes and source changes. Never automatically resubmit. A full reload
+discards page state. Rediscover committed jobs using the scoped history
+in 8.13. Acceptance confirms job admission only. Exercise these paths with simulated responses in
+the [browser suite](../frontend/e2e/sec-workspace.spec.ts).
+
+### 8.12 — Import progress
+
+Read the accepted job via `GET /api/v1/sec/imports/{import_id}` when the SEC
+panel is open. Use the latest validated snapshot for totals, labels and
+original item positions. Count captured, already-present and failed items
+as settled. Report search readiness and processing failures separately
+among saved versions. Show server-scheduled retries with their UTC time.
+Use a numbered fallback when a label is withheld.
+
+Check active imports or processing every two seconds. Allow ten seconds
+for a saved version without a processing state. For a scheduled retry,
+wait until the earliest due time within a two-to-thirty-second interval.
+The shortest applicable delay wins. Stop when all stages are terminal.
+Closing or changing the panel cancels reads and timers. Reopening it
+resumes observation of the retained ID. Clear stale results on errors,
+stop on 404 and allow a manual status refresh after other read failures.
+Status checks never submit work, change the chat selection or trigger delivery.
+
+Verify [timing and totals](../frontend/tests/sec-progress.test.mjs),
+[response validation](../frontend/tests/sec-api.test.mjs) and
+[browser transitions](../frontend/e2e/sec-workspace.spec.ts) with simulated
+data. Existing runtime activation gates remain in force.
+
+### 8.13 — Recent imports and selective recovery
+
+Open **Recent imports** on demand. Preserve the server order and limit from
+[8.5](#85--recoverable-import-status). Opening a job reads current details by
+ID through the same progress view as a new confirmation. Returning to the
+list fetches it again. Keep the current draft or confirmation separate from
+history, including an uncertain request and its original replay key.
+After a page reload, only committed jobs can be rediscovered.
+
+Allow history reads during browse-only operation or worker unavailability.
+While delivery is ready, offer checkboxes only for items with `can_retry`.
+Clear selection when the eligible set changes. On **Retry selected**, stop
+polling, recheck readiness and read the job again. If any selected position
+is missing or ineligible, send nothing. Otherwise submit those original
+positions once to the same job. The server enforces the
+[manual allowance](#block-59--read-import-progress-and-retry-selected-failures)
+and capacity transactionally. Resume status reads after submission, including
+an uncertain response. Never replay a retry automatically.
+
+The [recovery tests](../frontend/tests/sec-recovery.test.mjs) cover sparse
+positions, cancellation, stale selection and response errors. The
+[browser suite](../frontend/e2e/sec-workspace.spec.ts) covers reload, read-only
+history, draft preservation, selective retry and lost responses.
+
+### 8.14 — Archive integration
+
+The open progress view compares saved document IDs, versions and processing
+states across validated snapshots. On change, reload the canonical catalog
+with its existing filters. Retry bookkeeping alone does not invalidate the
+catalog. Returning to a job reads current status again. Closing the SEC
+panel still stops its reads. No separate background observer runs.
+
+Automatic import refresh revalidates exact selected and focused versions
+across pages. Preserve the active chat, question and filters. Never add an
+import to an explicit selection. Keep the existing all-documents and
+filter-based scopes dynamic. Missing versions cannot widen a selection.
+
+The catalog advertises `html_filter_enabled` only when HTML archive reads
+are enabled. Filter by stored format before pagination. Keep disabled
+runtimes’ rejection of `media_type=text/html`, PDF/text upload constraints
+and raw HTML download prohibition. Display HTML details for entries with
+`original_url: null`. Suppress original actions for HTML passages and title
+hits with `original_available: false`, even when catalog rows are absent.
+Use canonical publication dates and reviewed company assignments only.
+This block does not activate live HTML delivery or external providers.
+
+Verify the [route](../backend/tests/unit/test_document_listing_routes.py),
+[mixed PostgreSQL reads](../backend/tests/integration/test_sec_research_postgresql.py),
+[scope restoration](../frontend/tests/document-catalog.test.mjs) and
+[desktop behavior](../frontend/e2e/sec-workspace.spec.ts) with synthetic data.
+
+### 8.14.1 — Local HTML archive import
+
+The [local opt-in](development.md#local-sec-html-import) enables selected SEC HTML
+and PDF delivery in the provider-backed M1 development containers. Enforce
+the [local runtime requirements](04-security-and-operations.md#local-sec-website-capability)
+and recheck the matching delivery lease. Preserve the 4 MiB transfer and
+original ceilings, private admission, extraction, scoped chunking and budgeted indexing.
+Keep the default, discovery, PDF and isolated test configurations separate.
+
+Expose only inert HTML catalog entries and archive search results. Preserve
+PDF and text chat retrieval, generation and verification for every model pair.
+Prevent unsupported explicit chat selections from silently broadening scope.
+External HTML answers need a compatible generation and citation path before activation.
+
+Verify the overlay, startup guards, model composition, synthetic Docker import,
+scope and browser flows. After local activation, check readiness and the model
+list through the web port without submitting a live import or model request.
+
+### 8.14.2 — Local SEC HTML chat
+
+The [optional chat overlay](development.md#local-sec-html-chat) enables mixed research
+on the local M1.5 API. It preserves the import worker, isolated parser and 4 MiB limit.
+The archive-only overlay keeps its previous behavior. Only eligible HTML catalog
+entries with `html_chat_enabled: true` and searchable status can be selected or
+focused for chat. Verify eligibility again on the server for every use.
+
+Requalify the selected candidates and their complete mappings in a short read scope.
+Split each original block into citable units before assigning request-local aliases.
+Keep separators in the model context only. Resolve selected aliases into candidate
+ranges and replay each against one source block for support and final persistence.
+Keep legacy PDF/text IDs, provider accounting and whole-candidate budget trimming.
+Reuse retained and temporary source routes. Never offer an original HTML link.
+
+Verify mixed generation, batch support, stale source rejection and citation replay
+with simulated providers and PostgreSQL. Exercise both website capabilities, malformed
+locators and saved chat citations in offline tests. Check local startup and routes
+without a paid question or a new filing download.
+
+### 8.14.3 — Retry processing
+
+This local M1 action is independent of SEC transfer retries and the future M2
+stage API. It covers saved SEC HTML, PDF and pasted text. Read
+`GET /api/v1/processing-runs/by-version/{version_id}/retry` for current status and
+an optional confirmation containing the failed run ID and attempt. Only an
+explicit user action may POST that confirmation to the same path. Return 202
+for committed intent, 404 for inaccessible versions and 409 for stale or
+ineligible attempts. After a lost response, read status without repeating the POST.
+
+Lock the active document, newest run and latest delivery in the workspace.
+Require active chunks, matching M1 index configuration, published delivery and
+remaining execution and delivery allowances. HTML also requires enabled access
+and approved extraction. Only allow recorded embedding configuration rejections
+with no successful or uncertain batches. Never infer eligibility from UI text.
+Preserve existing reservations and apply normal accounting on the next attempt.
+
+Atomically record an immediately reclaimable indexing lease and the next
+processing outbox generation. The scheduler and worker handle delivery and claim.
+Do not reset counters, call EDGAR, parse the original again or change chat scope.
+Test concurrent confirmations, stale attempts, unavailable providers, inactive
+outputs and reuse of identical inputs across all three formats in PostgreSQL.
+Test import status and document details, including lost responses, in Chromium.
+
+### 8.14.4 — Reviewed SEC company groups and display titles
+
+Enrich public issuer search results with scoped groups only after reading
+the public directory. Keep local metadata out of the provider cache.
+At review, show one group per CIK. Prefer the remembered company, suggest
+exact ticker or normalized name matches and require a choice on ambiguity.
+For a missing company, prefill an editable name and ticker. Confirmation
+creates the group and imports in the same admission transaction. These
+company preferences survive failed transfers and individual document deletion.
+Do not create a company during browsing. Reject stale or foreign choices.
+
+On verified capture or reuse, apply [ADR-0023](adr/0023-sec-document-identity.md)
+and preserve manual edits. The catalog, archive search and citations share
+a display title for a single matching issuer and linked company. Use the
+local name, English form label and filing month (YYYY-MM), plus the exhibit
+code for attachments. Retain the immutable version title for fallback and
+lookup. No original, embedding, publication date or citation span changes.
+
+### 8.14.5 — Retry reviewed SEC HTML
+
+Extend the [processing retry](#8143--retry-processing) endpoint with an
+explicit `action` of `reparse_html`. A missing or null action retains the
+embedding-only behavior. Show a fixed explanation in document details
+and import progress. Distinguish formatting, mostly excluded text and
+insufficient text with omitted images. No image fetching or OCR.
+
+Offer one manual upgrade from v3.5 to the [current parser](adr/0024-sec-html-isolation.md)
+only for an active, bound SEC original with matching diagnostics, no
+published chunks, no provider work on that run and unsupported inline CSS
+as the only blocking warning. Require enabled M1 processing, HTML access,
+a published delivery and remaining allowances. Recheck under the source
+and document locks. Reject stale, duplicate or wrong-action confirmations.
+
+Atomically enqueue a fresh processing run for the same version and return
+its new ID in `CAPTURED`. The worker verifies and parses the saved original.
+No new SEC transfer occurs. Normal embedding charges may apply only after
+a successful extraction. A failed upgrade cannot repeat this parser retry.
+After an interrupted POST, read the latest run by version without resubmitting.
+
+### 8.14.6 — Preserve superscript digits in SEC HTML
+
+Apply the [v3.7 extraction rules](adr/0024-sec-html-isolation.md) to new
+extractions. Check amounts, years, percentages, linked markers, exponents,
+iXBRL and table cells against explicit synthetic expectations. Validate the
+serialized result including block hashes and code point offsets. Preserve
+ordinary inline digit joins. Keep previous results immutable and retain
+the v3.5-only formatting retry. Search normalization, corpus measurement
+and reprocessing published versions are separate work.
+
+### 8.14.6.1 through 8.14.12 — SEC HTML v3.8 validation
+
+Use [ADR-0024](adr/0024-sec-html-isolation.md) for admission, visibility
+and publication rules. The v3.8 browser comparison is a candidate-text
+check. Measure publication losses separately. Do not equate retrieval
+eligibility with a correct interpretation of each table or financial fact.
+
+- **8.14.6.1–7.** Preserve raised amounts through lexical normalization.
+  Withhold ambiguous positions and struck text. Compare numeric signs,
+  percentages and tokens strictly. Additional diagnostic categories explain
+  effects of superscript folding and joined boundaries without changing scores.
+- **8.14.8.** Of 24 archived test originals, 21 passed the strict Chromium
+  check. IREN table tokens matched only after folding raised digits, Boeing
+  prose only after joining boundaries. Alphabet matched numerically but
+  required review. Final offline replay admitted 23 reports including eight
+  partial reports (132 withheld blocks). Eligible candidate characters
+  numbered 2,912,536 of 3,264,450. No automatic release on diagnostic matches.
+- **8.14.9.** Keep 4 MiB. The isolated 25 MiB trial with 600,000 nodes,
+  2,000 tables, 100,000 cells, 200,000 slots and 100,000 candidates
+  did not pass. C and MSFT reached the pattern cap, MET required review
+  and ASML exceeded the candidate cap. Peak RSS reached 257,896 KiB
+  during this incomplete trial. These figures do not qualify a larger
+  worker protocol, database manifest or production limit.
+- **8.14.10–11.** Split long cells and list entries only at normalized
+  spaces. Count hidden document text separately from technical markup.
+  Bound local pattern groups and include ancestor presentation in their
+  identity. Pattern overflow now retains a review result. No LLM is used.
+- **8.14.11.1 (historical, extended in 8.14.15).** Initially only a read-only metadata preview was available. In a
+  configured local M1.5 SEC chat API container the module
+  `investment_research.sec_reprocess_preview` accepts `--version-id`
+  for one active, searchable HTML version. Show existing block counts,
+  parser versions and remaining workspace budget. No original read,
+  price forecast, submission or reservation. Keep published runs immutable
+  until [atomic promotion](15-m2-contracts.md) is available.
+- **8.14.12.** The opt-in expanded sample used at most one document
+  per accession in a separate ignored directory. Of 50 attempts, four
+  reached a cell or slot limit and one reached the table limit. Retained
+  45 admitted originals. Final offline replay admitted 38 for text use,
+  including 21 partial reports (458 withheld blocks), with seven reviews.
+  Eligible candidate characters numbered 5,802,365 of 7,255,458 among
+  the retained files. This is a bounded convenience sample, with no
+  Chromium, indexing or model calls on the expanded sample.
+
+For offline reproduction, build the local parser image from this revision.
+From `backend/`, run `uv run python -m scripts.verify_sec_corpus --audit`
+and repeat with `--expanded`. The initial manifest counts describe collection
+time. The last line reports the current audit. Keep live collection,
+annual trials and Chromium evaluation separately authorized and outside CI.
+
+### 8.14.12.1–8.14.13 — Pattern grouping and Luna pilot
+
+Use [ADR-0024](adr/0024-sec-html-isolation.md) for v3.9. Count distinct
+fingerprints per file before discarding full-review diagnostics. Sum the
+per-file counts across each sample. Reuse the same retained bytes and
+exclude the five rejected transfers from character counts.
+
+| Offline replay | Observed groups v3.8 → v3.9 | Files over cap | Eligible reports | Eligible candidate characters |
+| --- | --- | --- | --- | --- |
+| Original 24 | 27 → 22 | 0 → 0 | 23 → 23 | 2,912,536 → 2,912,536 |
+| Expanded 45 retained of 50 attempts | 406 → 198 | 2 → 0 | 38 → 40 | 5,802,365 → 6,501,958 |
+
+KO 10-K fell from 83 to 24 groups and PEP 10-Q from 73 to 29.
+The parser still withheld 231 and 111 blocks respectively. Grouping
+alone brought both under the cap. Synthetic controls exercised actual
+overflow, full-review precedence, damaged mappings and nested exclusions.
+The earlier browser discrepancies and annual limits remain open. No new
+browser or annual download was part of this comparison.
+
+The expanded sample produced 752 ambiguous lifted runs without adjacent
+digit detection, eight with it and 92 negative indents with spacing
+declarations. These are occurrences, not confirmed parser errors.
+The opt-in [Luna pilot](../backend/scripts/sec_css_luna.py) compared fixed
+synthetic layout descriptions and predeclared labels in one local budgeted
+ranking call. No archive passages, raw styles or expected labels were sent.
+One technical research request owns the ledger entry. The local check
+reserved at most 815 micro-USD against a 50,000 micro-USD experiment cap.
+The call used 471 input and 108 output tokens at an estimated 102 micro-USD.
+All 12 choices matched, including both marker controls. This small synthetic
+result does not establish safety on real filings or measure recovered text.
+Keep the model out of publication. An independently labeled holdout with
+ambiguous and unsafe cases is needed before evaluating a production fallback.
+
+### 8.14.14 — Offline evaluation of observed CSS categories
+
+The one-shot `sec_css_luna --observed` experiment sent twelve manually
+abstracted feature descriptions without text or raw CSS. One ledger entry
+recorded 456 input and 108 output tokens (100 micro-USD estimated).
+All twelve choices matched the predeclared labels. These were categories
+from the same sample, not independently reviewed individual blocks.
+
+Replay with `verify_sec_corpus --audit --suggestions 110000000003` and
+the corresponding `--expanded` audit. Codes in case order represent review
+(0), keep (1), raise (2) and exclude (3). Only the first two keep decisions
+can simulate relaxing an ambiguous upward shift on a mark or ordinal suffix.
+Require matching local shape, preceding digit for suffixes, no listed
+clipping flags, unchanged candidate blocks and no new exclusions.
+Never simulate a release for whole-document review.
+
+| Retained sample | Eligible documents | Withheld blocks | Potential additional blocks | Additional characters |
+| --- | ---: | ---: | ---: | ---: |
+| Original 24 | 23 | 132 | 19 | 8,889 |
+| Expanded 45 | 40 | 800 | 55 | 6,885 |
+
+The simulation changes no archived output or eligibility decision.
+The two deterministic rules explain the entire potential gain. Keep Luna
+out of ingestion and publication. A per-document model call has no
+demonstrated incremental benefit here.
+
+### 8.14.15 — Confirm one local SEC HTML upgrade
+
+The local M1.5 SEC chat command `investment_research.sec_reprocess_preview`
+with `--version-id` remains read-only. Check `active_run_id`, `pending_run_id`,
+the parser change and the remaining budget. Only explicit `--confirm-run`
+with that active ID and `--request-id` with a caller-generated UUID submit
+one upgrade. Reuse the same IDs after an uncertain response. Submission
+can incur normal embedding charges. The worker reserves costs separately.
+There is no batch, startup action or automatic retry of a failed upgrade.
+
+Follow the [domain contract](03-domain-model.md) for staging and promotion.
+Use the isolated PostgreSQL tests for submission, failure, switch and saved
+citations. A deployment needs migration 0041 and matching worker and API
+versions. This local command does not activate the broader M2 version API.
+
+### 8.14.16 — Deterministic lifted markers
+
+Apply the two bounded marker rules from 8.14.14 in v3.10 under
+[ADR-0024](adr/0024-sec-html-isolation.md). Verify exact block text, offsets,
+ancestor exclusions, mixed risks, previous parser pairs and offline coverage.
+Do not start archive upgrades or call a model.
+
+The isolated v3.10 replay of the same 69 retained originals matched the
+v3.9 simulation. Withheld blocks fell from 132 to 113 in the original sample
+and from 800 to 745 in the expanded sample. Eligible characters increased
+to 2,921,425 and 6,508,843 respectively (+15,774 overall). Usable counts
+remained 23/24 and 40/45. Two expanded reports moved from warnings to
+success. Six reports still require review. The totals compare parser
+outputs and do not establish browser visibility or financial correctness.
+The simulation above describes v3.9 only. Current audits already include
+the rules and count no further recoveries from those two choices.
+
+### 8.14.17 — Confirm upgrades in document details
+
+For searchable SEC HTML with the HTML research capability, **Preview
+reprocessing** reads `GET /api/v1/processing-runs/by-version/{version_id}/reprocess`.
+Show stored and target parser versions, current published and withheld
+block counts and remaining monthly budget. Preview is free and does not
+predict new coverage or final cost. Current, pending and exhausted-budget
+states cannot submit. Cancel without a write.
+
+Only **Confirm reprocessing** sends a POST to the same route. Bind the
+caller-generated request UUID to the active run, version and expected
+parser. A stale target requires a fresh preview. Apply the same workspace,
+source, budget, delivery and promotion rules as 8.14.15. After a response
+or connection loss read the preview again. Poll only while a replacement
+is pending. Never automatically repeat a POST or replace the active status
+with an in-progress or failed candidate. Reopen the preview to resume
+tracking after navigation. Browser checks use synthetic documents and
+intercepted requests.
+
+### 8.14.18 — SEC Reading View
+
+Open the current processed SEC HTML document from the archive and navigate
+from a citation to its exact immutable run. Use a scoped, paginated block
+reader. Recheck document access, deletion and citation eligibility on each
+request. Never silently substitute the latest run for a historical citation.
+Render application-owned text components with headings, paragraphs and
+cell coordinates where available. Show omitted ranges explicitly, including
+the beginning and end. Provide scrolling, in-document search across pages,
+and a highlight and jump to the cited range. Do not join matches across
+gaps or infer financial relationships from cell positions.
+
+Test repeated passages, Unicode, withheld intervals, reprocessing, missing
+or deleted sources, foreign workspaces and safe rendering in the browser.
+Reuse stored text without embedding or generation. Original HTML rendering,
+external resources, images, OCR and original-file downloads remain excluded.
+
+The archive route requires the current searchable run. Saved and temporary
+citation routes reuse the evidence checks and default to the page containing
+the cited block. Each zero-based page carries up to 400 published blocks,
+the original ordinals and the preceding published ordinal. The API checks
+the manifest and original checksum again on each request. The client rejects
+mixed runs or discontinuous pages and hides the text on a failed load.
+Literal search loads all pages into the open reader and respects paragraph
+continuations. Only the selected occurrence is highlighted. See the
+[archive controls](../frontend/src/features/archive/README.md#sec-reading-view).
+PostgreSQL and browser regression tests use synthetic sources.
+
+### 8.14.20 — SEC import awareness
+
+Attach a nullable archive status to each filing index entry. Resolve retained
+files in one PostgreSQL statement per accession within the authenticated workspace,
+using exact filenames and active current versions. Exclude claims and pending
+deletions. Use the same public processing order as the archive to distinguish
+`PROCESSING_FAILED` from other `ARCHIVED` originals. Keep import eligibility
+independent so a joint issuer can still be verified. Import-time verification
+remains authoritative. No extra SEC lookup is needed for an open index.
+
+Show the status and counts in the [import panel](../frontend/src/features/archive/README.md).
+The optional hide filter intersects the existing exhibit filters and uses their
+bounded index scan, including previously unopened indexes. Suppress empty
+matches without changing the draft. A new search refreshes the snapshot.
+
+### 8.14.22 — Optional SEC company selection for manual documents
+
+Reuse issuer discovery and the workspace CIK preference for PDF capture, pasted
+text and later company edits. Review new links before submission. A lookup
+does not fetch filings or send document content. Local choices and unassigned
+uploads remain available independently of SEC discovery. See the
+[assignment contract](03-domain-model.md) for transaction boundaries.
+
+### 8.14.23–8.14.26 — Standard sections
+
+In layout v2, classify only the last 64 published SEC HTML blocks, independently of page
+size. Recognize an About heading with an adjacent self-description, explicit
+contact labels with email addresses, and legal notices with corroborating
+language. A page number can interrupt a legal sentence. Keep tables, gaps
+and ambiguous passages intact. A forward-looking heading alone never
+suppresses an outlook. These are bounded English heuristics. Mixed blocks,
+inline headings, stylized or unusually long footers may be missed.
+
+Keep the immutable extraction, including the original About passage, available
+for citations. No profile is populated in this step. The [v2 layout](adr/0025-sec-html-chunk-mapping.md)
+filters before indexing. A layout-only upgrade is available through the
+same preview, budget and confirmation as a parser upgrade. No bulk rewrite.
+Existing search results retain their prior layout until successful promotion.
+
+Reading pages return a `standard_section` flag even for prior layouts.
+A legacy page overlapping the tail verifies up to 64 additional manifest entries
+without returning adjacent pages. Keep the cited paragraph visible even
+when collapsed. Preserve all withheld-range notices.
+
+After authorization, rebuild the local parser and audit both existing
+samples without network access in the parser. Only aggregate counts leave
+the parser. The check rejects invalid counts and complete loss of a
+previously publishable document. Counts alone do not measure precision.
+
+```shell
+docker compose build parser
+uv run --directory backend --locked python -m scripts.verify_sec_corpus --sections
+uv run --directory backend --locked python -m scripts.verify_sec_corpus --sections --expanded
+```
+
+### 8.14.26.1 — Compare section candidates offline
+
+With the same local parser image and an approved offline replay, run
+`uv run --directory backend --locked python -m scripts.verify_sec_corpus --section-quality`.
+The command checks both SEC manifests, validates identity, size and digest,
+and compares all published blocks with the production footer labels.
+It never opens the personal archive. No network, model or raw text output.
+
+Read each sample separately. The groups are primary documents and EX-99
+exhibits. Except for `published` (block count), metrics count documents.
+`candidate` indicates a broad signal, `filtered` a production label, and
+`matched` both on the same block. Unmatched signals can be outside the
+window (`early`), in a tail cell (`table`) or elsewhere in the tail (`tail`).
+These categories can overlap within a document. `forecast_check` flags a
+possible projection in a filtered block. `review_only` reports documents
+without published blocks alongside their warning categories. No signal
+is a ground-truth label or permission to change indexing rules.
+
+### 8.14.26.2–8.14.26.6 — One document-wide refinement
+
+The v2 baseline covered 69 retained SEC originals (52 primary documents and
+17 exhibits). Of these, 63 published 144,836 blocks in total. Five documents
+had exclusions (eight About, five legal and two contact blocks). Seven of
+nine About candidates in the expanded exhibit set occurred before the tail.
+
+[Layout v3](adr/0025-sec-html-chunk-mapping.md#document-wide-standard-sections-in-v3)
+introduced document-wide labels. Check whole paragraphs including continuations.
+Require adjacent descriptive language after About, a labeled email for contacts,
+and legal language with a notice or explicit introduction for disclaimers.
+Keep uncertain passages, tables, gaps and possible forecasts. Quoted terms
+in a legal glossary alone do not constitute a forecast. A heading does not
+hide everything that follows. These English rules may miss mixed sections.
+PDFs, pasted text, profile creation and automatic reprocessing are out of scope.
+
+### 8.14.27 — Diagnose review-only filings
+
+The baseline had six review-only documents with `unsupported_css`. One also
+reported `mostly_excluded`. The parser can consolidate local warnings into
+`unsupported_css` on global review. Therefore the warning alone cannot
+identify a CSS property or establish that a document is safe to release.
+
+After rebuilding the parser image, run the approved `--section-quality`
+command above once for both manifests. Compare `affected_v2` and
+`affected_v3`, per-category `*_v2_blocks` and `*_v3_blocks` on identical
+published text. Check the published total, review counts and `forecast_check`
+before acceptance. Only review-only documents contribute `css_*` categories.
+Each category counts documents, not elements. Multiple causes may overlap.
+Keep review decisions unchanged. Investigate differences before release.
+
+The paired replay preserved 144,836 published blocks across 63 of 69 SEC
+originals. Eight filings had v3 labels, up from five in v2. About blocks
+stayed at eight, contacts increased from two to six and disclaimers from
+five to six. No forecast signal fired on a filtered block. The original
+exhibits lost three disclaimer labels while the expanded primary sample
+gained four. Aggregate counts cannot establish whether those changes were
+correct. Keep this difference visible during acceptance.
+
+All six review-only filings had an indent diagnostic. One also had tiny
+font. Position, strikethrough and transform each occurred in one filing.
+These counts can overlap. They do not prove which rule triggered review.
+
+### 8.14.28–8.14.32 — Evaluate remaining review cases
+
+With separate approval for the local corpus and isolated browser profile,
+run the following command using the current local parser image.
+
+```shell
+uv run --directory backend --locked python -m scripts.verify_sec_reviews --offline --chromium
+```
+
+- **8.14.28.** Verify both manifests and bind every observation to its original
+  and parser version. Inspect direct review causes before warning consolidation.
+  Report local exclusions separately. Group direct CSS decisions by issue,
+  element, text contribution, geometry and spacing on the element or its
+  ancestors. These groups are diagnostic categories. Never reuse them as
+  evidence of rendering equivalence.
+- **8.14.29.** Only previously untested, distinguishable patterns with an
+  independently checkable outcome qualify for an opt-in Luna experiment.
+  Predeclare controls and expected handling. Send only abstract features.
+  Keep existing budget reservation, one-shot accounting and no automatic
+  retries. Never send text, paths, digests or raw CSS.
+- **8.14.30.** Collect the independent Chromium reference in the same offline
+  command to avoid another corpus run. The baseline had one plus five
+  review-only documents. Replays require the exact expected remaining
+  identities for the selected revision and the synthetic preflight. Compare
+  full candidate prose, tables and numbers. Browser text agreement alone cannot
+  confirm that visually clipped or struck text is safe.
+- **8.14.31.** Compare against fixed rules on the same validated inputs. Count
+  recovered documents separately from recovered blocks. Missing references,
+  unresolved numeric differences and remaining independent review causes
+  cannot count as recoveries.
+- **8.14.32.** Retain deterministic publication under ADR-0024 unless an
+  independent evaluation demonstrates incremental benefit and safe handling
+  of negative controls. A runtime model would require a separate architecture
+  decision and activation approval. The diagnostic has no publication path.
+
+#### v3.10 review results and fallback decision
+
+The isolated replay identified these direct causes before local warnings
+were consolidated. Chromium 153.0.8010.12 compared all candidate blocks,
+including those that would remain withheld on partial success.
+
+| Case | Direct reason | Locally withheld blocks | Browser comparison |
+| --- | --- | ---: | --- |
+| 24-19 | One indent on a text-free div | 1 | Exact prose, tables and numbers |
+| 45-4 | One indent on a text-free div with spacing | 8 | Exact prose, tables and numbers |
+| 45-6 | Two indents on text-free divs | 6 | Exact prose, tables and numbers |
+| 45-15 | 23 transforms on spans contributing text | 63 | Exact prose, tables and numbers |
+| 45-16 | Two tiny-font warnings with geometry | 3 | 2,084 prose characters missing, nine extra, raised-number discrepancy |
+| 45-25 | More excluded than visible text | 21 | Exact prose, tables and numbers |
+
+All six had exact table coverage and table numbers. The three text-free
+indent cases have a deterministic testable condition. Text agreement cannot
+establish transformed element geometry. The tiny-font case fails the reference
+and the final case has a separate document-wide exclusion guard. No group
+qualifies for a new model call under 8.14.29. The comparison supplies no
+evidence of incremental recovery through Luna. Keep the model fallback disabled and
+retain all local exclusions. No paid calls or archive updates were made.
+
+#### v3.11 text-free div recheck
+
+Apply only the [text-free div rule](adr/0024-sec-html-isolation.md).
+A separate offline check binds the six v3.10 originals to the previously
+compared digests. Require unchanged candidate counts and character counts,
+exact warning counts for empty indents, and 1, 8 and 6 local exclusions
+respectively for the three affected filings. The other three must stay
+under global review. This test neither replays the other 63 originals nor
+reprocesses saved documents. Build the separate image with network access
+for missing dependencies. The parser runs with networking disabled.
+
+```shell
+docker build --target parser -f backend/Dockerfile -t investment-research-sec-311-check:local backend
+uv run --directory backend --locked python -m scripts.verify_sec_reviews --offline --recheck-six
+```
+
+**8.14 acceptance passed.** The isolated v3.11 recheck matched all six
+expected outcomes. The three newly eligible filings published 12,474 blocks
+in the test and withheld 15. No archive documents were reprocessed.
+
+| Case | Filing | Result | Published blocks | Locally withheld blocks |
+| --- | --- | --- | ---: | ---: |
+| 24-19 | Alphabet 10-K | SUCCESS_WITH_WARNINGS | 5,080 | 1 |
+| 45-4 | Netflix 10-Q | SUCCESS_WITH_WARNINGS | 3,442 | 8 |
+| 45-6 | Netflix 10-K | SUCCESS_WITH_WARNINGS | 3,952 | 6 |
+| 45-15 | Oracle 10-Q | REVIEW_REQUIRED | 0 | 0 |
+| 45-16 | Oracle EX-99.1 | REVIEW_REQUIRED | 0 | 0 |
+| 45-25 | IBM 10-K | REVIEW_REQUIRED | 0 | 0 |
+
+Global review suppresses the entire filing before local exclusions are
+published. Combining these results with the 63 previously eligible files
+gives 66 of 69 (95.7%) across the two runs. Only the six cases above were
+retested with v3.11. The desktop gate remains separate.
+
+### 8.15 — Desktop gate
+
+Run `pnpm check:full` with Docker available, including PostgreSQL, the
+isolated parser and the synthetic M1 browser suite. Verify the SEC dialog
+preserves PDF and paste drafts, and the reader toggles standard sections
+without losing withheld notices. Check the cross-page PostgreSQL case and
+the v2/v3 corpus comparison above. Do not advance to Step 9 on partial checks.
+
 ### Implementation order and gates
 
 | Block | Deliverable | Exit check |
@@ -2309,7 +2955,30 @@ Document selection and confirmation remain separate from discovery.
 | 8.6 | CI and API contract | Verify backend, PostgreSQL, disposable Docker and generated contracts without live dependencies. |
 | 8.7–8.9 | Typed client, workspace entry, company and filing search | Reject stale responses. Distinguish ordinary pages from incomplete history. |
 | 8.10 | Document selection | Select primary documents and exhibits independently across filings. |
-| 8.11–8.14 | Confirmation, progress, recovery and archive integration | Prevent duplicate submission, preserve chat scope, show already-present items, retry only eligible failures and distinguish capture from search readiness. |
+| 8.11 | Import confirmation | Recheck readiness, prevent duplicate submissions and replay uncertain requests with identical identifiers. |
+| 8.12 | Import progress | Show per-item outcomes and distinguish archive capture from search readiness. Prevent overlapping or stale status reads. |
+| 8.13 | Recent imports and selective recovery | Reopen jobs after reload and retry only eligible failures by original position. |
+| 8.14 | Archive integration | Refresh the archive while preserving chat scope. |
+| 8.14.1 | Local HTML archive import | Opt in to bounded delivery and searchable text while preserving PDF and text chat. |
+| 8.14.2 | Local SEC HTML chat | Explicit M1.5 opt-in, block-scoped quotes, support checks and inert saved and temporary citations. |
+| 8.14.3 | Retry processing | Resume rejected embeddings once per confirmed attempt using active chunks and bounded delivery. |
+| 8.14.4 | Reviewed issuer groups | Verify scoped creation, replay, group reuse, manual removal and consistent display titles. |
+| 8.14.5 | Retry reviewed SEC HTML | Check CSS visibility, sparse documents, version matching, concurrent submissions and lost responses. |
+| 8.14.6 | Preserve superscript digits | Verify amounts and markers remain distinct in canonical blocks and the worker response. |
+| 8.14.6.1–8.14.12 | Validate v3.8, local exclusions and preview | Keep strict discrepancies visible and retain size limits until all gates pass. |
+| 8.14.12.1–4 | Count and normalize local CSS groups, separate diagnostic caps | Replay both local samples and verify full exclusion at both caps. |
+| 8.14.13 | Diagnostic Luna pilot | Bound spending, score fixed cases and prohibit automatic publication. |
+| 8.14.14 | Offline simulation | Bound model input and replay only fixed categories without publication. |
+| 8.14.15 | Local single-version upgrade | Verify replay, isolation, failed indexing, atomic promotion and saved citations. |
+| 8.14.16 | Lifted marks and ordinal suffixes | Preserve exact text, exclusions and historical references. |
+| 8.14.17 | Document reprocessing controls | Preview one document and require confirmation before queuing it. |
+| 8.14.18 | SEC Reading View | Browse eligible text and jump to the exact cited block without loading the HTML original. |
+| 8.14.20 | SEC import awareness | Verify scope, deletion, processing failure, filters, selection and refresh after capture. |
+| 8.14.22 | Optional company selection | Test shared PDF, text and edit choices, stale and foreign choices, rollback, and unavailable SEC discovery. |
+| 8.14.23 | Footer classification | Preserve genuine projections, table cells and gaps. |
+| 8.14.24 | Search layout v2 | Check lexical and embedding input, v1 compatibility and explicit upgrades. |
+| 8.14.25 | Reading controls | Check page boundaries, toggling, search and historical citations. |
+| 8.14.26 | Offline sample | Verify both retained samples and inspect section counts. |
 | 8.15 | Desktop verification | Synthetic Chromium coverage, PDF and pasted-text regressions and complete step checks before Step 9. |
 
 **8.1 exit.** The above inventory identifies the default exclusions and the
@@ -2322,7 +2991,40 @@ the [ADR-0024 conditions](adr/0024-sec-html-isolation.md#rollout-and-verificatio
 and [ADR-0025 rollout](adr/0025-sec-html-chunk-mapping.md#rollout) are met.
 Live SEC access, paid evaluation and product activation require separate approval.
 
-## Acceptance scenarios
+## Step 9 — Desktop acceptance
+
+Run `pnpm check:full` from the repository root with Docker and the project
+Chromium installation available. Use the disposable test stacks. No live SEC
+credentials, model calls, local archive changes or product activation are needed.
+The browser uses synthetic API responses. The PostgreSQL tests exercise the
+application services with synthetic originals and simulated providers. These
+are complementary checks, not a live browser-to-EDGAR run.
+
+| Scenario | Evidence required |
+| --- | --- |
+| Primary 10-Q | [Desktop selections](../frontend/e2e/sec-workspace.spec.ts) send sequence 1 only. [History](../backend/tests/integration/test_sec_history_postgresql.py) verifies the archived digest, form and exact narrative span. The adjacent 12% cell remains separate. [Citation checks](../backend/tests/integration/test_sec_citations_postgresql.py) supply only the literal cell to the simulated evaluator for an unsupported dated claim. |
+| 6-K exhibit | Send only EX-99.2, sequence 3. Reopen the retained passage through saved and temporary routes. [Indexing](../backend/tests/integration/test_sec_indexing_postgresql.py) verifies that reselection reuses the searchable version and its single processing run. |
+| Cancel and mixed filings | Close review before confirmation with zero submissions. Confirming instead sends just the two selected exhibits. [Worker delivery](../backend/tests/integration/test_sec_execution_postgresql.py) checks reverse delivery and replay, two source bindings and exactly two processing intents. |
+| Discovery and errors | [Form contracts](../backend/tests/unit/test_sec_filing_contracts.py) include all five forms. Desktop discovery covers both exhibits, unavailable services, throttling and disabled files. |
+| Source display and regressions | [Conversations](../frontend/e2e/conversations.spec.ts) highlights the exact occurrence without executing markup. Keep the M1 PDF and pasted-text journey and the draft-preservation test in the same gate. |
+
+**Verification record.** The offline run passed 5,136 backend and 244 frontend
+unit tests, Python and TypeScript checks, lint and an isolated frontend build.
+The backend request schema accepted the three synthetic manifests produced by
+the frontend selection and confirmation functions. Playwright collected 101
+tests. The 35 PostgreSQL cases in the five affected modules were skipped without
+a test database. Docker access and local port binding were unavailable.
+Collection and contract checks alone do not satisfy the runtime gate.
+Record a successful full run against the changed revision before closing P3.1.
+
+**Limits.** HTML import remains opt-in and limited to 4 MiB per original.
+The reader shows inert extracted text. Images are omitted, uncertain blocks
+can be withheld and review-required documents cannot become searchable.
+Standard sections may be collapsed. A cell alone does not establish a period,
+unit or financial relationship. Simulated support checks verify the evidence
+passed to the evaluator, not a live model's judgment.
+
+### Acceptance scenarios
 
 - Run both walkthroughs with synthetic filings. Verify the cited text, its
   character range in the retained block and the original digest. Exclude unsupported numerical associations.
@@ -2335,6 +3037,225 @@ Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
 the [security requirements](04-security-and-operations.md) and existing
 [source anchors](adr/0009-stable-source-anchors.md). Verify SEC HTML against
 the isolation and staged acceptance gates in blocks 4.15 and 4.16.
+
+### 9.1 — Filter standard sections before retrieval
+
+The [v4 layout](adr/0025-sec-html-chunk-mapping.md#sec-release-notices-and-footers-in-v4)
+applies only to new SEC HTML processing runs. Keep the existing parser,
+original files and saved source anchors. No new extraction or model call is
+necessary to decide which published blocks to collapse. Existing documents
+require an explicitly confirmed upgrade to change their search layout.
+
+| Block | Acceptance check |
+| --- | --- |
+| 9.1.1–2 | Reproduce false negatives with English release text. Use the same extracted blocks for the v3 baseline and v4 comparison. |
+| 9.1.3 | Recognize corroborated cautionary and safe-harbor notices, glossary punctuation and qualified legal phrases. Keep actual forecasts. |
+| 9.1.4 | Recognize separate and repeated-name inline About headings. Preserve transaction headings, uncorroborated paragraphs and table cells. |
+| 9.1.5 | Match labeled investor and media email addresses, complete copyright lines and context-bound page markers. |
+| 9.1.6 | Store one label per published block. Check reading across pages, packing boundaries, mixed-layout rejection and v3 replay. Keep the reader toggle and citation override. |
+| 9.1.7–8 | Compare both offline samples, inspect potential forecast losses and record remaining gaps. No automatic changes to the archive. |
+
+**Synthetic check.** A ten-block reconstruction using excerpts from the
+TeraWulf example, synthetic contact addresses and a separate forecast produced
+three chunks with 1,250 characters under v3. Under v4 only the 37-character
+forecast remained searchable. The excluded blocks were two About, four legal
+(including an intervening page number), two contact and one final page marker.
+This intentionally footer-heavy example is not an estimate of corpus savings.
+
+**Offline acceptance.** With approval, rebuild the parser image and run once
+from the repository root. The command checks both retained SEC manifests.
+
+```sh
+docker compose build parser && uv run --directory backend --locked python -m scripts.verify_sec_corpus --section-quality
+```
+
+Compare `affected_v3` and `affected_v4`, the per-category block counts,
+and `v3_*` / `v4_*` chunks, characters and whitespace-separated words. Words
+are not provider tokens. The latter require a separate tokenizer measurement.
+Signals and `forecast_check` refer to v4. Missing aggregate counters mean zero.
+Require all 69 originals, no complete loss of a previously publishable document
+and investigation of any forecast flags. Aggregate counts alone cannot prove
+precision or recall.
+
+**Offline result.** The approved comparison passed on 69 local SEC HTML
+originals (52 primary documents and 17 exhibits). Three remained review-only.
+Both layouts produced chunks for all 66 publishable documents from the same
+157,310 eligible blocks. No filtered block triggered the forecast check.
+
+| Metric | v3 | v4 |
+| --- | ---: | ---: |
+| Documents with at least one exclusion | 10 | 15 |
+| About blocks excluded | 8 | 8 |
+| Disclaimer blocks excluded | 9 | 13 |
+| Contact blocks excluded | 6 | 8 |
+| Footer blocks excluded | 0 | 4 |
+| Searchable characters | 10,289,610 | 10,287,451 |
+| Whitespace-separated words | 1,562,664 | 1,562,377 |
+| Chunks | 11,840 | 11,842 |
+
+All five additional affected documents were primary filings. Across the
+17 exhibits, the only net increase was two contact blocks. About coverage
+showed no aggregate gain. The broad About signal occurred in 12 documents
+and matched a filtered About block in four. Reviewing the remaining contexts
+would require labeled examples before relaxing the rules. Exclusions can
+split packing runs, so fewer characters did not reduce the chunk count.
+The full runtime gate remains pending.
+
+### 9.2 — Evaluate contextual SEC boilerplate classification
+
+**Status** — Holdout evaluated. v4 remains the default. Local v5 activation
+requires the separate 9.6 acceptance below. No automatic reprocessing.
+
+The heading-only control on 69 local HTML originals found 26 documents.
+Six also had v4 disclaimers, 20 matched only the heading control, and one
+matched only v4. Five documents had a potential forecast after a newly
+matched heading. These are candidate signals, not exclusion decisions.
+
+The first joint Luna experiment used 55 calls for 69 originals. Three
+required parser review and eleven had no signal. It consumed 136,118 input
+and 15,403 output tokens at an estimated USD 0.021337. The experiment
+retained only aggregates. Across documents the results were:
+
+| Category | Signal documents | v4 blocks | Luna blocks | Same label on same block |
+| --- | ---: | ---: | ---: | ---: |
+| About | 32 | 8 | 44 | 8 |
+| Legal disclaimer | 52 | 13 | 191 | 13 |
+| Contacts | 46 | 8 | 76 | 6 |
+
+These are marginal counts. They cannot establish accuracy or identify the
+two individual contact disagreements. A new review can yield different labels.
+
+**Second run and review.** On the same 69 originals, 55 calls used 136,118
+input and 15,389 output tokens (USD 0.021329). There were no omitted keyword
+hits. Three originals still required parser review and eleven had no signal.
+This run proposed 39 About, 183 disclaimer and 73 contact blocks. Of the 29
+positive v4 labels in these categories, the three disagreements were a Netflix
+notice heading and two Salesforce contact headings. Excerpts and results stay
+local. Identical aggregate input size did not produce identical label counts.
+
+Manual spot checks found substantive exclusions even after the initial guards.
+Examples include IREN's changed adjusted EBITDA definition, Amazon's cash flow
+drivers, Netflix's non-GAAP methodology and Texas Instruments' demand risk.
+Keep mixed financial explanations, risk bullets and unrelated context. Require
+a local legal signal for disclaimer proposals and an explicit introduction
+for About. Replay the saved responses without extra model calls.
+
+| Same 66 publishable originals | v4 | Raw Luna | Initial guards | Revised guards |
+| --- | ---: | ---: | ---: | ---: |
+| Excluded blocks across the three categories | 29 | 295 | 215 | 151 |
+| Searchable characters | 10,287,451 | 10,110,742 | 10,179,026 | 10,215,270 |
+| Whitespace word units | 1,562,377 | 1,537,235 | 1,546,990 | 1,552,072 |
+| Chunks | 11,842 | 11,804 | 11,823 | 11,829 |
+
+No publishable document became empty. Revised guards accepted 19 About,
+96 disclaimer and 36 contact blocks. The same sample informed those guards,
+so this is regression evidence only. Keep the release gate closed until an
+independently labeled holdout checks false exclusions and missed sections.
+
+**Metadata prompt decision.** Freeze `sec-notice-meta-v2` and the metadata
+schema in `scripts.verify_sec_notices`. Keep About searchable and visible
+until P3.6. A label is distinct from an exclusion. Existing v4 outputs
+remain unchanged. Replaying the saved metadata responses on the same 69
+originals gave 23 raw About, 149 disclaimer and 82 contact labels. The
+proposed policy excluded zero About, 97 disclaimer and 45 contact blocks
+plus deterministic footer markers. No publishable document became empty.
+This is calibration data, including examples used to improve the prompt.
+
+**Independent evaluation protocol.** Use ten previously unseen issuers
+(MCD, PG, COST, CAT, GE, F, GM, PFE, JNJ and CVX). Take at most one 10-Q
+and one 8-K document per issuer. Inspect up to two recent indexes per form,
+preferring EX-99.1 or EX-99.2 over an 8-K cover. Reject overlapping CIKs,
+accessions within the sample and duplicate original digests. Report
+transfer failures, parser exclusions and missing windows separately.
+
+With separate approvals for live SEC, local retention and paid calls, run
+`python -m scripts.verify_sec_notices --holdout --live` from the backend
+outside CI. Use local images and the existing development API ledger.
+No automatic retries. Never restart a partial run. At most 20 originals,
+one Luna request per candidate document and USD 0.10 across the run
+within the monthly budget. Only send published windows with ticker,
+aliases, filing and document types, published count and typed block IDs.
+The isolated parser has no credentials, network or model client.
+
+Before opening predictions, label the ignored
+`local-docs/sec-9-2-holdout-v2/blind-*.json` windows by block ID. Keep
+mixed content, actual forecasts, issuer-specific risks, About and uncertain
+blocks. Exclude only unambiguous legal notices and administrative contacts.
+Compare with the guarded decisions and v4. Count wrong exclusions and
+missed notices separately. Candidate-window review alone cannot establish
+recall outside the windows. The historical `scripts.score_sec_notices`
+default input is the first 69-document review, not the independent sample.
+
+**Release gate.** Inspect new exclusions, disagreements and sampled kept
+windows against the actual public excerpts, including references in contents
+lists, mixed forecasts and issuer-specific risks. Record false exclusions
+and missed notices separately. Check zero lost publishable documents and
+report truncated candidates. Do not treat agreement with v4 as ground truth.
+Before rollout require a processing-owned, once-per-run reservation and
+deletion-safe recovery, database and reader verification, and explicit
+activation. Keep all older classifiers for immutable replay.
+
+#### Independent evaluation result
+
+Ten new issuers yielded 15 retained originals from 18 attempts. Three 10-Q
+transfers were rejected (GM, Pfizer and JNJ). One PG 8-K required review
+and two documents had no candidates. Twelve calls cost USD 0.004683.
+The review covered 267 candidate-window blocks, with no omitted direct
+hits. The reference contains 22 legal and 13 contact blocks. These labels
+are review judgments within the windows, not a filing-wide recall estimate.
+
+| Policy | Correct legal | Correct contact | Other exclusions |
+| --- | ---: | ---: | --- |
+| v4 | 4 | 0 | 2 About blocks under the prior policy |
+| Metadata prompt before guards | 21 | 13 | 5 additional legal proposals and 4 About labels |
+| v5 with guards | 17 | 13 | None observed |
+
+The guarded policy caught 30 of 35 target blocks (85.7%). It kept Ford
+heading 5168, Pfizer 62 and 63, and Chevron 99 and 544. Compared with v4,
+word count fell from 119,137 to 118,351 and chunk count from 1,050 to
+1,049. No publishable document became empty. Keep the forecast guards.
+
+For reproducibility, the reviewed case numbers and source ordinals are:
+
+- Legal — 2 (1270–1271), 4 (1053), 6 (896–897), 7 (151–152, 169),
+  9 (5168–5169, 5198), 11 (11–12), 12 (62–63, 113), 14 (96–99),
+  15 (543–544).
+- Contact — 5 (36–39), 6 (892–893), 8 (9–14), 15 (530).
+
+### 9.3 — Version the decision
+
+Select v5 only on opt-in for new SEC HTML runs. Bind the metadata prompt,
+Luna model and guards to the layout in ADR-0025. Keep About searchable
+until P3.6. Verify existing profiles through the original mappings.
+
+### 9.4 — Account for the optional call
+
+Use migration 0042 to enforce at most one SEC_NOTICE_REVIEW reservation
+per workspace and processing run. Check the monthly budget before sending
+a public candidate window. Skip empty windows. Verify duplicates, timeouts,
+budget refusal and interrupted processing with synthetic responses.
+
+### 9.5 — Persist and replay
+
+Check the source and claim before disclosure and again before publication.
+Persist decisions with the extraction. Verify that search and the reader
+agree on excluded ordinals, old citations still resolve, deletion detaches
+cost records and replay cannot invoke Luna again.
+
+### 9.6 — Local acceptance and activation
+
+Follow the [development procedure](development.md#local-sec-notice-review).
+Require PostgreSQL tests, offline import, and a separately approved isolated
+Caterpillar 8-K EX-99.1 run with a usage receipt, retained risk text, matching
+reader and chunk coverage and verified purge. Only then enable the overlay
+for future imports. A failed gate leaves activation pending.
+
+The approved isolated Caterpillar run passed with 3,000 published blocks,
+9 additional blocks withheld by the parser, 98 chunks and confirmed purge.
+The probe verified a billed Luna response within USD 0.01, both contact and
+disclaimer labels, retained issuer risk text and matching reader and chunk
+coverage. The withheld count measures parser exclusions only. This run
+did not exercise paid embeddings or activate the local archive overlay.
 
 ## Later work
 

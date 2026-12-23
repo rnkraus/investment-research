@@ -14,6 +14,7 @@ from pydantic import (
     model_validator,
 )
 
+from investment_research.modules.documents.company_assignment import CompanySelection
 from investment_research.modules.documents.contracts import (
     MAX_PASTED_TEXT_CHARACTERS,
     CatalogProcessingState,
@@ -28,10 +29,10 @@ from investment_research.modules.documents.deletion_contracts import (
 )
 from investment_research.modules.documents.domain import (
     DocumentCategory,
-    OriginalMediaType,
     SourceAttributionScope,
     SourceAuthorName,
     SourceUsername,
+    StoredMediaType,
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
@@ -121,6 +122,7 @@ class DocumentMetadataInput(StrictContract):
     """Validated metadata fields submitted alongside an uploaded document."""
 
     title: TrimmedTitle
+    company_selection: CompanySelection | None = None
     language: LanguageCode = "en"
     document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
     author_name: SourceAuthorName | None = None
@@ -157,7 +159,7 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
 
     page_size: int = Field(default=20, ge=1, le=100)
     document_type: DocumentCategory | None = None
-    media_type: OriginalMediaType | None = None
+    media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
     after_created_at: AwareDatetime | None = None
     after_document_id: UUID | None = None
@@ -188,9 +190,14 @@ class DocumentCatalogEntry(DocumentListEntry):
 
     processing: ProcessingRunResult | None
     original_url: str | None
+    html_chat_enabled: Literal[True] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @model_validator(mode="after")
     def require_safe_original_url(self) -> Self:
+        if self.html_chat_enabled and self.media_type != "text/html":
+            raise ValueError("only HTML documents may advertise HTML chat")
         if (self.media_type == "text/html") != (self.original_url is None):
             raise ValueError("only HTML documents must omit the original URL")
         return self
@@ -201,6 +208,7 @@ class DocumentCatalogPage(StrictContract):
 
     items: tuple[DocumentCatalogEntry, ...] = Field(max_length=100)
     next_cursor: DocumentListCursor | None = None
+    html_filter_enabled: bool = Field(default=False, exclude_if=lambda enabled: not enabled)
 
 
 class DocumentDeletionInput(DeleteDocumentsCommand):

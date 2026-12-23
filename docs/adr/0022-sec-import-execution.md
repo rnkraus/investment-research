@@ -23,7 +23,7 @@ FastAPI obtains the workspace from the trusted identity context. Before
 any provider access or queued work, validate the entire manifest, reject
 empty, malformed, duplicate or contradictory selections and enforce server
 limits. Reuse the grouping rules from [block 4.11](../17-sec-edgar-implementation-plan.md#block-411--verify-selected-documents-once-per-filing).
-Accept identifiers only. Derive URLs, archive CIK and metadata server-side.
+Accept only identifiers for source selection. Derive URLs, archive CIK and filing metadata server-side. Local company choices are separate reviewed metadata.
 
 ### Block 5.1 — Contracts and initial local limits
 
@@ -35,7 +35,9 @@ targets, computed fields and unknown properties. Normalize CIKs and validate
 the same groups as synchronous discovery. Preserve zero-based positions,
 including interleaved selections and independent issuer checks for joint
 filers. The SHA-256 fingerprint covers the version prefix and normalized
-ordered selections. Reordering changes the fingerprint. The request UUID
+ordered selections. With company groups, v2 also covers the reviewed choices
+in order, one for each distinct selected CIK. Empty or absent choices keep
+the original v1 replay format. Reordering changes the fingerprint. The request UUID
 and trusted workspace belong to the replay key.
 
 The [limits](../../backend/src/investment_research/modules/sec/import_limits.py)

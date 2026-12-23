@@ -3,9 +3,10 @@
 from itertools import groupby
 from uuid import UUID
 
-from sqlalchemy import Select, and_, case, exists, or_, select
+from sqlalchemy import Select, and_, case, exists, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
+from investment_research.infrastructure.database.document_titles import display_title
 from investment_research.modules.documents.domain import RESEARCH_LOCATORS, SourceLocatorKind
 from investment_research.modules.documents.persistence import (
     DocumentRow,
@@ -14,7 +15,7 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
+from investment_research.modules.processing.html_chunking import HTML_CHUNKER, READABLE_CONFIGS
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -29,7 +30,7 @@ from investment_research.modules.search.contracts import (
     LexicalSearchQuery,
     QualifiedDenseHit,
 )
-from investment_research.modules.sec.html_extraction import NORMALIZATION, PARSER, RUN_PARSER
+from investment_research.modules.sec.html_extraction import NORMALIZATION, READABLE_PARSERS
 from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
@@ -63,14 +64,15 @@ class SecLexicalProbe(PostgresLexicalSearch):
             source.workspace_id == ChunkRow.workspace_id,
             source.document_version_id == ChunkRow.document_version_id,
             source.document_id == DocumentRow.id,
-            ProcessingRunRow.parser_version == RUN_PARSER,
+            tuple_(ProcessingRunRow.parser_version, extraction.parser_version).in_(
+                READABLE_PARSERS
+            ),
             ProcessingRunRow.parser_config_version == NORMALIZATION,
             ProcessingRunRow.chunker_version == HTML_CHUNKER,
-            ProcessingRunRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            ProcessingRunRow.chunking_config_version.in_(READABLE_CONFIGS),
             ChunkSetRow.chunker_version == HTML_CHUNKER,
-            ChunkSetRow.chunking_config_version == HTML_CHUNK_CONFIG,
+            ChunkSetRow.chunking_config_version == ProcessingRunRow.chunking_config_version,
             extraction.status.in_(("SUCCESS", "SUCCESS_WITH_WARNINGS")),
-            extraction.parser_version == PARSER,
             extraction.normalization_version == NORMALIZATION,
             extraction.original_sha256 == original.checksum_sha256,
             original.media_type == "text/html",
@@ -243,9 +245,11 @@ class MixedArchiveSearchReader(PostgresArchiveSearchReader):
             hit.document_version_id for hit in dense
         }
         rows = {
-            v.id: v
-            for v in session.scalars(
-                select(DocumentVersionRow).where(
+            version_id: (title, published_at)
+            for version_id, title, published_at in session.execute(
+                select(
+                    DocumentVersionRow.id, display_title(), DocumentVersionRow.published_at
+                ).where(
                     DocumentVersionRow.workspace_id == context.workspace_id,
                     DocumentVersionRow.id.in_(versions),
                 )
@@ -255,9 +259,7 @@ class MixedArchiveSearchReader(PostgresArchiveSearchReader):
         def attach[Hit: (LexicalSearchHit, QualifiedDenseHit)](
             hit: Hit,
         ) -> ArchiveSearchCandidate[Hit]:
-            version = rows[hit.document_version_id]
-            return ArchiveSearchCandidate(
-                hit=hit, title=version.title, published_at=version.published_at
-            )
+            title, published_at = rows[hit.document_version_id]
+            return ArchiveSearchCandidate(hit=hit, title=title, published_at=published_at)
 
         return tuple(attach(hit) for hit in lexical), tuple(attach(hit) for hit in dense)

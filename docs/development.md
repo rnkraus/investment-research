@@ -136,6 +136,107 @@ This enables metadata search only. Opening the panel reads local availability.
 Submitting a search or selecting a company can contact EDGAR through the backend.
 The website cannot import SEC documents in this mode.
 
+### Local SEC HTML import
+
+Use the HTML overlay in place of the discovery or PDF overlay. Keep it on
+subsequent starts. This example assigns **Earnings brief** to new imports.
+The SEC form is preserved separately.
+
+```shell
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml up --build --detach --wait
+```
+
+Open **New document → SEC EDGAR**. If the worker has just started, wait for
+the next 30-second delivery check and choose **Check again**. Verify **PDF · HTML**
+and the HTML limit (at most 4 MiB) before selecting documents. **Confirm import**
+authorizes retrieval and budgeted indexing, which may incur provider charges.
+After processing, use **Search archive** for HTML passages. Chat still uses
+PDF and pasted text. Local HTML originals cannot be opened in the browser.
+
+### Local SEC HTML chat
+
+For an existing workspace, use the same Compose files and project name for
+each update. Each locally built service owns a distinct image tag, including
+the four SeaweedFS roles and the scheduler and worker. Compose adds service
+labels even to builds from identical Dockerfiles. Sharing a tag can replace
+the storage containers during an unrelated rebuild and temporarily fail the
+API's bucket readiness check.
+
+When upgrading from the shared tags, let active jobs finish and stop the
+workspace before the first rebuild. Keep the existing named volumes. The
+new tags require a one-time container replacement. Subsequent unchanged
+builds can reuse the running services. Storage or configuration changes can
+still require a planned restart.
+
+For a local M1.5 workspace containing approved public material, add the chat
+overlay last. This allows selected text from SEC filings to reach the configured
+ranking, answer and support providers. Questions can incur charges.
+
+```shell
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml up --build --detach --wait
+```
+
+Wait for **Searchable**, then select or focus a filing in **Documents** and ask a
+question. All-document searches also include eligible filings. Citations open
+a text excerpt. Pictures and relationships inferred from table layout are outside
+this scope. Omit the final overlay and recreate the stack to return to archive-only
+access. HTML citation routes are unavailable while chat access is off.
+
+### Local SEC notice review
+
+Use a distinct owner-managed key restricted to Responses writes for Luna
+in `.secrets/openai_sec_notice_api_key`. The Compose file path override is
+`INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_SECRET_FILE`. Never reuse
+the chat or embedding credential. Keep the existing M1.5 API running for
+the monthly reservation. Run the offline gates from the repository root.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.verify_postgres && .venv/bin/python -m scripts.verify_sec_html_import --offline)
+```
+
+Only with explicit SEC and paid approval, run the following once. The
+disposable worker imports Caterpillar EX-99.1 (0000018230-26-000052,
+sequence 2) and checks search coverage, reader labels and purge. No paid
+embeddings. A technical research entry in the existing local API ledger
+reserves at most USD 0.01 under the evaluation reranking operation.
+Only aggregate usage returns to that ledger. The disposable ledger uses
+the processing-owned operation. Stop on failure and reconcile any missing
+receipt before requesting a new approval.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.verify_sec_html_import --notice-live)
+```
+
+After successful gates and explicit activation approval, drain pending
+imports and start the local stack with migration 0042.
+
+```sh
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
+```
+
+New eligible runs can send one bounded public window with filing metadata
+to Luna. The worker charges the shared monthly budget. Omit the final
+overlay to return new runs to v4. Existing snapshots remain unchanged.
+
+### Retry processing
+
+If a document was saved but the embedding provider rejected the request, correct
+the worker configuration first. Open the document title under **Documents** or
+reopen the completed SEC import. Choose **Retry processing** on the failed item.
+This may incur embedding charges. The next scheduler tick normally starts delivery
+within 30 seconds. Wait for **Searchable**. No new upload or filing download is
+needed. After a connection failure, check status before taking further action.
+
+When you open a document under **Processing failed**, its details and sidebar
+entry stay visible through indexing and completion. Close the document to
+return to the filtered list. A newly searchable document is then visible under
+**Searchable** or **All statuses**.
+
+The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
+It cannot override review, retry limits, partial provider success or an unknown outcome.
+
+### Background repair
+
 The base stack now includes one broker-only repair scheduler. Starting the API also starts this
 dependency; a full `up` starts it normally. Every thirty seconds it sends a content-free wake-up
 signal and the worker checks canonical outbox intent. After an ordinary Redis outage, eligible
@@ -712,9 +813,19 @@ Parser dependency updates must keep the active processing profiles aligned with 
 parser version. Rebuild the API, worker, and parser together. Existing processing runs retain their
 recorded parser version; do not relabel an older run to bypass a version mismatch.
 
-The package-specific `pypdf` release-age cutoff still applies to the locked `7.0.1` release. The
-November 10 artifacts now meet the standard seven-day age gate. Removing the temporary cutoff
-requires a dependency-maintenance change and lockfile verification.
+The approved `pypdf==7.4.2` exception admits artifacts before 2026-12-20 UTC to address
+the [ASCII85Decode memory limit](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rv89-cpj4-746j)
+as well as the earlier CMap fixes. Retain the seven-day default for other packages.
+Drain queued parsing work before switching versions. Old runs with published chunks can
+retry eligible indexing failures using those chunks. A pending parse bound to an older
+parser cannot run under the new version. Never overwrite the recorded version.
+
+For new PDF pages the adapter separates adjacent digits when the second text run is
+smaller and raised in the same axis-aligned text frame. Apply spacing only if the
+visitor output reproduces the complete plain page text. Count added spaces toward the
+extraction limit before producing page-relative source ranges. This rule cannot identify
+all footnotes, including marks already merged into one run. Exercise it with
+`tests/unit/test_pdf_financial_text.py` during parser upgrades.
 
 See [dependency and container verification](./security-verification.md) for dated results,
 verification methods, and limitations. Detailed open-finding notes stay local and outside version

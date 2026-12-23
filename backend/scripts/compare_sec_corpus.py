@@ -14,12 +14,23 @@ from scripts.verify_sec_pair import compare, preflight_v3
 def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--offline-chromium", action="store_true", required=True)
-    cli.parse_args()
+    cli.add_argument("--accession", action="append", default=[])
+    args = cli.parse_args()
     if os.environ.get("CI") or DIRECTORY.resolve() != DIRECTORY:
         raise SystemExit(2)
     verify(DIRECTORY)
     preflight_v3()
     entries = json.loads((DIRECTORY / "manifest.json").read_bytes())["entries"]
+    if args.accession:
+        entries = [
+            e
+            for e in entries
+            if e.get("path") and e["target"]["filing"]["accession_number"] in args.accession
+        ]
+        if {e["target"]["filing"]["accession_number"] for e in entries} != set(
+            args.accession
+        ) or len(entries) != len(set(args.accession)):
+            raise ValueError("Missing or ambiguous selection")
     path = DIRECTORY / f"chromium-{uuid4().hex}.jsonl"
     print("Comparison report", path.name, flush=True)
     with path.open("x") as output:

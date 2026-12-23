@@ -14,6 +14,9 @@ from investment_research.infrastructure.database.conversation_deletion import (
 from investment_research.infrastructure.database.conversation_history import (
     PostgresConversationHistoryReader,
 )
+from investment_research.infrastructure.database.document_companies import (
+    PostgresDocumentCompanyRepository,
+)
 from investment_research.infrastructure.database.outbox import SqlAlchemyOutboxRepository
 from investment_research.infrastructure.database.session import (
     SessionFactory,
@@ -95,6 +98,8 @@ from investment_research.modules.search.ports import (
 @dataclass(frozen=True, slots=True)
 class SqlAlchemyCaptureRepositories:
     """Repository implementations bound to the same SQLAlchemy session."""
+
+    companies: PostgresDocumentCompanyRepository
 
     documents: DocumentRepository
     processing: ProcessingRepository
@@ -181,22 +186,31 @@ class SqlAlchemyCitableSourceRepositories:
 @contextmanager
 def sqlalchemy_citable_source_unit_of_work(
     session_factory: SessionFactory,
+    *,
+    include_sec_html: bool = False,
 ) -> Iterator[CitableSourceUnitOfWork]:
     with session_factory() as session:
         yield SqlAlchemyCitableSourceRepositories(
             sources=PostgresCanonicalEvidenceSourceReader(
-                session, include_transcript_context=True, include_pdf_table_units=True
+                session,
+                include_transcript_context=True,
+                include_pdf_table_units=True,
+                include_sec_html=include_sec_html,
             )
         )
 
 
 def create_citable_source_unit_of_work_factory(
     session_factory: SessionFactory,
+    *,
+    include_sec_html: bool = False,
 ) -> CitableSourceUnitOfWorkFactory:
     """Bind the opt-in source catalog to short canonical reads, not provider calls."""
 
     def create_unit_of_work() -> AbstractContextManager[CitableSourceUnitOfWork]:
-        return sqlalchemy_citable_source_unit_of_work(session_factory)
+        return sqlalchemy_citable_source_unit_of_work(
+            session_factory, include_sec_html=include_sec_html
+        )
 
     return create_unit_of_work
 
@@ -213,6 +227,7 @@ def sqlalchemy_capture_unit_of_work(
     try:
         with transactional_session(session_factory) as session:
             yield SqlAlchemyCaptureRepositories(
+                companies=PostgresDocumentCompanyRepository(session),
                 documents=SqlAlchemyDocumentRepository(session),
                 processing=SqlAlchemyProcessingRepository(session),
                 outbox=SqlAlchemyOutboxRepository(session),
@@ -257,8 +272,16 @@ def sqlalchemy_processing_unit_of_work(
     """Commit one processing state change and its related output atomically."""
 
     with transactional_session(session_factory) as session:
+        from .sec_extraction import html_original
+
         yield SqlAlchemyProcessingRepositories(
-            processing=SqlAlchemyProcessingRepository(session),
+            processing=SqlAlchemyProcessingRepository(
+                session,
+                lock_current=lambda scope, version: (
+                    session.scalar(html_original(scope, version).with_for_update(nowait=True))
+                    is not None
+                ),
+            ),
         )
 
 

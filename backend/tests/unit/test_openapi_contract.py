@@ -76,11 +76,13 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/api/v1/documents/source-attributions",
         "/api/v1/documents/{document_id}/category",
         "/api/v1/documents/{document_id}/companies",
+        "/api/v1/documents/companies",
         "/api/v1/documents/{document_id}/source-attribution",
         "/api/v1/documents/{document_id}/deletion",
         "/api/v1/documents/{document_id}/versions/{version_id}/original",
         "/api/v1/evidence-spans/{evidence_span_id}",
         "/api/v1/processing-runs/{processing_run_id}",
+        "/api/v1/processing-runs/by-version/{version_id}/retry",
         "/api/v1/research-requests",
         "/api/v1/research-requests/models",
         "/api/v1/research-requests/spelling-suggestion",
@@ -116,6 +118,7 @@ def test_company_api_exposes_safe_creation_and_bounded_opaque_pagination() -> No
     }
     assert "201" in routes["post"]["responses"]
     assert {parameter["name"] for parameter in routes["get"]["parameters"]} == {
+        "assigned_only",
         "q",
         "page_size",
         "cursor",
@@ -142,6 +145,7 @@ def test_document_capture_uses_scoped_multipart_contract() -> None:
 
     assert set(body_schema["properties"]) == {
         "file",
+        "company_selection",
         "title",
         "language",
         "document_type",

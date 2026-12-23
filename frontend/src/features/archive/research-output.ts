@@ -38,7 +38,8 @@ export function describeContextGaps(
 }
 
 /** Link to the original version, at the hit's page when the original is paginated. */
-export function sourceLocationHref(hit: ResearchSourceHit): string {
+export function sourceLocationHref(hit: ResearchSourceHit): string | undefined {
+  if (hit.source_locator_kind === "HTML_BLOCK") return undefined;
   const path = `/documents/${encodeURIComponent(hit.document_id)}/versions/${encodeURIComponent(hit.document_version_id)}`;
   return hit.source_locator_kind === "PDF_PAGE" && hit.page_number != null
     ? `${path}?page=${hit.page_number}`

@@ -1,7 +1,7 @@
 """Application services for creating and advancing document processing."""
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -29,6 +29,11 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
+from investment_research.modules.processing.html_chunking import (
+    HTML_CHUNK_CONFIG,
+    HTML_CHUNKER,
+    REVIEW_CONFIG,
+)
 from investment_research.modules.processing.ports import (
     DocumentParser,
     DocumentParserError,
@@ -40,7 +45,11 @@ from investment_research.modules.processing.ports import (
     ProcessingRunIndexer,
     ProcessingUnitOfWorkFactory,
 )
-from investment_research.modules.sec.html_extraction import RUN_PARSER
+from investment_research.modules.sec.html_extraction import (
+    NORMALIZATION,
+    READABLE_PARSERS,
+    RUN_PARSER,
+)
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
@@ -70,7 +79,7 @@ class ProcessingProfile:
 
 
 M0_0_PROCESSING_PROFILE = ProcessingProfile(
-    parser_version="pypdf-7.0.1",
+    parser_version="pypdf-7.4.2",
     parser_config_version=PDF_PARSER_CONFIG_VERSION_V1,
     chunker_version="m0.0-structure-block-v1",
     chunking_config_version="m0.0-structure-block-config-v1",
@@ -84,7 +93,7 @@ M0_0_PROCESSING_PROFILE = ProcessingProfile(
 M1_SOURCE_BLOCK_CONFIG_V2 = "m1-source-block-config-v2"
 
 M1_PROCESSING_PROFILE = ProcessingProfile(
-    parser_version="pypdf-7.0.1",
+    parser_version="pypdf-7.4.2",
     parser_config_version=M1_PARSER_CONFIG_VERSION,
     chunker_version="m1-source-block-v1",
     chunking_config_version=M1_SOURCE_BLOCK_CONFIG_V2,
@@ -179,6 +188,18 @@ class LexicalOutput:
     blocks: tuple[StructureBlock, ...]
     chunk_set: ChunkSet
     chunks: tuple[Chunk, ...]
+
+
+def html_processing_profile(
+    profile: ProcessingProfile, *, review_notices: bool = False
+) -> ProcessingProfile:
+    return replace(
+        profile,
+        parser_version=RUN_PARSER,
+        chunker_version=HTML_CHUNKER,
+        chunking_config_version=REVIEW_CONFIG if review_notices else HTML_CHUNK_CONFIG,
+        parser_config_version=NORMALIZATION,
+    )
 
 
 def create_captured_processing_run(
@@ -487,6 +508,11 @@ class ProcessDocumentService:
             }:
                 return ProcessingClaim(run=current_run, claimed=False)
 
+            if current_run.parser_version != RUN_PARSER and any(
+                current_run.parser_version == pair[0] for pair in READABLE_PARSERS
+            ):
+                # A new extraction needs its own versioned run.
+                raise ProcessingRunUnavailableError("processing run is unavailable")
             claimed_at = self._aware_utc_now()
             try:
                 parsing_run = current_run.claim_for_processing(

@@ -210,7 +210,7 @@ def build_answer_services(
     citable_units_enabled: bool,
 ) -> AnswerServices:
     """Share persistence and context builders across all generation/support pairs."""
-    html = settings.sec is not None and settings.sec.permits_html(settings)
+    html = settings.sec is not None and settings.sec.permits_html_research(settings)
     answer_unit_of_work_factory = create_answer_validation_unit_of_work_factory(
         session_factory,
         include_document_attribution=citable_units_enabled,
@@ -218,10 +218,10 @@ def build_answer_services(
     )
     generation_input_builder = (
         MemberCitationProbe(session_factory)
-        if html
+        if html and not citable_units_enabled
         else (
             CitableGenerationInputBuilder(
-                create_citable_source_unit_of_work_factory(session_factory),
+                create_citable_source_unit_of_work_factory(session_factory, include_sec_html=html),
                 company_reader=company_reader,
             )
             if citable_units_enabled

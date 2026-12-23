@@ -44,6 +44,7 @@ test("company pagination reuses the literal search and rejects a stalled cursor"
   const client = createApiClient(async (path) => {
     const url = new URL(path, "http://local.invalid");
     assert.equal(url.pathname, "/api/v1/companies");
+    assert.equal(url.searchParams.get("assigned_only"), "true");
     assert.equal(url.searchParams.get("q"), "A&B %");
     assert.equal(url.searchParams.get("cursor"), "opaque_cursor");
     return jsonResponse({ items: [], next_cursor: "opaque_cursor" });
@@ -305,6 +306,10 @@ test("streamResearch rejects malformed or misplaced rejection diagnostics", asyn
 
 test("streamResearch retains exact selected passages and accepts empty context", async () => {
   const event = contextEvent();
+  assert.deepEqual(await collectResearch(contextClient(event)), [event]);
+  event.sources[0].source_locator_kind = "HTML_BLOCK";
+  await assert.rejects(collectResearch(contextClient(event)), ApiProtocolError);
+  event.sources[0].page_number = null;
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
   event.sources = [];
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
@@ -1327,4 +1332,86 @@ test("research has an overall deadline even if the server never sends headers", 
   const pending = collectResearch(createApiClient(stalledFetch));
   expire();
   await assert.rejects(pending, /timed out.*another provider charge/);
+});
+
+test("processing recovery validates version, failed attempt and receipt before retrying", async () => {
+  const request = { processing_run_id: PROCESSING_RUN_ID, attempt: 1 };
+  const failed = {
+    document_version_id: VERSION_ID,
+    processing_run_id: PROCESSING_RUN_ID,
+    state: "FAILED",
+    error_summary: "Embedding authentication failed.",
+    retry: request,
+  };
+  const accepted = {
+    ...failed,
+    state: "INDEXING",
+    error_summary: null,
+    retry: null,
+  };
+  const calls = [];
+  let reply = failed;
+  const client = createApiClient(async (path, init) => {
+    assert.equal(
+      path,
+      `/api/v1/processing-runs/by-version/${VERSION_ID}/retry`,
+    );
+    calls.push(init);
+    return jsonResponse(reply, init.method === "POST" ? 202 : 200);
+  });
+  assert.deepEqual(await client.processingRecovery(VERSION_ID, null), failed);
+  assert.equal(calls[0].body, undefined);
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, { ...request, attempt: 0 }),
+    ApiProtocolError,
+  );
+  await assert.rejects(
+    client.processingRecovery("../secret", null),
+    ApiProtocolError,
+  );
+  assert.equal(calls.length, 1);
+  reply = accepted;
+  await client.processingRecovery(VERSION_ID, request);
+  assert.deepEqual(JSON.parse(calls[1].body), request);
+  assert.equal(calls[1].headers["x-research-request"], "1");
+  for (const invalid of [
+    { ...failed, document_version_id: DOCUMENT_ID },
+    { ...failed, retry: { ...request, processing_run_id: DOCUMENT_ID } },
+    { ...failed, retry: { ...request, attempt: 3 } },
+    { ...failed, state: "SEARCHABLE", error_summary: null },
+  ]) {
+    reply = invalid;
+    await assert.rejects(
+      client.processingRecovery(VERSION_ID, null),
+      ApiProtocolError,
+    );
+  }
+  const reparse = { ...request, action: "reparse_html" };
+  reply = accepted;
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, reparse),
+    ApiProtocolError,
+  );
+  reply = { ...accepted, state: "CAPTURED" };
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, reparse),
+    ApiProtocolError,
+  );
+  reply = { ...reply, processing_run_id: DOCUMENT_ID };
+  await client.processingRecovery(VERSION_ID, reparse);
+  assert.deepEqual(JSON.parse(calls.at(-1).body), reparse);
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, request),
+    ApiProtocolError,
+  );
+  reply = { ...failed, retry: { ...request, action: "download" } };
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, null),
+    ApiProtocolError,
+  );
+  reply = { ...accepted, processing_run_id: DOCUMENT_ID };
+  await assert.rejects(
+    client.processingRecovery(VERSION_ID, request),
+    ApiProtocolError,
+  );
 });

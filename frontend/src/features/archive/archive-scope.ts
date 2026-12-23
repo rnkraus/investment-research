@@ -16,12 +16,16 @@ import {
   setDocumentGroupSelected,
   usesFilterSelection,
   isDocumentSelectable,
+  isChatSource,
   type DocumentSelection,
 } from "./document-selection.ts";
 
 type Dates = Pick<ArchiveFilters, "published_from" | "published_to">;
 type Documents = readonly DocumentCatalogEntry[];
-type PendingScope = Scope & { localSelection?: Documents };
+type PendingScope = Scope & {
+  localSelection?: Documents;
+  importRefresh?: boolean;
+};
 
 export interface ArchiveScope {
   companies: readonly CompanySummary[];
@@ -61,7 +65,7 @@ type Action =
   | { type: "focus"; document: DocumentCatalogEntry }
   | { type: "remove-company"; companyId: string }
   | { type: "clear-selection" }
-  | { type: "refresh" }
+  | { type: "refresh"; saved?: PendingScope }
   | { type: "reset" }
   | { type: "chat"; saved?: Scope; createdAt: string; unavailable: boolean }
   | { type: "loaded"; saved: PendingScope; catalog: Documents };
@@ -73,7 +77,7 @@ function hasSources(state: ArchiveScope) {
 function canFocus(state: ArchiveScope, doc: DocumentCatalogEntry) {
   return (
     state.focus.length < 3 &&
-    doc.processing?.state === "SEARCHABLE" &&
+    isChatSource(doc) &&
     (state.selection.scope === "ALL" ||
       state.selection.documents.some(
         (item) => item.document_id === doc.document_id,
@@ -108,7 +112,7 @@ export function archiveScopeView(
         (doc) =>
           doc.document_id === item.document_id &&
           doc.document_version_id === item.document_version_id &&
-          doc.processing?.state === "SEARCHABLE",
+          isChatSource(doc),
       ) ||
       (selection.scope === "SELECTED" &&
         !documentIds?.includes(item.document_id)),
@@ -187,13 +191,34 @@ function narrowCompanies(
   };
 }
 
+// Keep exact versions across import notifications. A previous interrupted
+// restoration (including a chat switch) takes precedence over the visible rows.
+export function scopeForImportRefresh(
+  state: ArchiveScope,
+): PendingScope | undefined {
+  if (state.pending) return state.pending;
+  const { selection, focus } = state;
+  if (
+    !selection.documents.length &&
+    (!focus.length || selection.scope === "SELECTED")
+  )
+    return;
+  return {
+    temporal_mode: "CURRENT",
+    document_ids: selection.documents.map((doc) => doc.document_id),
+    focus_document_ids: focus.map((doc) => doc.document_id),
+    localSelection: [...selection.documents, ...focus],
+    importRefresh: true,
+  };
+}
+
 export function acceptsRestoredDocument(
   saved: PendingScope,
   doc: DocumentCatalogEntry,
 ) {
-  if (!saved.localSelection) return doc.processing?.state === "SEARCHABLE";
+  if (!saved.localSelection) return isChatSource(doc);
   return (
-    isDocumentSelectable(doc) &&
+    (saved.importRefresh || isDocumentSelectable(doc)) &&
     saved.localSelection.some(
       (item) =>
         item.document_id === doc.document_id &&
@@ -237,8 +262,9 @@ export function archiveScopeReducer(
     case "refresh":
       return {
         ...state,
+        pending: action.saved ?? state.pending,
         selection: resetDocumentSelection(state.selection),
-        notice: "reset",
+        notice: action.saved ? undefined : "reset",
       };
     case "rename":
       return {
@@ -369,9 +395,10 @@ export function archiveScopeReducer(
         selection: ids.length
           ? { scope: "SELECTED", documents: ids.map((id) => byId.get(id)!) }
           : EMPTY_DOCUMENT_SELECTION,
-        focus: action.saved.localSelection
-          ? state.focus
-          : focusIds.map((id) => byId.get(id)!),
+        focus:
+          action.saved.localSelection && !action.saved.importRefresh
+            ? state.focus
+            : focusIds.map((id) => byId.get(id)!),
       };
     }
   }
