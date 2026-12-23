@@ -54,7 +54,7 @@ from investment_research.modules.sec.confirmation import ConfirmSecImportService
 from investment_research.modules.sec.contracts import SecDocumentSelection, SecResolvedDocument
 from investment_research.modules.sec.downloads import SecTransferBudget
 from investment_research.modules.sec.execution import ExecuteSecFilingService
-from investment_research.modules.sec.html_extraction import ExtractRequest
+from investment_research.modules.sec.html_extraction import PARSER, READABLE_PARSERS, ExtractRequest
 from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.import_contracts import SecImportRequest
 from investment_research.modules.sec.persistence import (
@@ -135,12 +135,37 @@ class Transfer(SecOriginalDownloader):
         return self.raw
 
 
+def check_replay_status(version: str, expected: str, actual: str, replayed: str) -> None:
+    """Compare exact current results and preserve historical publication boundaries."""
+    assert version in {value for _, value in READABLE_PARSERS} | {
+        "sec-text-v3.3/selectolax-1.0.2",
+        "sec-text-v3.4/selectolax-1.0.2",
+    }
+    assert actual == replayed
+    if actual != expected:
+        successes = {"SUCCESS", "SUCCESS_WITH_WARNINGS"}
+        assert version != PARSER
+        assert expected in successes and actual in successes
+        print(
+            json.dumps(
+                dict(
+                    baseline_parser=version,
+                    baseline_status=expected,
+                    current_parser=PARSER,
+                    current_status=actual,
+                )
+            ),
+            flush=True,
+        )
+
+
 def verify(
     container: WorkerContainer,
     live: bool,
     *,
     sample: bytes | None = None,
     expected_status: str | None = None,
+    expected_parser: str | None = None,
     research_position: int | None = None,
     labelled: bool = False,
     notices: bool = False,
@@ -328,20 +353,24 @@ def verify(
         result = extraction.extract(context, run)
     assert result == extraction.extract(context, run)
     prepared = extraction.prepare_for_chunking(context, run)
-    review = sample is not None and expected_status == "REVIEW_REQUIRED"
     if sample is not None:
-        assert body == sample and result.status == expected_status
-    assert result.block_count == 0 if review else result.block_count > 0
+        assert body == sample
     replay = parser.extract(
         body, ExtractRequest.create(len(body), digest, MAX_HTML, 2000000), deadline=monotonic() + 30
     )
+    if sample is None:
+        assert replay.status == result.status
+    else:
+        assert expected_parser is not None and expected_status is not None
+        check_replay_status(expected_parser, expected_status, result.status, replay.status)
+    review = sample is not None and result.status == "REVIEW_REQUIRED"
+    assert result.block_count == 0 if review else result.block_count > 0
     text = "\n".join(b.text for b in replay.blocks)
     with sessions() as db:
         record = db.scalars(select(SecHtmlExtractionRow)).one()
         assert record.original_sha256 == digest and record.processing_run_id == run
         blocks = db.scalars(select(StructureBlockRow).order_by(StructureBlockRow.ordinal)).all()
         assert len(blocks) == result.block_count and db.scalar(select(ChunkRow)) is None
-        assert replay.status == result.status
         withheld = set(replay.diagnostics.withheld_ordinals)
         assert record.diagnostics["withheld_ordinals"] == sorted(withheld)
         eligible = [] if review else [b for b in replay.blocks if b.ordinal not in withheld]
@@ -510,7 +539,8 @@ def replay_corpus(
     for index in range(count):
         size = int.from_bytes(stream.read(4))
         assert 0 < size <= MAX_HTML
-        status = stream.readline(40).decode("ascii").strip()
+        version, status = json.loads(stream.readline(128))
+        assert isinstance(version, str) and isinstance(status, str)
         assert status in {"SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED"}
         sample = stream.read(size)
         assert len(sample) == size
@@ -522,6 +552,7 @@ def replay_corpus(
                 False,
                 sample=sample,
                 expected_status=status,
+                expected_parser=version,
                 research_position=index + 1 if research else None,
                 labelled=labelled,
             )

@@ -32,7 +32,9 @@ def corpus_input(*, research: bool = False) -> bytes:
         original = (DIRECTORY / entry["path"]).read_bytes()
         digest.update(sha256(original).digest())
         data.extend(len(original).to_bytes(4))
-        data.extend(entry["status"].encode("ascii") + b"\n")
+        # Rechecks update the extraction version but preserve the admission receipt.
+        version = entry.get("extraction_parser", entry["receipt"]["request"]["parser"])
+        data.extend(json.dumps([version, entry["status"]]).encode("ascii") + b"\n")
         data.extend(original)
     if research:
         from scripts.sec_research_probe import CORPUS

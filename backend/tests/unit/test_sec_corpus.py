@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from investment_research.modules.sec.html_transfer import MAX_HTML, HtmlAdmission, candidate
+from investment_research.modules.sec.html_transfer import MAX_HTML, PARSER, HtmlAdmission, candidate
 from scripts import verify_sec_corpus as corpus
 
 BODY = b"<html><body><p>Visible</p></body></html>"
@@ -73,6 +73,18 @@ def test_offline_recheck_preserves_transfer_receipts(
     updated = json.loads(path.read_bytes())
     assert all(row["status"] == "SUCCESS" for row in updated["entries"])
     assert updated["entries"][0]["receipt"] == previous["entries"][0]["receipt"]
+    from io import BytesIO
+
+    from scripts.verify_sec_html_import import corpus_input
+
+    monkeypatch.setattr(corpus, "DIRECTORY", tmp_path)
+    frames = BytesIO(corpus_input())
+    assert int.from_bytes(frames.read(1)) == 20
+    for _ in range(20):
+        assert int.from_bytes(frames.read(4)) == len(BODY)
+        assert json.loads(frames.readline(128)) == [PARSER, "SUCCESS"]
+        assert frames.read(len(BODY)) == BODY
+    assert not frames.read()
     (backup,) = tmp_path.glob("manifest-*.json")
     assert json.loads(backup.read_bytes()) == previous
     corpus.recheck(tmp_path)
