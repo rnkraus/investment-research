@@ -19,7 +19,7 @@ duplicate search, eligibility and deletion logic.
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
 Keep the existing single-block path for PDFs and pasted text. Keep
 `sec-html-blocks-v1` as the chunker. New HTML runs use
-`sec-html-2000-64-v3`. Existing v1 and v2 runs retain their
+`sec-html-2000-64-v4`. Existing v1, v2 and v3 runs retain their
 original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
 
@@ -46,6 +46,29 @@ evidence eligibility. Keep all v2 packing barriers and original citations.
 Legacy manifests lack the field and retain the bounded reader fallback.
 The v1 index remains unfiltered. Replay v2 with its original footer rules.
 Use explicit reprocessing for upgrades, never an in-place backfill.
+
+### SEC release notices and footers in v4
+
+Persist `section_v4` instead of `section_v3` for the new layout. It adds
+`footer` to the existing categories. Reject mixed keys, unknown labels and
+a layout mismatch. Use the same ordinals for search and the reader. A reader
+can reveal collapsed text and must still show any cited passage. The original,
+extraction order, text, digests and evidence coordinates remain immutable.
+
+Check the entire paragraph before excluding any continuation. Only in a
+corroborated legal notice, ignore isolated quoted glossary words with internal
+punctuation and fixed references to anticipated future events or use of
+proceeds when checking for projections. Never rewrite the paragraph. Preserve
+tables, gaps, ambiguous text and forecast signals. Accept repeated company
+names in an inline About heading with an immediate descriptive verb, and
+explicitly labeled contact addresses. Require a complete copyright notice
+or a page marker next to contact or rights material for a footer. An
+intervening page number can also link two verified legal paragraphs.
+
+These are English heuristics. Neither the presence of a heading nor the
+absence of a forecast signal establishes that all subsequent content is
+boilerplate. Keep older runs on their original rules until a separately
+confirmed reprocessing succeeds.
 
 ### Packing
 

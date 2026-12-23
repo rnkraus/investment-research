@@ -26,15 +26,14 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG
+from investment_research.modules.processing.html_chunking import SECTION_LAYOUTS
 from investment_research.modules.processing.html_publication import (
     HtmlProcessingInput,
     prepare_html_input,
 )
 from investment_research.modules.processing.html_sections import (
-    SECTION_KEY,
     SectionBlock,
-    document_sections,
+    section_key,
 )
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.processing.ports import ParserProtocolError, ParserTransportError
@@ -66,6 +65,9 @@ class ExtractionSummary:
     def from_record(cls, record: SecHtmlExtractionRow) -> ExtractionSummary:
         try:
             diagnostics = ExtractDiagnostics.model_validate(record.diagnostics)
+            layouts = {
+                section_key(item) for item in record.block_manifest if isinstance(item, dict)
+            }
         except ValueError:
             raise SecSourceUnavailableError from None
         withheld = set(diagnostics.withheld_ordinals)
@@ -77,10 +79,7 @@ class ExtractionSummary:
             record.status != diagnostics.expected_status
             or (review and withheld)
             or any(not isinstance(item, dict) for item in record.block_manifest)
-            or any(
-                (SECTION_KEY in item) != (SECTION_KEY in record.block_manifest[0])
-                for item in record.block_manifest
-            )
+            or len(layouts) > 1
             or [item.get("ordinal") for item in record.block_manifest] != expected
         ):
             raise SecSourceUnavailableError
@@ -170,12 +169,14 @@ def _source(
         or existing.normalization_version != NORMALIZATION
     ):
         raise SecSourceUnavailableError
-    if existing.block_manifest and (
-        not isinstance(existing.block_manifest[0], dict)
-        or (SECTION_KEY in existing.block_manifest[0])
-        != (run.chunking_config_version == HTML_CHUNK_CONFIG)
-    ):
-        raise SecSourceUnavailableError
+    if existing.block_manifest:
+        entry = existing.block_manifest[0]
+        layout = SECTION_LAYOUTS.get(run.chunking_config_version)
+        try:
+            if not isinstance(entry, dict) or section_key(entry) != (layout[0] if layout else None):
+                raise SecSourceUnavailableError
+        except ValueError:
+            raise SecSourceUnavailableError from None
     return artifact.to_domain(), existing, run.chunking_config_version
 
 
@@ -287,11 +288,12 @@ def _publish(
     now = datetime.now(UTC)
     if result.status != "REVIEW_REQUIRED":
         blocks = result.publishable_blocks
+        layout = SECTION_LAYOUTS.get(config)
         sections = (
-            document_sections(
+            layout[1](
                 [SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph) for b in blocks]
             )
-            if config == HTML_CHUNK_CONFIG
+            if layout
             else None
         )
         for data in blocks:
@@ -319,8 +321,8 @@ def _publish(
                     continues_paragraph=data.continues_paragraph,
                 )
             )
-            if sections is not None:
-                manifest[-1][SECTION_KEY] = sections.get(data.ordinal)
+            if sections is not None and layout:
+                manifest[-1][layout[0]] = sections.get(data.ordinal)
     record = SecHtmlExtractionRow(
         workspace_id=original.workspace_id,
         processing_run_id=run_id,

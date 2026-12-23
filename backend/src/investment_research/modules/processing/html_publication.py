@@ -9,7 +9,7 @@ from investment_research.modules.processing.contracts import M1_MAX_BLOCK_CHARAC
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.sec.html_extraction import ExtractBlock, ExtractDiagnostics
 
-from .html_sections import SECTION_KEY
+from .html_sections import V4_KEY, section_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +27,7 @@ class HtmlProcessingInput:
     withheld_ordinals: tuple[int, ...]
     omitted_images: int
     standard_ordinals: frozenset[int] | None = None
+    section_layout: str | None = None
 
 
 def _check_gap(missing: int, width: int) -> None:
@@ -37,9 +38,14 @@ def _check_gap(missing: int, width: int) -> None:
 
 def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> ExtractBlock:
     """Check persisted block identity and the extraction digest before reuse."""
+    key = section_key(entry)
+    label = entry[key] if key else None
     if (
-        entry.get(SECTION_KEY) not in (None, "about", "contact", "disclaimer")
-        or entry.keys() - {SECTION_KEY}
+        (
+            label not in (None, "about", "contact", "disclaimer")
+            and not (key == V4_KEY and label == "footer")
+        )
+        or entry.keys() - ({key} if key else set())
         != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
         or entry.get("id") != str(block.id)
         or entry.get("ordinal") != block.ordinal
@@ -48,7 +54,7 @@ def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> Ex
     # Reuse the wire validator for canonical text, digest and physical cell bounds.
     return ExtractBlock.model_validate(
         {
-            **{key: value for key, value in entry.items() if key not in ("id", SECTION_KEY)},
+            **{field: value for field, value in entry.items() if field not in ("id", key)},
             "kind": block.block_type.value,
             "text": block.text,
             "start_character": block.start_character,
@@ -77,6 +83,7 @@ def prepare_html_input(
     if not blocks or len(blocks) + len(withheld) != count or len(manifest) != len(blocks):
         raise ValueError("incomplete HTML publication")
 
+    layout = section_key(manifest[0])
     segments: list[list[PublishedHtmlBlock]] = []
     previous_end = -1
     previous_ordinal = -1
@@ -84,7 +91,8 @@ def prepare_html_input(
     seen: set[UUID] = set()
     for block, entry in zip(blocks, manifest, strict=True):
         if (
-            block.workspace_id != workspace_id
+            section_key(entry) != layout
+            or block.workspace_id != workspace_id
             or block.document_version_id != version_id
             or block.processing_run_id != run_id
             or block.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
@@ -132,8 +140,9 @@ def prepare_html_input(
         frozenset(
             block.ordinal
             for block, entry in zip(blocks, manifest, strict=True)
-            if entry.get(SECTION_KEY)
+            if entry.get(layout)
         )
-        if SECTION_KEY in manifest[0]
+        if layout
         else None,
+        layout,
     )

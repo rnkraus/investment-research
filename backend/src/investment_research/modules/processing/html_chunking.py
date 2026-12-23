@@ -7,13 +7,26 @@ from itertools import groupby
 from uuid import UUID
 
 from .html_publication import HtmlProcessingInput, PublishedHtmlBlock
-from .html_sections import TAIL_BLOCKS, SectionBlock, document_sections, standard_sections
+from .html_sections import (
+    SECTION_KEY,
+    TAIL_BLOCKS,
+    V4_KEY,
+    SectionBlock,
+    document_sections,
+    standard_sections,
+)
+from .html_sections_v4 import classify_sections
 
 HTML_CHUNKER = "sec-html-blocks-v1"
 LEGACY_HTML_CHUNK_CONFIG = "sec-html-2000-64-v1"
 FOOTER_CONFIG = "sec-html-2000-64-v2"
-HTML_CHUNK_CONFIG = "sec-html-2000-64-v3"
-READABLE_CONFIGS = (LEGACY_HTML_CHUNK_CONFIG, FOOTER_CONFIG, HTML_CHUNK_CONFIG)
+V3_CONFIG = "sec-html-2000-64-v3"
+HTML_CHUNK_CONFIG = "sec-html-2000-64-v4"
+SECTION_LAYOUTS = {
+    V3_CONFIG: (SECTION_KEY, document_sections),
+    HTML_CHUNK_CONFIG: (V4_KEY, classify_sections),
+}
+READABLE_CONFIGS = (LEGACY_HTML_CHUNK_CONFIG, FOOTER_CONFIG, *SECTION_LAYOUTS)
 TARGET = 2000
 MEMBERS = 64
 
@@ -99,12 +112,15 @@ def build_html_chunks(
     if config not in READABLE_CONFIGS:
         raise ValueError("unknown HTML chunk profile")
     excluded: set[int] = set()
-    if config == HTML_CHUNK_CONFIG:
+    if config in SECTION_LAYOUTS:
+        key, classify = SECTION_LAYOUTS[config]
+        if source.section_layout and source.section_layout != key:
+            raise ValueError("mismatched SEC section layout")
         if source.standard_ordinals is not None:
             excluded.update(source.standard_ordinals)
         else:
             excluded.update(
-                document_sections(
+                classify(
                     [
                         SectionBlock(
                             i.block.ordinal,

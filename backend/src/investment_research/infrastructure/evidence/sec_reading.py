@@ -17,9 +17,9 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.processing.html_publication import verify_manifest_block
 from investment_research.modules.processing.html_sections import (
-    SECTION_KEY,
     TAIL_BLOCKS,
     SectionBlock,
+    section_key,
     standard_sections,
 )
 from investment_research.modules.processing.persistence import (
@@ -80,7 +80,8 @@ def read_page(
     # Include the complete footer on either side of a page boundary. Only the
     # requested page is returned. Never infer a section from a partial page.
     end = min(start + PAGE_SIZE, count)
-    overlaps = SECTION_KEY not in entries[0] and end > count - TAIL_BLOCKS
+    key = section_key(entries[0])
+    overlaps = key is None and end > count - TAIL_BLOCKS
     lower = min(start, max(0, count - TAIL_BLOCKS)) if overlaps else start
     selected = entries[lower : count if overlaps else end]
     rows = db.scalars(
@@ -113,7 +114,7 @@ def read_page(
         frozenset(standard)
         if overlaps
         else frozenset(
-            b.ordinal for b, entry in zip(blocks, selected, strict=True) if entry.get(SECTION_KEY)
+            b.ordinal for b, entry in zip(blocks, selected, strict=True) if key and entry.get(key)
         )
     )
     previous = entries[start - 1]["ordinal"] if start else -1

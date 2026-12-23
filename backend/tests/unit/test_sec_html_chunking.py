@@ -196,8 +196,17 @@ def test_complete_paragraph_protects_forecasts_and_preserves_page_boundaries() -
     assert document_sections(blocks) == dict.fromkeys(range(3, 8), "disclaimer")
 
 
+@pytest.mark.parametrize(
+    ("config", "key"),
+    [
+        ("sec-html-2000-64-v3", "section_v3"),
+        ("sec-html-2000-64-v4", "section_v4"),
+    ],
+)
 def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     monkeypatch: pytest.MonkeyPatch,
+    config: str,
+    key: str,
 ) -> None:
     from hashlib import sha256
 
@@ -207,7 +216,6 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     )
     from investment_research.infrastructure.evidence import sec_reading
     from investment_research.infrastructure.parsing.sec_html import extract_original
-    from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG
     from investment_research.modules.processing.html_publication import prepare_html_input
     from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
     from investment_research.modules.sec.html_transfer import MAX_HTML
@@ -222,7 +230,7 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     result = ExtractionResult.checked(extract_original(raw, request), request)
     original = Mock(workspace_id=SCOPE, document_version_id=VERSION, checksum_sha256=checksum)
     db = Mock(spec=Session)
-    summary = _publish(db, original, RUN, result, HTML_CHUNK_CONFIG)
+    summary = _publish(db, original, RUN, result, config)
     *rows, record = [call.args[0] for call in db.add.call_args_list]
     source = prepare_html_input(
         workspace_id=SCOPE,
@@ -233,7 +241,7 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
         blocks=[StructureBlock.model_validate(row, from_attributes=True) for row in rows],
     )
     assert source and source.standard_ordinals == frozenset({1, 2})
-    assert [chunk.text for chunk in build_html_chunks(source)] == [
+    assert [chunk.text for chunk in build_html_chunks(source, config=config)] == [
         "News",
         "\n".join(["Details"] * 64),
         "\n".join(["Details"] * 6),
@@ -243,6 +251,103 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     page = sec_reading.read_page(db, record, summary, None, anchor=2)
     assert page.standard_ordinals == {2}
     assert page.blocks[0].text == "Example develops chips."
-    del record.block_manifest[2]["section_v3"]
+    other = "section_v3" if key == "section_v4" else "section_v4"
+    with pytest.raises(ValueError, match="mismatched"):
+        build_html_chunks(source, config="sec-html-2000-64-" + other[-2:])
+    record.block_manifest[2][other] = None
     with pytest.raises(SecSourceUnavailableError):
         ExtractionSummary.from_record(record)
+    del record.block_manifest[2][other]
+    del record.block_manifest[2][key]
+    with pytest.raises(SecSourceUnavailableError):
+        ExtractionSummary.from_record(record)
+
+
+def test_v4_legal_glossary_and_about_do_not_leak_into_search() -> None:
+    texts = [
+        "Management expects expansion next year.",
+        "About TeraWulf TeraWulf develops infrastructure and operates data centers.",
+        "Forward-Looking Statements",
+        "This press release contains forward-looking statements within the meaning of the "
+        "Private Securities Litigation Reform Act. Such statements concern anticipated future "
+        "events and the anticipated use of proceeds. Examples include “anticipate,” “outlook,” "
+        "“forecast,” “predict,” and “will.” Risks include (5) failure to obtain",
+        "2",
+        "adequate financing. (6) Investors should not place undue reliance on these statements.",
+        "Investors: investors@example.com",
+        "Media: media@example.com",
+        "Page 3 of 3",
+        "We expect to open a second site in October.",
+    ]
+    blocks = tuple(make(i, t) for i, t in enumerate(texts))
+    source = HtmlProcessingInput((blocks,), (), 0)
+    old = build_html_chunks(source, config="sec-html-2000-64-v3")
+    assert texts[3] in old[0].text
+    assert [c.text for c in build_html_chunks(source)] == [texts[0], texts[-1]]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We expect growth despite risks and uncertainties.",
+        "This release contains forward-looking statements within the meaning of the Act. "
+        "Revenue is expected to reach $100 million.",
+        "Actual results may differ. The company plans to enter Europe.",
+        "Actual results may differ. Management anticipates strong demand.",
+        "Actual results may differ. We will double capacity.",
+        "Actual results may differ. We predict strong demand.",
+        "About the transaction: The company is selling shares.",
+        "About our business: We are expanding.",
+        "About Example Example reports quarterly revenue of $30 million.",
+        "About Example Example operates 12 sites and expects growth.",
+        "About Example Example is on track to open a new plant.",
+        "About Example Example is targeting a new market.",
+        "Investor relations strategy is changing.",
+        "Copyright litigation remains a material risk.",
+        "2026",
+    ],
+)
+def test_v4_preserves_substantive_text(text: str) -> None:
+    blocks = (make(0, "Forward-Looking Statements"), make(1, text))
+    assert (
+        build_html_chunks(HtmlProcessingInput((blocks,), (), 0))[0].text
+        == "Forward-Looking Statements\n" + text
+    )
+
+
+def test_v4_separate_about_and_contact_footer() -> None:
+    texts = [
+        "Quarterly release",
+        "About TeraWulf",
+        "TeraWulf develops, owns and operates infrastructure.",
+        "Cautionary Statement Regarding Forward-Looking Statements",
+        "This release contains forward-looking statements within the meaning of the Act. "
+        "Examples include “expect,” “anticipate,” and “outlook,” among other words.",
+        "Media inquiries:",
+        "media@example.com",
+        "Investor Relations Contact: ir@example.com",
+        "© 2026 TeraWulf Inc. All rights reserved.",
+        "3",
+    ]
+    blocks = tuple(make(i, t) for i, t in enumerate(texts))
+    assert [c.text for c in build_html_chunks(HtmlProcessingInput((blocks,), (), 0))] == [texts[0]]
+
+
+def test_v4_does_not_cross_gaps_tables_or_classify_part_of_a_forecast() -> None:
+    from investment_research.modules.processing.html_sections import SectionBlock
+    from investment_research.modules.processing.html_sections_v4 import classify_sections
+
+    blocks = [
+        SectionBlock(0, "About Example", "HEADING", False),
+        SectionBlock(2, "Example develops software.", "PARAGRAPH", False),
+        SectionBlock(3, "Press inquiries: press@example.com", "TABLE", False),
+        SectionBlock(4, "Safe Harbor Statement", "HEADING", False),
+        SectionBlock(5, "Actual results may differ.", "PARAGRAPH", False),
+        SectionBlock(6, "Management expects a recovery.", "PARAGRAPH", True),
+        SectionBlock(7, "About Example", "PARAGRAPH", False),
+        SectionBlock(8, "Example operates data centers.", "PARAGRAPH", False),
+        SectionBlock(9, "We expect to add capacity next year.", "PARAGRAPH", True),
+        SectionBlock(10, "Media", "PARAGRAPH", False),
+        SectionBlock(12, "media@example.com", "PARAGRAPH", False),
+    ]
+    assert classify_sections(blocks) == {}

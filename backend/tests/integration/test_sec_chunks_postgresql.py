@@ -228,7 +228,7 @@ def test_footer_kept_across_reading_pages_but_not_in_index(
         record = db.get(SecHtmlExtractionRow, (context.workspace_id, run))
         assert record
         summary = ExtractionSummary.from_record(record)
-        assert [entry["section_v3"] for entry in record.block_manifest] == [
+        assert [entry["section_v4"] for entry in record.block_manifest] == [
             None,
             "about",
             "about",

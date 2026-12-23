@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Literal, NamedTuple
 
 TAIL_BLOCKS = 64
-type Section = Literal["about", "disclaimer", "contact"]
+type Section = Literal["about", "disclaimer", "contact", "footer"]
 
 
 class SectionBlock(NamedTuple):
@@ -147,6 +147,15 @@ _DESCRIPTION = re.compile(
 # numbers or actual statements of management expectations.
 _GLOSSARY = re.compile(r'["“](?:outlook|will|guidance|anticipate|expected)["”]')
 SECTION_KEY = "section_v3"
+V4_KEY = "section_v4"
+
+
+def section_key(entry: dict[str, object]) -> str | None:
+    if V4_KEY in entry:
+        if SECTION_KEY in entry:
+            raise ValueError("mixed SEC section layouts")
+        return V4_KEY
+    return SECTION_KEY if SECTION_KEY in entry else None
 
 
 def document_sections(blocks: Sequence[SectionBlock]) -> dict[int, Section]:
