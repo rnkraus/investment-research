@@ -264,6 +264,7 @@ class CaptureDocumentService:
         max_upload_bytes: int,
         processing_dispatcher: ProcessingDispatcher,
         processing_profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
+        review_sec_notices: bool = False,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
     ) -> None:
@@ -274,6 +275,7 @@ class CaptureDocumentService:
         self._max_upload_bytes = max_upload_bytes
         self._processing_dispatcher = processing_dispatcher
         self._processing_profile = processing_profile
+        self._review_sec_notices = review_sec_notices
         self._clock = clock
         self._identifier_factory = identifier_factory
 
@@ -509,7 +511,9 @@ class CaptureDocumentService:
             document_version_id=document_version_id,
             processing_run_id=processing_run_id,
             created_at=captured_at,
-            profile=html_processing_profile(self._processing_profile)
+            profile=html_processing_profile(
+                self._processing_profile, review_notices=self._review_sec_notices
+            )
             if media_type == "text/html"
             else self._processing_profile,
         )

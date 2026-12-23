@@ -9,7 +9,7 @@ from investment_research.modules.processing.contracts import M1_MAX_BLOCK_CHARAC
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.sec.html_extraction import ExtractBlock, ExtractDiagnostics
 
-from .html_sections import V4_KEY, section_key
+from .html_sections import REVIEW_KEY, V4_KEY, excludes_section, section_key
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +43,7 @@ def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> Ex
     if (
         (
             label not in (None, "about", "contact", "disclaimer")
-            and not (key == V4_KEY and label == "footer")
+            and not (key in (V4_KEY, REVIEW_KEY) and label == "footer")
         )
         or entry.keys() - ({key} if key else set())
         != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
@@ -140,7 +140,7 @@ def prepare_html_input(
         frozenset(
             block.ordinal
             for block, entry in zip(blocks, manifest, strict=True)
-            if entry.get(layout)
+            if excludes_section(layout, entry.get(layout))
         )
         if layout
         else None,

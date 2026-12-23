@@ -123,6 +123,7 @@ def _capture(
     sessions = create_session_factory(engine)
     storage = LocalObjectStorage(tmp_path / "objects")
     archive = CaptureDocumentService(
+        review_sec_notices=scenario == "notices",
         object_storage=storage,
         unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
         max_upload_bytes=4096,
@@ -143,6 +144,12 @@ def _capture(
         else ""
     )
     extra = "<p>📊 Operating margins grew.</p>" if scenario in ("lexical", "dense") else ""
+    if scenario == "notices":
+        extra = (
+            "<p>About Example</p><p>Example develops chips.</p>"
+            "<p>Forward-Looking Statements</p><p>Actual results may differ.</p>"
+            "<p>Investor relations</p><p>We expect growth.</p>"
+        )
     if scenario == "footer":
         extra = "<p>About Example</p><p>Example develops systems.</p>"
     if scenario == "source_view":
@@ -453,3 +460,120 @@ def test_html_publication_rechecks_deletion_after_staging(
     with pytest.raises(SecSourceUnavailableError):
         service.prepare_for_chunking(context, run)
     assert parser.calls == 1
+
+
+@pytest.mark.parametrize("scenario", ["success", "budget", "crash", "delete", "timeout"])
+def test_scoped_sec_notice_ledger_and_replay(
+    integration_database_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+) -> None:
+    import json
+
+    from investment_research.infrastructure.database import sec_extraction
+    from investment_research.infrastructure.database.sec_chunks import publish_html_chunks
+    from investment_research.infrastructure.database.unit_of_work import (
+        create_provider_operation_unit_of_work_factory,
+    )
+    from investment_research.infrastructure.evidence.sec_reading import read_page
+    from investment_research.infrastructure.generation.sec_notice import AccountedNoticeReview
+    from investment_research.infrastructure.operations.noop import NoopOperationTracer
+    from investment_research.modules.operations.application import (
+        ExecuteProviderOperationService,
+        FinalizeProviderOperationService,
+        ProviderBudgetPolicy,
+        ReserveProviderOperationService,
+    )
+    from investment_research.modules.operations.persistence import ProviderOperationRow
+    from investment_research.modules.processing.html_notice_review import Ranking
+
+    engine = integration_database_engine
+    context, capture, _, storage, _ = _capture(engine, tmp_path, monkeypatch, "notices")
+    sessions = create_session_factory(engine)
+    factory = create_provider_operation_unit_of_work_factory(sessions)
+    executor = ExecuteProviderOperationService(
+        ReserveProviderOperationService(
+            factory, ProviderBudgetPolicy(0 if scenario == "budget" else 10000)
+        ),
+        FinalizeProviderOperationService(factory),
+        NoopOperationTracer(),
+    )
+    client = Mock()
+    call = client.with_options.return_value.responses.parse
+    deletion = create_document_deletion_unit_of_work_factory(sessions)
+
+    def respond(**kwargs: object) -> Mock:
+        if scenario == "timeout":
+            raise TimeoutError
+        if scenario == "delete":
+            RequestDocumentDeletionService(deletion).request(
+                context, DeleteDocumentsCommand(document_ids=(capture.document_id,))
+            )
+        rows = json.loads(str(kwargs["input"]))["blocks"]
+        labels = {
+            "About Example": "about",
+            "Example develops chips.": "about",
+            "Forward-Looking Statements": "disclaimer",
+            "Actual results may differ.": "disclaimer",
+            "Investor relations": "contact",
+            "We expect growth.": "disclaimer",
+        }
+        result = Ranking.model_validate(
+            {"choices": [dict(case=b["case"], rule=labels.get(b["text"], "keep")) for b in rows]}
+        )
+        return Mock(
+            status="completed", output_parsed=result, usage=Mock(input_tokens=200, output_tokens=40)
+        )
+
+    call.side_effect = respond
+    service = SecHtmlExtractionService(
+        sessions, storage, RestrictedParser(), review=AccountedNoticeReview(client, executor)
+    )
+    run = capture.processing_run_id
+    if scenario == "crash":
+        with monkeypatch.context() as local:
+            local.setattr(
+                sec_extraction, "_publish", Mock(side_effect=RuntimeError("crash before staging"))
+            )
+            with pytest.raises(RuntimeError, match="crash before staging"):
+                service.extract(context, run)
+    if scenario == "delete":
+        with pytest.raises(SecSourceUnavailableError):
+            service.extract(context, run)
+        PurgeDocumentService(deletion, storage).purge(context, capture.document_id)
+        with sessions() as db:
+            row = db.scalars(
+                select(ProviderOperationRow).where(
+                    ProviderOperationRow.workspace_id == context.workspace_id
+                )
+            ).one()
+            assert row.owner_deleted and row.processing_run_id is None and row.actual_cost_micro_usd
+        return
+    summary = service.extract(context, run)
+    assert service.extract(context, run) == summary
+    assert publish_html_chunks(service, context, run)
+    assert call.call_count == int(scenario != "budget")
+    with sessions() as db:
+        ops = db.scalars(
+            select(ProviderOperationRow).where(ProviderOperationRow.processing_run_id == run)
+        ).all()
+        assert len(ops) == call.call_count
+        if ops:
+            assert ops[0].operation.value == "SEC_NOTICE_REVIEW"
+            assert ops[0].actual_cost_micro_usd and ops[0].research_request_id is None
+            assert ops[0].state.value == ("FAILED" if scenario == "timeout" else "SUCCEEDED")
+        record = db.get(SecHtmlExtractionRow, (context.workspace_id, run))
+        assert record
+        page = read_page(db, record, summary, 0)
+        hidden = {b.text for b in page.blocks if b.ordinal in page.standard_ordinals}
+        assert hidden == (
+            {"Forward-Looking Statements", "Actual results may differ.", "Investor relations"}
+            if scenario == "success"
+            else set()
+        )
+        output = "\n".join(
+            db.scalars(select(ChunkRow.text).where(ChunkRow.processing_run_id == run))
+        )
+        assert "About Example" in output and "We expect growth." in output
+        assert ("Investor relations" in output) == (scenario != "success")

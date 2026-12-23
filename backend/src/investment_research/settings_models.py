@@ -385,6 +385,7 @@ class SecRuntimeSettings(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
     mode: Literal["browse", "pdf", "local_html", "local_html_chat", "test_html"]
     client: SecClientSettings = Field(repr=False)
+    review_notices: bool = False
 
     def permits_html(self, settings: ApiSettings | WorkerSettings) -> bool:
         """Allow local archive import separately from the isolated research path."""
@@ -711,6 +712,7 @@ class WorkerSettings(ObjectStorageSettings):
     """Least-privilege configuration available to the Celery worker."""
 
     sec: SecRuntimeSettings | None = Field(default=None, repr=False)
+    sec_notice_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
     sec_category: Literal["earnings_brief", "transcript"] | None = None
     processing_profile: ProcessingProfileName = "m1"
     parser_endpoint_url: str | None = None
@@ -770,6 +772,27 @@ class WorkerSettings(ObjectStorageSettings):
             raise ValueError(
                 "M1 worker provider configuration requires the monthly provider budget"
             )
+        return self
+
+    @model_validator(mode="after")
+    def restrict_notice_key(self) -> WorkerSettings:
+        enabled = bool(self.sec and self.sec.review_notices)
+        if enabled != (self.sec_notice_key is not None):
+            raise ValueError("SEC notice review requires a dedicated worker secret")
+        if enabled:
+            if not self.sec or self.sec.mode != "local_html" or not self.sec.permits_html(self):
+                raise ValueError("SEC notice review requires a local HTML worker")
+            assert self.sec_notice_key is not None
+            value = self.sec_notice_key.get_secret_value()
+            if (
+                not value
+                or value.strip() != value
+                or (
+                    self.indexing_providers
+                    and self.sec_notice_key == self.indexing_providers.embedding.api_key
+                )
+            ):
+                raise ValueError("Invalid or shared SEC notice secret")
         return self
 
     def require_m1_processing_configuration(self) -> int:

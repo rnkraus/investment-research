@@ -33,7 +33,11 @@ from investment_research.modules.processing.application import (
     html_processing_profile,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, READABLE_CONFIGS
+from investment_research.modules.processing.html_chunking import (
+    HTML_CHUNK_CONFIG,
+    READABLE_CONFIGS,
+    REVIEW_CONFIG,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -194,6 +198,7 @@ class PostgresProcessingRecovery:
     sessions: SessionFactory
     enabled: bool
     include_sec_html: bool
+    review_sec_notices: bool = False
 
     def preview_html(
         self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
@@ -262,7 +267,9 @@ class PostgresProcessingRecovery:
                 document_version_id=version,
                 processing_run_id=key,
                 created_at=now,
-                profile=html_processing_profile(M1_PROCESSING_PROFILE),
+                profile=html_processing_profile(
+                    M1_PROCESSING_PROFILE, review_notices=self.review_sec_notices
+                ),
             )
             candidate = ProcessingRunRow.from_domain(run)
             candidate.replaces_run_id = expected_run
@@ -317,7 +324,8 @@ class PostgresProcessingRecovery:
         )
         if run.chunking_config_version not in READABLE_CONFIGS:
             raise ProcessingRunUnavailableError
-        layout_change = run.chunking_config_version != HTML_CHUNK_CONFIG
+        target = REVIEW_CONFIG if self.review_sec_notices else HTML_CHUNK_CONFIG
+        layout_change = run.chunking_config_version not in (target, REVIEW_CONFIG)
         upgrade = run.parser_version != RUN_PARSER or layout_change
         return dict(
             layout_change=layout_change,
@@ -422,7 +430,9 @@ class PostgresProcessingRecovery:
                         document_version_id=version,
                         processing_run_id=uuid4(),
                         created_at=now,
-                        profile=html_processing_profile(M1_PROCESSING_PROFILE),
+                        profile=html_processing_profile(
+                            M1_PROCESSING_PROFILE, review_notices=self.review_sec_notices
+                        ),
                     )
                     SqlAlchemyProcessingRepository(db).add_run(context, run)
                     db.flush()

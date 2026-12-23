@@ -201,6 +201,7 @@ def test_complete_paragraph_protects_forecasts_and_preserves_page_boundaries() -
     [
         ("sec-html-2000-64-v3", "section_v3"),
         ("sec-html-2000-64-v4", "section_v4"),
+        ("sec-html-2000-64-v5", "section_v5"),
     ],
 )
 def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
@@ -230,7 +231,12 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     result = ExtractionResult.checked(extract_original(raw, request), request)
     original = Mock(workspace_id=SCOPE, document_version_id=VERSION, checksum_sha256=checksum)
     db = Mock(spec=Session)
-    summary = _publish(db, original, RUN, result, config)
+    if key == "section_v5":
+        with pytest.raises(SecSourceUnavailableError):
+            _publish(db, original, RUN, result, config)
+        summary = _publish(db, original, RUN, result, config, reviewed={1: "about", 2: "about"})
+    else:
+        summary = _publish(db, original, RUN, result, config)
     *rows, record = [call.args[0] for call in db.add.call_args_list]
     source = prepare_html_input(
         workspace_id=SCOPE,
@@ -240,16 +246,21 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
         manifest=record.block_manifest,
         blocks=[StructureBlock.model_validate(row, from_attributes=True) for row in rows],
     )
-    assert source and source.standard_ordinals == frozenset({1, 2})
-    assert [chunk.text for chunk in build_html_chunks(source, config=config)] == [
-        "News",
-        "\n".join(["Details"] * 64),
-        "\n".join(["Details"] * 6),
-    ]
+    keep_about = key == "section_v5"
+    assert source and source.standard_ordinals == (frozenset() if keep_about else frozenset({1, 2}))
+    packed = [chunk.text for chunk in build_html_chunks(source, config=config)]
+    if keep_about:
+        assert "\n".join(packed) == "\n".join(row.text for row in rows)
+    else:
+        assert packed == [
+            "News",
+            "\n".join(["Details"] * 64),
+            "\n".join(["Details"] * 6),
+        ]
     monkeypatch.setattr(sec_reading, "PAGE_SIZE", 2)
     db.scalars.return_value = rows[2:4]
     page = sec_reading.read_page(db, record, summary, None, anchor=2)
-    assert page.standard_ordinals == {2}
+    assert page.standard_ordinals == (set() if keep_about else {2})
     assert page.blocks[0].text == "Example develops chips."
     other = "section_v3" if key == "section_v4" else "section_v4"
     with pytest.raises(ValueError, match="mismatched"):

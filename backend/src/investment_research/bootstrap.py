@@ -93,6 +93,10 @@ from investment_research.infrastructure.generation.openai_citable_units import (
 from investment_research.infrastructure.generation.openai_follow_up import OpenAIFollowUpRewriter
 from investment_research.infrastructure.generation.openai_luna_reranker import OpenAILunaReranker
 from investment_research.infrastructure.generation.openai_query_planner import OpenAIQueryPlanner
+from investment_research.infrastructure.generation.sec_notice import (
+    AccountedNoticeReview,
+    create_notice_client,
+)
 from investment_research.infrastructure.health import (
     CompositeReadinessProbe,
     PostgreSQLReadinessProbe,
@@ -933,6 +937,7 @@ def _assemble_api_container(
             database.session_factory,
             enabled=settings.processing_profile == "m1",
             include_sec_html=html,
+            review_sec_notices=bool(settings.sec and settings.sec.review_notices),
         ),
         get_processing_run_service=GetProcessingRunService(
             unit_of_work_factory=create_processing_read_unit_of_work_factory(
@@ -1020,30 +1025,6 @@ def build_worker_container(
             timeout_seconds=settings.processing_timeout_seconds,
             max_request_bytes=settings.max_parser_request_bytes,
         )
-        html_parser = None
-        extraction = None
-        if settings.sec is not None and settings.sec.permits_html(settings):
-            if sec is None or not isinstance(active_parser, HttpDocumentParser):
-                raise ValueError("SEC HTML requires the isolated parser and filing executor")
-            html_parser = active_parser
-            extraction = SecHtmlExtractionService(
-                database.session_factory,
-                object_storage.adapter,
-                html_parser,
-                max_bytes=min(sec.upload_limit, settings.max_parser_request_bytes),
-                max_characters=settings.max_extracted_characters,
-            )
-        process_document_service = ProcessDocumentService(
-            html_processor=partial(process_claimed_html, extraction) if extraction else None,
-            parser=active_parser,
-            original_provider=open_original_service,
-            unit_of_work_factory=create_processing_unit_of_work_factory(database.session_factory),
-            parser_limits=ParserLimits(
-                max_pages=settings.max_pdf_pages,
-                max_extracted_characters=settings.max_extracted_characters,
-            ),
-            profile=processing_profile,
-        )
         index_active_chunks_service: IndexActiveChunksService | None = None
         index_processing_run_service: IndexProcessingRunService | None = None
         if settings.processing_profile == "m1":
@@ -1111,6 +1092,38 @@ def build_worker_container(
                 ),
                 profile=processing_profile,
             )
+        notice_review = None
+        if settings.sec_notice_key is not None:
+            if provider_operation_executor is None:
+                raise ValueError("SEC notice review requires a budget")
+            client = create_notice_client(settings.sec_notice_key.get_secret_value())
+            resources.callback(client.close)
+            notice_review = AccountedNoticeReview(client, provider_operation_executor)
+        html_parser = None
+        extraction = None
+        if settings.sec is not None and settings.sec.permits_html(settings):
+            if sec is None or not isinstance(active_parser, HttpDocumentParser):
+                raise ValueError("SEC HTML requires the isolated parser and filing executor")
+            html_parser = active_parser
+            extraction = SecHtmlExtractionService(
+                database.session_factory,
+                object_storage.adapter,
+                html_parser,
+                max_bytes=min(sec.upload_limit, settings.max_parser_request_bytes),
+                max_characters=settings.max_extracted_characters,
+                review=notice_review,
+            )
+        process_document_service = ProcessDocumentService(
+            html_processor=partial(process_claimed_html, extraction) if extraction else None,
+            parser=active_parser,
+            original_provider=open_original_service,
+            unit_of_work_factory=create_processing_unit_of_work_factory(database.session_factory),
+            parser_limits=ParserLimits(
+                max_pages=settings.max_pdf_pages,
+                max_extracted_characters=settings.max_extracted_characters,
+            ),
+            profile=processing_profile,
+        )
         purge_document_service = PurgeDocumentService(
             unit_of_work_factory=create_document_deletion_unit_of_work_factory(
                 database.session_factory
@@ -1139,6 +1152,7 @@ def build_worker_container(
                     sessions, settings, processing_profile, identity_context_provider
                 ),
                 processing_profile=processing_profile,
+                review_sec_notices=bool(settings.sec and settings.sec.review_notices),
             )
             sec_executor = ExecuteSecFilingService(
                 PostgresFilingExecution(sessions),

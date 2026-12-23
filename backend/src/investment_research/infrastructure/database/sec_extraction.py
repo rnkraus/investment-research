@@ -1,5 +1,6 @@
 """Private SEC text staging. No lexical output or indexing before activation."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from time import monotonic
@@ -8,6 +9,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
+from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.domain import (
     DocumentLifecycleState,
     OriginalArtifact,
@@ -26,12 +28,19 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
-from investment_research.modules.processing.html_chunking import SECTION_LAYOUTS
+from investment_research.modules.processing.html_chunking import REVIEW_CONFIG, SECTION_LAYOUTS
+from investment_research.modules.processing.html_notice_review import (
+    NoticeMetadata,
+    Ranking,
+    Window,
+    review_sections,
+)
 from investment_research.modules.processing.html_publication import (
     HtmlProcessingInput,
     prepare_html_input,
 )
 from investment_research.modules.processing.html_sections import (
+    Section,
     SectionBlock,
     section_key,
 )
@@ -47,7 +56,12 @@ from investment_research.modules.sec.html_extraction import (
     HtmlExtractor,
 )
 from investment_research.modules.sec.html_transfer import MAX_HTML
-from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.modules.sec.persistence import (
+    SecCompanyGroupRow,
+    SecDocumentSourceRow,
+    SecHtmlExtractionRow,
+    SecSourceIssuerRow,
+)
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 from .sec_sources import lock_source_workspace
@@ -180,6 +194,55 @@ def _source(
     return artifact.to_domain(), existing, run.chunking_config_version
 
 
+def _metadata(
+    session: Session, context: WorkspaceContext, version: UUID, blocks: list[SectionBlock]
+) -> NoticeMetadata | None:
+    scope = context.workspace_id
+    source = SecDocumentSourceRow
+    issuer = SecSourceIssuerRow
+    row = session.execute(
+        select(issuer.form, source.document_type, CompanyRow.ticker, CompanyRow.name)
+        .select_from(issuer)
+        .join(
+            source,
+            (source.workspace_id == issuer.workspace_id)
+            & (source.document_version_id == issuer.document_version_id)
+            & (source.accession_number == issuer.accession_number)
+            & (source.filename == issuer.filename),
+        )
+        .outerjoin(
+            SecCompanyGroupRow,
+            (SecCompanyGroupRow.workspace_id == issuer.workspace_id)
+            & (SecCompanyGroupRow.cik == issuer.cik),
+        )
+        .outerjoin(
+            CompanyRow,
+            (CompanyRow.workspace_id == issuer.workspace_id)
+            & (CompanyRow.id == SecCompanyGroupRow.company_id),
+        )
+        .where(issuer.workspace_id == scope, issuer.document_version_id == version)
+        .order_by((issuer.cik == source.archive_cik).desc(), issuer.cik)
+        .limit(1)
+    ).first()
+    if row is None:
+        return None
+    form, kind, ticker, name = row
+
+    # A user can edit the local company. Never export private aliases or notes.
+    def public(value: str | None) -> str | None:
+        if value and any(value in b.text for b in blocks):
+            return value
+        return None
+
+    alias = public(name)
+    return NoticeMetadata(form, kind, len(blocks), public(ticker), (alias,) if alias else ())
+
+
+type NoticeReview = Callable[
+    [WorkspaceContext, UUID, NoticeMetadata, Window, Callable[[], None]], Ranking | None
+]
+
+
 @dataclass(frozen=True, slots=True)
 class SecHtmlExtractionService:
     sessions: SessionFactory
@@ -188,6 +251,7 @@ class SecHtmlExtractionService:
     max_bytes: int = MAX_HTML
     max_characters: int = 2000000
     claim: ProcessingRun | None = None
+    review: NoticeReview | None = None
 
     def prepare_for_chunking(
         self, context: WorkspaceContext, run_id: UUID
@@ -245,7 +309,7 @@ class SecHtmlExtractionService:
 
     def extract(self, context: WorkspaceContext, run_id: UUID) -> ExtractionSummary:
         with transactional_session(self.sessions) as session:
-            original, existing, _ = _source(session, context, run_id, claim=self.claim)
+            original, existing, initial_config = _source(session, context, run_id, claim=self.claim)
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
         request = ExtractRequest.create(
@@ -268,13 +332,43 @@ class SecHtmlExtractionService:
             raise ParserProtocolError("invalid SEC extraction binding") from None
         if monotonic() >= deadline:
             raise ParserTransportError("SEC extraction deadline exceeded")
+        reviewed = None
+        if initial_config == REVIEW_CONFIG and validated.publishable_blocks:
+            blocks = [
+                SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph)
+                for b in validated.publishable_blocks
+            ]
+
+            def check_source() -> None:
+                with transactional_session(self.sessions) as session:
+                    checked, staged, config = _source(session, context, run_id, claim=self.claim)
+                    if checked != original or config != initial_config or staged is not None:
+                        raise SecSourceUnavailableError
+
+            with transactional_session(self.sessions) as session:
+                checked, existing, config = _source(session, context, run_id, claim=self.claim)
+                if checked != original or config != initial_config:
+                    raise SecSourceUnavailableError
+                if existing is not None:
+                    return ExtractionSummary.from_record(existing)
+                metadata = _metadata(session, context, original.document_version_id, blocks)
+            callback = self.review
+            if metadata and callback:
+                names = (*metadata.company_aliases, metadata.ticker or "")
+                reviewed = review_sections(
+                    blocks,
+                    names,
+                    lambda window: callback(context, run_id, metadata, window, check_source),
+                )
+            else:
+                reviewed = review_sections(blocks, (), None)
         with transactional_session(self.sessions) as session:
             current, existing, config = _source(session, context, run_id, claim=self.claim)
-            if current != original:
+            if current != original or config != initial_config:
                 raise SecSourceUnavailableError
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
-            return _publish(session, original, run_id, validated, config)
+            return _publish(session, original, run_id, validated, config, reviewed=reviewed)
 
 
 def _publish(
@@ -283,18 +377,22 @@ def _publish(
     run_id: UUID,
     result: ExtractionResult,
     config: str,
+    *,
+    reviewed: dict[int, Section] | None = None,
 ) -> ExtractionSummary:
     manifest: list[dict[str, object]] = []
     now = datetime.now(UTC)
     if result.status != "REVIEW_REQUIRED":
         blocks = result.publishable_blocks
         layout = SECTION_LAYOUTS.get(config)
+        if config == REVIEW_CONFIG and reviewed is None:
+            raise SecSourceUnavailableError
         sections = (
             layout[1](
                 [SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph) for b in blocks]
             )
-            if layout
-            else None
+            if layout and layout[1] is not None
+            else reviewed
         )
         for data in blocks:
             block = StructureBlock(

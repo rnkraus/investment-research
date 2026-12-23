@@ -8,6 +8,7 @@ from uuid import UUID
 
 from .html_publication import HtmlProcessingInput, PublishedHtmlBlock
 from .html_sections import (
+    REVIEW_KEY,
     SECTION_KEY,
     TAIL_BLOCKS,
     V4_KEY,
@@ -22,7 +23,9 @@ LEGACY_HTML_CHUNK_CONFIG = "sec-html-2000-64-v1"
 FOOTER_CONFIG = "sec-html-2000-64-v2"
 V3_CONFIG = "sec-html-2000-64-v3"
 HTML_CHUNK_CONFIG = "sec-html-2000-64-v4"
+REVIEW_CONFIG = "sec-html-2000-64-v5"
 SECTION_LAYOUTS = {
+    REVIEW_CONFIG: (REVIEW_KEY, None),
     V3_CONFIG: (SECTION_KEY, document_sections),
     HTML_CHUNK_CONFIG: (V4_KEY, classify_sections),
 }
@@ -114,11 +117,15 @@ def build_html_chunks(
     excluded: set[int] = set()
     if config in SECTION_LAYOUTS:
         key, classify = SECTION_LAYOUTS[config]
+        if config == REVIEW_CONFIG and (
+            source.section_layout != key or source.standard_ordinals is None
+        ):
+            raise ValueError("missing stored SEC review")
         if source.section_layout and source.section_layout != key:
             raise ValueError("mismatched SEC section layout")
         if source.standard_ordinals is not None:
             excluded.update(source.standard_ordinals)
-        else:
+        elif classify is not None:
             excluded.update(
                 classify(
                     [

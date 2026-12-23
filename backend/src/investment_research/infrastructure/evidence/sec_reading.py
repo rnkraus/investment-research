@@ -19,6 +19,7 @@ from investment_research.modules.processing.html_publication import verify_manif
 from investment_research.modules.processing.html_sections import (
     TAIL_BLOCKS,
     SectionBlock,
+    excludes_section,
     section_key,
     standard_sections,
 )
@@ -114,7 +115,9 @@ def read_page(
         frozenset(standard)
         if overlaps
         else frozenset(
-            b.ordinal for b, entry in zip(blocks, selected, strict=True) if key and entry.get(key)
+            b.ordinal
+            for b, entry in zip(blocks, selected, strict=True)
+            if key and excludes_section(key, entry.get(key))
         )
     )
     previous = entries[start - 1]["ordinal"] if start else -1

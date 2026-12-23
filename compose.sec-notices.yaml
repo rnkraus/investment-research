@@ -1,0 +1,14 @@
+# Opt in after compose.m1-live.yaml and compose.sec-html.yaml.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW: luna
+  worker:
+    environment:
+      INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW: luna
+      INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_FILE: /run/secrets/openai_sec_notice_api_key
+    secrets:
+      - openai_sec_notice_api_key
+secrets:
+  openai_sec_notice_api_key:
+    file: ${INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_SECRET_FILE:-.secrets/openai_sec_notice_api_key}

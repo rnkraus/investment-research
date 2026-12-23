@@ -29,7 +29,11 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
-from investment_research.modules.processing.html_chunking import HTML_CHUNK_CONFIG, HTML_CHUNKER
+from investment_research.modules.processing.html_chunking import (
+    HTML_CHUNK_CONFIG,
+    HTML_CHUNKER,
+    REVIEW_CONFIG,
+)
 from investment_research.modules.processing.ports import (
     DocumentParser,
     DocumentParserError,
@@ -186,12 +190,14 @@ class LexicalOutput:
     chunks: tuple[Chunk, ...]
 
 
-def html_processing_profile(profile: ProcessingProfile) -> ProcessingProfile:
+def html_processing_profile(
+    profile: ProcessingProfile, *, review_notices: bool = False
+) -> ProcessingProfile:
     return replace(
         profile,
         parser_version=RUN_PARSER,
         chunker_version=HTML_CHUNKER,
-        chunking_config_version=HTML_CHUNK_CONFIG,
+        chunking_config_version=REVIEW_CONFIG if review_notices else HTML_CHUNK_CONFIG,
         parser_config_version=NORMALIZATION,
     )
 
