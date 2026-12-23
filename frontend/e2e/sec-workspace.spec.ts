@@ -493,11 +493,11 @@ test.describe("SEC discovery", () => {
         json: {
           document_version_id: htmlEntry.document_version_id,
           processing_run_id: htmlEntry.processing.processing_run_id,
-          parser: "sec-text-v3.10",
+          parser: "sec-text-v3.11",
           page: n,
           pages: 2,
           published_blocks: 3,
-          withheld_blocks: 3,
+          withheld_blocks: 4,
           omitted_images: 1,
           previous_ordinal: n ? 1 : -1,
           blocks: [
@@ -519,7 +519,7 @@ test.describe("SEC discovery", () => {
             ...(n
               ? [
                   {
-                    ordinal: 4,
+                    ordinal: 5,
                     kind: "PARAGRAPH",
                     cell: null,
                     text: "Revenue disclaimer",
@@ -545,7 +545,9 @@ test.describe("SEC discovery", () => {
     await expect(dialog.getByRole("status")).toHaveText("2 of 2");
     await expect(dialog.locator("mark")).toBeInViewport();
     await expect(dialog).toContainText("Table 1 · Row 2 · Cell 3");
-    await expect(dialog.getByText("1 text block omitted here")).toHaveCount(3);
+    // Include a gap immediately before the collapsed disclaimer and one after it.
+    const gaps = dialog.getByText("1 text block omitted here");
+    await expect(gaps).toHaveCount(4);
     const toggle = dialog.getByRole("checkbox", {
       name: "Show standard sections",
     });
@@ -553,8 +555,11 @@ test.describe("SEC discovery", () => {
     await toggle.check();
     await expect(dialog.getByRole("status")).toHaveText("1 of 3");
     await expect(dialog).toContainText("disclaimer");
+    await expect(gaps).toHaveCount(4);
     await toggle.uncheck();
     await expect(dialog.getByRole("status")).toHaveText("1 of 2");
+    await expect(dialog).not.toContainText("disclaimer");
+    await expect(gaps).toHaveCount(4);
     await dialog.getByRole("searchbox").fill("detail Revenue");
     await expect(dialog.getByRole("status")).toHaveText("No matches");
     await page.keyboard.press("Escape");
