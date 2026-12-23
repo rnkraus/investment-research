@@ -680,11 +680,16 @@ for (const mode of ["text", "pdf", "offline", "editor", "move", "add"]) {
       }
       await page.getByLabel("Document title").fill("Manual title");
     }
-    const input = page.getByRole("textbox", {
+    const form = editing
+      ? page.getByRole("region", { name: "Companies for Synthetic source" })
+      : page.getByLabel("Document import and processing");
+    const input = form.getByRole("textbox", {
       name: "SEC company name or ticker",
     });
     await expect(input).toBeVisible();
-    await expect(page.getByLabel("New company name")).toBeHidden();
+    const manualName = form.getByLabel("New company name");
+    await expect(manualName).toHaveCount(1);
+    await expect(manualName).toBeHidden();
     if (previous.length) {
       const remove = page.getByRole("button", {
         name: "Remove Northstar Grid",
