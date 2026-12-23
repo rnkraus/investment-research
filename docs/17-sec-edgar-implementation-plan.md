@@ -2898,7 +2898,7 @@ indent cases have a deterministic testable condition. Text agreement cannot
 establish transformed element geometry. The tiny-font case fails the reference
 and the final case has a separate document-wide exclusion guard. No group
 qualifies for a new model call under 8.14.29. The comparison supplies no
-evidence of incremental recovery through Luna. Keep 8.14.32 disabled and
+evidence of incremental recovery through Luna. Keep the model fallback disabled and
 retain all local exclusions. No paid calls or archive updates were made.
 
 #### v3.11 text-free div recheck
@@ -2909,12 +2909,31 @@ compared digests. Require unchanged candidate counts and character counts,
 exact warning counts for empty indents, and 1, 8 and 6 local exclusions
 respectively for the three affected filings. The other three must stay
 under global review. This test neither replays the other 63 originals nor
-reprocesses saved documents. Use a separate image with cached build inputs.
+reprocesses saved documents. Build the separate image with network access
+for missing dependencies. The parser runs with networking disabled.
 
 ```shell
-docker build --network=none --target parser -f backend/Dockerfile -t investment-research-sec-311-check:local backend
+docker build --target parser -f backend/Dockerfile -t investment-research-sec-311-check:local backend
 uv run --directory backend --locked python -m scripts.verify_sec_reviews --offline --recheck-six
 ```
+
+**8.14 acceptance passed.** The isolated v3.11 recheck matched all six
+expected outcomes. The three newly eligible filings published 12,474 blocks
+in the test and withheld 15. No archive documents were reprocessed.
+
+| Case | Filing | Result | Published blocks | Locally withheld blocks |
+| --- | --- | --- | ---: | ---: |
+| 24-19 | Alphabet 10-K | SUCCESS_WITH_WARNINGS | 5,080 | 1 |
+| 45-4 | Netflix 10-Q | SUCCESS_WITH_WARNINGS | 3,442 | 8 |
+| 45-6 | Netflix 10-K | SUCCESS_WITH_WARNINGS | 3,952 | 6 |
+| 45-15 | Oracle 10-Q | REVIEW_REQUIRED | 0 | 0 |
+| 45-16 | Oracle EX-99.1 | REVIEW_REQUIRED | 0 | 0 |
+| 45-25 | IBM 10-K | REVIEW_REQUIRED | 0 | 0 |
+
+Global review suppresses the entire filing before local exclusions are
+published. Combining these results with the 63 previously eligible files
+gives 66 of 69 (95.7%) across the two runs. Only the six cases above were
+retested with v3.11. The desktop gate remains separate.
 
 ### 8.15 — Desktop gate
 
