@@ -12,6 +12,7 @@ from .html_sections import (
     SECTION_KEY,
     TAIL_BLOCKS,
     V4_KEY,
+    V5_KEY,
     SectionBlock,
     document_sections,
     standard_sections,
@@ -23,8 +24,11 @@ LEGACY_HTML_CHUNK_CONFIG = "sec-html-2000-64-v1"
 FOOTER_CONFIG = "sec-html-2000-64-v2"
 V3_CONFIG = "sec-html-2000-64-v3"
 HTML_CHUNK_CONFIG = "sec-html-2000-64-v4"
-REVIEW_CONFIG = "sec-html-2000-64-v5"
+V5_CONFIG = "sec-html-2000-64-v5"
+REVIEW_CONFIG = "sec-html-2000-64-v6"
+REVIEW_CONFIGS = (V5_CONFIG, REVIEW_CONFIG)
 SECTION_LAYOUTS = {
+    V5_CONFIG: (V5_KEY, None),
     REVIEW_CONFIG: (REVIEW_KEY, None),
     V3_CONFIG: (SECTION_KEY, document_sections),
     HTML_CHUNK_CONFIG: (V4_KEY, classify_sections),
@@ -117,7 +121,7 @@ def build_html_chunks(
     excluded: set[int] = set()
     if config in SECTION_LAYOUTS:
         key, classify = SECTION_LAYOUTS[config]
-        if config == REVIEW_CONFIG and (
+        if config in REVIEW_CONFIGS and (
             source.section_layout != key or source.standard_ordinals is None
         ):
             raise ValueError("missing stored SEC review")

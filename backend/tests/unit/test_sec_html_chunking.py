@@ -202,6 +202,7 @@ def test_complete_paragraph_protects_forecasts_and_preserves_page_boundaries() -
         ("sec-html-2000-64-v3", "section_v3"),
         ("sec-html-2000-64-v4", "section_v4"),
         ("sec-html-2000-64-v5", "section_v5"),
+        ("sec-html-2000-64-v6", "section_v6"),
     ],
 )
 def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
@@ -231,7 +232,7 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
     result = ExtractionResult.checked(extract_original(raw, request), request)
     original = Mock(workspace_id=SCOPE, document_version_id=VERSION, checksum_sha256=checksum)
     db = Mock(spec=Session)
-    if key == "section_v5":
+    if key in ("section_v5", "section_v6"):
         with pytest.raises(SecSourceUnavailableError):
             _publish(db, original, RUN, result, config)
         summary = _publish(db, original, RUN, result, config, reviewed={1: "about", 2: "about"})
@@ -246,7 +247,7 @@ def test_published_labels_bind_reader_and_search_to_the_same_snapshot(
         manifest=record.block_manifest,
         blocks=[StructureBlock.model_validate(row, from_attributes=True) for row in rows],
     )
-    keep_about = key == "section_v5"
+    keep_about = key in ("section_v5", "section_v6")
     assert source and source.standard_ordinals == (frozenset() if keep_about else frozenset({1, 2}))
     packed = [chunk.text for chunk in build_html_chunks(source, config=config)]
     if keep_about:

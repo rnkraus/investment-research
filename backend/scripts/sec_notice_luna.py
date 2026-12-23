@@ -87,7 +87,7 @@ def run(app: ApiContainer) -> None:
             print("BUDGET_STOP", flush=True)
             return
         version = VERSION
-        question = "SEC notice holdout v2: classify public filing excerpts."
+        question = "SEC notice holdout v3: classify public filing excerpts."
         request = ResearchRequest(
             id=uuid5(NAMESPACE_URL, f"{version}/{ctx.workspace_id}/{item['digest']}"),
             workspace_id=ctx.workspace_id,

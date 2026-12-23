@@ -251,6 +251,10 @@ def test_luna_review_budget_gate_and_single_attempt(
             "disclaimer",
         ),
         ("•Market demand for chips can differ from forecasts.", "disclaimer"),
+        ("Our Dallas facility opened in March.", "contact"),
+        ("For more information, our new plant opened in March.", "contact"),
+        ("Investor relations moved to Dallas.", "contact"),
+        ("123456789", "contact"),
         ("Our financial focus is on long-term growth.", "about"),
         ("We deliver computing services to global customers.", "about"),
     ],
@@ -449,3 +453,36 @@ def test_notice_activation_rejects_non_local_or_shared_secret() -> None:
     worker = WorkerSettings.model_validate(dict(values, sec_notice_key="notice-only"))
     assert worker.sec and worker.sec.review_notices
     assert "notice-only" not in repr(worker) and "sec_notice_key" not in worker.model_dump()
+
+
+def test_metadata_is_counted_before_selecting_whole_blocks() -> None:
+    from investment_research.modules.processing.html_notice_review import NoticeMetadata
+
+    blocks = [paragraph(i, "Forward-looking statements. " + "a" * 3930) for i in range(12)]
+    meta = NoticeMetadata("10-Q", "10-Q", 12, "ABC", ("Aé",))
+    window = candidates(blocks, [], metadata=meta)
+    assert len(window.blocks) == 11 and window.omitted_hits == 1
+    assert len(meta.payload(window).encode()) <= MAX_BYTES
+
+
+def test_contact_requires_own_signal() -> None:
+    blocks = [
+        paragraph(i, text)
+        for i, text in enumerate(
+            [
+                "Investor Relations",
+                "Our Dallas facility opened in March.",
+                "Media: media@example.com",
+                "+1 (800) 555-1234",
+                "News",
+            ]
+        )
+    ]
+    answer = Ranking(
+        choices=[Choice(case=i, rule="contact" if i < 4 else "keep") for i in range(5)]
+    )
+    assert guarded_sections(blocks, candidates(blocks, []), answer, frozenset()) == {
+        0: "contact",
+        2: "contact",
+        3: "contact",
+    }

@@ -19,7 +19,7 @@ duplicate search, eligibility and deletion logic.
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
 Keep the existing single-block path for PDFs and pasted text. Keep
 `sec-html-blocks-v1` as the chunker. New HTML runs default to
-`sec-html-2000-64-v4` unless local v5 review is enabled. Existing v1, v2 and v3 runs retain their
+`sec-html-2000-64-v4` unless local notice review is enabled (v6 for new runs). Existing v1, v2 and v3 runs retain their
 original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
 
@@ -99,6 +99,22 @@ Only deterministic v4 footer labels survive independently of the model.
 Store the final ordinal labels with the extraction. Recheck source identity
 and ownership after the external step. Never call a model on reader or
 chunk replay. Do not infer labels for a missing snapshot.
+
+### Step 10 — Local v6 notice review
+
+Bind new opt-in runs to `sec-html-2000-64-v6`, `section_v6` and policy
+`sec-notice-meta-v3`. Keep the v2 prompt, model, one-call reservation,
+About treatment and v5 safeguards. Budget the actual UTF-8 envelope, including
+issuer metadata, block types, escaped text and separators. Admit direct hits
+before neighbors. Skip whole blocks that do not fit. No second request.
+
+A contact proposal requires a full-line contact heading, email address or
+explicit phone format. Context alone, a bare number and sentences mentioning
+a contact function remain searchable. This prioritizes retention over removing
+unmarked names or phone numbers. Old v5 snapshots replay with their original
+key. Unstaged v5 runs use the deterministic footer fallback without calling
+the new policy. A disabled overlay cannot downgrade reviewed layouts during
+an upgrade. The historical v5 pilot does not establish v6 accuracy.
 
 ### Packing
 
