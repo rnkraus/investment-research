@@ -380,6 +380,21 @@ both chunkers on identical document versions and questions with the same
 retrieval settings. Review lost targets individually and measure the remaining
 [P3.1A quality criteria](../docs/16-product-roadmap.md#phase-3) separately.
 
+### P3.1A.3 Candidate membership replay
+
+The [offline preview](../backend/scripts/shared_chunk_preview.py) takes an
+active PDF or pasted-text chunk set in a scoped test database. It repacks
+canonical blocks into an inactive set, reads back every chunk and member
+range, verifies the mapping and rolls back. Its synthetic candidate IDs
+are only for evaluating block-local quotes. Never publish them or use
+them as evidence in a saved answer. The active single-block profiles and
+SEC section policies stay unchanged.
+
+Run `uv run --directory backend --locked python -m scripts.verify_postgres`
+to include both synthetic round trips in the PostgreSQL suite. They check
+identical paragraphs, second-block references, separator rejection,
+workspace isolation and preservation of the active set.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per

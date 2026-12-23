@@ -502,7 +502,7 @@ def latest_processing_run_order() -> tuple[
 
 
 class ChunkSourceRangeRow(Base):
-    """One immutable whole-block member of a scoped HTML chunk."""
+    """One immutable whole-block member of a scoped retrieval chunk."""
 
     __tablename__ = "chunk_source_ranges"
     __table_args__ = (
