@@ -214,7 +214,7 @@ imports and start the local stack with migration 0042.
 INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
 ```
 
-New eligible runs can send one bounded public window with filing metadata
+New eligible runs use the [v6 policy](adr/0025-sec-html-chunk-mapping.md#step-10--local-v6-notice-review) and can send one bounded public window with filing metadata
 to Luna. The worker charges the shared monthly budget. Omit the final
 overlay to return new runs to v4. Existing snapshots remain unchanged.
 
@@ -233,7 +233,10 @@ return to the filtered list. A newly searchable document is then visible under
 **Searchable** or **All statuses**.
 
 The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
-It cannot override review, retry limits, partial provider success or an unknown outcome.
+A confirmed formatting retry can start a new extraction for eligible v3.5–v3.10
+CSS failures. The current parser must independently pass publication checks.
+Keep the review overlay enabled when upgrading reviewed layouts. Retry limits,
+partial provider success and unknown outcomes still block recovery.
 
 ### Background repair
 
@@ -521,7 +524,7 @@ After installing dependencies, run one command from the repository root.
 | Command | Scope |
 | --- | --- |
 | `pnpm --silent check` | Validate the pre-commit configuration, run all hooks on tracked files, then run frontend tests and build. |
-| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser isolation, queue recovery, M0 and M1 runtime journeys and cleanup. |
+| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser isolation, offline SEC HTML import, queue recovery, M0 and M1 runtime journeys and cleanup. |
 
 The hooks cover backend formatting, lint, types and unit tests, OpenAPI, and
 frontend formatting, lint and types. Stage new files to include them in Git-based

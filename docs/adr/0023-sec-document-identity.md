@@ -1,7 +1,8 @@
 # ADR-0023 — SEC document identity, joint filers and amendments
 
-**Status:** Proposed for P3.1. Block 5.13.3 clarifies the future HTML capture
-contract without enabling HTML imports.
+**Status:** Implemented for local opt-in P3.1 imports. The default runtime
+keeps SEC access disabled. [Step 10](../17-sec-edgar-implementation-plan.md#step-10--stabilization)
+tracks the remaining runtime verification.
 
 ## Context
 
