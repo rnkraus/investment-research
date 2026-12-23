@@ -18,8 +18,8 @@ duplicate search, eligibility and deletion logic.
 
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
 Keep the existing single-block path for PDFs and pasted text. Keep
-`sec-html-blocks-v1` as the chunker. New HTML runs use
-`sec-html-2000-64-v4`. Existing v1, v2 and v3 runs retain their
+`sec-html-blocks-v1` as the chunker. New HTML runs default to
+`sec-html-2000-64-v4` unless local v5 review is enabled. Existing v1, v2 and v3 runs retain their
 original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
 
@@ -69,6 +69,36 @@ These are English heuristics. Neither the presence of a heading nor the
 absence of a forecast signal establishes that all subsequent content is
 boilerplate. Keep older runs on their original rules until a separately
 confirmed reprocessing succeeds.
+
+### Opt-in local v5 notice review
+
+The [9.2 evaluation](../17-sec-edgar-implementation-plan.md#92--evaluate-contextual-sec-boilerplate-classification)
+reserves `sec-html-2000-64-v5` and `section_v5` for the
+`sec-notice-meta-v2` GPT-6 Luna prompt and deterministic guard policy.
+Until P3.6, a v5 About label is informational. Include those blocks in
+search, chunking and the default reading view. Earlier layouts retain
+their own behavior. The holdout uses a separate billing namespace.
+Changing that policy, prompt or model requires a new profile. The local
+notice overlay enables the profile on API and worker together. The worker
+alone receives a dedicated restricted credential. The isolated parser
+remains offline. Migration 0042 enforces a single processing-owned
+`SEC_NOTICE_REVIEW` reservation per run, including failed attempts.
+Reserve against the monthly budget before disclosure, disable provider
+retries and preserve content if the reservation or classification fails.
+On deletion detach the ledger owner and retain accounting. Disabling the
+overlay leaves stored v5 decisions readable.
+
+On validated published text only, find inline signals across all three
+categories and collect one preceding and four following blocks without
+crossing a withheld gap. Deduplicate and prioritize direct hits before
+context, with 96 whole blocks and 48,000 serialized bytes at most. Issue
+at most one optional request. Keep content on missing or invalid responses,
+including duplicate, missing or foreign IDs. Retain tables, continued
+paragraphs, protected forecast signals and all text if nothing would remain.
+Only deterministic v4 footer labels survive independently of the model.
+Store the final ordinal labels with the extraction. Recheck source identity
+and ownership after the external step. Never call a model on reader or
+chunk replay. Do not infer labels for a missing snapshot.
 
 ### Packing
 

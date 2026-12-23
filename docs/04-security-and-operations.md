@@ -211,6 +211,7 @@ M1 deployment use **one** additional overlay with the existing M1 configuration:
 | [compose.sec-website.yaml](../compose.sec-website.yaml) | API discovery only. No additional worker network or SEC task. |
 | [compose.sec-pdf.yaml](../compose.sec-pdf.yaml) | API discovery and gated PDF confirmation. Adds worker egress for verified SEC downloads. |
 | [compose.sec-html.yaml](../compose.sec-html.yaml) | Local M1 PDF and SEC HTML import, indexing and archive search. Requires the isolated parser. |
+| [compose.sec-notices.yaml](../compose.sec-notices.yaml) | Opt-in local SEC HTML review. Only the worker gets a dedicated Responses credential. The chat key stays API-only. |
 
 These overlays set the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
 `browse`, `pdf` or `local_html`. The default is `off`. All three require a valid

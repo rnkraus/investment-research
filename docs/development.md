@@ -182,6 +182,42 @@ a text excerpt. Pictures and relationships inferred from table layout are outsid
 this scope. Omit the final overlay and recreate the stack to return to archive-only
 access. HTML citation routes are unavailable while chat access is off.
 
+### Local SEC notice review
+
+Use a distinct owner-managed key restricted to Responses writes for Luna
+in `.secrets/openai_sec_notice_api_key`. The Compose file path override is
+`INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_SECRET_FILE`. Never reuse
+the chat or embedding credential. Keep the existing M1.5 API running for
+the monthly reservation. Run the offline gates from the repository root.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.verify_postgres && .venv/bin/python -m scripts.verify_sec_html_import --offline)
+```
+
+Only with explicit SEC and paid approval, run the following once. The
+disposable worker imports Caterpillar EX-99.1 (0000018230-26-000052,
+sequence 2) and checks search coverage, reader labels and purge. No paid
+embeddings. A technical research entry in the existing local API ledger
+reserves at most USD 0.01 under the evaluation reranking operation.
+Only aggregate usage returns to that ledger. The disposable ledger uses
+the processing-owned operation. Stop on failure and reconcile any missing
+receipt before requesting a new approval.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.verify_sec_html_import --notice-live)
+```
+
+After successful gates and explicit activation approval, drain pending
+imports and start the local stack with migration 0042.
+
+```sh
+INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
+```
+
+New eligible runs can send one bounded public window with filing metadata
+to Luna. The worker charges the shared monthly budget. Omit the final
+overlay to return new runs to v4. Existing snapshots remain unchanged.
+
 ### Retry processing
 
 If a document was saved but the embedding provider rejected the request, correct

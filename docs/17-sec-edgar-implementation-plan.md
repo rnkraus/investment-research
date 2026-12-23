@@ -3075,7 +3075,187 @@ are not provider tokens. The latter require a separate tokenizer measurement.
 Signals and `forecast_check` refer to v4. Missing aggregate counters mean zero.
 Require all 69 originals, no complete loss of a previously publishable document
 and investigation of any forecast flags. Aggregate counts alone cannot prove
-precision or recall. The real-corpus run and runtime gate remain pending.
+precision or recall.
+
+**Offline result.** The approved comparison passed on 69 local SEC HTML
+originals (52 primary documents and 17 exhibits). Three remained review-only.
+Both layouts produced chunks for all 66 publishable documents from the same
+157,310 eligible blocks. No filtered block triggered the forecast check.
+
+| Metric | v3 | v4 |
+| --- | ---: | ---: |
+| Documents with at least one exclusion | 10 | 15 |
+| About blocks excluded | 8 | 8 |
+| Disclaimer blocks excluded | 9 | 13 |
+| Contact blocks excluded | 6 | 8 |
+| Footer blocks excluded | 0 | 4 |
+| Searchable characters | 10,289,610 | 10,287,451 |
+| Whitespace-separated words | 1,562,664 | 1,562,377 |
+| Chunks | 11,840 | 11,842 |
+
+All five additional affected documents were primary filings. Across the
+17 exhibits, the only net increase was two contact blocks. About coverage
+showed no aggregate gain. The broad About signal occurred in 12 documents
+and matched a filtered About block in four. Reviewing the remaining contexts
+would require labeled examples before relaxing the rules. Exclusions can
+split packing runs, so fewer characters did not reduce the chunk count.
+The full runtime gate remains pending.
+
+### 9.2 — Evaluate contextual SEC boilerplate classification
+
+**Status** — Holdout evaluated. v4 remains the default. Local v5 activation
+requires the separate 9.6 acceptance below. No automatic reprocessing.
+
+The heading-only control on 69 local HTML originals found 26 documents.
+Six also had v4 disclaimers, 20 matched only the heading control, and one
+matched only v4. Five documents had a potential forecast after a newly
+matched heading. These are candidate signals, not exclusion decisions.
+
+The first joint Luna experiment used 55 calls for 69 originals. Three
+required parser review and eleven had no signal. It consumed 136,118 input
+and 15,403 output tokens at an estimated USD 0.021337. The experiment
+retained only aggregates. Across documents the results were:
+
+| Category | Signal documents | v4 blocks | Luna blocks | Same label on same block |
+| --- | ---: | ---: | ---: | ---: |
+| About | 32 | 8 | 44 | 8 |
+| Legal disclaimer | 52 | 13 | 191 | 13 |
+| Contacts | 46 | 8 | 76 | 6 |
+
+These are marginal counts. They cannot establish accuracy or identify the
+two individual contact disagreements. A new review can yield different labels.
+
+**Second run and review.** On the same 69 originals, 55 calls used 136,118
+input and 15,389 output tokens (USD 0.021329). There were no omitted keyword
+hits. Three originals still required parser review and eleven had no signal.
+This run proposed 39 About, 183 disclaimer and 73 contact blocks. Of the 29
+positive v4 labels in these categories, the three disagreements were a Netflix
+notice heading and two Salesforce contact headings. Excerpts and results stay
+local. Identical aggregate input size did not produce identical label counts.
+
+Manual spot checks found substantive exclusions even after the initial guards.
+Examples include IREN's changed adjusted EBITDA definition, Amazon's cash flow
+drivers, Netflix's non-GAAP methodology and Texas Instruments' demand risk.
+Keep mixed financial explanations, risk bullets and unrelated context. Require
+a local legal signal for disclaimer proposals and an explicit introduction
+for About. Replay the saved responses without extra model calls.
+
+| Same 66 publishable originals | v4 | Raw Luna | Initial guards | Revised guards |
+| --- | ---: | ---: | ---: | ---: |
+| Excluded blocks across the three categories | 29 | 295 | 215 | 151 |
+| Searchable characters | 10,287,451 | 10,110,742 | 10,179,026 | 10,215,270 |
+| Whitespace word units | 1,562,377 | 1,537,235 | 1,546,990 | 1,552,072 |
+| Chunks | 11,842 | 11,804 | 11,823 | 11,829 |
+
+No publishable document became empty. Revised guards accepted 19 About,
+96 disclaimer and 36 contact blocks. The same sample informed those guards,
+so this is regression evidence only. Keep the release gate closed until an
+independently labeled holdout checks false exclusions and missed sections.
+
+**Metadata prompt decision.** Freeze `sec-notice-meta-v2` and the metadata
+schema in `scripts.verify_sec_notices`. Keep About searchable and visible
+until P3.6. A label is distinct from an exclusion. Existing v4 outputs
+remain unchanged. Replaying the saved metadata responses on the same 69
+originals gave 23 raw About, 149 disclaimer and 82 contact labels. The
+proposed policy excluded zero About, 97 disclaimer and 45 contact blocks
+plus deterministic footer markers. No publishable document became empty.
+This is calibration data, including examples used to improve the prompt.
+
+**Independent evaluation protocol.** Use ten previously unseen issuers
+(MCD, PG, COST, CAT, GE, F, GM, PFE, JNJ and CVX). Take at most one 10-Q
+and one 8-K document per issuer. Inspect up to two recent indexes per form,
+preferring EX-99.1 or EX-99.2 over an 8-K cover. Reject overlapping CIKs,
+accessions within the sample and duplicate original digests. Report
+transfer failures, parser exclusions and missing windows separately.
+
+With separate approvals for live SEC, local retention and paid calls, run
+`python -m scripts.verify_sec_notices --holdout --live` from the backend
+outside CI. Use local images and the existing development API ledger.
+No automatic retries. Never restart a partial run. At most 20 originals,
+one Luna request per candidate document and USD 0.10 across the run
+within the monthly budget. Only send published windows with ticker,
+aliases, filing and document types, published count and typed block IDs.
+The isolated parser has no credentials, network or model client.
+
+Before opening predictions, label the ignored
+`local-docs/sec-9-2-holdout-v2/blind-*.json` windows by block ID. Keep
+mixed content, actual forecasts, issuer-specific risks, About and uncertain
+blocks. Exclude only unambiguous legal notices and administrative contacts.
+Compare with the guarded decisions and v4. Count wrong exclusions and
+missed notices separately. Candidate-window review alone cannot establish
+recall outside the windows. The historical `scripts.score_sec_notices`
+default input is the first 69-document review, not the independent sample.
+
+**Release gate.** Inspect new exclusions, disagreements and sampled kept
+windows against the actual public excerpts, including references in contents
+lists, mixed forecasts and issuer-specific risks. Record false exclusions
+and missed notices separately. Check zero lost publishable documents and
+report truncated candidates. Do not treat agreement with v4 as ground truth.
+Before rollout require a processing-owned, once-per-run reservation and
+deletion-safe recovery, database and reader verification, and explicit
+activation. Keep all older classifiers for immutable replay.
+
+#### Independent evaluation result
+
+Ten new issuers yielded 15 retained originals from 18 attempts. Three 10-Q
+transfers were rejected (GM, Pfizer and JNJ). One PG 8-K required review
+and two documents had no candidates. Twelve calls cost USD 0.004683.
+The review covered 267 candidate-window blocks, with no omitted direct
+hits. The reference contains 22 legal and 13 contact blocks. These labels
+are review judgments within the windows, not a filing-wide recall estimate.
+
+| Policy | Correct legal | Correct contact | Other exclusions |
+| --- | ---: | ---: | --- |
+| v4 | 4 | 0 | 2 About blocks under the prior policy |
+| Metadata prompt before guards | 21 | 13 | 5 additional legal proposals and 4 About labels |
+| v5 with guards | 17 | 13 | None observed |
+
+The guarded policy caught 30 of 35 target blocks (85.7%). It kept Ford
+heading 5168, Pfizer 62 and 63, and Chevron 99 and 544. Compared with v4,
+word count fell from 119,137 to 118,351 and chunk count from 1,050 to
+1,049. No publishable document became empty. Keep the forecast guards.
+
+For reproducibility, the reviewed case numbers and source ordinals are:
+
+- Legal — 2 (1270–1271), 4 (1053), 6 (896–897), 7 (151–152, 169),
+  9 (5168–5169, 5198), 11 (11–12), 12 (62–63, 113), 14 (96–99),
+  15 (543–544).
+- Contact — 5 (36–39), 6 (892–893), 8 (9–14), 15 (530).
+
+### 9.3 — Version the decision
+
+Select v5 only on opt-in for new SEC HTML runs. Bind the metadata prompt,
+Luna model and guards to the layout in ADR-0025. Keep About searchable
+until P3.6. Verify existing profiles through the original mappings.
+
+### 9.4 — Account for the optional call
+
+Use migration 0042 to enforce at most one SEC_NOTICE_REVIEW reservation
+per workspace and processing run. Check the monthly budget before sending
+a public candidate window. Skip empty windows. Verify duplicates, timeouts,
+budget refusal and interrupted processing with synthetic responses.
+
+### 9.5 — Persist and replay
+
+Check the source and claim before disclosure and again before publication.
+Persist decisions with the extraction. Verify that search and the reader
+agree on excluded ordinals, old citations still resolve, deletion detaches
+cost records and replay cannot invoke Luna again.
+
+### 9.6 — Local acceptance and activation
+
+Follow the [development procedure](development.md#local-sec-notice-review).
+Require PostgreSQL tests, offline import, and a separately approved isolated
+Caterpillar 8-K EX-99.1 run with a usage receipt, retained risk text, matching
+reader and chunk coverage and verified purge. Only then enable the overlay
+for future imports. A failed gate leaves activation pending.
+
+The approved isolated Caterpillar run passed with 3,000 published blocks,
+9 additional blocks withheld by the parser, 98 chunks and confirmed purge.
+The probe verified a billed Luna response within USD 0.01, both contact and
+disclaimer labels, retained issuer risk text and matching reader and chunk
+coverage. The withheld count measures parser exclusions only. This run
+did not exercise paid embeddings or activate the local archive overlay.
 
 ## Later work
 
