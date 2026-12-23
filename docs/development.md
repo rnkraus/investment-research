@@ -813,9 +813,19 @@ Parser dependency updates must keep the active processing profiles aligned with 
 parser version. Rebuild the API, worker, and parser together. Existing processing runs retain their
 recorded parser version; do not relabel an older run to bypass a version mismatch.
 
-The package-specific `pypdf` release-age cutoff still applies to the locked `7.0.1` release. The
-November 10 artifacts now meet the standard seven-day age gate. Removing the temporary cutoff
-requires a dependency-maintenance change and lockfile verification.
+The approved `pypdf==7.4.2` exception admits artifacts before 2026-12-20 UTC to address
+the [ASCII85Decode memory limit](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rv89-cpj4-746j)
+as well as the earlier CMap fixes. Retain the seven-day default for other packages.
+Drain queued parsing work before switching versions. Old runs with published chunks can
+retry eligible indexing failures using those chunks. A pending parse bound to an older
+parser cannot run under the new version. Never overwrite the recorded version.
+
+For new PDF pages the adapter separates adjacent digits when the second text run is
+smaller and raised in the same axis-aligned text frame. Apply spacing only if the
+visitor output reproduces the complete plain page text. Count added spaces toward the
+extraction limit before producing page-relative source ranges. This rule cannot identify
+all footnotes, including marks already merged into one run. Exercise it with
+`tests/unit/test_pdf_financial_text.py` during parser upgrades.
 
 See [dependency and container verification](./security-verification.md) for dated results,
 verification methods, and limitations. Detailed open-finding notes stay local and outside version
