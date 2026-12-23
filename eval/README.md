@@ -457,6 +457,47 @@ The PDF viewer checks the excerpt and physical page. Pasted text and SEC
 HTML check the highlighted occurrence. These fixtures do not exercise live
 model generation or activate preview indexing.
 
+### P3.1A.9 Paired offline chunking comparison
+
+After approval for the batch, run this once from the repository root with the
+local Compose PostgreSQL service running and both A.1 recordings available.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_chunking --local-archive)
+```
+
+The [reader](../backend/scripts/pdf_comparison_corpus.py) validates the frozen
+catalogs and retrieves only the 131 recorded document/version pairs in the
+fixed local workspace in a single read-only transaction. It requires current,
+active documents, matching original metadata and published single-block
+chunks. A missing version stops the comparison. Never substitute newer
+versions by title. The recordings identify versions but lack original hashes.
+The comparison fingerprint includes current categories, run IDs and block
+coordinates so edits or reprocessing affect repeatability.
+
+The [comparison](../backend/scripts/compare_pdf_chunking.py) builds two
+in-memory SQLite FTS5 indexes over those same blocks. Both use OR over
+quoted word tokens, BM25 and source order for ties. Report and transcript
+packing use the same category snapshot. Keep pasted text as competition.
+Compare only these two arms, never their absolute scores against historical
+hybrid RRF or reranked contexts.
+
+- Score direct hits for 176 questions and 231 targets at five and ten.
+  All markers of an alternative must match a single member on an eligible
+  page and version. A key such as `2A27.1` identifies catalog 2, case A27,
+  first target. Inspect losses individually before activation.
+- Replay exact citation handles on the bounded direct prefix of up to
+  eight chunks and 24,000 characters. Count reduced catalogs separately.
+  Neighbor expansion, semantic support and answers are outside this run.
+- Numeric marker recall covers targets whose primary markers contain a
+  digit. It cannot certify sign, scale, unit or answer correctness.
+- Report median local search time, projected vector count, UTF-8 input
+  bytes and a byte-based embedding reservation estimate at the configured
+  input price before per-batch rounding. No embeddings are purchased.
+- Activation stays blocked pending production-equivalent retrieval,
+  numeric answer accuracy, unsupported-claim checks, end-to-end latency,
+  actual costs and review of lost evidence. Live tests need separate approval.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per
