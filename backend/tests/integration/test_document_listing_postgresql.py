@@ -594,3 +594,54 @@ def test_document_catalog_api_paginates_statuses_and_hides_foreign_sources(
         assert response.headers["cache-control"] == "private, no-store"
         for private_field in ("workspace_id", "storage_key", "checksum_sha256", "parser_version"):
             assert private_field not in response.text
+
+
+def test_version_filter_uses_active_output_before_pagination(
+    integration_database_engine: Engine,
+) -> None:
+    from investment_research.modules.processing.domain import ProcessingState
+    from tests.integration.test_processing_postgresql import make_lexical_output, make_run
+
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    with transactional_session(sessions) as session:
+        context = add_workspace(session)
+        foreign = add_workspace(session)
+        published = add_document(session, context)
+        missing = add_document(session, context, created_at=CREATED_AT + timedelta(days=1))
+        add_document(session, foreign)
+    active = make_run(context, published.current_version_id, state=ProcessingState.LEXICAL_READY)
+    block, batch, chunk = make_lexical_output(context, active)
+    with transactional_session(sessions) as session:
+        repo = SqlAlchemyProcessingRepository(session)
+        repo.add_run(context, active)
+        session.flush()
+        repo.add_lexical_output(context, [block], batch, [chunk])
+    with transactional_session(sessions) as session:
+        newer = create_captured_processing_run(
+            context=context,
+            document_version_id=published.current_version_id,
+            processing_run_id=uuid4(),
+            created_at=CREATED_AT + timedelta(days=2),
+        )
+        SqlAlchemyProcessingRepository(session).add_run(context, newer)
+    service = make_service(engine)
+    page = service.list_documents(
+        context, DocumentListQuery(version_status="OUTDATED", page_size=1)
+    )
+    (entry,) = page.items
+    assert page.next_cursor is None and entry.document_id == published.id
+    assert entry.processing and entry.processing.processing_run_id == newer.id
+    versions = entry.processing_versions
+    assert versions and versions.active_run_id == active.id and versions.active
+    assert versions.active.parser_version == active.parser_version
+    assert versions.target.embedding_dimensions == 1536
+    assert versions.status == "OUTDATED"
+    assert not service.list_documents(foreign, DocumentListQuery(version_status="OUTDATED")).items
+    (empty,) = service.list_documents(context, DocumentListQuery(version_status="NO_ACTIVE")).items
+    assert empty.document_id == missing.id and empty.processing_versions
+    assert empty.processing_versions.active is None
+    assert all(
+        e.processing_versions is None
+        for e in service.list_documents(context, DocumentListQuery()).items
+    )

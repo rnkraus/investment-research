@@ -178,6 +178,8 @@ def list_documents(
                 published_to=query.published_to,
                 media_type=query.media_type,
                 processing_state=query.processing_state,
+                include_processing_versions=query.include_processing_versions,
+                version_status=query.version_status,
                 source_attribution=query.source_attribution,
                 source_attribution_kind=query.source_attribution_kind,
             ),

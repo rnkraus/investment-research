@@ -903,7 +903,12 @@ def _assemble_api_container(
         source_attribution_writer=PostgresDocumentSourceAttributionWriter(database.session_factory),
         document_category_writer=PostgresDocumentCategoryWriter(database.session_factory),
         list_documents_service=ListDocumentsService(
-            catalog=PostgresDocumentCatalogReader(database.session_factory, include_sec_html=html),
+            catalog=PostgresDocumentCatalogReader(
+                database.session_factory,
+                include_sec_html=html,
+                profile=processing_profile,
+                review_notices=bool(settings.sec and settings.sec.review_notices),
+            ),
         ),
         search_archive_service=SearchArchiveService(
             reader=(MixedArchiveSearchReader if html else PostgresArchiveSearchReader)(

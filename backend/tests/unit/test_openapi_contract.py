@@ -183,6 +183,8 @@ def test_document_catalog_exposes_bounded_pagination_without_workspace_input() -
         "published_to",
         "media_type",
         "processing_state",
+        "include_processing_versions",
+        "version_status",
         "source_attribution",
         "source_attribution_kind",
     }

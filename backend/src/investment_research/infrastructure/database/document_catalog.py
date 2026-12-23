@@ -7,6 +7,10 @@ from uuid import UUID
 from sqlalchemy import and_, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
+from investment_research.infrastructure.database.catalog_versions import (
+    take_versions,
+    with_versions,
+)
 from investment_research.infrastructure.database.document_titles import (
     display_title,
     sec_sidebar_title,
@@ -37,6 +41,10 @@ from investment_research.modules.documents.persistence import (
     publication_date_predicates,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
+    ProcessingProfile,
+)
 from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     latest_processing_run_order,
@@ -47,8 +55,15 @@ class PostgresDocumentCatalogReader:
     """Read one scoped catalog page and its status in a short-lived session."""
 
     def __init__(
-        self, session_factory: Callable[[], Session], *, include_sec_html: bool = False
+        self,
+        session_factory: Callable[[], Session],
+        *,
+        include_sec_html: bool = False,
+        profile: ProcessingProfile = M1_PROCESSING_PROFILE,
+        review_notices: bool = False,
     ) -> None:
+        self._profile = profile
+        self._review_notices = review_notices
         self._media_types = (
             (*OriginalMediaType, "text/html") if include_sec_html else tuple(OriginalMediaType)
         )
@@ -125,6 +140,11 @@ class PostgresDocumentCatalogReader:
             .order_by(DocumentRow.created_at.desc(), DocumentRow.id.desc())
             .limit(query.page_size + 1)
         )
+        versions = query.include_processing_versions or query.version_status is not None
+        if versions:
+            statement = with_versions(
+                statement, self._profile, self._review_notices, query.version_status
+            )
         if query.document_type is not None:
             statement = statement.where(DocumentRow.document_type == query.document_type)
         if query.media_type is not None:
@@ -153,6 +173,8 @@ class PostgresDocumentCatalogReader:
         entries: list[DocumentListEntry] = []
         for row in page_rows:
             values = dict(row)
+            if versions:
+                values["processing_versions"] = take_versions(values)
             values["companies"] = companies.get(values["document_id"], ())
             run_id = values.pop("run_id")
             run_state = values.pop("run_state")

@@ -1638,6 +1638,16 @@
               }
             ]
           },
+          "processing_versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "published_at": {
             "anyOf": [
               {
@@ -3016,6 +3026,103 @@
         ],
         "title": "ProcessingState",
         "type": "string"
+      },
+      "ProcessingVersions": {
+        "additionalProperties": false,
+        "properties": {
+          "chunker_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Chunker Version",
+            "type": "string"
+          },
+          "chunking_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Chunking Config Version",
+            "type": "string"
+          },
+          "dense_index_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Dense Index Config Version",
+            "type": "string"
+          },
+          "embedding_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "embedding_dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dimensions"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "lexical_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Lexical Config Version",
+            "type": "string"
+          },
+          "ocr_version": {
+            "title": "Ocr Version",
+            "type": "null"
+          },
+          "parser_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Parser Config Version",
+            "type": "string"
+          },
+          "parser_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Parser Version",
+            "type": "string"
+          },
+          "table_version": {
+            "title": "Table Version",
+            "type": "null"
+          }
+        },
+        "required": [
+          "parser_version",
+          "parser_config_version",
+          "chunker_version",
+          "chunking_config_version",
+          "embedding_config_version",
+          "embedding_model",
+          "embedding_dimensions",
+          "lexical_config_version",
+          "dense_index_config_version"
+        ],
+        "title": "ProcessingVersions",
+        "type": "object"
       },
       "ProviderOperationKind": {
         "description": "External provider operations attributable to a workspace.",
@@ -5183,6 +5290,102 @@
         "title": "ValidationRule",
         "type": "string"
       },
+      "VersionComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingVersions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
+          },
+          "active_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changed_stages": {
+            "items": {
+              "$ref": "#/components/schemas/VersionStage"
+            },
+            "title": "Changed Stages",
+            "type": "array"
+          },
+          "review_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "protected_sec_review",
+                  "unknown_embedding",
+                  "inconsistent_layout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Reason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VersionStatus"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProcessingVersions"
+          }
+        },
+        "required": [
+          "status",
+          "active_run_id",
+          "active_state",
+          "active",
+          "target",
+          "changed_stages",
+          "review_reason"
+        ],
+        "title": "VersionComparison",
+        "type": "object"
+      },
+      "VersionStage": {
+        "enum": [
+          "parser",
+          "chunking",
+          "embedding",
+          "lexical_index",
+          "dense_index"
+        ],
+        "type": "string"
+      },
+      "VersionStatus": {
+        "enum": [
+          "NO_ACTIVE",
+          "CURRENT",
+          "OUTDATED",
+          "REVIEW_REQUIRED"
+        ],
+        "type": "string"
+      },
       "WarningPassage": {
         "additionalProperties": false,
         "properties": {
@@ -6279,6 +6482,32 @@
                 }
               ],
               "title": "Processing State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_processing_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Processing Versions",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VersionStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version Status"
             }
           },
           {

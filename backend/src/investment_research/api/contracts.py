@@ -38,6 +38,7 @@ from investment_research.modules.documents.publication import PublicationDateBou
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.operations.domain import ResearchUsageSummary
+from investment_research.modules.processing.version_status import VersionStatus
 from investment_research.modules.research.chat_context import ChatContext
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
@@ -161,6 +162,8 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
     document_type: DocumentCategory | None = None
     media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
+    include_processing_versions: bool = False
+    version_status: VersionStatus | None = None
     after_created_at: AwareDatetime | None = None
     after_document_id: UUID | None = None
 

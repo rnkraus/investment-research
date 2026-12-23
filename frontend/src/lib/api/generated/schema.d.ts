@@ -1257,6 +1257,7 @@ export interface components {
             /** Original Url */
             readonly original_url: string | null;
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
+            readonly processing_versions?: components["schemas"]["VersionComparison"] | null;
             /** Published At */
             readonly published_at?: string | null;
             /** Sec Sidebar Title */
@@ -1795,6 +1796,31 @@ export interface components {
          * @enum {string}
          */
         readonly ProcessingState: "CAPTURED" | "PARSING" | "LEXICAL_READY" | "INDEXING" | "SEARCHABLE" | "FAILED";
+        /** ProcessingVersions */
+        readonly ProcessingVersions: {
+            /** Chunker Version */
+            readonly chunker_version: string;
+            /** Chunking Config Version */
+            readonly chunking_config_version: string;
+            /** Dense Index Config Version */
+            readonly dense_index_config_version: string;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /** Embedding Dimensions */
+            readonly embedding_dimensions: number | null;
+            /** Embedding Model */
+            readonly embedding_model: string | null;
+            /** Lexical Config Version */
+            readonly lexical_config_version: string;
+            /** Ocr Version */
+            readonly ocr_version?: null;
+            /** Parser Config Version */
+            readonly parser_config_version: string;
+            /** Parser Version */
+            readonly parser_version: string;
+            /** Table Version */
+            readonly table_version?: null;
+        };
         /**
          * ProviderOperationKind
          * @description External provider operations attributable to a workspace.
@@ -2680,6 +2706,23 @@ export interface components {
          * @enum {string}
          */
         readonly ValidationRule: "WORKSPACE_SCOPE" | "ACTIVE_DOCUMENT_VERSION" | "TEMPORAL_ELIGIBILITY" | "RETRIEVAL_CANDIDATE" | "EXACT_SOURCE_SPAN" | "STATEMENT_SUPPORT" | "COVERAGE";
+        /** VersionComparison */
+        readonly VersionComparison: {
+            readonly active: components["schemas"]["ProcessingVersions"] | null;
+            /** Active Run Id */
+            readonly active_run_id: string | null;
+            readonly active_state: components["schemas"]["ProcessingState"] | null;
+            /** Changed Stages */
+            readonly changed_stages: readonly components["schemas"]["VersionStage"][];
+            /** Review Reason */
+            readonly review_reason: ("protected_sec_review" | "unknown_embedding" | "inconsistent_layout") | null;
+            readonly status: components["schemas"]["VersionStatus"];
+            readonly target: components["schemas"]["ProcessingVersions"];
+        };
+        /** @enum {string} */
+        readonly VersionStage: "parser" | "chunking" | "embedding" | "lexical_index" | "dense_index";
+        /** @enum {string} */
+        readonly VersionStatus: "NO_ACTIVE" | "CURRENT" | "OUTDATED" | "REVIEW_REQUIRED";
         /** WarningPassage */
         readonly WarningPassage: {
             /** Page Number */
@@ -3330,6 +3373,8 @@ export interface operations {
                 readonly document_type?: components["schemas"]["DocumentCategory"] | null;
                 readonly media_type?: components["schemas"]["StoredMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
+                readonly include_processing_versions?: boolean;
+                readonly version_status?: components["schemas"]["VersionStatus"] | null;
                 readonly after_created_at?: string | null;
                 readonly after_document_id?: string | null;
             };
