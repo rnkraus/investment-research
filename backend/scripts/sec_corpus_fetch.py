@@ -83,10 +83,18 @@ EXPANDED = {
 }
 
 
+HOLDOUT = ("MCD", "PG", "COST", "CAT", "GE", "F", "GM", "PFE", "JNJ", "CVX")
+HOLDOUT_FILES = 20
+
+
 def choose(
-    reader: SecMetadataReader, ticker: str, *, expanded: bool = False
+    reader: SecMetadataReader, ticker: str, *, expanded: bool = False, holdout: bool = False
 ) -> tuple[list[SecResolvedDocument], int]:
     number, forms = (EXPANDED if expanded else SAMPLE)[ticker]
+    if holdout:
+        if not expanded or ticker not in HOLDOUT:
+            raise ValueError("Invalid holdout issuer")
+        forms = ("10-Q", "8-K")
     recent = reader.submissions(normalize_cik(number)).recent
     chosen = []
     oversized = 0
@@ -97,6 +105,7 @@ def choose(
             key=lambda f: (f.accession_number == preferred, f.filing_date, f.accession_number),
             reverse=True,
         )
+        cover = None
         for filing in filings[:2]:
             try:
                 documents = reader.filing_documents(filing)
@@ -120,6 +129,14 @@ def choose(
                     oversized += 1
                 else:
                     eligible.append(SecResolvedDocument(filing=filing, document=doc))
+            if (
+                holdout
+                and form == "8-K"
+                and eligible
+                and all(d.document.is_primary for d in eligible)
+            ):
+                cover = cover or eligible[0]
+                continue
             if eligible:
                 # Prefer releases over the short cover, and retain distinct form types.
                 chosen.extend(
@@ -128,6 +145,9 @@ def choose(
                     ]
                 )
                 break
+        else:
+            if cover:
+                chosen.append(cover)
     return chosen, oversized
 
 
@@ -194,7 +214,8 @@ def main() -> None:
         raise SystemExit(2)
     signal.alarm(300)
     command = sys.stdin.buffer.readline(40)
-    expanded = command == b"collect-sec-expanded-v1\n"
+    holdout = command == b"collect-sec-holdout-v2\n"
+    expanded = holdout or command == b"collect-sec-expanded-v1\n"
     large = command == b"collect-sec-annual-v1\n"
     if not large and not expanded and command != b"collect-sec-corpus-v1\n":
         raise SystemExit(2)
@@ -207,9 +228,10 @@ def main() -> None:
             annuals(client, download)
             return
         seen: set[tuple[str, str]] = set()
-        for ticker in EXPANDED if expanded else SAMPLE:
+        limit = HOLDOUT_FILES if holdout else EXPANDED_FILES if expanded else MAX_FILES
+        for ticker in HOLDOUT if holdout else EXPANDED if expanded else SAMPLE:
             with client.operation() as reader:
-                selected, oversized = choose(reader, ticker, expanded=expanded)
+                selected, oversized = choose(reader, ticker, expanded=expanded, holdout=holdout)
             send({"ticker": ticker, "oversized": oversized})
             for target in selected:
                 key = target.filing.accession_number, target.document.filename
@@ -229,7 +251,7 @@ def main() -> None:
                     send({"ticker": ticker, "failure": type(error).__name__})
                 else:
                     send({"ticker": ticker, "target": target.model_dump(mode="json")}, body)
-                if len(seen) >= (EXPANDED_FILES if expanded else MAX_FILES):
+                if len(seen) >= limit:
                     return
 
 

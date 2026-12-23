@@ -142,6 +142,7 @@ def verify(
     expected_status: str | None = None,
     research_position: int | None = None,
     labelled: bool = False,
+    notices: bool = False,
 ) -> Measurement | None:
     measurement = None
     if research_position is not None:
@@ -167,6 +168,11 @@ def verify(
     cik, accession, sequence = (
         ("0001513845", "0001104659-26-126238", 3) if live else (CIK, ACCESSION, 2)
     )
+    form, document_type = "6-K", "EX-99.2"
+    if notices:
+        assert live and sample is None
+        cik, accession, sequence = "0000018230", "0000018230-26-000052", 2
+        form, document_type = "8-K", "EX-99.1"
     with sec.open_sec_redis(container.settings) as redis:
         metadata = Metadata(client, redis=redis)
         if sample is not None:
@@ -177,13 +183,13 @@ def verify(
             (filing,) = (
                 f
                 for f in reader.submissions(cik).recent
-                if f.accession_number == accession and f.form == "6-K" and f.is_selectable
+                if f.accession_number == accession and f.form == form and f.is_selectable
             )
             (doc,) = (
                 d
                 for d in reader.filing_documents(filing)
                 if d.sequence == sequence
-                and d.document_type == "EX-99.2"
+                and d.document_type == document_type
                 and d.is_selectable
                 and d.filename.lower().endswith((".htm", ".html"))
             )
@@ -203,6 +209,7 @@ def verify(
             unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
             max_upload_bytes=MAX_HTML,
             processing_dispatcher=Mock(),
+            review_sec_notices=notices,
         )
         executor = ExecuteSecFilingService(
             PostgresFilingExecution(sessions),
@@ -258,13 +265,13 @@ def verify(
             == artifact.document_version_id
         )
         assert (
-            issuer.cik == cik and issuer.form == "6-K" and issuer.filing_date == filing.filing_date
+            issuer.cik == cik and issuer.form == form and issuer.filing_date == filing.filing_date
         )
         assert (
             source.accession_number == accession
             and source.filename == doc.filename
             and source.sequence == sequence
-            and source.document_type == "EX-99.2"
+            and source.document_type == document_type
         )
         assert source.transfer_sha256 == sha256(
             transfer.raw
@@ -284,7 +291,40 @@ def verify(
                 == transfer.raw[: source.exclusion_start] + transfer.raw[source.exclusion_end :]
             )
     extraction = SecHtmlExtractionService(sessions, storage, parser)
-    result = extraction.extract(context, run)
+    if notices:
+        from dataclasses import replace
+
+        from investment_research.bootstrap import _build_provider_operation_executor
+        from investment_research.infrastructure.generation.sec_notice import (
+            AccountedNoticeReview,
+            create_notice_client,
+        )
+        from investment_research.modules.operations.persistence import ProviderOperationRow
+        from investment_research.settings import _secret_configuration_value
+
+        key_value = _secret_configuration_value("INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY", {})
+        assert key_value
+        executor_service = _build_provider_operation_executor(
+            session_factory=sessions,
+            tracer=container.operation_tracer,
+            monthly_budget_micro_usd=10000,
+        )
+        with closing(create_notice_client(key_value)) as notice_client:
+            extraction = replace(
+                extraction, review=AccountedNoticeReview(notice_client, executor_service)
+            )
+            result = extraction.extract(context, run)
+        with sessions() as db:
+            op = db.scalars(select(ProviderOperationRow)).one()
+            assert op.processing_run_id == run and op.state.value == "SUCCEEDED"
+            print(
+                json.dumps(
+                    {"notice_usage": dict(input_units=op.input_units, output_units=op.output_units)}
+                ),
+                flush=True,
+            )
+    else:
+        result = extraction.extract(context, run)
     assert result == extraction.extract(context, run)
     prepared = extraction.prepare_for_chunking(context, run)
     review = sample is not None and expected_status == "REVIEW_REQUIRED"
@@ -327,6 +367,30 @@ def verify(
                 body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
             )
     chunk_count = 0
+    if notices:
+        from investment_research.infrastructure.evidence.sec_reading import read_page
+
+        assert prepared and prepared.standard_ordinals
+        assert publish_html_chunks(extraction, context, run)
+        with sessions() as db:
+            staged = db.scalars(select(SecHtmlExtractionRow)).one()
+            stored_chunks = db.scalars(select(ChunkRow)).all()
+            chunk_count = len(stored_chunks)
+            visible = {
+                b.id
+                for segment in prepared.segments
+                for item in segment
+                if (b := item.block).ordinal not in prepared.standard_ordinals
+            }
+            assert visible == set(db.scalars(select(ChunkSourceRangeRow.structure_block_id)))
+            page = read_page(db, staged, result, 0)
+            marked = set(page.standard_ordinals)
+            for n in range(1, page.pages):
+                marked.update(read_page(db, staged, result, n).standard_ordinals)
+            assert marked == prepared.standard_ordinals
+            assert any(entry["section_v5"] == "contact" for entry in staged.block_manifest)
+            assert any(entry["section_v5"] == "disclaimer" for entry in staged.block_manifest)
+            assert any("Caterpillar\u2019s actual results" in chunk.text for chunk in stored_chunks)
     if not live:
         batch = publish_html_chunks(extraction, context, run)
         assert (batch is None) == review
@@ -483,6 +547,7 @@ def replay_corpus(
 
 def main() -> None:
     if not __debug__ or sys.argv[1:] not in (
+        ["--notice-live"],
         ["--live"],
         ["--offline"],
         ["--corpus"],
@@ -498,9 +563,9 @@ def main() -> None:
     with closing(build_worker_container(settings)) as container:
         if sys.argv[1] == "--corpus" or research:
             replay_corpus(container, research=research, labelled=sys.argv[1] == "--references")
-        elif sys.argv[1] == "--live":
+        elif sys.argv[1] in ("--live", "--notice-live"):
             assert not os.environ.get("CI")
-            verify(container, True)
+            verify(container, True, notices=sys.argv[1] == "--notice-live")
         else:
             fixture = Exhibit(SYNTHETIC)
             with patch.object(sec, "HTTPSConnection", fixture.connection):

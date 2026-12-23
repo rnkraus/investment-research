@@ -173,6 +173,8 @@ def test_quality_checks_all_blocks_and_separates_signals_from_exclusions() -> No
     assert flags["about_matched"] == flags["about_filtered"] == 1
     assert flags["disclaimer_early"] == flags["disclaimer_tail"] == 1
     assert flags["contact_table"] == 1
+    assert flags["notice_exact_only"] == flags["heading_1"] == 1
+    assert flags["notice_new_heading"] == flags["notice_next_forecast"] == 1
     assert "forecast_check" not in flags
     assert b"Example" not in child.stdout
 
@@ -226,6 +228,31 @@ def test_quality_compares_same_blocks_and_reports_only_css_categories() -> None:
     assert diff["v4_characters"] == 4 < diff["v3_characters"]
     assert diff["v4_words"] == 1 and diff["footer_v4_blocks"] == 1
     assert diff["disclaimer_v4_blocks"] == 2 and diff["about_v4_blocks"] == 1
+    assert diff["notice_v4_only"] == 1
+    headings = metrics(
+        b"<p>News</p>"
+        + b"".join(
+            f"<p>{title.upper()}</p><p>Actual results may differ.</p>".encode()
+            for title in corpus.NOTICE_HEADINGS
+        )
+    )
+    assert headings["notice_both"] == headings["notice_same_block"] == 1
+    assert "notice_new_heading" not in headings
+    assert all(headings[f"heading_{i}"] == 1 for i in range(1, 9))
+    mention = metrics(b"<p>See Forward-Looking Statements.</p><p>Safe Harbor Statement:</p>")
+    assert mention["notice_v4_only"] == 1
+    assert not any(key.startswith("heading_") for key in mention)
     review = metrics(b'<p style="filter:blur(2px)">Sensitive</p>')
     assert review["css_filter"] == review["review_only"] == 1
     assert review["published"] == review["affected_v3"] == 0
+
+
+def test_holdout_rejects_calibration_issuer_and_bounds_transfers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(corpus, "HOLDOUT_DIRECTORY", tmp_path)
+    with pytest.raises(ValueError, match="Unexpected issuer"):
+        corpus.collect(tmp_path, frame(1))
+    failed = b'{"ticker":"CAT","failure":"SecAccessError"}\n'
+    with pytest.raises(ValueError, match="budget exceeded"):
+        corpus.collect(tmp_path, failed * 21)

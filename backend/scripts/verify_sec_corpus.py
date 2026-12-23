@@ -23,6 +23,8 @@ from scripts.sec_corpus_fetch import (
     ANNUALS,
     EXPANDED,
     EXPANDED_FILES,
+    HOLDOUT,
+    HOLDOUT_FILES,
     LARGE_LIMIT,
     MAX_FILES,
     SAMPLE,
@@ -44,6 +46,7 @@ COMPOSE = [
 
 DIRECTORY = ROOT / "tmp" / "sec-test-corpus"
 EXPANDED_DIRECTORY = ROOT / "tmp" / "sec-test-corpus-expanded"
+HOLDOUT_DIRECTORY = ROOT / "tmp" / "sec-holdout-v2"
 PARSER_IMAGE = "investment-research-backend-parser:local"
 CHILD = """
 import json,signal,sys
@@ -126,9 +129,22 @@ print(json.dumps(dict(published=len(blocks),about=counts["about"],
 """
 )
 
+# Exact standalone block experiment. No heading tag or surrounding text required.
+NOTICE_HEADINGS = (
+    "forward-looking statements",
+    "forward looking statements",
+    "forward-looking information",
+    "cautionary statement regarding forward-looking statements",
+    "special note about forward-looking statements",
+    "safe harbor statement",
+    "safe harbour statement",
+    "cautionary statements",
+)
+
 # High-recall signals, independent of production labels. Counts are by document.
 QUALITY_CHILD = (
     SECTION_BASE
+    + f"headings = {NOTICE_HEADINGS!r}\n"
     + r"""
 import re
 signals = {
@@ -191,8 +207,22 @@ if flags["review_only"]:
         flags["css_" + reason] = 1
     for reason in result.diagnostics.warnings:
         flags["review_" + reason] = 1
+exact = {b.ordinal for b in blocks if b.text.casefold() in headings}
+v4 = {n for n, label in sections.items() if label == "disclaimer"}
+if exact or v4:
+    comparison = "both" if exact and v4 else "exact_only" if exact else "v4_only"
+    flags["notice_" + comparison] = 1
+    if exact & v4:
+        flags["notice_same_block"] = 1
+    if exact - v4:
+        flags["notice_new_heading"] = 1
 for i,b in enumerate(blocks):
     text = b.text.casefold()
+    if b.ordinal in exact:
+        flags["heading_" + str(headings.index(text) + 1)] = 1
+        if (b.ordinal not in v4 and i+1 < len(blocks) and blocks[i+1].ordinal == b.ordinal+1
+                and forecast.search(blocks[i+1].text.casefold())):
+            flags["notice_next_forecast"] = 1
     label = sections.get(b.ordinal)
     if label:
         flags[label+"_filtered"] = 1
@@ -358,6 +388,7 @@ def inspect_html(
     size: int,
     *,
     layout: bool = False,
+    notice_ticker: str | None = None,
     sections: bool = False,
     quality: bool = False,
     review: bool = False,
@@ -367,6 +398,12 @@ def inspect_html(
     suggestions: str | None = None,
 ) -> dict[str, Any]:
     """Layout mode accepts retained originals and emits only block metadata."""
+    if notice_ticker is not None:
+        from scripts.verify_sec_notices import code
+
+        notice_code = code(notice_ticker)
+    else:
+        notice_code = None
     proc = subprocess.run(
         [
             "docker",
@@ -397,7 +434,9 @@ def inspect_html(
             "investment-research-sec-311-check:local" if recheck_six else PARSER_IMAGE,
             "-B",
             "-c",
-            RECHECK_CHILD
+            notice_code
+            if notice_code
+            else RECHECK_CHILD
             if recheck_six
             else Path(__file__).with_name("sec_review_child.py").read_text()
             if review
@@ -419,7 +458,7 @@ def inspect_html(
         timeout=35,
         check=True,
     )
-    if len(proc.stdout) > (1_500_000 if layout else 8192):
+    if len(proc.stdout) > (1_500_000 if layout or notice_code else 8192):
         raise ValueError("Invalid parser response")
     first, _, extra = proc.stdout.partition(b"\n")
     report: dict[str, Any] = json.loads(first)
@@ -487,7 +526,8 @@ def location(ticker: str, target: SecResolvedDocument, *, expanded: bool = False
 
 
 def collect(directory: Path, frames: bytes) -> None:
-    expanded = directory == EXPANDED_DIRECTORY
+    holdout = directory == HOLDOUT_DIRECTORY
+    expanded = holdout or directory == EXPANDED_DIRECTORY
     stream = BytesIO(frames)
     entries: list[dict[str, Any]] = []
     seen = set()
@@ -507,12 +547,14 @@ def collect(directory: Path, frames: bytes) -> None:
             )
             raise RuntimeError("SEC transfer stopped")
         ticker = header["ticker"]
-        if ticker not in (EXPANDED if expanded else SAMPLE):
+        if ticker not in (HOLDOUT if holdout else EXPANDED if expanded else SAMPLE):
             raise ValueError("Unexpected issuer")
         if "oversized" in header:
             oversized += header["oversized"]
             continue
-        if len(entries) >= (EXPANDED_FILES if expanded else MAX_FILES):
+        if len(entries) >= (
+            HOLDOUT_FILES if holdout else EXPANDED_FILES if expanded else MAX_FILES
+        ):
             raise ValueError("Document budget exceeded")
         if "failure" in header:
             entries.append({"ticker": ticker, "status": "TRANSFER_FAILED"})
@@ -559,7 +601,8 @@ def save_manifest(directory: Path, report: dict[str, Any]) -> None:
 
 def verify(directory: Path) -> None:
     entries = json.loads((directory / "manifest.json").read_bytes())["entries"]
-    expanded = directory == EXPANDED_DIRECTORY
+    holdout = directory == HOLDOUT_DIRECTORY
+    expanded = holdout or directory == EXPANDED_DIRECTORY
     accessions = set()
     paths = set()
     success = 0
@@ -603,7 +646,14 @@ def verify(directory: Path) -> None:
             raise ValueError("Invalid original")
         success += entry["status"] in ("SUCCESS", "SUCCESS_WITH_WARNINGS")
     print(json.dumps(dict(attempts=len(entries), originals=len(paths), extracted=success)))
-    if expanded:
+    if holdout:
+        if (
+            not paths
+            or len(entries) > HOLDOUT_FILES
+            or any(e["ticker"] not in HOLDOUT for e in entries)
+        ):
+            raise RuntimeError("Invalid holdout")
+    elif expanded:
         if (
             len(entries) != EXPANDED_FILES
             or not paths
@@ -635,12 +685,19 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
         }
         | {
             "forecast_check",
+            "notice_both",
+            "notice_exact_only",
+            "notice_v4_only",
+            "notice_same_block",
+            "notice_new_heading",
+            "notice_next_forecast",
             "review_only",
             "affected_v2",
             "affected_v3",
             "affected_v4",
             "footer_filtered",
         }
+        | {f"heading_{i}" for i in range(1, len(NOTICE_HEADINGS) + 1)}
         | {"css_" + key for key in CSS_REASONS}
         | {"review_" + key for key in WARNINGS}
     )
