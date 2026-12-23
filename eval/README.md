@@ -395,6 +395,27 @@ to include both synthetic round trips in the PostgreSQL suite. They check
 identical paragraphs, second-block references, separator rejection,
 workspace isolation and preservation of the active set.
 
+### P3.1A.4 Document-aware preview
+
+The project owner confirmed the P3.1A.3 PostgreSQL suite passed on the
+previous preview. The v2 comparison uses the current archive category to
+choose a report or transcript configuration. Record the category with each
+comparison because it is editable. Production profiles remain unchanged.
+
+- Each physical PDF page starts a segment, including pages in slide decks.
+  No visual slide detection or image interpretation is attempted.
+- Recognized standalone report headings start a segment. Runs of labeled
+  numeric PDF rows stay separate from prose. A scale declaration in the
+  opening block can stay with immediately following rows. These hints
+  establish neither column meaning nor a financial fact.
+- Only transcripts use speaker boundaries. Keep a question with the first
+  recognized reply where page and packing limits permit. Explicit Q/A
+  labels still work outside the bounded speaker detectors. Preserve blocks
+  containing multiple labels as separate, unsplit units.
+- The target remains 2,000 characters and at most 64 blocks. A longer
+  canonical block stands alone. All separators are outside evidence ranges.
+  These synthetic grouping checks do not measure retrieval gains.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per

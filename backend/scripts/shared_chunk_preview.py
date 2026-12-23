@@ -23,12 +23,16 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.evidence.contracts import BoundCandidate, BoundMember
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.processing.chunk_layout import LayoutBlock, pack_segments
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
 from investment_research.modules.processing.persistence import (
     ChunkSetRow,
     ProcessingRunRow,
     StructureBlockRow,
+)
+from investment_research.modules.processing.preview_layout import (
+    PREVIEW_CHUNKER,
+    build_preview_layout,
+    preview_config,
 )
 from investment_research.modules.research.contracts import CanonicalCandidateSource
 
@@ -41,7 +45,12 @@ def preview_members(
     with sessions() as db:
         db.connection(execution_options={"isolation_level": "REPEATABLE READ"})
         active = db.execute(
-            select(ChunkSetRow, DocumentRow.id, OriginalArtifactRow.media_type).where(
+            select(
+                ChunkSetRow,
+                DocumentRow.id,
+                OriginalArtifactRow.media_type,
+                DocumentRow.document_type,
+            ).where(
                 ChunkSetRow.id == active_set_id,
                 ChunkSetRow.workspace_id == scope,
                 ChunkSetRow.is_active.is_(True),
@@ -67,7 +76,7 @@ def preview_members(
         ).one_or_none()
         if active is None:
             raise LayoutMismatchError
-        old, document_id, media = active
+        old, document_id, media, document_type = active
         locator = (
             SourceLocatorKind.PDF_PAGE
             if media == OriginalMediaType.PDF
@@ -85,14 +94,14 @@ def preview_members(
                 .order_by(StructureBlockRow.ordinal)
             )
         )
-        plans = pack_segments((tuple(LayoutBlock(b) for b in blocks),), locator=locator)
+        plans = build_preview_layout(blocks, locator=locator, document_type=document_type)
         batch = ChunkSetRow(
             id=uuid4(),
             workspace_id=scope,
             processing_run_id=old.processing_run_id,
             document_version_id=old.document_version_id,
-            chunker_version="shared-blocks-preview-v1",
-            chunking_config_version="shared-2000-64-preview-v1",
+            chunker_version=PREVIEW_CHUNKER,
+            chunking_config_version=preview_config(document_type),
             lexical_config_version=old.lexical_config_version,
             is_active=False,
             created_at=datetime.now(UTC),

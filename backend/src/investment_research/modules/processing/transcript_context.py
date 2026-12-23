@@ -15,7 +15,7 @@ from investment_research.modules.processing.transcript_exchanges import (
 from investment_research.modules.processing.transcript_qa import find_factset_transcript_exchanges
 
 TRANSCRIPT_CONTEXT_BLOCK_LIMIT = 512
-_TRANSCRIPT_CONTEXT_CHARACTER_LIMIT = 250_000
+TRANSCRIPT_CONTEXT_CHARACTER_LIMIT = 250_000
 _SPEAKER_LABEL_LIMIT = 256
 _QUESTION_EXCERPT_LIMIT = 320
 
@@ -59,7 +59,7 @@ def build_transcript_source_context(
     if (
         not blocks
         or len(blocks) > TRANSCRIPT_CONTEXT_BLOCK_LIMIT
-        or (sum(len(block.text) for block in blocks) > _TRANSCRIPT_CONTEXT_CHARACTER_LIMIT)
+        or (sum(len(block.text) for block in blocks) > TRANSCRIPT_CONTEXT_CHARACTER_LIMIT)
     ):
         return {}
     ordinals = {block.ordinal for block in blocks}
