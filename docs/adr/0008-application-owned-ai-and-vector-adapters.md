@@ -110,7 +110,7 @@ The following rules are binding:
 - Credentials reach only the required process and never browser code, queue payloads, parser input,
   fixtures, logs, traces, or committed environment files.
 
-The approved package baselines are `pinecone` 10.0.0, `openai` 3.14.1 or a later compatible 3.x,
+The approved package baselines are `pinecone` 11.1.0, `openai` 3.14.1 or a later compatible 3.x,
 and `opentelemetry-api` plus `opentelemetry-sdk` 1.44.0 or a later compatible 1.x. Exact versions are
 locked in `backend/uv.lock` only after another release-age, provenance, Python 3.14, license,
 transitive-dependency, and vulnerability check.
@@ -125,6 +125,13 @@ provenance, Apache-2.0 licensing, CPython 3.14.7 import, dependency resolution, 
 the vulnerability audit passed. Remove the package-specific cutoff and relock under the normal
 policy no earlier than 2026-09-22 23:14 UTC. This exception is not precedent for later releases or
 other packages.
+
+On 2026-12-23 the owner approved the pinned [Pinecone 11.1.0 release](https://github.com/pinecone-io/python-sdk/releases/tag/v11.1.0)
+to remove the vulnerable transitive `orjson` dependency. The SDK now uses
+`msgspec` for JSON encoding. Limit the release-age exception to Pinecone
+artifacts published before 2026-12-19 UTC and retain the seven-day default.
+Verify API version `2026-10` on the offline reranking transport and keep the
+existing gRPC deadlines, TLS and application-owned retry policy.
 
 Pinecone 10.0.0 was locked on 2026-09-18 after its release-age, PyPI Trusted Publishing
 provenance, Apache-2.0 license, CPython 3.14 import, ARM64 wheel availability, transitive dependency,
