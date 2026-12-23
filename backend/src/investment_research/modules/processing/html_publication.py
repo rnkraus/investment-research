@@ -9,14 +9,10 @@ from investment_research.modules.processing.contracts import M1_MAX_BLOCK_CHARAC
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.sec.html_extraction import ExtractBlock, ExtractDiagnostics
 
+from .chunk_layout import LayoutBlock
 from .html_sections import REVIEW_KEYS, V4_KEY, excludes_section, section_key
 
-
-@dataclass(frozen=True, slots=True)
-class PublishedHtmlBlock:
-    block: StructureBlock = field(repr=False)
-    cell: tuple[int, int, int] | None
-    continues_paragraph: bool
+PublishedHtmlBlock = LayoutBlock
 
 
 @dataclass(frozen=True, slots=True)
