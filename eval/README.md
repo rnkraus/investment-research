@@ -353,6 +353,33 @@ Paths are repository-relative under `outputs/`. For a changed archive, collect b
 on the same new corpus. Keep models, filters and settings fixed except for the tested variable.
 The existing paired comparison rejects differences in corpus, catalog, selection keys or stage.
 
+### P3.1A.1 PDF retrieval baseline
+
+The same command reports questions whose targets and all alternatives use
+page numbers and text markers without pinned chunk IDs. This uses page
+anchors as the PDF proxy in the December 3 recordings. It filters questions
+only, leaving competing archive sources and ranks intact. Of 200 questions,
+19 insufficient-evidence controls and five answerable questions without
+exclusively page-based anchors remain outside this subset.
+
+| Recorded stage | Target recall | Questions with all targets | MRR |
+| --- | --- | --- | --- |
+| RRF @5 | 168/231 (72.73%) | 131/176 | 0.5567 |
+| RRF @10 | 186/231 (80.52%) | 146/176 | 0.5663 |
+| Final @5 | 191/231 (82.68%) | 146/176 | 0.6166 |
+| Final @8 | 212/231 (91.77%) | 161/176 | 0.6213 |
+
+Count each target once at its best matching rank. MRR averages the reciprocal
+rank of the first matching target per question, with zero for misses. Final
+context stops at eight. Seven missed targets had a neighboring page in the
+final selection. Recorded median latency was 5,613 ms.
+
+These historical results cannot establish current production performance,
+citation fidelity or numeric accuracy. Before changing defaults, compare
+both chunkers on identical document versions and questions with the same
+retrieval settings. Review lost targets individually and measure the remaining
+[P3.1A quality criteria](../docs/16-product-roadmap.md#phase-3) separately.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per

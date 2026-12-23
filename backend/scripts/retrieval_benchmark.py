@@ -40,6 +40,9 @@ class Result:
     chunks: int
     characters: int
     elapsed_ms: int
+    page_anchored: bool
+    final_ranks: tuple[int | None, ...]
+    rrf_ranks: tuple[int | None, ...]
 
     @property
     def adjacent_misses(self) -> frozenset[str]:
@@ -91,6 +94,14 @@ def score(case: Case, row: RecordedSelection, elapsed_ms: int) -> Result:
         chunks=len(row.selected),
         characters=characters,
         elapsed_ms=elapsed_ms,
+        page_anchored=bool(ranks)
+        and all(
+            locator.chunk_id is None and locator.pages and None not in locator.pages
+            for target in case.context_targets
+            for locator in target.passages
+        ),
+        final_ranks=tuple(min(hits, default=None) for hits in ranks.values()),
+        rrf_ranks=tuple(min(stages[key].get("rrf", ()), default=None) for key in ranks),
     )
 
 
@@ -141,10 +152,39 @@ def report(label: str, rows: list[Result]) -> None:
     )
 
 
+def rank_summary(rows: list[tuple[int | None, ...]], cutoff: int) -> str:
+    """Micro recall over targets and first relevant hit per question, including misses."""
+    if not rows or any(not row for row in rows):
+        raise ValueError("expected answerable cases with targets")
+    hits = complete = total = 0
+    reciprocal = 0.0
+    for row in rows:
+        found = [rank for rank in row if rank is not None and rank <= cutoff]
+        hits += len(found)
+        total += len(row)
+        complete += len(found) == len(row)
+        if found:
+            reciprocal += 1 / min(found)
+    return (
+        f"@{cutoff} recall={hits}/{total} ({hits / total:.2%}) "
+        f"complete={complete}/{len(rows)} MRR={reciprocal / len(rows):.4f}"
+    )
+
+
+def report_pdf(results: dict[str, Result]) -> None:
+    eligible = [r for r in results.values() if r.page_anchored]
+    report("Page-anchored PDF questions", eligible)
+    for cutoff in (5, 10):
+        print("RRF", rank_summary([r.rrf_ranks for r in eligible], cutoff))
+    for cutoff in (5, 8):
+        print("Final", rank_summary([r.final_ranks for r in eligible], cutoff))
+
+
 def summarize(pair: tuple[SavedRun, SavedRun]) -> dict[str, Result]:
     rows = measure(pair)
     print("Group | n | Complete | RRF | Preflight | Final | Adjacent | Chunks | Chars | ms")
     report("All", list(rows.values()))
+    report_pdf(rows)
     for i, run in enumerate(pair, 1):
         report(f"Catalog {i}", [r for key, r in rows.items() if key.startswith(str(i))])
         usage = run.manifest.provider_usage

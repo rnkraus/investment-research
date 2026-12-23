@@ -5,7 +5,7 @@ from uuid import UUID
 import pytest
 
 from scripts.portfolio_snapshots import RecordedPassage, RecordedSelection
-from scripts.retrieval_benchmark import GROUPS, score
+from scripts.retrieval_benchmark import GROUPS, rank_summary, score
 from scripts.score_portfolio_retrieval import Case, EvidencePassage, Target
 
 CASE = Case(
@@ -78,3 +78,24 @@ def test_reject_oversized_or_intermediate_or_unmeasured_context() -> None:
     ):
         with pytest.raises(ValueError):
             score(CASE, row, 5)
+
+
+def test_page_cohort_uses_first_hit_and_rejects_unstable_alternatives() -> None:
+    row = selection(1, 2, 2, text="new capacity")
+    result = score(CASE, row, 5)
+    assert result.page_anchored and result.final_ranks == (2,) and result.rrf_ranks == (12,)
+    for alternative in (
+        EvidencePassage(source="letter", pages=(None,), markers=("expansion",)),
+        EvidencePassage(source="letter", chunk_id=UUID(int=42)),
+    ):
+        target = CASE.context_targets[0].model_copy(update={"alternatives": (alternative,)})
+        case = CASE.model_copy(update={"context_targets": (target,)})
+        assert not score(case, row, 5).page_anchored
+
+
+def test_rank_summary_counts_all_targets_but_only_first_hit_for_mrr() -> None:
+    assert rank_summary([(5, 2), (6,), (None, 4)], 5) == (
+        "@5 recall=3/5 (60.00%) complete=1/3 MRR=0.2500"
+    )
+    with pytest.raises(ValueError):
+        rank_summary([], 5)
