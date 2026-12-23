@@ -60,6 +60,34 @@ class MemberCatalog:
         )
 
 
+def _validate_mapping(candidate: BoundCandidate) -> None:
+    """Require one lossless, ordered mapping before issuing any handles."""
+    source = candidate.source
+    if not candidate.members:
+        raise CitableUnitError("empty source mapping")
+    first = candidate.members[0].block
+    if first.id != source.structure_block_id:
+        raise CitableUnitError("wrong source anchor")
+    end = 0
+    for ordinal, member in enumerate(candidate.members):
+        block = member.block
+        if (
+            block.processing_run_id != first.processing_run_id
+            or block.ordinal != first.ordinal + ordinal
+            or block.source_locator_kind != source.source_locator_kind
+            or block.page_number != source.page_number
+            or member.start != end + int(ordinal > 0)
+        ):
+            raise CitableUnitError("invalid source mapping")
+        if ordinal and source.text[end : member.start] not in (" ", "\n", "\t"):
+            raise CitableUnitError("invalid source separator")
+        end = member.start + len(block.text)
+        if source.text[member.start : end] != block.text:
+            raise CitableUnitError("changed source block")
+    if end != len(source.text):
+        raise CitableUnitError("incomplete source mapping")
+
+
 def build_member_catalog(
     workspace_id: UUID,
     request_id: UUID,
@@ -72,9 +100,12 @@ def build_member_catalog(
         or sum(len(c.source.text) for c in candidates) > M1_CONTEXT_CHARACTER_LIMIT
     ):
         raise CitableUnitLimitError("mixed citation context exceeds limits")
+    if len({c.source.retrieval_candidate_id for c in candidates}) != len(candidates):
+        raise CitableUnitError("duplicate candidate identity")
     units: list[MemberUnit] = []
     seen: set[UUID] = set()
     for i, candidate in enumerate(candidates):
+        _validate_mapping(candidate)
         source = candidate.source
         pending: list[MemberUnit] = []
         for ordinal, member in enumerate(candidate.members):

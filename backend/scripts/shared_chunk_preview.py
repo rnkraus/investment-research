@@ -36,6 +36,10 @@ from investment_research.modules.processing.preview_layout import (
     preview_config,
 )
 from investment_research.modules.research.contracts import CanonicalCandidateSource
+from investment_research.modules.research.member_citations import (
+    MemberCatalog,
+    build_member_catalog,
+)
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
     M1_CONTEXT_CHUNK_LIMIT,
@@ -49,6 +53,12 @@ PREVIEW_SELECTOR = "shared-context-preview-v1"
 class PreviewSelection:
     direct: tuple[BoundCandidate, ...] = field(repr=False)
     context: tuple[BoundCandidate, ...] = field(repr=False)
+
+    def citation_catalog(
+        self, context: WorkspaceContext, request_id: UUID, run_id: UUID
+    ) -> MemberCatalog:
+        """Only direct hits can issue handles. Neighboring turns are context only."""
+        return build_member_catalog(context.workspace_id, request_id, run_id, self.direct)
 
 
 @dataclass(frozen=True, slots=True)

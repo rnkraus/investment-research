@@ -436,6 +436,27 @@ Keep original passage and page coordinates. The question can clarify an
 answer but cannot substantiate facts asserted in the answer. No extra text
 is embedded or inserted into a source block.
 
+### P3.1A.6 Exact citation replay
+
+Call `PreviewSelection.citation_catalog` with the trusted workspace, request
+and retrieval run. Only direct hits receive handles. Before issuing handles
+the shared catalog checks complete, ordered block coverage, the first anchor,
+run, locator, page, exact slices and permitted separators. SEC manifest
+verification still determines the precise separator. These checks complement
+the existing eligibility checks for current and retained sources.
+
+The synthetic backend cases replay the second of two identical Unicode
+passages in PDF, pasted text and SEC HTML. Run the three mocked viewer
+checks against a local test frontend from the repository root:
+
+```sh
+pnpm --dir frontend test:browser -g 'pasted citation highlights|adjacent citations stay compact|SEC saved and temporary citations'
+```
+
+The PDF viewer checks the excerpt and physical page. Pasted text and SEC
+HTML check the highlighted occurrence. These fixtures do not exercise live
+model generation or activate preview indexing.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per
