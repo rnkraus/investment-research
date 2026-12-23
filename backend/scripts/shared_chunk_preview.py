@@ -1,5 +1,6 @@
 """Offline comparison of an active PDF/text layout with a rollback-only candidate."""
 
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -31,15 +32,63 @@ from investment_research.modules.processing.persistence import (
 )
 from investment_research.modules.processing.preview_layout import (
     PREVIEW_CHUNKER,
-    build_preview_layout,
+    plan_preview,
     preview_config,
 )
 from investment_research.modules.research.contracts import CanonicalCandidateSource
+from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    M1_CONTEXT_CHUNK_LIMIT,
+)
+from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_ANCHOR_LIMIT
+
+PREVIEW_SELECTOR = "shared-context-preview-v1"
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewSelection:
+    direct: tuple[BoundCandidate, ...] = field(repr=False)
+    context: tuple[BoundCandidate, ...] = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class PreviewDocument:
+    candidates: tuple[BoundCandidate, ...] = field(repr=False)
+    neighbors: tuple[tuple[int, ...], ...]
+
+    def select(self, hits: tuple[UUID, ...]) -> PreviewSelection:
+        """Expand only ranked IDs from this detached snapshot. Never evict direct hits."""
+        index = {c.source.chunk_id: i for i, c in enumerate(self.candidates)}
+        seen = set(hits)
+        if len(hits) > M1_CONTEXT_CHUNK_LIMIT or len(seen) != len(hits) or not seen.issubset(index):
+            raise ValueError("invalid preview hits")
+        direct = tuple(self.candidates[index[key]] for key in hits)
+        remaining = M1_CONTEXT_CHARACTER_LIMIT - sum(len(c.source.text) for c in direct)
+        if remaining < 0:
+            raise ValueError("direct hits exceed preview budget")
+        extra: list[BoundCandidate] = []
+        for key in hits[:TEXT_NEIGHBOR_ANCHOR_LIMIT]:
+            for ordinal in self.neighbors[index[key]]:
+                if len(seen) >= M1_CONTEXT_CHUNK_LIMIT or len(extra) == 2:
+                    break
+                candidate = self.candidates[ordinal]
+                if candidate.source.chunk_id in seen or len(candidate.source.text) > remaining:
+                    continue
+                extra.append(candidate)
+                remaining -= len(candidate.source.text)
+                seen.add(candidate.source.chunk_id)
+        return PreviewSelection(direct, tuple(extra))
 
 
 def preview_members(
     sessions: SessionFactory, context: WorkspaceContext, active_set_id: UUID
 ) -> tuple[BoundCandidate, ...]:
+    return preview_document(sessions, context, active_set_id).candidates
+
+
+def preview_document(
+    sessions: SessionFactory, context: WorkspaceContext, active_set_id: UUID
+) -> PreviewDocument:
     """Return detached comparison inputs with synthetic candidate IDs, never live evidence."""
     scope = context.workspace_id
     with sessions() as db:
@@ -94,7 +143,8 @@ def preview_members(
                 .order_by(StructureBlockRow.ordinal)
             )
         )
-        plans = build_preview_layout(blocks, locator=locator, document_type=document_type)
+        layout = plan_preview(blocks, locator=locator, document_type=document_type)
+        plans = layout.chunks
         batch = ChunkSetRow(
             id=uuid4(),
             workspace_id=scope,
@@ -128,4 +178,4 @@ def preview_members(
             )
             result.append(BoundCandidate(source, members))
         db.rollback()
-        return tuple(result)
+        return PreviewDocument(tuple(result), layout.neighbors)

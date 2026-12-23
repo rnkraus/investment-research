@@ -416,6 +416,26 @@ comparison because it is editable. Production profiles remain unchanged.
   canonical block stands alone. All separators are outside evidence ranges.
   These synthetic grouping checks do not measure retrieval gains.
 
+### P3.1A.5 Context across preview chunks
+
+Use `preview_document` in the offline comparison and pass ranked chunk IDs
+from that same snapshot to `select`. Record `shared-context-preview-v1`
+separately from the unchanged v2 packing profile. Score direct hits separately
+from added context. The caller supplies the ranking. Preview IDs expire
+with the comparison and must never be reused across runs.
+
+Within one document, consider the first four direct hits in order. Prefer
+the paired question or first reply for each hit, then immediate neighbors
+within the same packing segment. Only a detected transcript exchange can
+bridge consecutive physical pages, with the reply beginning in the first
+block on the next page. Never follow links recursively. Retain at most two
+additional chunks within eight total chunks and 24,000 characters, without
+displacing a direct hit. A full direct selection has no room for expansion.
+
+Keep original passage and page coordinates. The question can clarify an
+answer but cannot substantiate facts asserted in the answer. No extra text
+is embedded or inserted into a source block.
+
 ### Frozen baseline, scored December 14, 2026
 
 Both runs used 131 document versions. The 30-case diagnostic subset uses five cases per

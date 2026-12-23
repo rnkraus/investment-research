@@ -2,6 +2,7 @@
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from itertools import groupby
 from uuid import UUID
 
@@ -52,9 +53,22 @@ def _turns(blocks: tuple[StructureBlock, ...]) -> dict[UUID, list[str]]:
     return roles
 
 
+@dataclass(frozen=True, slots=True)
+class PreviewLayout:
+    chunks: tuple[PackedChunk, ...]
+    # Per-chunk ordinals. Paired turns precede adjacent parts of the same segment.
+    neighbors: tuple[tuple[int, ...], ...]
+
+
 def build_preview_layout(
     blocks: tuple[StructureBlock, ...], *, locator: SourceLocatorKind, document_type: str
 ) -> tuple[PackedChunk, ...]:
+    return plan_preview(blocks, locator=locator, document_type=document_type).chunks
+
+
+def plan_preview(
+    blocks: tuple[StructureBlock, ...], *, locator: SourceLocatorKind, document_type: str
+) -> PreviewLayout:
     """Partition canonical blocks without creating, relabelling or rewriting source text."""
     if locator not in (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.TEXT_PASSAGE):
         raise ValueError("preview requires PDF or pasted text")
@@ -62,6 +76,8 @@ def build_preview_layout(
         raise ValueError("preview requires complete ordered blocks")
     turns = _turns(blocks) if document_type == DocumentCategory.TRANSCRIPT else {}
     segments: list[list[LayoutBlock]] = []
+    pairs: list[tuple[UUID, UUID]] = []
+    pending: StructureBlock | None = None
     for _, page in groupby(blocks, key=lambda b: b.page_number):
         items = tuple(page)
         tables = [
@@ -78,6 +94,18 @@ def build_preview_layout(
                 _REPORT_HEADING.fullmatch(block.text.strip())
             )
             boundary = not i or isolate or heading or tables[i] != tables[i - 1]
+            if pending is not None:
+                next_page = (
+                    not i
+                    and pending.page_number is not None
+                    and block.page_number == pending.page_number + 1
+                    and not heading
+                    and not tables[i]
+                )
+                if labels == ["speaker"] and (not boundary or next_page):
+                    pairs.append((pending.id, block.id))
+                if boundary or labels:
+                    pending = None
             if boundary:
                 question = False
             if boundary or (labels and not (question and labels == ["speaker"])):
@@ -86,4 +114,20 @@ def build_preview_layout(
             isolate = len(labels) > 1
             if labels:
                 question = labels == ["analyst"]
-    return pack_segments(tuple(tuple(s) for s in segments), locator=locator)
+                if question and not tables[i]:
+                    pending = block
+    chunks = pack_segments(tuple(tuple(s) for s in segments), locator=locator)
+    indices = {m.block_id: i for i, c in enumerate(chunks) for m in c.members}
+    neighbors: list[dict[int, None]] = [{} for _ in chunks]
+    for question_id, reply_id in pairs:
+        left, right = indices[question_id], indices[reply_id]
+        if left != right:
+            neighbors[left][right] = None
+            neighbors[right][left] = None
+    for segment in segments:
+        first = indices[segment[0].block.id]
+        last = indices[segment[-1].block.id]
+        for i in range(first, last):
+            neighbors[i][i + 1] = None
+            neighbors[i + 1][i] = None
+    return PreviewLayout(chunks, tuple(tuple(n) for n in neighbors))
