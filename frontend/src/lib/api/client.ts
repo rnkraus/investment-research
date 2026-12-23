@@ -482,6 +482,7 @@ export function createApiClient(
         throw new ApiProtocolError("The document list cursor is invalid.");
       }
       const query = new URLSearchParams({ page_size: "20" });
+      query.set("include_processing_versions", "true");
       for (const key of [
         "company_id",
         "published_from",
@@ -489,6 +490,7 @@ export function createApiClient(
         "document_type",
         "media_type",
         "processing_state",
+        "version_status",
         "source_attribution",
         "source_attribution_kind",
       ] as const) {

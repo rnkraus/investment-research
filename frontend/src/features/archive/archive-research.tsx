@@ -128,7 +128,8 @@ export function ArchiveResearch({
   const hasListFilter =
     listFilters.document_type != null ||
     listFilters.media_type != null ||
-    listFilters.processing_state != null;
+    listFilters.processing_state != null ||
+    listFilters.version_status != null;
   const [panel, setPanel] = useState<{
     id: string;
     version: string;
@@ -276,6 +277,7 @@ export function ArchiveResearch({
         | "company_revision"
         | "document_type"
         | "processing"
+        | "processing_versions"
       >
     >,
   ) {
@@ -962,7 +964,10 @@ export function ArchiveResearch({
                   <DocumentInfo
                     document={currentDoc}
                     onProcessingChanged={(processing) =>
-                      updateDocument(currentDoc, { processing })
+                      updateDocument(currentDoc, {
+                        processing,
+                        processing_versions: null,
+                      })
                     }
                     onCategorySaved={(documentType) => {
                       if (listFilters.document_type != null) {

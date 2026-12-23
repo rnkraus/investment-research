@@ -99,6 +99,11 @@ that are not the exact relative route for that document/version. A continuation 
 the last row and advance rather than repeat. The UI constructs its own same-origin original-view
 route from validated IDs; it never navigates to an unchecked provider or storage URL.
 
+The workspace requests `include_processing_versions=true` on every catalog page.
+The optional `version_status` filter stays in the catalog query and never goes into a
+research request. Missing comparisons are supported. Invalid profiles, unrecognized
+stages and contradictory review states fail response validation.
+
 Catalog and citation viewers share `openOriginal`. The API reauthorizes the document/version and
 verifies stored-original integrity; the client accepts only PDF or plain text. Original reads also
 bypass the browser cache. Catalog metadata does not authorize retrieval or replace citation checks.

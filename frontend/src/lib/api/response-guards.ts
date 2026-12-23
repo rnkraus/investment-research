@@ -401,6 +401,80 @@ export function isSourceAttributionPage(
   );
 }
 
+function isProfile(value: unknown) {
+  if (!isRecord(value)) return false;
+  return (
+    [
+      value.parser_version,
+      value.parser_config_version,
+      value.chunker_version,
+      value.chunking_config_version,
+      value.embedding_config_version,
+      value.lexical_config_version,
+      value.dense_index_config_version,
+    ].every(
+      (id) =>
+        isNonEmptyString(id) &&
+        id.length <= 128 &&
+        /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id),
+    ) &&
+    value.ocr_version == null &&
+    value.table_version == null &&
+    ((value.embedding_model === null && value.embedding_dimensions === null) ||
+      (isNonEmptyString(value.embedding_model) &&
+        Number.isSafeInteger(value.embedding_dimensions) &&
+        Number(value.embedding_dimensions) > 0))
+  );
+}
+
+function isVersionComparison(value: unknown) {
+  if (
+    !isRecord(value) ||
+    !isProfile(value.target) ||
+    !Array.isArray(value.changed_stages) ||
+    value.changed_stages.length > 5 ||
+    new Set(value.changed_stages).size !== value.changed_stages.length ||
+    !value.changed_stages.every(
+      (stage: unknown) =>
+        typeof stage === "string" &&
+        [
+          "parser",
+          "chunking",
+          "embedding",
+          "lexical_index",
+          "dense_index",
+        ].includes(stage),
+    )
+  )
+    return false;
+  const changes = value.changed_stages.length;
+  if (value.status === "NO_ACTIVE")
+    return (
+      value.active === null &&
+      value.active_run_id === null &&
+      value.active_state === null &&
+      changes === 0 &&
+      value.review_reason === null
+    );
+  if (
+    !isProfile(value.active) ||
+    !isUuid(value.active_run_id) ||
+    (value.active_state !== "LEXICAL_READY" &&
+      value.active_state !== "SEARCHABLE")
+  )
+    return false;
+  if (value.status === "REVIEW_REQUIRED")
+    return (
+      value.review_reason === "protected_sec_review" ||
+      value.review_reason === "unknown_embedding" ||
+      value.review_reason === "inconsistent_layout"
+    );
+  return (
+    value.review_reason === null &&
+    value.status === (changes ? "OUTDATED" : "CURRENT")
+  );
+}
+
 function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
   return (
     isRecord(value) &&
@@ -427,6 +501,8 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&
+    (value.processing_versions == null ||
+      isVersionComparison(value.processing_versions)) &&
     (value.sec_sidebar_title == null ||
       (value.media_type !== "text/plain" &&
         isNonEmptyString(value.sec_sidebar_title) &&

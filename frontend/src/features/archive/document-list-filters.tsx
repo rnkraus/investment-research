@@ -1,5 +1,6 @@
 import type { DocumentListFilters } from "@/lib/api/client";
 
+import { versionLabels } from "./processing-versions";
 import { archiveCopy } from "./copy";
 import { DocumentCategoryOptions } from "./document-category";
 
@@ -78,7 +79,7 @@ export function ProcessingStatusFilter({
   return (
     <fieldset
       disabled={disabled}
-      className="min-w-0 border-t border-line py-5 text-xs text-muted"
+      className="min-w-0 space-y-4 border-t border-line py-5 text-xs text-muted"
     >
       <label className="grid min-w-0 gap-2 font-semibold tracking-wide text-subtle uppercase">
         Processing status
@@ -102,6 +103,27 @@ export function ProcessingStatusFilter({
             ),
           )}
           <option value="NO_STATUS">{archiveCopy.catalog.notProcessed}</option>
+        </select>
+      </label>
+      <label className="grid min-w-0 gap-2 font-semibold tracking-wide text-subtle uppercase">
+        Update status
+        <select
+          className={selectClass}
+          value={filters.version_status ?? ""}
+          onChange={(event) =>
+            onChange({
+              ...filters,
+              version_status: (event.target.value ||
+                undefined) as DocumentListFilters["version_status"],
+            })
+          }
+        >
+          <option value="">All versions</option>
+          {Object.entries(versionLabels).map(([status, label]) => (
+            <option key={status} value={status}>
+              {label}
+            </option>
+          ))}
         </select>
       </label>
     </fieldset>

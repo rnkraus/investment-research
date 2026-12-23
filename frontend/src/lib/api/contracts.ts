@@ -77,7 +77,7 @@ export type ArchiveFilters = Pick<
 >;
 export type DocumentListFilters = Pick<
   NonNullable<paths["/api/v1/documents"]["get"]["parameters"]["query"]>,
-  "document_type" | "media_type" | "processing_state"
+  "document_type" | "media_type" | "processing_state" | "version_status"
 >;
 export type ResearchModel = components["schemas"]["ResearchModel"];
 export type ResearchModelOptions =

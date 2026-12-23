@@ -205,6 +205,7 @@ test("catalog sends filters with both exact cursor fields, no cache, and cancell
     document_type: "transcript",
     media_type: "text/plain",
     processing_state: "NO_STATUS",
+    version_status: "NO_ACTIVE",
   };
   assert.deepEqual(
     await client.listDocuments(cursor, controller.signal, filters),
@@ -214,6 +215,7 @@ test("catalog sends filters with both exact cursor fields, no cache, and cancell
   assert.equal(query.pathname, "/api/v1/documents");
   assert.deepEqual(Object.fromEntries(query.searchParams), {
     page_size: "20",
+    include_processing_versions: "true",
     ...filters,
     after_created_at: cursor.created_at,
     after_document_id: cursor.document_id,
@@ -1083,4 +1085,70 @@ test("removing a company preserves earlier individual exclusions after catalog r
     assert.equal(changed.scopeWarning, true);
     assert.equal(view(changed, [c]).documentIds, undefined);
   }
+});
+
+test("catalog validates version profiles, update states and review reasons", async () => {
+  const target = {
+    parser_version: "parser-1",
+    parser_config_version: "pdf-v1",
+    chunker_version: "blocks-1",
+    chunking_config_version: "layout-v2",
+    embedding_config_version: "embedding-v1",
+    embedding_model: "synthetic",
+    embedding_dimensions: 1536,
+    lexical_config_version: "lexical-v1",
+    dense_index_config_version: "dense-v1",
+    ocr_version: null,
+    table_version: null,
+  };
+  const comparison = {
+    target,
+    active: target,
+    active_run_id: RUN_ID,
+    active_state: "SEARCHABLE",
+    status: "CURRENT",
+    changed_stages: [],
+    review_reason: null,
+  };
+  const read = (changes) =>
+    clientWithPage({
+      items: [entry({ processing_versions: { ...comparison, ...changes } })],
+      next_cursor: null,
+    }).listDocuments();
+  for (const valid of [
+    {},
+    {
+      active: { ...target, chunking_config_version: "layout-v1" },
+      status: "OUTDATED",
+      changed_stages: ["chunking"],
+    },
+    {
+      active: null,
+      active_run_id: null,
+      active_state: null,
+      status: "NO_ACTIVE",
+    },
+    { status: "REVIEW_REQUIRED", review_reason: "inconsistent_layout" },
+  ]) {
+    const page = await read(valid);
+    assert.deepEqual(page.items[0].processing_versions, {
+      ...comparison,
+      ...valid,
+    });
+  }
+  for (const invalid of [
+    { target: null },
+    { active: null },
+    { active_run_id: "invalid" },
+    { active_state: "FAILED" },
+    { target: { ...target, embedding_dimensions: null } },
+    { target: { ...target, parser_version: " " } },
+    { status: "REVIEW_REQUIRED" },
+    { status: "OUTDATED" },
+    { status: "NO_ACTIVE" },
+    { status: "OUTDATED", changed_stages: ["other"] },
+    { changed_stages: ["parser"] },
+    { status: "OUTDATED", changed_stages: ["parser", "parser"] },
+  ])
+    await assert.rejects(read(invalid), ApiProtocolError);
 });

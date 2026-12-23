@@ -5,6 +5,7 @@ import { useId, useState, useEffect, useEffectEvent } from "react";
 import { apiClient } from "@/lib/api/client";
 import { SecReader } from "./sec-reader";
 import { SecReprocessing } from "./sec-reprocessing";
+import { ProcessingVersions } from "./processing-versions";
 import { ProcessingRetry } from "./processing-retry";
 import { monitorStatus, shouldPollProcessing } from "./processing-state";
 import type {
@@ -169,6 +170,7 @@ export function DocumentInfo({
           onSaved={({ document_type }) => onCategorySaved(document_type)}
         />
       </details>
+      <ProcessingVersions comparison={document.processing_versions} />
       <DocumentSourceAttributionEditor
         document={document}
         key={document.document_version_id}

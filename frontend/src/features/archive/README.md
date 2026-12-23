@@ -30,6 +30,7 @@ PostgreSQL, or parse document content.
 | `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
 | `sec-selection.ts`              | Derives checkbox state and selection limits from the current draft and API hints.      |
 | `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
+| `processing-versions.tsx`       | Compares the active document output with the configured target for each stage.         |
 | `processing-state.ts`           | Coordinates cancellable status reads for uploads and SEC imports.                      |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
@@ -57,6 +58,11 @@ active PDF/text uploads and their processing polls are preserved. The workspace 
 the catalog after capture and observed processing transitions. On automatic refresh,
 revalidate selected and focused document versions across pages with the active filters.
 An unavailable selection blocks a scoped question until the user resolves it.
+
+**Update status** filters the document list independently of **Processing status**.
+Open **Edit document info → Processing versions** to compare active and target settings.
+A pending replacement can coexist with an older active output. After a processing status
+transition, refresh the list for a new comparison. The panel never triggers reprocessing.
 
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
