@@ -17,6 +17,7 @@ type TraceAttributeValue = str | bool | int | float
 type TraceAttributes = Mapping[str, TraceAttributeValue]
 type OperationSpanName = Literal[
     "document.capture",
+    "processing.sec_notice_review",
     "embedding.document",
     "embedding.query",
     "evidence.evaluate_support",

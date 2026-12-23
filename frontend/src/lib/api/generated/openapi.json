@@ -3020,6 +3020,7 @@
       "ProviderOperationKind": {
         "description": "External provider operations attributable to a workspace.",
         "enum": [
+          "SEC_NOTICE_REVIEW",
           "DOCUMENT_EMBEDDING",
           "QUERY_EMBEDDING",
           "ARCHIVE_QUERY_EMBEDDING",

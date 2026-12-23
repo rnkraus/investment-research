@@ -72,6 +72,8 @@ def _provider_operation_span_name(operation: ProviderOperationKind) -> Operation
     """Map every paid operation to one centrally approved content-safe span name."""
 
     match operation:
+        case ProviderOperationKind.SEC_NOTICE_REVIEW:
+            return "processing.sec_notice_review"
         case ProviderOperationKind.DOCUMENT_EMBEDDING:
             return "embedding.document"
         case ProviderOperationKind.QUERY_EMBEDDING | ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING:
