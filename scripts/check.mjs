@@ -4,9 +4,17 @@ import { fileURLToPath } from "node:url";
 const root = new URL("../", import.meta.url);
 const backend = new URL("backend/", root);
 const uv = ["uv", "run", "--project", "backend", "--locked", "pre-commit"];
-const verify = (label, module) => [
+const verify = (label, module, ...args) => [
   label,
-  ["uv", "run", "--locked", "python", "-m", "scripts.verify_" + module],
+  [
+    "uv",
+    "run",
+    "--locked",
+    "python",
+    "-m",
+    "scripts.verify_" + module,
+    ...args,
+  ],
   backend,
 ];
 
@@ -17,6 +25,7 @@ export const quick = [
     "Pre-commit",
     [...uv, "run", "--all-files", "--fail-fast", "--show-diff-on-failure"],
   ],
+  ["Verification sequence", ["node", "--test", "scripts/check.test.mjs"]],
   ["Frontend tests", ["pnpm", "test"]],
   ["Frontend build", ["pnpm", "build"]],
 ];
@@ -26,6 +35,7 @@ export const docker = [
   verify("Backend images", "backend_images"),
   verify("Object storage", "object_storage"),
   verify("Parser isolation", "parser_isolation"),
+  verify("Offline SEC HTML import", "sec_html_import", "--offline"),
   verify("Queue recovery", "queue_recovery"),
   verify("M0 runtime", "m0_runtime"),
   verify("M0 cleanup check", "runtime_cleanup"),

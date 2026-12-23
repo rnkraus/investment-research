@@ -76,7 +76,8 @@ from scripts.sec_research_probe import Measurement, accepted, measure
 SYNTHETIC = (
     b"<DOCUMENT><TYPE>EX-99.2\n<SEQUENCE>2\n<FILENAME>letter.htm\n<TEXT>"
     b"<html><body><p>Revenue &amp; profit</p><p hidden>omitted</p>"
-    b'<img src="page.jpg"><table><tr><td>12%</td></tr></table></body></html>'
+    b'<img src="page.jpg"><table><tr><td>12%</td></tr></table>'
+    b"<p>Media: news@example.com</p></body></html>"
     b"</TEXT></DOCUMENT>"
 ).ljust(2048, b" ")
 
@@ -364,7 +365,11 @@ def verify(
             assert any(b.block_type == "PARAGRAPH" and b.text.strip() for b in blocks)
         if not live and sample is None:
             assert (
-                body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
+                body == SYNTHETIC
+                and result.omitted_images == 1
+                and text == "Revenue & profit\n12%\nMedia: news@example.com"
+                and prepared
+                and prepared.standard_ordinals == frozenset({2})
             )
     chunk_count = 0
     if notices:
@@ -388,12 +393,16 @@ def verify(
             for n in range(1, page.pages):
                 marked.update(read_page(db, staged, result, n).standard_ordinals)
             assert marked == prepared.standard_ordinals
-            assert any(entry["section_v5"] == "contact" for entry in staged.block_manifest)
-            assert any(entry["section_v5"] == "disclaimer" for entry in staged.block_manifest)
+            assert any(entry["section_v6"] == "contact" for entry in staged.block_manifest)
+            assert any(entry["section_v6"] == "disclaimer" for entry in staged.block_manifest)
             assert any("Caterpillar\u2019s actual results" in chunk.text for chunk in stored_chunks)
     if not live:
         batch = publish_html_chunks(extraction, context, run)
         assert (batch is None) == review
+        # Retained evidence includes standard sections. Retrieval must skip
+        # precisely the labelled ordinals and preserve the resulting gaps.
+        excluded = (prepared.standard_ordinals or frozenset()) if prepared else frozenset()
+        searchable = [b for b in eligible if b.ordinal not in excluded]
         reference = chunks(
             [
                 Block(
@@ -403,7 +412,7 @@ def verify(
                     cell=(b.cell[0], b.cell[1], b.cell[2]) if b.cell else None,
                     continuation=b.continues_paragraph,
                 )
-                for b in eligible
+                for b in searchable
             ],
             2000,
             64,
@@ -416,7 +425,7 @@ def verify(
                 .join(ChunkRow, ChunkRow.id == ChunkSourceRangeRow.chunk_id)
                 .order_by(ChunkRow.ordinal, ChunkSourceRangeRow.ordinal)
             ).all()
-            assert len(ranges) == len(eligible)
+            assert len(ranges) == len(searchable)
             cursor = 0
             for chunk, group in zip(stored, reference, strict=True):
                 assert chunk.chunk_set_id == batch
@@ -524,11 +533,14 @@ def replay_corpus(
         fixture.verify_closed()
     assert not stream.read(1)
     if research:
-        passed = accepted(results, labelled=labelled)
+        passed = accepted(results, labelled=labelled, current=True)
         print(
             json.dumps(
                 dict(
                     documents=len(results),
+                    chunks=sum(r.chunks for r in results),
+                    members=sum(r.members for r in results),
+                    withheld=sum(r.withheld for r in results),
                     evaluation="7.12.1" if labelled else "7.12",
                     top_one=sum(r.rank == 1 for r in results),
                     top_five=sum(r.rank is not None for r in results),

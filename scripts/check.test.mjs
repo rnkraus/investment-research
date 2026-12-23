@@ -43,3 +43,15 @@ for (const full of [false, true]) {
     }
   });
 }
+
+test("full verification includes the same offline SEC import as CI", () => {
+  const commands = docker.map(([, command]) => command);
+  const imports = commands.filter((cmd) =>
+    cmd.includes("scripts.verify_sec_html_import"),
+  );
+  assert.equal(imports.length, 1);
+  assert.deepEqual(imports[0].slice(-2), [
+    "scripts.verify_sec_html_import",
+    "--offline",
+  ]);
+});

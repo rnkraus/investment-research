@@ -75,6 +75,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
+      - name: Check local verification sequence
+        run: node --test scripts/check.test.mjs
+
       - name: Check formatting
         run: pnpm format
 

@@ -78,3 +78,12 @@ def test_research_never_starts_live_or_in_ci(monkeypatch: pytest.MonkeyPatch) ->
         verify(True, references=True)
     with pytest.raises(ValueError, match="Choose one"):
         verify(False, research=True, references=True)
+
+
+def test_v4_replay_has_distinct_frozen_counts() -> None:
+    rows = [Measurement(i, 3, 1, 2, 0, 2, 1, False) for i in range(1, 25)]
+    rows[0] = Measurement(1, 1, 3784 - 23, 50193 - 46, 114, 51000, 50193 - 46 - 3784 + 23, True)
+    assert accepted(rows, current=True, labelled=True)
+    assert not accepted(rows)
+    assert not accepted([replace(rows[0], withheld=113), *rows[1:]], current=True)
+    assert not accepted([replace(rows[0], rank=None), *rows[1:]], current=True)
