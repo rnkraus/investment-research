@@ -37,6 +37,7 @@ from investment_research.modules.processing.html_chunking import (
     HTML_CHUNK_CONFIG,
     READABLE_CONFIGS,
     REVIEW_CONFIG,
+    REVIEW_CONFIGS,
 )
 from investment_research.modules.processing.persistence import (
     ChunkRow,
@@ -52,7 +53,6 @@ from investment_research.modules.processing.retry import (
     retry_allowed,
 )
 from investment_research.modules.sec.html_extraction import (
-    CSS_RETRY_RUN_PARSER,
     NORMALIZATION,
     READABLE_PARSERS,
     RUN_PARSER,
@@ -110,7 +110,8 @@ def _review(db: Session, run: ProcessingRun, record: SecHtmlExtractionRow) -> tu
     profile = html_processing_profile(M1_PROCESSING_PROFILE)
     # This upgrade only targets inline formatting. Never reparse published output.
     eligible = (
-        run.parser_version == CSS_RETRY_RUN_PARSER
+        # _html_record already verified the exact readable run/receipt pair.
+        run.parser_version != RUN_PARSER
         and run.chunker_version == profile.chunker_version
         and run.chunking_config_version in READABLE_CONFIGS
         and "unsupported_css" in warnings
@@ -325,8 +326,10 @@ class PostgresProcessingRecovery:
         if run.chunking_config_version not in READABLE_CONFIGS:
             raise ProcessingRunUnavailableError
         target = REVIEW_CONFIG if self.review_sec_notices else HTML_CHUNK_CONFIG
-        layout_change = run.chunking_config_version not in (target, REVIEW_CONFIG)
-        upgrade = run.parser_version != RUN_PARSER or layout_change
+        # Disabling the overlay must not silently downgrade an existing review.
+        downgrade = run.chunking_config_version in REVIEW_CONFIGS and not self.review_sec_notices
+        layout_change = not downgrade and run.chunking_config_version != target
+        upgrade = not downgrade and (run.parser_version != RUN_PARSER or layout_change)
         return dict(
             layout_change=layout_change,
             active_run_id=str(run.id),
@@ -417,7 +420,13 @@ class PostgresProcessingRecovery:
             )
             if record is not None and record.status == "REVIEW_REQUIRED":
                 message, eligible = _review(db, run, record)
-                if allowed and eligible:
+                if (
+                    allowed
+                    and eligible
+                    and (
+                        run.chunking_config_version not in REVIEW_CONFIGS or self.review_sec_notices
+                    )
+                ):
                     retry = RetryProcessing(
                         processing_run_id=run.id, attempt=run.attempt_count, action="reparse_html"
                     )

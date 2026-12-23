@@ -323,7 +323,9 @@ def test_failed_embedding_retry(
         assert queue(key) == run
 
 
-@pytest.mark.parametrize("case", ["format", "sparse", "current", "previous", "tampered"])
+@pytest.mark.parametrize(
+    "case", ["format", "sparse", "current", "previous", "v39", "tampered", "unknown"]
+)
 def test_failed_html_retry(
     integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -348,6 +350,10 @@ def test_failed_html_retry(
         row.error_summary = "SEC HTML requires review"
         if case == "previous":
             row.parser_version = PREVIOUS_RUN_PARSER
+        elif case == "v39":
+            row.parser_version = "sec-text-v3.9:selectolax-1.0.2"
+        elif case == "unknown":
+            row.parser_version = "sec-text-v3.1:selectolax-1.0.2"
         elif case != "current":
             row.parser_version = CSS_RETRY_RUN_PARSER
         warnings = {"unsupported_css": 1}
@@ -380,7 +386,7 @@ def test_failed_html_retry(
     recovery = PostgresProcessingRecovery(sessions, enabled=True, include_sec_html=True)
     view = recovery.inspect(context, version)
     assert view.error_summary
-    if case != "format":
+    if case not in {"format", "previous", "v39"}:
         assert view.retry is None
         if case == "sparse":
             assert "images" in view.error_summary

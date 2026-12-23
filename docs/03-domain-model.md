@@ -348,6 +348,13 @@ quotation or context window may bridge a withheld interval. Treat an
 empty cell warning (`text_free_indent`) separately from omitted text.
 Whole-document review and partial publication are mutually exclusive.
 
+A blocked CSS-only review can be retried explicitly with a newer parser
+when the stored run and receipt match a supported older pair, the original
+still matches and no chunk set or provider operation exists. Retain the old
+diagnostics and create a fresh run. The same parser, sparse text, unknown
+profiles and inconsistent bindings remain ineligible. A published document
+uses the separate replacement flow below.
+
 A confirmed local SEC HTML parser upgrade binds `processing_runs.replaces_run_id`
 to a searchable predecessor in the same workspace and immutable version.
 The workspace and request UUID determine the new run ID. Replays must match
