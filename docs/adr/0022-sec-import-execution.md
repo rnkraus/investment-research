@@ -2,7 +2,7 @@
 
 **Status:** Implemented for local opt-in P3.1 imports. The default runtime
 keeps SEC access disabled. [Step 10](../17-sec-edgar-implementation-plan.md#step-10--stabilization)
-tracks the remaining runtime verification.
+records the successful local runtime verification.
 
 **Scope:** Manual SEC imports across filings. The synchronous discovery service
 and the [M2 multipart PDF contract](../15-m2-contracts.md) remain unchanged.

@@ -85,7 +85,7 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | P2.4 | Focus documents plus archive | B | P1.3 |
 | P2.5 | Chat layout, follow-up questions and conversation context ([desktop delivered](#p25-local-desktop-acceptance)) | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
-| P3.1 | SEC EDGAR client and filing import | A | P1.3 |
+| P3.1 | SEC EDGAR client and filing import ([local text acceptance passed](17-sec-edgar-implementation-plan.md#step-10--stabilization)) | A | P1.3 |
 | P3.1A | Shared document chunking and processing versions | A | P3.1 |
 | P3.1B | PDF and SEC images, OCR and chart evidence | A | P3.1A |
 | P3.1C | Table extraction and cell citations | A | P3.1B |

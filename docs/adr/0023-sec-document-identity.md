@@ -2,7 +2,7 @@
 
 **Status:** Implemented for local opt-in P3.1 imports. The default runtime
 keeps SEC access disabled. [Step 10](../17-sec-edgar-implementation-plan.md#step-10--stabilization)
-tracks the remaining runtime verification.
+records the successful local runtime verification.
 
 ## Context
 

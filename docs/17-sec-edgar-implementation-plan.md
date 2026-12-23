@@ -9,8 +9,7 @@ opt-in issuer and filing searches, [document selection](#810--document-selection
 and [HTML chat](#8142--local-sec-html-chat) are separate local opt-ins.
 The standard runtime keeps SEC access off.
 The [Step 10 closeout](#step-10--stabilization) supersedes earlier implementation
-notes. Local verification passed for the checks listed there. Full runtime
-acceptance on the changed revision remains open. Earlier measurements are
+notes. Local P3.1 text acceptance passed on `545fc621`. Earlier measurements are
 historical and do not authorize a new live run or product activation.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
@@ -3102,7 +3101,7 @@ showed no aggregate gain. The broad About signal occurred in 12 documents
 and matched a filtered About block in four. Reviewing the remaining contexts
 would require labeled examples before relaxing the rules. Exclusions can
 split packing runs, so fewer characters did not reduce the chunk count.
-The full runtime gate remains pending.
+The runtime gate was still open at 9.1. See [Step 10](#step-10--stabilization) for the final result.
 
 ### 9.2 — Evaluate contextual SEC boilerplate classification
 
@@ -3290,24 +3289,28 @@ as a production upgrade. Retain the old evidence readers and profiles.
 
 ### Verification record
 
-- Passed 5,223 backend unit tests, Ruff, mypy, both OpenAPI exports,
-  244 frontend unit tests, TypeScript, ESLint, frontend formatting
-  (environment files excluded), both generated schema checks and five
-  verification-sequence tests. The synthetic original preserved the contact
-  line as evidence and marked ordinal 2 for retrieval exclusion.
-- The isolated Webpack build passed. Standard Turbopack failed on sandbox
-  process/port permissions. The full command stopped before hooks because
-  the dependency checker could not reach OSV. Docker denied socket access.
-  No PostgreSQL execution, Docker, browser or corpus pass is claimed here.
-- Run `pnpm check:full` on this revision with the normal development
-  prerequisites. Record the revision and result. Keep local acceptance
-  pending until it passes. No live SEC requests or model use are required.
-- Separately, with approval for the 24 retained originals, run
-  `cd backend && .venv/bin/python -m scripts.verify_sec_html_import --references`.
-  The v3.11/v4 **expected** totals come from 9.1 and 8.14.16/32:
-  295 + 3,489 chunks, 3,765 + 46,436 published blocks less eight standard
-  blocks, and 113 + one withheld block. These are derived targets, not a new
-  measurement. Investigate differences before accepting any new baseline.
+- Before the ASML correction, 5,223 backend unit tests, Ruff, mypy, both
+  OpenAPI exports, 244 frontend unit tests, TypeScript, ESLint, formatting
+  (environment files excluded), both schema checks, five verification-sequence
+  tests and the isolated Webpack build passed. The synthetic import retained
+  the contact line as evidence and excluded ordinal 2 from retrieval.
+- The project owner confirmed that `pnpm check:full` passed locally on
+  `545fc621` after the ASML correction. This closes the P3.1 text gate.
+  Earlier sandbox runs stopped at OSV or Docker access.
+- The separate offline replay with `python -m scripts.verify_sec_html_import --references`
+  passed for all 24 retained originals using parser v3.11 and deterministic
+  v4 filtering. Seven succeeded without warnings and 17 with warnings.
+  All 24 reported successful purge. The parser withheld 114 blocks and
+  omitted 76 images. Of 50,201 published blocks, eight were excluded from
+  retrieval, leaving 50,193 searchable members in 3,784 chunks.
+- The 7.12.1 lexical replay ranked 19 references first and five second,
+  with no misses or reduced cases across 59,868 units and 46,409 boundaries.
+  This measures lexical retrieval only. It does not evaluate live embeddings,
+  reranking or model answers.
+- ASML (case 16) changed from success to success with warnings across
+  parser revisions. The probe checks the recorded parser revision before
+  comparing warnings. Same-revision status and current parser replay must
+  still match. A transition to or from review is never a warning-only change.
 
 ## Later work
 
