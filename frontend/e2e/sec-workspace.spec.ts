@@ -353,6 +353,138 @@ test.describe("SEC discovery", () => {
     items: [saved, existing],
   };
 
+  for (const scenario of ["10-Q", "6-K", "two exhibits", "cancel"]) {
+    test("SEC desktop acceptance · " + scenario, async ({ page }) => {
+      const panel = page.getByRole("region", { name: "Company filings" });
+      const foreign = { ...first, form: "6-K", primary_document: "cover.htm" };
+      const quarter = {
+        ...second,
+        primary_document: "quarter.htm",
+        is_selectable_for_discovery: true,
+      };
+      const filings = [foreign, quarter];
+      const writes: unknown[] = [];
+      const picks =
+        scenario === "10-Q"
+          ? [[quarter, 1] as const]
+          : scenario === "6-K"
+            ? [[foreign, 3] as const]
+            : [[foreign, 3] as const, [quarter, 2] as const];
+      const expected = picks.map(([filing, sequence]) => ({
+        cik,
+        accession_number: filing.accession_number,
+        filing_date: filing.filing_date,
+        sequence,
+        document_type:
+          sequence === 1 ? filing.form : sequence === 2 ? "EX-99.1" : "EX-99.2",
+        filename:
+          sequence === 1
+            ? "quarter.htm"
+            : sequence === 2
+              ? "results.htm"
+              : "slides.htm",
+      }));
+      await page.route("**" + limits, (route) =>
+        route.fulfill({ json: enabled }),
+      );
+      await page.route(search, (route) =>
+        route.fulfill({ json: { status: "complete", items: filings } }),
+      );
+      await page.route(documents, (route) => {
+        const { accession_number } = route.request().postDataJSON();
+        const filing = filings.find(
+          (f) => f.accession_number === accession_number,
+        )!;
+        return route.fulfill({
+          json: attachments.map((doc) => ({
+            ...doc,
+            accession_number,
+            ...(doc.primary
+              ? {
+                  filename: filing.primary_document,
+                  document_type: filing.form,
+                }
+              : {}),
+          })),
+        });
+      });
+      await page.route(imports, (route) => {
+        writes.push(route.request().postDataJSON().selections);
+        return route.fulfill({ status: 202, json: accepted });
+      });
+      await page.route(statusPath, (route) =>
+        route.fulfill({
+          json: {
+            ...completed,
+            counts: {
+              ...counts,
+              captured: expected.length,
+              already_present: 0,
+            },
+            items: expected.map(
+              (
+                { sequence, cik, accession_number, filing_date, document_type },
+                position,
+              ) => ({
+                ...(position ? existing : saved),
+                status: "CAPTURED",
+                position,
+                label: {
+                  cik,
+                  accession_number,
+                  filing_date,
+                  document_type,
+                  sequence: String(sequence),
+                },
+              }),
+            ),
+          },
+        }),
+      );
+      await panel.getByRole("button", { name: "Check again" }).click();
+      await expect(
+        panel.getByRole("button", { name: "Import information" }),
+      ).toBeVisible();
+      await panel.getByLabel("Company name, ticker or CIK").fill("EX");
+      await panel.getByRole("button", { name: "Search companies" }).click();
+      await panel.getByText("Example Industries").click();
+      for (const [filing, sequence] of picks) {
+        const toggle = panel.getByRole("button", {
+          name: new RegExp("Documents.*" + filing.form),
+        });
+        await toggle.click();
+        const file =
+          sequence === 1
+            ? /quarter\.htm/
+            : sequence === 2
+              ? /results\.htm/
+              : /slides\.htm/;
+        await panel.getByRole("checkbox", { name: file }).check();
+        await toggle.click();
+      }
+      await panel.getByRole("button", { name: "Review import" }).click();
+      await expect(
+        panel.getByRole("button", { name: "Confirm import" }),
+      ).toBeEnabled();
+      expect(writes).toEqual([]);
+      if (scenario === "cancel") {
+        await page.getByRole("button", { name: "Close import" }).click();
+        await expect(panel).toBeHidden();
+        expect(writes).toEqual([]);
+        return;
+      }
+      await panel.getByRole("button", { name: "Confirm import" }).click();
+      await expect(
+        panel
+          .getByRole("region", { name: "Import progress" })
+          .getByText(
+            "Searchable · " + expected.length + " / " + expected.length,
+          ),
+      ).toBeVisible();
+      expect(writes).toEqual([expected]);
+    });
+  }
+
   async function confirm(page: Page) {
     const panel = await review(page);
     const writes: string[] = [];
