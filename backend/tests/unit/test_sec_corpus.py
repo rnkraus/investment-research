@@ -125,11 +125,11 @@ def test_footer_replay_only_releases_valid_aggregates(
     parser = Mock(return_value=dict(status="SUCCESS", receipt=receipt.model_dump()))
     monkeypatch.setattr(corpus, "inspect_html", parser)
     corpus.collect(tmp_path, b"".join(frame(n) for n in range(20)))
-    parser.return_value = dict(published=4, about=2, contact=0, disclaimer=0)
+    parser.return_value = dict(published=4, about=2, contact=0, disclaimer=0, footer=0)
     corpus.audit_sections(tmp_path)
     assert parser.call_args.kwargs == {"sections": True}
     assert json.loads(capsys.readouterr().out.splitlines()[-1])["about"] == 40
-    parser.return_value = dict(published=2, about=2, contact=0, disclaimer=0)
+    parser.return_value = dict(published=2, about=2, contact=0, disclaimer=0, footer=0)
     with pytest.raises(ValueError, match="Invalid footer coverage"):
         corpus.audit_sections(tmp_path)
 
@@ -149,7 +149,7 @@ def test_isolated_footer_command_with_synthetic_filing() -> None:
         check=True,
         timeout=20,
     )
-    assert json.loads(child.stdout) == dict(published=4, about=2, contact=1, disclaimer=0)
+    assert json.loads(child.stdout) == dict(published=4, about=2, contact=1, disclaimer=0, footer=0)
 
 
 def test_quality_checks_all_blocks_and_separates_signals_from_exclusions() -> None:
@@ -215,6 +215,17 @@ def test_quality_compares_same_blocks_and_reports_only_css_categories() -> None:
     assert data["about_v2_blocks"] == 0
     assert data["about_v3_blocks"] == 2
     assert data["affected_v3"] == 1
+    assert data["affected_v4"] == 1 and data["about_v4_blocks"] == 2
+    assert data["v3_chunks"] == data["v4_chunks"] == 2
+    assert data["v3_words"] == data["v4_words"] == 70
+    diff = metrics(
+        b"<p>News</p><p>About Example Example develops chips.</p>"
+        b"<p>Safe Harbor</p><p>Risks and uncertainties concern anticipated future events.</p>"
+        b"<p>Copyright 2026 Example. All rights reserved.</p>"
+    )
+    assert diff["v4_characters"] == 4 < diff["v3_characters"]
+    assert diff["v4_words"] == 1 and diff["footer_v4_blocks"] == 1
+    assert diff["disclaimer_v4_blocks"] == 2 and diff["about_v4_blocks"] == 1
     review = metrics(b'<p style="filter:blur(2px)">Sensitive</p>')
     assert review["css_filter"] == review["review_only"] == 1
     assert review["published"] == review["affected_v3"] == 0

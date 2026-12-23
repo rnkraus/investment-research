@@ -2808,8 +2808,8 @@ The v2 baseline covered 69 retained SEC originals (52 primary documents and
 had exclusions (eight About, five legal and two contact blocks). Seven of
 nine About candidates in the expanded exhibit set occurred before the tail.
 
-Use [layout v3](adr/0025-sec-html-chunk-mapping.md#document-wide-standard-sections-in-v3)
-for new SEC HTML runs. Check whole paragraphs including continuations.
+[Layout v3](adr/0025-sec-html-chunk-mapping.md#document-wide-standard-sections-in-v3)
+introduced document-wide labels. Check whole paragraphs including continuations.
 Require adjacent descriptive language after About, a labeled email for contacts,
 and legal language with a notice or explicit introduction for disclaimers.
 Keep uncertain passages, tables, gaps and possible forecasts. Quoted terms
@@ -3037,6 +3037,45 @@ Use synthetic fixtures in CI. Keep live SEC checks separate and opt-in. Preserve
 the [security requirements](04-security-and-operations.md) and existing
 [source anchors](adr/0009-stable-source-anchors.md). Verify SEC HTML against
 the isolation and staged acceptance gates in blocks 4.15 and 4.16.
+
+### 9.1 — Filter standard sections before retrieval
+
+The [v4 layout](adr/0025-sec-html-chunk-mapping.md#sec-release-notices-and-footers-in-v4)
+applies only to new SEC HTML processing runs. Keep the existing parser,
+original files and saved source anchors. No new extraction or model call is
+necessary to decide which published blocks to collapse. Existing documents
+require an explicitly confirmed upgrade to change their search layout.
+
+| Block | Acceptance check |
+| --- | --- |
+| 9.1.1–2 | Reproduce false negatives with English release text. Use the same extracted blocks for the v3 baseline and v4 comparison. |
+| 9.1.3 | Recognize corroborated cautionary and safe-harbor notices, glossary punctuation and qualified legal phrases. Keep actual forecasts. |
+| 9.1.4 | Recognize separate and repeated-name inline About headings. Preserve transaction headings, uncorroborated paragraphs and table cells. |
+| 9.1.5 | Match labeled investor and media email addresses, complete copyright lines and context-bound page markers. |
+| 9.1.6 | Store one label per published block. Check reading across pages, packing boundaries, mixed-layout rejection and v3 replay. Keep the reader toggle and citation override. |
+| 9.1.7–8 | Compare both offline samples, inspect potential forecast losses and record remaining gaps. No automatic changes to the archive. |
+
+**Synthetic check.** A ten-block reconstruction using excerpts from the
+TeraWulf example, synthetic contact addresses and a separate forecast produced
+three chunks with 1,250 characters under v3. Under v4 only the 37-character
+forecast remained searchable. The excluded blocks were two About, four legal
+(including an intervening page number), two contact and one final page marker.
+This intentionally footer-heavy example is not an estimate of corpus savings.
+
+**Offline acceptance.** With approval, rebuild the parser image and run once
+from the repository root. The command checks both retained SEC manifests.
+
+```sh
+docker compose build parser && uv run --directory backend --locked python -m scripts.verify_sec_corpus --section-quality
+```
+
+Compare `affected_v3` and `affected_v4`, the per-category block counts,
+and `v3_*` / `v4_*` chunks, characters and whitespace-separated words. Words
+are not provider tokens. The latter require a separate tokenizer measurement.
+Signals and `forecast_check` refer to v4. Missing aggregate counters mean zero.
+Require all 69 originals, no complete loss of a previously publishable document
+and investigation of any forecast flags. Aggregate counts alone cannot prove
+precision or recall. The real-corpus run and runtime gate remain pending.
 
 ## Later work
 

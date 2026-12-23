@@ -108,11 +108,12 @@ from collections import Counter
 from investment_research.modules.processing.html_sections import (
     TAIL_BLOCKS, SectionBlock, document_sections, standard_sections
 )
+from investment_research.modules.processing.html_sections_v4 import classify_sections
 blocks=result.publishable_blocks
 inputs=[
     SectionBlock(b.ordinal,b.text,b.kind,b.continues_paragraph) for b in blocks
 ]
-sections=document_sections(inputs)
+sections=classify_sections(inputs)
 counts=Counter(sections.values())
 """
 )
@@ -121,7 +122,7 @@ SECTIONS_CHILD = (
     SECTION_BASE
     + """
 print(json.dumps(dict(published=len(blocks),about=counts["about"],
-    contact=counts["contact"],disclaimer=counts["disclaimer"])))
+    contact=counts["contact"],disclaimer=counts["disclaimer"],footer=counts["footer"])))
 """
 )
 
@@ -147,14 +148,44 @@ forecast = re.compile(
     r"|\b(?:outlook|guidance) (?:for|is|of)\b"
 )
 flags = {"review_only": int(result.status == "REVIEW_REQUIRED"), "published": len(blocks)}
-baseline = standard_sections(inputs)
-if blocks and len(sections) >= len(blocks):
-    raise ValueError("Invalid footer coverage")
-for name in signals:
-    flags[name+"_v2_blocks"] = sum(label == name for label in baseline.values())
-    flags[name+"_v3_blocks"] = counts[name]
-flags["affected_v2"] = int(bool(baseline))
-flags["affected_v3"] = int(bool(sections))
+from datetime import datetime,UTC
+from uuid import uuid4
+from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.html_publication import (
+    HtmlProcessingInput, PublishedHtmlBlock
+)
+from investment_research.modules.processing.html_chunking import (
+    HTML_CHUNK_CONFIG, V3_CONFIG, build_html_chunks
+)
+segments = []
+scope, version, run, now = uuid4(), uuid4(), uuid4(), datetime.now(UTC)
+for b in blocks:
+    if not segments or b.ordinal != segments[-1][-1].block.ordinal + 1:
+        segments.append([])
+    block = StructureBlock(id=uuid4(),workspace_id=scope,document_version_id=version,
+        processing_run_id=run,source_locator_kind="HTML_BLOCK",page_number=None,
+        block_type=b.kind,ordinal=b.ordinal,text=b.text,start_character=b.start_character,
+        end_character=b.end_character,created_at=now)
+    cell = tuple(b.cell) if b.cell else None
+    segments[-1].append(PublishedHtmlBlock(block, cell, b.continues_paragraph))
+for v, labels, config in (("v2",standard_sections(inputs),None),
+                           ("v3",document_sections(inputs),V3_CONFIG),
+                           ("v4",sections,HTML_CHUNK_CONFIG)):
+    flags["affected_"+v] = int(bool(labels))
+    for name in (*signals,"footer"):
+        flags[name+"_"+v+"_blocks"] = sum(label == name for label in labels.values())
+    if not config or not blocks:
+        continue
+    source = HtmlProcessingInput(
+        tuple(map(tuple, segments)), tuple(result.diagnostics.withheld_ordinals), 0,
+        frozenset(labels)
+    )
+    packed = build_html_chunks(source,config=config)
+    if not packed:
+        raise ValueError("Invalid footer coverage")
+    flags[v+"_chunks"] = len(packed)
+    flags[v+"_characters"] = sum(len(c.text) for c in packed)
+    flags[v+"_words"] = sum(len(c.text.split()) for c in packed)
 if flags["review_only"]:
     for reason in css:
         flags["css_" + reason] = 1
@@ -602,7 +633,14 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             for name in ("about", "contact", "disclaimer")
             for metric in ("filtered", "candidate", "matched", "early", "table", "tail")
         }
-        | {"forecast_check", "review_only", "affected_v2", "affected_v3"}
+        | {
+            "forecast_check",
+            "review_only",
+            "affected_v2",
+            "affected_v3",
+            "affected_v4",
+            "footer_filtered",
+        }
         | {"css_" + key for key in CSS_REASONS}
         | {"review_" + key for key in WARNINGS}
     )
@@ -623,12 +661,23 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             count = flags.pop("published", None)
             totals = {
                 name + "_" + version + "_blocks": flags.pop(name + "_" + version + "_blocks", 0)
-                for name in ("about", "contact", "disclaimer")
-                for version in ("v2", "v3")
+                for name in ("about", "contact", "disclaimer", "footer")
+                for version in ("v2", "v3", "v4")
+            }
+            layout_counts = {
+                f"{v}_{metric}": flags.pop(f"{v}_{metric}", 0)
+                for v in ("v3", "v4")
+                for metric in ("chunks", "characters", "words")
             }
             if (
                 type(count) is not int
+                or any(type(n) is not int or not 0 <= n <= 2100000 for n in layout_counts.values())
+                or any(
+                    not (int(count > 0) <= layout_counts[v + "_chunks"] <= count)
+                    for v in ("v3", "v4")
+                )
                 or any(type(n) is not int or not 0 <= n <= count for n in totals.values())
+                or sum(n for k, n in totals.items() if "_v4_" in k) >= max(1, count)
                 or sum(n for k, n in totals.items() if "_v3_" in k) >= max(1, count)
                 or not 0 <= count <= 100000
                 or not set(flags) <= allowed
@@ -639,16 +688,17 @@ def audit_sections(directory: Path, *, quality: bool = False) -> None:
             group = "exhibits" if target.document.document_type.startswith("EX-") else "primary"
             counters = groups.setdefault(group, Counter())
             counters.update(flags)
+            counters.update({k: v for k, v in layout_counts.items() if v})
             counters.update({k: v for k, v in totals.items() if v})
             counters.update(documents=1, published=count)
             continue
         report = inspect_html(body, len(body), sections=True)
-        if set(report) != {"published", "about", "contact", "disclaimer"} or any(
+        if set(report) != {"published", "about", "contact", "disclaimer", "footer"} or any(
             type(n) is not int or not 0 <= n <= 100000 for n in report.values()
         ):
             raise ValueError("Unexpected section counters")
         published = report["published"]
-        excluded = report["about"] + report["contact"] + report["disclaimer"]
+        excluded = report["about"] + report["contact"] + report["disclaimer"] + report["footer"]
         if excluded and excluded >= published:
             raise ValueError("Invalid footer coverage")
         total.update(report)
