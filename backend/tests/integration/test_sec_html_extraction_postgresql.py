@@ -115,6 +115,7 @@ def _capture(
     scenario: str,
     *,
     cell_text: str = "12%",
+    quarterly: bool = False,
 ) -> tuple[
     WorkspaceContext, CaptureDocumentResult, fixture.SyntheticHtml, LocalObjectStorage, bytes
 ]:
@@ -160,7 +161,7 @@ def _capture(
         .ljust(2048, b" ")
     )
     monkeypatch.setattr(fixture, "RAW", body.replace(b"</body>", fixture.SCRIPT + b"</body>"))
-    claim = service(engine).reserve(context, start(engine, context, html=True))
+    claim = service(engine).reserve(context, start(engine, context, html=True, quarterly=quarterly))
     assert isinstance(claim, SecSourceClaim)
     captured = SecArchiveCapture(sessions, Mock(), archive, stager=staged, admitter=staged).capture(
         context,

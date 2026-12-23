@@ -87,7 +87,11 @@ from investment_research.modules.research.persistence import AnswerRow, Research
 from investment_research.modules.search.application import dense_vector_id
 from investment_research.modules.search.contracts import DenseRetrievalHit
 from investment_research.modules.search.persistence import RetrievalRunRow
-from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecHtmlExtractionRow
+from investment_research.modules.sec.persistence import (
+    SecDocumentSourceRow,
+    SecHtmlExtractionRow,
+    SecSourceIssuerRow,
+)
 from investment_research.settings import ApiSettings
 from tests.integration.factories import (
     RetrievalResultFixture,
@@ -105,7 +109,7 @@ from tests.integration.test_sec_hybrid_postgresql import mixed_repositories
 from tests.integration.test_sec_indexing_postgresql import index_synthetic_html
 
 
-@pytest.mark.parametrize("case", ["reprocess", "purge", "incognito"])
+@pytest.mark.parametrize("case", ["reprocess", "purge", "incognito", "quarterly"])
 def test_sec_history(
     integration_api_settings: ApiSettings,
     integration_database_engine: Engine,
@@ -114,7 +118,8 @@ def test_sec_history(
     case: str,
 ) -> None:
     engine = integration_database_engine
-    indexed = index_synthetic_html(engine, tmp_path, monkeypatch)
+    quarterly = case == "quarterly"
+    indexed = index_synthetic_html(engine, tmp_path, monkeypatch, quarterly=quarterly)
     assert indexed
     context, (prose, cell) = indexed
     sessions = create_session_factory(engine)
@@ -166,6 +171,14 @@ def test_sec_history(
         context, result, catalog, "📊 Operating margins grew.", (handle,), evaluator
     )
     assert judgment.decision.supported and ref.structure_block_id != prose.structure_block_id
+    evaluator.evaluate.assert_called_once_with(
+        "📊 Operating margins grew.", ("📊 Operating margins grew.",)
+    )
+    if quarterly:
+        # A nearby physical cell has no inferred period, metric or currency.
+        literal = next(u for u in catalog.units if u.proposal.exact_text == "12%")
+        (cell_ref,) = catalog.resolve((literal.id,))
+        assert cell_ref.structure_block_id == cell.structure_block_id
     now = datetime.now(UTC)
     with sessions.begin() as db:
         span = SqlAlchemyEvidenceRepository(db).get_or_add_span(
@@ -367,6 +380,8 @@ def test_sec_history(
             history.incognito(context, reference)
         return
 
+    assert block.text[span.start_character : span.end_character] == span.exact_text
+    assert span.exact_text == "📊 Operating margins grew."
     # Follow the same imported artifact and both citation URLs through deletion.
     with sessions() as db:
         original = (
@@ -379,6 +394,27 @@ def test_sec_history(
             .one()
             .to_domain()
         )
+        source_row = db.scalars(
+            select(SecDocumentSourceRow).where(
+                SecDocumentSourceRow.workspace_id == context.workspace_id
+            )
+        ).one()
+        issuer = db.scalars(
+            select(SecSourceIssuerRow).where(
+                SecSourceIssuerRow.workspace_id == context.workspace_id
+            )
+        ).one()
+        assert source_row.document_version_id == issuer.document_version_id == version_id
+        assert issuer.form == ("10-Q" if quarterly else "6-K")
+        assert (source_row.filename, source_row.document_type, source_row.sequence) == (
+            ("quarter.htm", "10-Q", 1) if quarterly else ("letter.htm", "EX-99.2", 3)
+        )
+        with storage.open(context, original.storage_key) as stream:
+            assert (
+                sha256(stream.read()).hexdigest()
+                == original.checksum_sha256
+                == source_row.original_sha256
+            )
     app = create_app(
         integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
     )

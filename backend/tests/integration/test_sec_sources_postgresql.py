@@ -51,13 +51,24 @@ def service(engine: Engine) -> SecSourceReservations:
 
 
 def start(
-    engine: Engine, context: WorkspaceContext, cik: str = SELECTION.cik, *, html: bool = False
+    engine: Engine,
+    context: WorkspaceContext,
+    cik: str = SELECTION.cik,
+    *,
+    html: bool = False,
+    quarterly: bool = False,
 ) -> SecSourceWork:
     filename = "letter.htm" if html else SELECTION.filename
-    manifest = SecImportRequest(
-        request_id=uuid4(),
-        selections=(SELECTION.model_copy(update={"cik": cik, "filename": filename}),),
-    )
+    selection = SELECTION.model_copy(update={"cik": cik, "filename": filename})
+    row = target(size_bytes=2048)
+    metadata = row.filing.model_copy(update={"cik": cik})
+    if quarterly:
+        assert html
+        metadata = metadata.model_copy(update={"form": "10-Q", "primary_document": "quarter.htm"})
+        selection = selection.model_copy(
+            update={"document_type": "10-Q", "filename": "quarter.htm", "sequence": 1}
+        )
+    manifest = SecImportRequest(request_id=uuid4(), selections=(selection,))
     job = ConfirmSecImportService(
         create_sec_admission_factory(create_session_factory(engine))
     ).confirm(context, manifest)
@@ -75,10 +86,9 @@ def start(
         assert item is not None
         item.status = "RUNNING"
         filing_id = filing.id
-    row = target(size_bytes=2048)
     resolved = SecResolvedDocument(
-        filing=row.filing.model_copy(update={"cik": cik}),
-        document=row.document.model_copy(update={"cik": cik, "filename": filename}),
+        filing=metadata,
+        document=row.document.model_copy(update=selection.model_dump(exclude={"filing_date"})),
     )
     return SecSourceWork(filing_id, 1, token, 0, resolved, allow_html=html)
 

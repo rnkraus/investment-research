@@ -282,3 +282,94 @@ def test_thirty_filing_budgets_and_one_failed_index(
     transport.verify_closed()
     reserve.reserve.assert_not_called()
     capture.capture.assert_not_called()
+
+
+def test_only_selected_exhibits_reach_processing(
+    integration_database_engine: Engine, tmp_path: Path
+) -> None:
+    from investment_research.modules.delivery.domain import OutboxKind
+    from investment_research.modules.sec.contracts import SecResolvedDocument
+    from tests.integration.test_sec_capture_postgresql import SyntheticHtml
+
+    engine = integration_database_engine
+    context = workspace(engine)
+    sessions = create_session_factory(engine)
+    selections = (
+        SELECTION.model_copy(update={"filename": "slides.htm"}),
+        SELECTION.model_copy(
+            update={
+                "accession_number": "0000000077-26-000002",
+                "filename": "results.htm",
+                "sequence": 2,
+                "document_type": "EX-99.1",
+            }
+        ),
+    )
+    manifest = SecImportRequest(request_id=uuid4(), selections=selections)
+    admit = ConfirmSecImportService(create_sec_admission_factory(sessions))
+    job = admit.confirm(context, manifest)
+    assert admit.confirm(context, manifest) == job
+    publisher = Mock(publish_sec_filing=Mock())
+    publisher.is_ready.return_value = True
+    drain = DrainOutboxService(
+        create_outbox_delivery_unit_of_work_factory(sessions, enable_sec_delivery=True), publisher
+    )
+    assert drain.drain(context).published == 2
+
+    def resolve(pending: tuple[SecDocumentSelection, ...]) -> tuple[SecResolvedDocument, ...]:
+        (selection,) = pending
+        assert selection in selections
+        base = target(size_bytes=2048)
+        return (
+            SecResolvedDocument(
+                filing=base.filing.model_copy(
+                    update={"accession_number": selection.accession_number}
+                ),
+                document=base.document.model_copy(
+                    update=selection.model_dump(exclude={"filing_date"})
+                ),
+            ),
+        )
+
+    staged = SyntheticHtml()
+    capture = SecArchiveCapture(
+        sessions,
+        Mock(),
+        CaptureDocumentService(
+            object_storage=LocalObjectStorage(tmp_path / "objects"),
+            unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
+            max_upload_bytes=4096,
+            processing_dispatcher=RecordingProcessingDispatcher(),
+        ),
+        stager=staged,
+        admitter=staged,
+    )
+    worker = ExecuteSecFilingService(
+        PostgresFilingExecution(sessions),
+        Mock(resolve_documents=resolve),
+        service(engine),
+        capture,
+        DocumentCategory.EARNINGS_BRIEF,
+        allow_html=True,
+    )
+    for call in reversed(publisher.publish_sec_filing.call_args_list):
+        worker.execute(context, call.args[0])
+        worker.execute(context, call.args[0])
+    assert staged.calls == 2
+    with sessions() as db:
+        sources = db.scalars(
+            select(SecDocumentSourceRow).where(
+                SecDocumentSourceRow.workspace_id == context.workspace_id
+            )
+        ).all()
+        assert {(s.accession_number, s.filename, s.document_type) for s in sources} == {
+            (s.accession_number, s.filename, s.document_type) for s in selections
+        }
+        assert len({s.document_version_id for s in sources}) == 2
+        intents = db.scalars(
+            select(OutboxEventRow.target_id).where(
+                OutboxEventRow.workspace_id == context.workspace_id,
+                OutboxEventRow.kind == OutboxKind.PROCESS_DOCUMENT,
+            )
+        ).all()
+        assert len(intents) == len(set(intents)) == 2
