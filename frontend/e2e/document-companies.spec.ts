@@ -708,12 +708,18 @@ for (const mode of ["text", "pdf", "offline", "editor", "move", "add"]) {
     else {
       await page.getByRole("button", { name: /Blue Ridge Inc/ }).click();
       await expect(input).toHaveValue("");
-      if (mode === "text") {
+      if (mode === "text" || editing) {
         await input.fill("Green");
         await page.getByRole("button", { name: "Search SEC" }).click();
         await page.getByRole("button", { name: /Green Sky/ }).click();
-        await expect(submit).toBeDisabled();
-        await page.getByRole("button", { name: "Add company" }).click();
+        if (editing) {
+          await expect(input).toHaveValue("");
+          await expect(submit).toBeEnabled();
+          await page.getByRole("button", { name: "Remove Green Sky" }).click();
+        } else {
+          await expect(submit).toBeDisabled();
+          await page.getByRole("button", { name: "Add company" }).click();
+        }
       }
     }
     expect(writes).toEqual([]);
@@ -905,7 +911,9 @@ test("bulk replacement preserves shared links and handles an outdated selection"
         },
       });
     if (path.endsWith("/companies/search"))
-      return route.fulfill({ json: { items: [issuer], total: 1 } });
+      return route.fulfill({
+        json: { items: [issuer, otherIssuer], total: 2 },
+      });
     if (path === "/api/v1/companies")
       return route.fulfill({
         json: { items: [initialCompany], next_cursor: null },
@@ -965,6 +973,13 @@ test("bulk replacement preserves shared links and handles an outdated selection"
   ).toBeDisabled();
   await dialog.getByRole("button", { name: "Undo removals" }).click();
   await removeOld.click();
+  await dialog.getByLabel("SEC company name or ticker").fill("Green");
+  await dialog.getByRole("button", { name: "Search SEC" }).click();
+  await dialog.getByRole("button", { name: /Green Sky/ }).click();
+  await expect(
+    dialog.getByRole("button", { name: "Save changes" }),
+  ).toBeEnabled();
+  await dialog.getByRole("button", { name: "Remove Green Sky" }).click();
   await dialog.getByLabel("SEC company name or ticker").fill("Blue");
   await dialog.getByRole("button", { name: "Search SEC" }).click();
   await dialog.getByRole("button", { name: /Blue Ridge Inc/ }).click();

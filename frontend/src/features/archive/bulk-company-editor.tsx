@@ -192,7 +192,7 @@ function CompanyDialog({
             Undo removals
           </button>
         )}
-        <CompanyFields draft={draft} required />
+        <CompanyFields draft={draft} mode="bulk" />
         <p className="text-xs text-muted">
           New companies apply to all selected documents. Other links stay
           unchanged.

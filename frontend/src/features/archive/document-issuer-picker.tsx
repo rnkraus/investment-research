@@ -9,7 +9,7 @@ import {
 import { Issuer } from "./sec-company-search";
 import { IssuerGroup } from "./sec-company-groups";
 import type { Company } from "./sec-discovery";
-import { initialGroup, type Group } from "./sec-selection";
+import { directEditGroup, initialGroup, type Group } from "./sec-selection";
 
 export function useCompanySelection() {
   const [selected, setSelected] = useState<readonly CompanySummary[]>([]);
@@ -69,7 +69,13 @@ export type CompanyDraft = ReturnType<typeof useCompanySelection>;
 const button =
   "shrink-0 rounded-lg border border-line-strong px-3 py-2 text-xs font-semibold hover:border-accent-deep disabled:opacity-50";
 
-export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
+export function DocumentIssuerPicker({
+  draft,
+  editing,
+}: {
+  draft: CompanyDraft;
+  editing: boolean;
+}) {
   const { groups, setGroups, issuer, setIssuer, atLimit } = draft;
   const [term, setTerm] = useState("");
   const [results, setResults] = useState<readonly Company[]>();
@@ -211,8 +217,11 @@ export function DocumentIssuerPicker({ draft }: { draft: CompanyDraft }) {
                       !!(company.saved_group && duplicate(company.saved_group))
                     }
                     onClick={() => {
-                      if (company.saved_group) {
-                        add(company.saved_group);
+                      const direct = editing
+                        ? directEditGroup(company)
+                        : company.saved_group;
+                      if (direct && !duplicate(direct)) {
+                        add(direct);
                         return;
                       }
                       setIssuer(company);

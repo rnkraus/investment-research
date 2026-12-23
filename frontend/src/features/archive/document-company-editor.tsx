@@ -191,7 +191,7 @@ export function DocumentCompanyEditor({
           <CompanyFields
             draft={draft}
             onCompanyUpdated={onCompanyUpdated}
-            editor
+            mode="single"
           />
           <button
             type="button"
@@ -210,14 +210,13 @@ export function DocumentCompanyEditor({
 export function CompanyFields({
   draft,
   onCompanyUpdated,
-  editor = false,
-  required = false,
+  mode = "upload",
 }: {
   draft: CompanyDraft;
   onCompanyUpdated?: (company: CompanySummary) => void;
-  editor?: boolean;
-  required?: boolean;
+  mode?: "upload" | "single" | "bulk";
 }) {
+  const editor = mode === "single";
   const { selected, setSelected, groups } = draft;
   const { atLimit } = draft;
   const { pending, setPending, busy: isBusy } = draft;
@@ -565,7 +564,7 @@ export function CompanyFields({
       {!editor && (
         <legend className="mb-2 text-sm font-semibold text-ink">
           Company{" "}
-          {!required && (
+          {mode === "upload" && (
             <span className="font-normal text-muted">(optional)</span>
           )}
         </legend>
@@ -596,7 +595,7 @@ export function CompanyFields({
         </p>
       )}
 
-      <DocumentIssuerPicker draft={draft} />
+      <DocumentIssuerPicker draft={draft} editing={mode !== "upload"} />
       {error && (
         <p role="alert" className="text-sm text-danger">
           {error}

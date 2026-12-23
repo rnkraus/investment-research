@@ -217,8 +217,10 @@ unavailability and budget exhaustion leave keyword search available.
 **Company (optional)** on Upload PDF and Paste text shares the SEC picker with
 Edit companies. Search SEC sends only the search term and result limit to the
 archive API. Choose an issuer by listing and CIK. A remembered group is selected
-immediately. Otherwise review the suggested group or create a new one and use
-**Add company**. Importing or saving commits the reviewed link. Remove a choice
+immediately. When editing one or more documents, clicking an unambiguous
+SEC result also selects it immediately. Review the selected name, ticker and
+CIK before saving. For ambiguous choices or new links during upload, review
+the group and use **Add company**. Importing or saving commits the reviewed link. Remove a choice
 before submission to discard it. For uploads, single edits and bulk edits, expand
 **Find or create a local company** below the SEC search to use local search or
 manual entry. Selected companies stay visible when collapsed. Manual creation

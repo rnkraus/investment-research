@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   confirmationIssue,
+  directEditGroup,
   documentSelection,
 } from "../src/features/archive/sec-selection.ts";
 import {
@@ -45,6 +46,38 @@ const primary = {
   filename: filing.primary_document,
   document_type: filing.form,
 };
+
+test("SEC edits select clear groups and defer ambiguous choices", () => {
+  const company = {
+    cik: filing.cik,
+    name: "Example",
+    listings: [{ ticker: "EX" }],
+    suggestions: [],
+    saved_group: null,
+  };
+  const group = {
+    cik: filing.cik,
+    name: "Example",
+    ticker: "EX",
+    company_id: null,
+  };
+  assert.deepEqual(directEditGroup(company), group);
+  const known = { ...group, company_id: "one" };
+  assert.equal(directEditGroup({ ...company, suggestions: [known] }), known);
+  assert.equal(
+    directEditGroup({
+      ...company,
+      suggestions: [known, { ...known, company_id: "two" }],
+    }),
+    null,
+  );
+  const multiple = {
+    ...company,
+    listings: [...company.listings, { ticker: "EXB" }],
+  };
+  assert.equal(directEditGroup(multiple), null);
+  assert.equal(directEditGroup({ ...multiple, saved_group: known }), known);
+});
 
 function draft(config = limits) {
   let items = [];

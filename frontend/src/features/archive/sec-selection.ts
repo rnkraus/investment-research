@@ -34,6 +34,12 @@ export function initialGroup(company: Company) {
   );
 }
 
+export function directEditGroup(company: Company): Group | null {
+  if (company.saved_group) return company.saved_group;
+  const tickers = new Set(company.listings.map(({ ticker }) => ticker));
+  return tickers.size === 1 ? initialGroup(company) : null;
+}
+
 export function issuers(items: Draft) {
   return [...new Map(items.map((item) => [item.source.cik, item])).values()];
 }
