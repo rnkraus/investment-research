@@ -93,6 +93,30 @@ def test_quote_and_untrusted_markup_are_inert() -> None:
     assert "default-src 'none'" in html and html.count("<blockquote>500 MW</blockquote>") == 2
 
 
+def test_trace_distinguishes_available_proposed_and_accepted_markers() -> None:
+    d = example()
+    q = question("500 MW")
+    trace = audit.citation_trace(q, d)
+    assert trace["targets"] == [dict(stage="In context", proposed_quotes=1, accepted_quotes=1)]
+    assert trace["quotes"] == [dict(source=1, page=1, accepted=True, targets=[1])]
+    assert "500 MW" not in str(trace) and CANDIDATE not in str(trace)
+    d.result["accepted"] = []
+    assert audit.citation_trace(q, d)["targets"][0]["accepted_quotes"] == 0
+    # A different exact quote from the same block cannot inherit the block's marker.
+    ref = d.result["proposal"]["statements"][0]["evidence"][0]
+    ref.update(start_character=0, end_character=8, exact_text="Capacity")
+    assert audit.citation_trace(q, d)["targets"] == [
+        dict(stage="In context", proposed_quotes=0, accepted_quotes=0)
+    ]
+
+
+@pytest.mark.parametrize("change", [dict(page=2), dict(version=str(UUID(int=13)))])
+def test_trace_requires_marker_in_the_expected_version_and_page(change: audit.Row) -> None:
+    d = example()
+    d.result["locators"][0].update(change)
+    assert audit.citation_trace(question("500 MW"), d)["quotes"][0]["targets"] == []
+
+
 def test_replay_agrees_with_cutoff_stable_ties_and_both_limits() -> None:
     assert audit.selection([2, 3, 2, 1, 0], [4, 23994, 3, 2, 1], [1, 0, 3]) == {
         2: "Character limit",

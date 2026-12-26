@@ -3,7 +3,6 @@
 import argparse
 import json
 import os
-from collections import Counter
 from hashlib import sha256
 from traceback import extract_tb
 from typing import Any
@@ -73,19 +72,11 @@ def check_context(
                     targets.append((location["candidate"], start, end))
             if not targets:
                 raise ValueError("target marker missing")
-    # Accepted statements are recorded by text. Partial acceptance of duplicate
-    # wording cannot identify which proposed references survived validation.
-    statements = row["proposal"]["statements"]
-    proposed = Counter(statement["text"] for statement in statements)
-    accepted: Counter[str] = Counter(row["accepted"])
-    if any(proposed[text] != count for text, count in accepted.items()):
-        raise ValueError("ambiguous acceptance")
     cited = [
         ref
-        for statement in statements
-        if statement["text"] in accepted
-        for ref in statement["evidence"]
-        if any(
+        for ref, accepted in audit.reviewed_references(row)
+        if accepted
+        and any(
             ref["retrieval_candidate_id"] == candidate
             and start <= ref["start_character"] < ref["end_character"] <= end
             for candidate, start, end in targets

@@ -845,3 +845,49 @@ Read the saved summaries locally without repeating either test.
 ```sh
 (cd backend && .venv/bin/python -m scripts.compare_pdf_calls && .venv/bin/python -m scripts.compare_pdf_call_answers)
 ```
+
+### A.13.10 Cash flow chart review
+
+**Decision for 2A29.** Both A.13.4 proposals gave the correct amounts
+and direction. Only the existing layout delivered a validated answer.
+Keep that difference in answer availability. The replacement lost no
+numeric accuracy on the proposed endpoints. Keep the original automated
+verdicts and the manual review separate.
+
+**Independent check.** The evaluation snapshot lacked original digests.
+All three local PDF hashes matched the SHA-256 digests of the active
+archive versions in the same workspace. We inspected the presentation
+offline and checked each quarter's release separately.
+
+| Source | Observation |
+| --- | --- |
+| S130, physical page 14 | The left chart measures operating cash flow in USD millions. Its middle bar is Q1 FY2027 at 638.8 and its right bar is Q2 FY2027 at 605.5. The adjacent chart measures capital return. |
+| S130, physical page 9 | The cash flow panel reports 606 million and a 5% sequential decrease, both rounded. |
+| S052 and S054, physical page 1 of each | The respective quarterly releases independently state the two exact amounts in prose. |
+
+The change calculated from the displayed amounts is −33.3 million USD,
+or approximately −5.21% relative to Q1. Page 9 supports the rounded
+percentage. The absolute difference in the replacement proposal is a
+calculation from the endpoints.
+
+**Evidence path.** Both candidate pools lacked S052. Both generation
+contexts contained the expected S054 passage. Neither proposal cited
+either release. The existing proposal cited pages 14 and 9 of S130.
+The replacement cited two passages on page 14. The flattened text mixes
+values and quarter labels from two charts. It lacks the horizontal
+positions that associate each number with a bar. Independent inspection
+can confirm the values without giving the text validator that information.
+
+The following command reads the recorded rankings, bound blocks and
+A.13.4 answers locally. It emits no document text. Source numbers are
+local to each layout. A target match requires the recorded version,
+page and full normalized marker in one verified quote. An alternative
+source can support a correct answer without matching that benchmark.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.pdf_diagnostics --case 2A29)
+```
+
+Prioritize retrieval of both periods' explicit statements and check
+whether the answer cites them. Keep chart interpretation in P3.1B. No change
+to scoring, prompts, validation or the active index. No provider calls.

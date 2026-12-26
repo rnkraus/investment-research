@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
@@ -25,6 +26,7 @@ from scripts import pdf_product_probe as product
 from scripts.compare_pdf_answers import prepare
 from scripts.compare_pdf_hybrid import check_destination, check_snapshot
 from scripts.pdf_comparison_corpus import Question, cohort
+from scripts.score_portfolio_retrieval import matches_target, normalized
 
 BINDINGS = replay.REPORT.with_name("bindings-a135.json")
 REPORT = replay.REPORT.with_name("diagnostics-a135.html")
@@ -251,7 +253,52 @@ def bound_pools() -> dict[str, list[product.Hit]]:
     return pools
 
 
-def compare() -> list[tuple[Question, Diagnostic, Diagnostic]]:
+def reviewed_references(row: Row) -> Iterator[tuple[Row, bool]]:
+    # Acceptance is recorded by text. Partial acceptance of identical wording
+    # cannot identify which proposed references survived validation.
+    statements = row["proposal"]["statements"]
+    proposed = Counter(statement["text"] for statement in statements)
+    accepted: Counter[str] = Counter(row["accepted"])
+    if any(proposed[text] != count for text, count in accepted.items()):
+        raise ValueError("ambiguous acceptance")
+    for statement in statements:
+        for ref in statement["evidence"]:
+            yield ref, statement["text"] in accepted
+
+
+def citation_trace(q: Question, d: Diagnostic) -> Row:
+    """Trace already verified quotes. Marker overlap alone cannot verify a chart."""
+    locations = {loc["candidate"]: loc for loc in d.result["locators"]}
+    sources: dict[str, int] = {}
+    quotes: list[Row] = []
+    for ref, accepted in reviewed_references(d.result):
+        loc = locations[ref["retrieval_candidate_id"]]
+        text = normalized(ref["exact_text"])
+        targets = [
+            i
+            for i, target in enumerate(q.case.context_targets, 1)
+            if any(
+                str(q.aliases[p.source]) == loc["version"] and matches_target(p, loc["page"], text)
+                for p in target.passages
+            )
+        ]
+        source = sources.setdefault(loc["version"], len(sources) + 1)
+        quotes.append(dict(source=source, page=loc["page"], accepted=accepted, targets=targets))
+    return dict(
+        outcome=d.outcome,
+        targets=[
+            dict(
+                stage=stage,
+                proposed_quotes=sum(i in ref["targets"] for ref in quotes),
+                accepted_quotes=sum(i in ref["targets"] and ref["accepted"] for ref in quotes),
+            )
+            for i, stage in enumerate(d.stages, 1)
+        ],
+        quotes=quotes,
+    )
+
+
+def compare(*, case: str | None = None) -> list[tuple[Question, Diagnostic, Diagnostic]]:
     snapshot = ranks.load(ranks.PDF_CACHE)
     check_snapshot(snapshot, pdf_only=True)
     pools = bound_pools()
@@ -263,26 +310,42 @@ def compare() -> list[tuple[Question, Diagnostic, Diagnostic]]:
     for entry in rows[1:-1]:
         r = entry["result"]
         key, label = r["key"], r["layout"]
+        pool = pools.pop(f"{key}-{label}")
+        if case is not None and key != case:
+            continue
         layout = snapshot.baseline if label == "baseline" else snapshot.preview
-        results[key, label] = diagnose(
-            questions[key], r, index[key, label], layout, pools.pop(f"{key}-{label}")
-        )
+        results[key, label] = diagnose(questions[key], r, index[key, label], layout, pool)
     if pools:
         raise ValueError("extra pools")
-    return [(questions[k], results[k, "baseline"], results[k, "preview"]) for k in product.KEYS]
+    keys = [case] if case is not None else product.KEYS
+    return [(questions[k], results[k, "baseline"], results[k, "preview"]) for k in keys]
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--capture-local", action="store_true", help="Read the approved local archive once"
     )
+    mode.add_argument("--case", choices=product.KEYS, help="Trace saved quotes without text or IDs")
     args = parser.parse_args()
     if os.environ.get("CI"):
         parser.error("local only")
     if args.capture_local:
         capture()
         print("Saved local candidate bindings without document text.")
+        return
+    if args.case:
+        ((q, baseline, preview),) = compare(case=args.case)
+        print(
+            json.dumps(
+                {
+                    arm: citation_trace(q, d)
+                    for arm, d in (("baseline", baseline), ("preview", preview))
+                },
+                indent=2,
+            )
+        )
         return
     from scripts.pdf_diagnostics_html import render
 

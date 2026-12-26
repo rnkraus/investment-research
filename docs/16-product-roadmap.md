@@ -303,10 +303,13 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   resolved two additional requests across 176 questions. Both layouts
   cited the target on page 19 of 2A70 after Luna ranked it first. Only
   1A80 independently changed resolution. Keep the existing search
-  profile active pending broader validation. Review chart alignment on 2A29 and
-  reported versus adjusted margins on 1A97 before treating validation
-  counts as correctness. Require explicit activation and a separate
-  migration budget.
+  profile active pending broader validation.
+  [A.13.10](../eval/pdf-shared-ranking.md#a1310-cash-flow-chart-review)
+  verified both 2A29 proposals against the original chart and releases.
+  Both layouts missed the Q1 release and left the Q2 prose uncited.
+  Track the rejected replacement answer separately from factual accuracy.
+  Review reported versus adjusted margins on 1A97 in A.13.11. Require
+  explicit activation and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF
