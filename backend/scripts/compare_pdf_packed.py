@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from collections import Counter
+from pathlib import Path
 from statistics import median
 from typing import Any
 
@@ -113,9 +114,7 @@ def overview(rows: list[dict[str, Any]]) -> dict[str, object]:
     return result
 
 
-def launch(live: bool) -> None:
-    check_destination(REPORT)
-    trial = prepare(pointwise=True, pdf_only=True)
+def run_probe(payload: bytes, mode: str, destination: Path) -> list[dict[str, Any]]:
     root = replay.ROOT
     # Run the checkout in a disposable process. The application and its active index stay unchanged.
     command = [
@@ -146,14 +145,12 @@ def launch(live: bool) -> None:
         "-u",
         "-m",
         "scripts.pdf_packed_probe",
-        "live" if live else "check",
+        mode,
     ]
-    proc = subprocess.run(
-        command, cwd=root, input=trial.model_dump_json().encode(), capture_output=True, timeout=3600
-    )
-    if live and proc.stdout:
+    proc = subprocess.run(command, cwd=root, input=payload, capture_output=True, timeout=3600)
+    if mode in ("live", "answers-live") and proc.stdout:
         with os.fdopen(
-            os.open(REPORT, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
+            os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
         ) as stream:
             stream.write(proc.stdout)
     rows = [json.loads(line) for line in proc.stdout.splitlines()]
@@ -163,7 +160,17 @@ def launch(live: bool) -> None:
     if last.get("status") == "failed":
         print(json.dumps({key: last[key] for key in ("module", "category", "line")}))
         raise ValueError("stopped")
-    if proc.returncode or rows[0]["version"] != packed.VERSION:
+    if proc.returncode:
+        raise ValueError("status")
+    return rows
+
+
+def launch(live: bool) -> None:
+    check_destination(REPORT)
+    trial = prepare(pointwise=True, pdf_only=True)
+    rows = run_probe(trial.model_dump_json().encode(), "live" if live else "check", REPORT)
+    last = rows[-1]
+    if rows[0]["version"] != packed.VERSION:
         raise ValueError("status")
     if live:
         print(json.dumps(overview(rows), indent=2))

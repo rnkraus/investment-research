@@ -96,3 +96,54 @@ def test_exact_quote_across_two_blocks_is_still_invalid() -> None:
     ref.update(start_character=0, exact_text="500\nMW")
     with pytest.raises(ValueError, match="crosses members"):
         audit_answer(row, target)
+
+
+def test_recheck_reuses_only_frozen_qualified_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    import json
+    from hashlib import sha256
+
+    from scripts import compare_pdf_recheck as recheck
+
+    _, runner = pointwise_trial(monkeypatch)
+    monkeypatch.setattr(product, "QUESTIONS", ranking.QUESTIONS)
+    ranks = [
+        dict(key=arm.key, layout=label, grades=[2, 1], kept=[1] if label == "baseline" else [0])
+        for arm, label in packed.ordered(runner.trial)
+    ]
+    with pytest.raises(ValueError, match="changed rankings"):
+        recheck.selections(runner.trial, ranks)
+    monkeypatch.setattr(
+        recheck, "RANK_DIGEST", sha256(json.dumps(ranks, sort_keys=True).encode()).hexdigest()
+    )
+    trial = recheck.selections(runner.trial, ranks)
+    trial.verify(runner.context)
+    assert trial.version != packed.VERSION
+    assert [len(c.hits[0].blocks) for c in trial.cases[:4]] == [1, 2, 2, 1]
+    trial.cases[0].hits[0].grade = 0
+    with pytest.raises(ValueError, match="below minimum score"):
+        trial.verify(runner.context)
+    trial.cases[0].hits[0].grade = 1
+    trial.cases[0].hits = trial.cases[1].hits
+    with pytest.raises(ValueError, match="unexpected replay layout"):
+        trial.verify(runner.context)
+
+
+@pytest.mark.parametrize("changed", ["generation", "validation"])
+def test_recheck_rejects_profile_drift(changed: str) -> None:
+    from scripts import compare_pdf_recheck as recheck
+
+    header = dict(
+        status="ready",
+        version="pdf-only-product-a134-min1-v1",
+        generation=recheck.GENERATION,
+        validation=recheck.VALIDATION,
+        minimum_score=1,
+        contexts=0,
+        limit=product.LIMIT,
+    )
+    end = dict(status="complete", live=True, calls=0, booked_micro_usd=0)
+    with pytest.raises(ValueError, match="unpaired"):
+        recheck.summary([header, end])
+    header[changed] = {}
+    with pytest.raises(ValueError, match="invalid trial"):
+        recheck.summary([header, end])

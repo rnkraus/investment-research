@@ -368,8 +368,10 @@ This run does not establish a causal accuracy improvement.
 
 ## A.13 — PDF-only acceptance
 
-**Decision — hold activation.** Retrieval improved. The paired answer
-check identified a new failure on 2A34 involving evidence from two tables.
+**Decision — hold activation.** Retrieval improved. The first paired answer
+check identified a failure on 2A34 involving evidence from two tables.
+The [A.13.4 replay](#a134-paired-replay) recovered this case but left
+two questions without validated claims in the replacement layout.
 
 ### Retrieval
 
@@ -472,10 +474,58 @@ vary between calls. Do not infer general accuracy from one extra answer.
 - 2A70 had zero sources after report filtering on both sides. Inspect
   matching before generation. No answer provider was called for this pair.
 
-### Remaining decision
+### A.13.1–3 corrections
 
-Keep the existing profile. Investigate table attribution on 2A34 first.
-Test that period, unit and metric belong together before accepting a table
-claim. Preserve narrative evidence where available. Recheck chart ambiguity,
-numeric validation and the empty report selection separately. Require
-another explicit authorization for paid tests, activation or migration.
+1. For 2A34 the release already contained self-contained prose on page 1.
+   Generation v28 receives a request-local PDF alias and physical page.
+   Prefer direct evidence and require coherent page, table and reporting
+   basis for rows and their headers. Validation receives the page as well.
+2. For 2A70 an empty manual company named Meta shadowed Meta Platforms.
+   For an exact tickerless short name with no active documents anywhere
+   in the workspace, allow a unique ticker match whose longer name starts
+   with the same word. Require at least four ASCII letters. Only reviewed
+   links within the candidate set qualify. No stored associations change.
+3. For 2A54 provide a signed decimal difference for a single matching-scale
+   dollar pair in the claim. The v11 support prompt still requires both
+   endpoints and the correct periods, scale and metric from exact quotes.
+   The arithmetic hint cannot validate a claim by itself.
+
+### A.13.4 paired replay
+
+Freeze the original A.13 Luna grades and selected positions at minimum
+score 1. Check the rank digest, reconstruct both layouts and reapply
+current report eligibility. Of 135 selected candidates, 118 reached
+the final catalogs across 24 cases. No embedding or ranking calls ran.
+The paired run made 46 generation and validation calls for 24,847
+micro-USD against a 1,000,000 micro-USD limit. One empty catalog required
+neither call. Inspect the private report offline without provider access.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_recheck --summary)
+```
+
+| Same twelve questions | Existing | PDF replacement |
+| --- | ---: | ---: |
+| Target markers in final context | 14/21 | 18/21 |
+| Questions with validated claims | 12/12 | 10/12 |
+| Statements passing validation | 19/19 | 17/18 |
+| Exact proposed quotes within one member | 38/38 | 47/47 |
+| Median generation and validation time (ms) | 1,891.5 | 1,876 |
+
+- 2A34 passed on both sides using only page 1 for the proposed citations.
+  Both layouts also passed 2A54 with a decrease of 273.1 million.
+- 2A70 recovered one eligible source on page 19 in the existing layout.
+  The replacement pool lacked the target report. None of its seven
+  selected candidates survived filtering. Keep report eligibility intact.
+- 2A29 proposed the expected endpoints in both layouts. The replacement
+  cited only page 14 and the checker rejected ambiguous chart alignment.
+  The existing layout cited pages 14 and 9. Verify the chart independently
+  before counting this as a factual regression.
+- 1A97 still illustrates the limits of validation. The existing layout
+  passed with adjusted margins of 10.1% and 12.8%. The replacement used
+  the expected reported margins of 9.9% and 12.7%.
+
+Hold activation and migration. These repeated cases diagnose failures.
+They cannot establish overall accuracy or isolate the effect of one
+prompt change. Investigate candidate recall for 2A70 and the chart on
+2A29 before another promotion decision. Paid trials require new approval.

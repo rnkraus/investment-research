@@ -438,7 +438,7 @@ class Replay:
             ):
                 raise ValueError("already attempted")
             if start:
-                step = "A.9.8" if self.trial.minimum_score == 1 else "A.9.7"
+                step = self.trial.version
                 label = f"{step} Luna product validation (technical accounting only)"
                 SqlAlchemyResearchRepository(db).add_request(
                     self.ctx,
@@ -470,6 +470,10 @@ class Replay:
             raise ValueError("catalog")
         payload = gen._serialize_input(data)
         return data, payload, len(selected)
+
+    def member_ranges(self, data: CitableAnswerGenerationInput) -> dict[str, object]:
+        """Legacy replays have one block per source and no packed offsets."""
+        return {}
 
     def evaluate(
         self, svc: GenerateValidatedAnswerService, case: Case, expected: str
@@ -509,6 +513,7 @@ class Replay:
                 )
                 for s in data.sources
             ],
+            members=self.member_ranges(data),
             proposal=generated.model_dump(mode="json"),
             support={
                 str(k): dict(supported=v.decision.supported, reason=v.diagnostic_reason)

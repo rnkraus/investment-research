@@ -289,9 +289,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - A.13 [PDF-only acceptance](../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance).
   Retrieval improved with pasted text held fixed. Replacement, retained
   citations and recovery passed with simulated providers. Keep activation
-  blocked after the paired Luna check. Resolve the 2A34 regression in
-  table attribution and review the remaining answer risks before promotion.
-  Require explicit activation and a separate migration budget.
+  blocked after the [A.13.4 replay](../eval/pdf-shared-ranking.md#a134-paired-replay).
+  Both layouts passed 2A34 and 2A54. Investigate the missing report in
+  the replacement pool on 2A70 and the chart alignment on 2A29. Check
+  reported versus adjusted margins on 1A97 before treating validation
+  counts as correctness. Require explicit activation and a separate
+  migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

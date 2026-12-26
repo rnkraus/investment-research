@@ -21,6 +21,7 @@ from investment_research.modules.evidence.contracts import (
     CanonicalEvidenceSource,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.research.citable_unit_contracts import CitableAnswerGenerationInput
 from investment_research.modules.research.contracts import CanonicalCandidateSource
 from investment_research.settings import load_api_settings
 from scripts import pdf_answer_probe as ranking
@@ -33,6 +34,24 @@ class Pairs(product.Trial):
     @property
     def version(self) -> str:
         return VERSION
+
+
+class Recheck(product.Trial):
+    """Fixed A.13.4 selections. No new grades, embeddings or active index."""
+
+    @property
+    def version(self) -> str:
+        return "pdf-only-product-a134-min1-v1"
+
+    def verify(self, ctx: WorkspaceContext) -> None:
+        super().verify(ctx)
+        if self.minimum_score != 1 or any(
+            h.separators != "\n" * (len(h.blocks) - 1)
+            or (len(h.blocks) > 1 and (c.layout == "baseline" or h.page is None))
+            for c in self.cases
+            for h in c.hits
+        ):
+            raise ValueError("unexpected replay layout")
 
 
 def hit(passage: ranking.Passage, grade: int) -> product.Hit:
@@ -140,6 +159,15 @@ class JoinedReader(PostgresCanonicalEvidenceSourceReader):
 class PackedReplay(product.Replay):
     selected: dict[UUID, tuple[product.Hit, CanonicalCandidateSource]]
 
+    def member_ranges(self, data: CitableAnswerGenerationInput) -> dict[str, object]:
+        return {
+            str(item.block.id): [
+                dict(block=str(block.id), offset=offset, length=len(block.text))
+                for offset, block in item.blocks()
+            ]
+            for item in data.catalog.sources
+        }
+
     def select_sources(self, case: product.Case) -> list[CanonicalCandidateSource]:
         expanded = iter(product.sources(self.app, self.ctx, case))
         self.selected = {}
@@ -226,15 +254,8 @@ def run(app: ApiContainer, trial: ranking.Trial, live: bool) -> None:
         if any(h.grade < 1 for h in hits):
             raise ValueError("score")
         case = product.Case(key=arm.key, layout=layout, question=arm.question, hits=hits)
-        data, payload, _ = replay.prepare(svc, case)
+        _, payload, _ = replay.prepare(svc, case)
         result = replay.evaluate(svc, case, sha256(payload.encode()).hexdigest())
-        result["members"] = {
-            str(item.block.id): [
-                dict(block=str(block.id), offset=offset, length=len(block.text))
-                for offset, block in item.blocks()
-            ]
-            for item in data.catalog.sources
-        }
         product.emit(dict(status="case", result=result))
     product.emit(
         dict(
@@ -251,13 +272,18 @@ def main() -> None:
         os.environ.get("CI")
         or sys.stdin.isatty()
         or sys.stdout.isatty()
-        or sys.argv[1:] not in (["check"], ["live"])
+        or sys.argv[1:] not in (["check"], ["live"], ["answers-check"], ["answers-live"])
     ):
         raise SystemExit(2)
     try:
-        trial = ranking.Trial.model_validate_json(sys.stdin.buffer.read(16_000_000))
+        raw = sys.stdin.buffer.read(16_000_000)
         with closing(build_api_container(load_api_settings(env_file=None))) as app:
-            run(app, trial, sys.argv[1] == "live")
+            if sys.argv[1].startswith("answers-"):
+                PackedReplay(app, Recheck.model_validate_json(raw)).run(
+                    sys.argv[1] == "answers-live"
+                )
+            else:
+                run(app, ranking.Trial.model_validate_json(raw), sys.argv[1] == "live")
     except Exception as error:
         frame = extract_tb(error.__traceback__)[-1]
         product.emit(

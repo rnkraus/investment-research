@@ -276,3 +276,13 @@ A citation still resolves to an exact span in one original block.
 The [acceptance comparison](../../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance)
 keeps the existing profile active. Resolve regressions from the paired
 answer check and obtain separate owner authorization before activation.
+
+### A.13.1–4 clarification
+
+Make physical page boundaries and document-version scope explicit in the
+generation input. Check table labels against their own page and table.
+Prefer an unambiguous narrative passage where possible. These instructions
+guide model judgment. The exact-span check alone cannot establish column
+alignment. A signed delta computed from a proposed statement can assist
+arithmetic review only. Both endpoints still require independent evidence.
+These changes preserve all source anchors and require no new embeddings.
