@@ -50,12 +50,22 @@ def maximum(request: EmbeddingRequest) -> ProviderUsage:
     )
 
 
-def correlation_for(workspace: UUID, role: EmbeddingPurpose, *, hybrid: bool = False) -> UUID:
-    trial = "hybrid-1" if hybrid else "dense-1"
+def correlation_for(
+    workspace: UUID, role: EmbeddingPurpose, *, hybrid: bool = False, pdf_only: bool = False
+) -> UUID:
+    if pdf_only and not hybrid:
+        raise ValueError("profile")
+    trial = "hybrid-pdf-only-1" if pdf_only else "hybrid-1" if hybrid else "dense-1"
     return uuid5(NAMESPACE_URL, f"paired-129-v1/{trial}/{workspace}/{role}")
 
 
-def run(app: ApiContainer | WorkerContainer, *, check: bool = False, hybrid: bool = False) -> None:
+def run(
+    app: ApiContainer | WorkerContainer,
+    *,
+    check: bool = False,
+    hybrid: bool = False,
+    pdf_only: bool = False,
+) -> None:
     query = isinstance(app, ApiContainer)
     provider = (
         app.query_embedding_provider if isinstance(app, ApiContainer) else app.embedding_provider
@@ -78,7 +88,7 @@ def run(app: ApiContainer | WorkerContainer, *, check: bool = False, hybrid: boo
         if query
         else ProviderOperationKind.DOCUMENT_EMBEDDING
     )
-    correlation = correlation_for(ctx.workspace_id, role, hybrid=hybrid)
+    correlation = correlation_for(ctx.workspace_id, role, hybrid=hybrid, pdf_only=pdf_only)
     with app.database_engine.connect() as db:
         # Keep a process-scoped lock across reservations. A second invocation must
         # stop even after an interrupted trial with a single charged batch.
@@ -157,12 +167,13 @@ def main() -> None:
     check = args[-1:] == ["--check"]
     if check:
         args = args[:-1]
-    hybrid = args[-1:] == ["--hybrid"]
+    pdf_only = args[-1:] == ["--pdf-only"]
+    hybrid = pdf_only or args[-1:] == ["--hybrid"]
     if hybrid:
         args = args[:-1]
     if args == ["--api"]:
         with closing(build_api_container(load_api_settings(env_file=None))) as api:
-            run(api, check=check, hybrid=hybrid)
+            run(api, check=check, hybrid=hybrid, pdf_only=pdf_only)
     elif args == ["--worker"]:
         settings = load_worker_settings(env_file=None)
         sec = None
@@ -178,7 +189,7 @@ def main() -> None:
                 settings.max_parser_request_bytes,
             )
         with closing(build_worker_container(settings, sec=sec)) as worker:
-            run(worker, check=check, hybrid=hybrid)
+            run(worker, check=check, hybrid=hybrid, pdf_only=pdf_only)
     else:
         raise ValueError("role")
 

@@ -286,9 +286,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Reuse verified chunks for embedding-only changes in a separate vector space.
   Reranker and answer prompt changes require no re-embedding. Exercise writes
   only with simulated providers until A.13.
-- A.13 Verify retrieval, answer quality, retained citations and operational
-  recovery before explicit activation. Only then enable the new target profile
-  and migrate existing PDFs under budget.
+- A.13 [PDF-only acceptance](../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance).
+  Retrieval improved with pasted text held fixed. Replacement, retained
+  citations and recovery passed with simulated providers. Keep activation
+  blocked pending paired answer validation on the actual joined candidates.
+  Require explicit activation and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

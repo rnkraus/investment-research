@@ -122,7 +122,7 @@ def running_container(service: str) -> str:
     return identifier.decode("ascii")
 
 
-def command(service: str, hybrid: bool = False) -> list[str]:
+def command(service: str, hybrid: bool = False, pdf_only: bool = False) -> list[str]:
     return [
         "docker",
         "exec",
@@ -133,7 +133,7 @@ def command(service: str, hybrid: bool = False) -> list[str]:
         "-c",
         Path(probe.__file__).read_text(),
         f"--{service}",
-        *(["--hybrid"] if hybrid else []),
+        *(["--pdf-only"] if pdf_only else ["--hybrid"] if hybrid else []),
     ]
 
 
@@ -189,10 +189,10 @@ def reason(line: str) -> str:
     return "unexpected_response" if line else "no_response"
 
 
-def diagnose(*, hybrid: bool = False) -> dict[str, object]:
+def diagnose(*, hybrid: bool = False, pdf_only: bool = False) -> dict[str, object]:
     # Scope the check to the two original trial identifiers, including interrupted calls.
     ids = ",".join(
-        f"'{probe.correlation_for(SCOPE, role, hybrid=hybrid)}'"
+        f"'{probe.correlation_for(SCOPE, role, hybrid=hybrid, pdf_only=pdf_only)}'"
         for role in (EmbeddingPurpose.QUERY, EmbeddingPurpose.DOCUMENT)
     )
     raw = _execute(f"""
@@ -214,7 +214,7 @@ def diagnose(*, hybrid: bool = False) -> dict[str, object]:
     for service in ("api", "worker"):
         try:
             result = subprocess.run(
-                [*command(service, hybrid), "--check"],
+                [*command(service, hybrid, pdf_only), "--check"],
                 cwd=Path(__file__).resolve().parents[2],
                 input=b"",
                 capture_output=True,
@@ -237,9 +237,11 @@ def diagnose(*, hybrid: bool = False) -> dict[str, object]:
 
 
 @contextmanager
-def channel(service: str, allowance: int, hybrid: bool = False) -> Iterator[Channel]:
+def channel(
+    service: str, allowance: int, hybrid: bool = False, pdf_only: bool = False
+) -> Iterator[Channel]:
     with subprocess.Popen(
-        command(service, hybrid),
+        command(service, hybrid, pdf_only),
         cwd=Path(__file__).resolve().parents[2],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -274,6 +276,7 @@ def compare_dense(
     *,
     live: bool,
     hybrid_rows: list[Rows] | None = None,
+    pdf_only: bool = False,
 ) -> dict[str, object]:
     # Only reuse identical inputs of the same role and processing run.
     groups: dict[UUID | None, dict[str, UUID]] = defaultdict(dict)
@@ -286,6 +289,8 @@ def compare_dense(
         for chunks in layouts
     ]
     hybrid = hybrid_rows is not None
+    if pdf_only and not hybrid:
+        raise ValueError("PDF comparison requires both lanes")
     cap = probe.HYBRID_CAP if hybrid else probe.CAP
     plan = batches(groups)
     total = estimate(plan)
@@ -315,8 +320,8 @@ def compare_dense(
     cost = 0
     start = perf_counter()
     with (
-        channel("api", query_budget, hybrid) as api,
-        channel("worker", total - query_budget, hybrid) as worker,
+        channel("api", query_budget, hybrid, pdf_only) as api,
+        channel("worker", total - query_budget, hybrid, pdf_only) as worker,
     ):
         for i, (owner, request) in enumerate(plan, 1):
             send = worker if owner else api

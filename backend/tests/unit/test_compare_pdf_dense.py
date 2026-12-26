@@ -67,7 +67,9 @@ def test_paired_cosine_uses_same_query_once_and_replays_both_layouts(
     calls = []
 
     @contextmanager
-    def fake(service: str, allowance: int, hybrid: bool) -> Iterator[dense.Channel]:
+    def fake(service: str, allowance: int, hybrid: bool, pdf_only: bool) -> Iterator[dense.Channel]:
+        assert not hybrid and not pdf_only
+
         def send(owner: UUID | None, request: EmbeddingRequest) -> EmbeddingResult:
             assert (service == "api") == (owner is None)
             assert allowance == probe.PRICE.cost_for(probe.maximum(request))

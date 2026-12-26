@@ -257,3 +257,22 @@ mix vector spaces. A reranker or prompt change alone creates no embedding work.
 Keep submission and worker execution disabled in the product through A.12.
 The historical pair list defaults to empty. Only offline fixtures enable
 these paths. A.13 requires separate quality checks and explicit activation.
+
+## P3.1A.13 — PDF citation context
+
+Keep transcript turns on their verified original blocks. For generation,
+shift each turn by its member's start in the joined candidate. Reject turns
+crossing a member boundary. For support validation, select the cited block
+by ID and use the original turn offsets. Two blocks can have identical local
+offsets and different speakers.
+
+For a verified single-page PDF candidate, check every member for numeric
+table rows until the first match. Apply the existing bounded page-level
+unit lookup even when the candidate starts with a heading. Retain the
+ambiguity checks and attach the unit during validation only to a qualifying
+numeric quote. Page units and transcript context remain supporting metadata.
+A citation still resolves to an exact span in one original block.
+
+The [acceptance comparison](../../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance)
+keeps the existing profile active. Require a paired answer check using the
+actual joined candidates and separate owner authorization before activation.

@@ -365,3 +365,73 @@ used repeatedly and cannot establish general accuracy.
 
 The smaller context is promising for cost. Keep activation blocked.
 This run does not establish a causal accuracy improvement.
+
+## A.13 — PDF-only acceptance
+
+**Decision — hold activation.** The retrieval result supports the PDF
+layout. The earlier answer trials expanded candidates back into separate
+blocks. They cannot establish answer quality with the joined context.
+
+### Retrieval
+
+A.9 also packed five pasted documents from 37 chunks into seven. A.12
+updates only PDFs. Keep all 37 competing text chunks identical on both
+sides of this comparison. The same 124 PDF versions and five pasted
+versions compete for all 176 questions. The resulting layouts contain
+10,957 and 3,080 chunks including pasted text.
+
+Use equal-weight reciprocal rank fusion of PostgreSQL Weighted OR and
+exact cosine ranks, each with depth 20. The stored BM25 ranks are unused
+here. This isolates retrieval before reranking or answer generation. The
+embedding capture completed 717 batches for 24,726 micro-USD within the
+100,000 micro-USD ceiling. The live search index was untouched.
+
+| Metric | Existing | PDF replacement |
+| --- | ---: | ---: |
+| Targets at 5 | 166/231 | 180/231 |
+| Targets at 10 | 188/231 | 199/231 |
+| All targets at 10 | 147/176 | 151/176 |
+| MRR at 10 | 0.5530 | 0.5763 |
+| Numeric marker targets at 10 | 158/197 | 169/197 |
+| Targets after context limits | 182/231 | 198/231 |
+| All targets after context limits | 142/176 | 150/176 |
+| Catalogs shortened by the citable unit limit | 0 | 1 |
+
+The context estimate applies the eight-chunk, character and citable unit
+limits. Numeric markers measure retrieval only. The local Git-ignored
+recording uses a separate schema and cost identity. The following replay
+reads only ranks, matching IDs, lengths and trial metadata.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid --replay-pdf-only)
+```
+
+### Source and recovery checks
+
+The local A.9 audit checked both answer profiles, the frozen questions,
+version and page, reconstructed source text and exact quote offsets for
+68 proposed references in A.9.7 and 72 in A.9.8. All 140 matched, including
+quotes attached to rejected claims. Only the original A.9.7 format predates
+the minimum score field. The offline audit of these earlier recordings is
+available through `scripts.verify_pdf_acceptance --local-archive` from the
+backend working directory with local archive access.
+
+Synthetic PostgreSQL tests exercise the actual replacement path with fake
+providers. They caught missing speaker and question context and missing
+page units for table rows after a heading. The fixed path checks both
+generation and support validation. It excludes staged or stale candidates,
+retains old answer links after switching, denies foreign access, and
+revokes both generations on deletion. Repeated purge reuses its receipt.
+Existing recovery checks exercise failed indexing with the prior search
+still active and independent progress across selected PDFs.
+
+### Remaining decision
+
+The A.9.8 review found the expected core figures in nine existing and ten
+preview answers out of twelve. In the preview, 2A29 remained unresolved
+and both layouts lacked usable context for 2A70. Recheck these cases and
+the reported versus adjusted figures in 1A97 with the actual joined catalog.
+Before activation, compare both layouts with the same production reranker,
+minimum score, prompts and evidence checks. Review numerical correctness,
+abstentions, unsupported claims and individual regressions. A further
+paid test, activation and migration each require separate approval.

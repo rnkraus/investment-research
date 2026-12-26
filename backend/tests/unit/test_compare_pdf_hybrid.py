@@ -149,6 +149,10 @@ def test_replay_never_starts_collection_or_reads_archive(
 def test_hybrid_cost_gate_and_identity_are_separate(monkeypatch: pytest.MonkeyPatch) -> None:
     role = EmbeddingPurpose.QUERY
     assert probe.correlation_for(SCOPE, role) != probe.correlation_for(SCOPE, role, hybrid=True)
+    assert probe.correlation_for(SCOPE, role, hybrid=True, pdf_only=True) not in {
+        probe.correlation_for(SCOPE, role, hybrid=True),
+        probe.correlation_for(SCOPE, role),
+    }
     assert probe.HYBRID_CAP == 100000
     monkeypatch.delenv("CI", raising=False)
     doc = report()
@@ -160,8 +164,9 @@ def test_hybrid_cost_gate_and_identity_are_separate(monkeypatch: pytest.MonkeyPa
         channel.assert_not_called()
 
 
+@pytest.mark.parametrize("only_pdf", [False, True])
 def test_mocked_hybrid_embeddings_round_trip(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, only_pdf: bool
 ) -> None:
     from collections.abc import Iterator
     from contextlib import contextmanager
@@ -175,7 +180,8 @@ def test_mocked_hybrid_embeddings_round_trip(
     calls = []
 
     @contextmanager
-    def fake(service: str, allowance: int, hybrid: bool) -> Iterator[dense.Channel]:
+    def fake(service: str, allowance: int, hybrid: bool, pdf_only: bool) -> Iterator[dense.Channel]:
+        assert pdf_only == only_pdf
         assert hybrid and 0 < allowance <= 100000
 
         def send(owner: UUID | None, request: EmbeddingRequest) -> EmbeddingResult:
@@ -188,7 +194,9 @@ def test_mocked_hybrid_embeddings_round_trip(
     q = question("500 MW")
     semantic: list[Rows] = []
     with patch.object(dense, "channel", fake):
-        usage = dense.compare_dense((chunks, chunks), [q], live=True, hybrid_rows=semantic)
+        usage = dense.compare_dense(
+            (chunks, chunks), [q], live=True, hybrid_rows=semantic, pdf_only=only_pdf
+        )
     assert usage["cap_micro_usd"] == 100000 and calls == ["api", "worker"]
     assert len(semantic) == 2 and semantic[0][0][0] == semantic[1][0][0] == [1, 0, 2]
     bm = list(bm25(chunks, [q], 3))
@@ -201,3 +209,17 @@ def test_mocked_hybrid_embeddings_round_trip(
     data = replay.load(path)
     ranks, _ = replay.score(data.preview, (1, 1, 1), 3)
     assert ranks == {"1A01": (1,)}
+
+
+@pytest.mark.parametrize(
+    "extra", [["--fixed-budget"], ["--weights", "1", "1", "1"], ["--depth", "1"]]
+)
+def test_pdf_only_rejects_strategy_changes_before_any_collection(extra: list[str]) -> None:
+    with (
+        patch("sys.argv", ["compare", "--collect-pdf-only-approved-100000", *extra]),
+        patch.object(hybrid, "collect") as collect,
+        pytest.raises(SystemExit) as exc,
+    ):
+        hybrid.main()
+    assert exc.value.code == 2
+    collect.assert_not_called()

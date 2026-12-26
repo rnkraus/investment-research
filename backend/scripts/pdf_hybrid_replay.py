@@ -19,6 +19,7 @@ from scripts.retrieval_benchmark import rank_summary
 
 ROOT = Path(__file__).resolve().parents[2]
 CACHE = ROOT / "local-docs" / "pdf-hybrid-a94" / "rankings.json"
+PDF_CACHE = ROOT / "local-docs" / "pdf-hybrid-a13" / "rankings.json"
 DEPTH = 20
 type Weights = tuple[int, int, int]
 type Order = list[int]
@@ -85,7 +86,7 @@ class Layout(Frozen):
 
 
 class Snapshot(Frozen):
-    schema_version: Literal["paired-129-hybrid-v1"]
+    schema_version: Literal["paired-129-hybrid-v1", "paired-129-pdf-only-v1"]
     corpus: str
     questions: str
     embedding: str
