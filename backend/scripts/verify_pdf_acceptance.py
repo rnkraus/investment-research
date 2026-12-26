@@ -10,10 +10,6 @@ from traceback import extract_tb
 from typing import Any
 from uuid import UUID
 
-from investment_research.answer_composition import _validation_profile
-from investment_research.infrastructure.generation.openai_citable_units import (
-    citable_answer_profile,
-)
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.research.contracts import UnvalidatedGeneratedAnswer
@@ -63,9 +59,16 @@ def report(
     if path.resolve() != path or path.stat().st_size > 32_000_000:
         raise ValueError("invalid report")
     header, *body, footer = [json.loads(line) for line in path.read_bytes().splitlines()]
-    if header["generation"] != citable_answer_profile(probe.MODEL).model_dump(mode="json"):
+    # A.9.7 and A.9.8 are immutable recordings of the pre-A.13 profiles.
+    if header["generation"] != {
+        "generator_version": "openai-responses-citable-units-v4",
+        "generation_config_version": "m1-5-gpt-6-luna-low-citable-units-en-v27",
+        "prompt_version": "m1-5-citable-units-en-answer-prompt-v27",
+    }:
         raise ValueError("answer profile")
-    if header["validation"] != _validation_profile(probe.MODEL, True).model_dump(mode="json"):
+    if header["validation"] != {
+        "validation_config_version": "m1-5-document-attribution-batch-validation-v11-gpt-6-luna"
+    }:
         raise ValueError("support profile")
     if (
         header["status"] != "ready"

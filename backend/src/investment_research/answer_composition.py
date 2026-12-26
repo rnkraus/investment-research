@@ -189,7 +189,7 @@ def _cost_policy(model: ResearchModel) -> ProviderCostPolicy:
 def _validation_profile(model: ResearchModel, citable: bool) -> EvidenceValidationProfile:
     if citable:
         return EvidenceValidationProfile(
-            validation_config_version=f"m1-5-document-attribution-batch-validation-v11-{model.value}"
+            validation_config_version=f"m1-5-document-attribution-batch-validation-v12-{model.value}"
         )
     if model is ResearchModel.TERRA:
         return M1_EVIDENCE_VALIDATION_PROFILE

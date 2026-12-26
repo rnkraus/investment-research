@@ -111,7 +111,7 @@ and releases content only when the complete aggregate passes.
 The M1.5 source-ID API uses `evaluate_contextual_batch` for all eligible statements in one
 request, with their own exact quotes and document context. It requires one judgment and
 bounded reason per submitted ordinal. Missing, repeated, or unexpected ordinals invalidate
-the batch. The same-document context can identify the company, report, or date. The v10 checker also receives
+the batch. The same-document context can identify the company, report, or date. The v11 checker also receives
 the canonical archive title for the cited version when available. It can identify a
 named document, including the company label, reporting period and document type.
 It cannot establish authorship, publication date or factual claims. Conflicts and
@@ -119,6 +119,14 @@ ambiguous attribution still require rejection. A speaker name is only required
 for claims about a specific speaker, and ambiguous pronouns still need evidence. Each other
 factual detail requires exact quoted support. Standalone M1.5 evaluation retains individual
 `attribution` and `document_attribution` options.
+
+The v12 batch validation profile includes physical PDF page numbers with the quotes.
+The checker must reject unclear column alignment, conflicting reporting bases and ambiguous
+chart labels. For a single `from $X million ... to $Y million` pair with matching scales,
+`claim_arithmetic` provides the signed decimal result of Y minus X. Supported scales are
+thousand, million, billion and trillion. This hint comes from the claim. The checker must
+separately establish both values, periods, metric and units from the cited passages.
+
 For recognized observation-date questions, the API also supplies the original bounded question.
 Document-support prompt v2 rejects a merely related historical value as an answer to another
 observation date. The question is untrusted data and supplies no evidence. Other explicitly

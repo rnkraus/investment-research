@@ -1,8 +1,10 @@
 """OpenAI adapter for bounded semantic statement-support decisions."""
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 
 from openai import (
     APIConnectionError,
@@ -50,11 +52,35 @@ M1_STATEMENT_SUPPORT_PROMPT_VERSION = "m1-statement-support-prompt-v1"
 LOCAL_STATEMENT_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-support-reason-prompt-v1"
 M1_5_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-attribution-support-prompt-v1"
 M1_5_LOCAL_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = "m1-5-local-attribution-support-reason-v1"
-M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v10"
+M1_5_DOCUMENT_ATTRIBUTION_SUPPORT_PROMPT_VERSION = "m1-5-document-attribution-support-prompt-v11"
 M1_5_LOCAL_DOCUMENT_ATTRIBUTION_SUPPORT_REASON_PROMPT_VERSION = (
-    "m1-5-local-document-attribution-support-reason-v10"
+    "m1-5-local-document-attribution-support-reason-v11"
 )
-M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v10"
+M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION = "document-attribution-batch-reason-v11"
+
+# Optional arithmetic on the proposed statement alone. Never derive evidence from it.
+_DOLLAR_AMOUNT = r"\$([0-9]{1,12}(?:\.[0-9]{1,8})?)\s+(thousand|million|billion|trillion)\b"
+_CHANGE = re.compile(
+    r"\bfrom\s+" + _DOLLAR_AMOUNT + r"[^$€£;!?\n]{0,80}?\bto\s+" + _DOLLAR_AMOUNT, re.I
+)
+
+
+def _claim_arithmetic(statement: str) -> dict[str, object]:
+    pairs = _CHANGE.findall(statement)
+    if len(pairs) != 1:
+        return {}
+    first, scale, last, other = pairs[0]
+    if scale.lower() != other.lower():
+        return {}
+    return {
+        "claim_arithmetic": {
+            "from": first,
+            "to": last,
+            "scale": scale.lower(),
+            "to_minus_from": format(Decimal(last) - Decimal(first), "f"),
+        }
+    }
+
 
 _TRANSIENT_STATUS_CODES = frozenset({408, 409, 429})
 _STATEMENT_SUPPORT_CRITERIA = """\
@@ -138,6 +164,14 @@ Use table_unit_header only to interpret the unit and scale of numeric table rows
 exact_text. Honor exceptions such as per-share data. Verify the amount after applying the scale.
 Reject an amount that ignores a declared scale, a wrong conversion, or an amount whose scale
 is missing or ambiguous. A header proves no value and never applies to another quote.
+For PDF tables require the same table, document version and page for each row and its column
+labels. A matching page alone proves no alignment. Distinguish GAAP from non-GAAP or adjusted
+figures. Reject ambiguous chart labels. A direct, fully qualified passage can stand alone.
+For a calculated change verify each quoted endpoint, period, metric and scale independently.
+Optional claim_arithmetic gives only the signed subtraction of two dollar amounts in the
+statement (to minus from). It supplies no evidence. Check both amounts against the quotes.
+A decrease of a positive magnitude corresponds to a negative signed difference. Reject wrong
+calculations. The calculated difference itself need not appear verbatim if fully determined.
 Every other material fact and qualification must be supported by the exact_text quotes together.
 Context cannot supply missing quantities, operational facts, plans, causes, or conclusions.
 In particular, one sufficient resource does not by itself prove it is not the main constraint;
@@ -553,6 +587,12 @@ class OpenAIStatementSupportEvaluator:
             return {
                 "statement": support_input.statement,
                 **(
+                    _claim_arithmetic(support_input.statement)
+                    if support_input.evidence[0].attribution_context.policy_version
+                    == M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+                    else {}
+                ),
+                **(
                     {"observation_question": support_input.observation_question}
                     if support_input.observation_question is not None
                     else {}
@@ -563,6 +603,13 @@ class OpenAIStatementSupportEvaluator:
                         "document_version_id": str(item.reference.document_version_id),
                         "structure_block_id": str(item.reference.structure_block_id),
                         "exact_text": item.reference.exact_text,
+                        **(
+                            {"page": item.reference.page_number}
+                            if item.reference.page_number is not None
+                            and item.attribution_context.policy_version
+                            == M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+                            else {}
+                        ),
                         "attribution_context": item.attribution_context.support_text,
                         **(
                             {"document_title": item.document_title}

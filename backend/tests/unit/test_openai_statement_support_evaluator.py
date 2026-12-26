@@ -994,3 +994,45 @@ def test_support_result_without_diagnostic_stays_backward_compatible() -> None:
     )
     assert result.diagnostic_reason is None
     assert "diagnostic_reason" not in result.model_dump_json()
+
+
+def test_document_support_receives_page_and_exact_signed_change() -> None:
+    source, reference = make_document_source_and_reference(kind=SourceLocatorKind.PDF_PAGE)
+    request = prepare_document(source, reference)
+    assert request is not None
+    data = OpenAIStatementSupportEvaluator._input_fields(
+        request.model_copy(
+            update={
+                "statement": (
+                    "Cash flow decreased from $925.3 million in Q2 "
+                    "to $652.2 million in Q3, a decline of $273.1 million."
+                )
+            }
+        )
+    )
+    assert cast(list[dict[str, object]], data["evidence"])[0]["page"] == reference.page_number
+    assert data["claim_arithmetic"] == {
+        "from": "925.3",
+        "to": "652.2",
+        "scale": "million",
+        "to_minus_from": "-273.1",
+    }
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "From $1 million to $2 billion.",
+        "From $1 million to €2 million.",
+        "From $1 million to $3 million and from $4 million to $6 million.",
+        "From $10 to $5.",
+        "From about $2 million to $1 million.",
+    ],
+)
+def test_ambiguous_differences_receive_no_arithmetic_hint(statement: str) -> None:
+    source, reference = make_document_source_and_reference(kind=SourceLocatorKind.PDF_PAGE)
+    request = prepare_document(source, reference)
+    assert request is not None
+    assert "claim_arithmetic" not in OpenAIStatementSupportEvaluator._input_fields(
+        request.model_copy(update={"statement": statement})
+    )

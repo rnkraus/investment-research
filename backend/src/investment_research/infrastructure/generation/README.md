@@ -157,12 +157,18 @@ generation provider. Research and the evaluation budget wrapper both preflight b
 model spend. An empty catalog takes the insufficient-result path without generation or support.
 
 `citable_answer_profile` pairs the compact v4 generator with the
-`m1-5-citable-units-en-answer-prompt-v27` prompt. The generation configuration identifies the
+`m1-5-citable-units-en-answer-prompt-v28` prompt. The generation configuration identifies the
 selected model, low reasoning effort, and prompt revision. The prompt requires issuer and
 metric alignment and disallows borrowing a calculation from another issuer based on a
 matching amount. A non-default evidence limit adds an
 `-evidence-N` suffix. Historical source-unit and prompt comparisons retain the versions recorded in
 the [RAG quality plan](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
+For paginated sources the compact transport includes a request-local PDF alias per document
+version and the physical page. Prefer self-contained prose over disconnected table labels.
+Require rows and their period labels to belong to the same table, PDF and page. Withhold
+ambiguous chart values and keep reported and adjusted figures distinct. Cite both endpoints
+of a change. Label requested calculations as calculated.
+
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use
 document attribution with the supplied archive title. The document is the grammatical subject.
