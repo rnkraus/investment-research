@@ -584,3 +584,53 @@ flow. Five remain ambiguous. The report never assigns an exact rule to
 those five. Raw search scores, original page images and full validator
 inputs cannot be recovered from these recordings. The active profile
 and search index are unchanged.
+
+### A.13.6 page recall and reranker stability
+
+The approved one-time read reconstructed both layouts from the 129
+versions. For 2A70 and the second target of 1A57, follow the original
+block ID and verify the full text at the member offset. Expand the
+Weighted OR SQL over temporary tables and run FTS5 in memory. All four
+top-20 lists for each lexical method reproduced the saved order.
+The dense ranks still stop at 20. No new vectors or grades were requested.
+
+| Target and layout | Characters | Blocks | Weighted OR | BM25 | Dense | Fusion | Luna |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2A70 existing | 646 | 1 | 44 | 54 | 1 | 3 | 3 |
+| 2A70 replacement | 1,481 | 5 | 49 | 92 | >20 | Outside pool | Unscored |
+| 1A57 existing | 3,256 | 1 | 1 | 25 | 1 | 1 | 3 |
+| 1A57 replacement | 3,256 | 1 | 3 | 5 | 6 | 1 | 0 |
+
+**2A70.** The page 19 passage survived intact with 519 characters before
+it and 316 after it. Only dense search had supplied this passage in the
+existing layout. Both the embedded text and competing candidates changed.
+The saved ranks cannot isolate their effects. The replacement passage
+was fourth among Weighted OR hits from its own version when restricting
+the global order after scoring. This is a retrospective diagnostic.
+It does not establish a rank under recomputed document frequencies.
+Test a separate report-scoped lane using only the actual question and
+eligible workspace metadata. Never use benchmark aliases for selection.
+
+**1A57.** Both reconstructed inputs put the identical page 1 text first
+in the first group of 20. The group payloads differed. The production
+pointwise adapter requests one score per ID and disables truncation.
+The saved results do not explain why Luna changed its grade. Group
+composition and independent model variability remain confounded.
+
+| Same question, version, page, ordered blocks and digest | Shared passages | Changed grade | Lost eligibility | Gained eligibility |
+| --- | ---: | ---: | ---: | ---: |
+| 2A70 | 32 | 2 | 1 | 1 |
+| 1A57 | 26 | 5 | 2 | 2 |
+
+Eligibility uses minimum grade 1 before chunk and character limits.
+Differences are observations, not adjudicated errors. Keep the existing
+cutoff. To test repeatability, compare repeated identical payloads with
+controlled changes to the other passages under separate cost approval.
+
+Read the saved aggregate and A.13.5 bindings locally with no database
+access. The optional `--capture-local` mode requires fresh archive
+authorization and refuses to replace an existing capture.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.diagnose_pdf_losses)
+```

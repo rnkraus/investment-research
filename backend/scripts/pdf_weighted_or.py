@@ -97,11 +97,11 @@ def prepare(questions: list[Question], limit: int = 10) -> tuple[list[str], list
     return statements, fallback
 
 
-def batch_sql(chunks: list[BoundCandidate], statements: list[str]) -> str:
+def temporary_layout_sql(chunks: list[BoundCandidate]) -> str:
     # COPY sends the text as hex data, separate from SQL. Ordinals give both engines
     # the same deterministic tie order without using random preview UUIDs.
     payload = "\n".join(f"{i}\t{c.source.text.encode().hex()}" for i, c in enumerate(chunks))
-    header = f"""BEGIN;
+    return f"""BEGIN;
 SET LOCAL search_path = pg_temp, pg_catalog;
 SET LOCAL statement_timeout = '60s';
 SET LOCAL join_collapse_limit = 1;
@@ -114,6 +114,10 @@ UPDATE pg_temp.chunks SET search_vector =
     to_tsvector('english',convert_from(decode(encoded,'hex'),'UTF8')),encoded=NULL;
 ANALYZE pg_temp.chunks;
 """
+
+
+def batch_sql(chunks: list[BoundCandidate], statements: list[str]) -> str:
+    header = temporary_layout_sql(chunks)
     probes = [
         f"""SELECT json_build_array({i},ARRAY(SELECT id FROM ({statement}) AS ranked
           ORDER BY raw_score DESC,id ASC),

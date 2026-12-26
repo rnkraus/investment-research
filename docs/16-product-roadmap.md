@@ -291,9 +291,10 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   citations and recovery passed with simulated providers. Keep activation
   blocked after the [A.13.4 replay](../eval/pdf-shared-ranking.md#a134-paired-replay).
   Both layouts passed 2A34 and 2A54. The [A.13.5 offline diagnostic](../eval/pdf-shared-ranking.md#a135-offline-diagnostic)
-  located page 8 instead of the requested passage on page 19 in the
-  replacement pool on 2A70. Investigate page recall, the score-zero
-  passage on 1A57 and the chart alignment on 2A29. Check
+  and [A.13.6 loss analysis](../eval/pdf-shared-ranking.md#a136-page-recall-and-reranker-stability)
+  distinguish a missing page in retrieval from changed grades on identical
+  passages. Evaluate report-scoped retrieval for unambiguous report requests
+  and reranking stability independently. Review chart alignment on 2A29 and
   reported versus adjusted margins on 1A97 before treating validation
   counts as correctness. Require explicit activation and a separate
   migration budget.

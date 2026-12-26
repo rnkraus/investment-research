@@ -240,9 +240,7 @@ def diagnose(
     return Diagnostic(row, case, candidates, stages, quotes, len(matches))
 
 
-def compare() -> list[tuple[Question, Diagnostic, Diagnostic]]:
-    snapshot = ranks.load(ranks.PDF_CACHE)
-    check_snapshot(snapshot, pdf_only=True)
+def bound_pools() -> dict[str, list[product.Hit]]:
     binding = json.loads(read(BINDINGS))
     pools = POOLS.validate_json(json.dumps(binding["pools"]))
     if (
@@ -250,6 +248,13 @@ def compare() -> list[tuple[Question, Diagnostic, Diagnostic]]:
         or binding["digest"] != sha256(POOLS.dump_json(pools)).hexdigest()
     ):
         raise ValueError("changed binding")
+    return pools
+
+
+def compare() -> list[tuple[Question, Diagnostic, Diagnostic]]:
+    snapshot = ranks.load(ranks.PDF_CACHE)
+    check_snapshot(snapshot, pdf_only=True)
+    pools = bound_pools()
     rows = [json.loads(line) for line in read(replay.REPORT).splitlines()]
     replay.summary(rows)
     index = ranking_index()
