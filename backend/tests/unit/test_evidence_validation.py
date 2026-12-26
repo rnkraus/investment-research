@@ -496,3 +496,28 @@ def test_invalid_proposal_never_exposes_answer_content(
     assert decision.statements == ()
     assert findings_by_rule(decision.findings)[failed_rule] is False
     assert findings_by_rule(decision.findings)[ValidationRule.COVERAGE] is False
+
+
+def test_fulfillment_only_restricts_canonically_supported_answers() -> None:
+    from investment_research.modules.evidence.contracts import QuestionFulfillment
+    from investment_research.modules.evidence.ports import StatementSupportProviderContractError
+    from investment_research.modules.research.answer_validation import _apply_fulfillment
+
+    service, _ = make_service(make_source())
+    decision = service.validate(make_context(), RUN_ID, make_answer())
+    full = QuestionFulfillment(status="complete", reason="Includes both periods.")
+    partial = QuestionFulfillment(status="partial", reason="The first period is missing.")
+    wrong = QuestionFulfillment(status="none", reason="Only the adjusted figure was given.")
+    reduced = _apply_fulfillment(decision, partial)
+    assert reduced.coverage_status == CoverageStatus.PARTIAL
+    assert reduced.statements == decision.statements
+    assert _apply_fulfillment(reduced, full) == reduced
+    rejected = _apply_fulfillment(decision, wrong)
+    assert not rejected.accepted and not rejected.statements
+    assert findings_by_rule(rejected.findings)[ValidationRule.STATEMENT_SUPPORT]
+    assert not findings_by_rule(rejected.findings)[ValidationRule.COVERAGE]
+    assert _apply_fulfillment(rejected, full) == rejected
+    stale = service.validate(make_context(), RUN_ID, make_answer(candidate_id=UNKNOWN_CANDIDATE_ID))
+    assert not stale.accepted and _apply_fulfillment(stale, full) == stale
+    with pytest.raises(StatementSupportProviderContractError):
+        _apply_fulfillment(decision, None)

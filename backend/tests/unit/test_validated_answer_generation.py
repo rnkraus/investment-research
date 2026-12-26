@@ -25,12 +25,14 @@ from investment_research.modules.documents.domain import (
     SourceLocatorKind,
 )
 from investment_research.modules.evidence.contracts import (
+    FULFILLMENT_VALIDATION,
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
     CanonicalEvidenceSource,
     ContextualStatementSupportInput,
     EvidenceValidationDecision,
     EvidenceValidationProfile,
     OriginalSupportContext,
+    QuestionFulfillment,
     StatementSupportBatchResult,
     StatementSupportDecision,
     StatementSupportJudgment,
@@ -352,6 +354,7 @@ def make_service(
     support_evaluator: StatementSupportEvaluator | None = None,
     support_context_builder: StatementSupportContextBuilder | None = None,
     batch_contextual_support: bool = False,
+    validation_version: str = "m0.0-evidence-v1",
     provider_operation_executor: Mock | None = None,
     generation_input_overhead_units: int = 16_000,
     tracer: OperationTracer | None = None,
@@ -383,7 +386,7 @@ def make_service(
             generation_config_version="m0.0-generation-v1",
             prompt_version="m0.0-prompt-v1",
         ),
-        validation_profile=EvidenceValidationProfile(validation_config_version="m0.0-evidence-v1"),
+        validation_profile=EvidenceValidationProfile(validation_config_version=validation_version),
         insufficient_message=SAFE_INSUFFICIENT_MESSAGE,
         provider_operation_executor=(
             None
@@ -867,12 +870,20 @@ def test_source_becoming_inactive_during_support_check_rejects_answer() -> None:
     "observation_question", [None, "What operating ARR was reported for November 6, 2026?"]
 )
 @pytest.mark.parametrize(
-    ("document_context", "batch_contextual_support", "reject_first"),
-    [(False, False, False), (True, False, False), (True, True, False), (True, True, True)],
+    ("document_context", "batch_contextual_support", "reject_first", "check_question"),
+    [
+        (False, False, False, False),
+        (True, False, False, False),
+        (True, True, False, False),
+        (True, True, True, False),
+        (True, True, False, True),
+        (True, True, True, True),
+    ],
 )
 def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
     changed_source: bool,
     reject_first: bool,
+    check_question: bool,
     document_context: bool,
     batch_contextual_support: bool,
     observation_question: str | None,
@@ -931,6 +942,11 @@ def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
                 assert request.evidence[0].reference.exact_text == EVIDENCE_TEXT
                 self.record_request(request)
             return StatementSupportBatchResult(
+                fulfillment=(
+                    QuestionFulfillment(status="partial", reason="One requested figure is missing.")
+                    if check_question
+                    else None
+                ),
                 judgments={
                     ordinal: StatementSupportJudgment(
                         decision=StatementSupportDecision(
@@ -983,6 +999,7 @@ def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
             else build_contextual_support_input
         ),
         batch_contextual_support=batch_contextual_support,
+        validation_version=FULFILLMENT_VALIDATION if check_question else "m0.0-evidence-v1",
         provider_operation_executor=executor,
     )
     retrieval = make_retrieval_result()
@@ -1003,6 +1020,15 @@ def test_contextual_support_is_accounted_outside_transactions_and_rechecked(
         assert result.statement_evidence[0].answer_statement_id == result.statements[0].id
         assert all(v.passed for v in result.validations)
         assert [f.statement_ordinal for f in warnings[0].findings if not f.passed] == [0, None]
+    assert all(
+        item.fulfillment_question == (retrieval.request.search_question if check_question else None)
+        for item in inputs
+    )
+    if check_question and not changed_source:
+        assert result.answer.coverage_status is CoverageStatus.PARTIAL
+        assert all(
+            v.validation_config_version == FULFILLMENT_VALIDATION for v in result.validations
+        )
     assert len(inputs) == (2 if batch_contextual_support else 1)
     assert all(
         request.observation_question == (observation_question if batch_contextual_support else None)

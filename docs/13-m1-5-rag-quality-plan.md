@@ -1950,6 +1950,19 @@ canonical evidence and reuses each result only when its statement ordinal and pr
 still match. The legacy M1 path and standalone evaluation profiles retain their individual
 checks. Measure live latency and judgment quality separately from offline contract tests.
 
+**A.16 question coverage experiment.** Only the paired PDF trial selects
+`m1-5-document-attribution-batch-fulfillment-v1-gpt-6-luna`. Send the same
+untrusted question once in the existing support request. Judge each statement
+against its own evidence, then assess whether the supported statements together
+answer the requested metric, entity, period, accounting basis, units and comparison.
+Require a structured assessment and a brief private reason. A missing or malformed
+assessment fails closed. Recheck the question and canonical evidence before reuse.
+After the ordinary checks, partial fulfillment can downgrade complete coverage,
+and no fulfillment rejects the answer. Complete fulfillment cannot restore a
+failed claim, upgrade partial coverage or override a source change. Keep the
+ordinary API profile unchanged. The private evaluation records the assessment
+separately from support and from the final coverage state.
+
 **Observation-date correction (2026-11-18).** Answer prompt v12 requires INSUFFICIENT when a
 single requested dated value is unsupported, rather than substituting an earlier value under
 PARTIAL. The API passes a recognized observation-date question to contextual checking as bounded

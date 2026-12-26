@@ -106,10 +106,29 @@ class StatementSupportResult(StatementSupportJudgment):
     usage: ProviderUsage
 
 
+FULFILLMENT_VALIDATION: Final = "m1-5-document-attribution-batch-fulfillment-v1-gpt-6-luna"
+
+
+class QuestionFulfillment(ImmutableEvidenceContract):
+    """Separate relevance of the supported answer from support for individual facts."""
+
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    status: Literal["complete", "partial", "none"]
+    reason: str = Field(min_length=1, max_length=500, repr=False)
+
+    @field_validator("reason")
+    @classmethod
+    def require_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("missing fulfillment summary")
+        return value
+
+
 class StatementSupportBatchResult(ImmutableEvidenceContract):
     """Judgments keyed by answer statement ordinal with one aggregate provider receipt."""
 
     judgments: dict[int, StatementSupportJudgment]
+    fulfillment: QuestionFulfillment | None = Field(default=None, exclude=True, repr=False)
     usage: ProviderUsage
 
 
@@ -518,6 +537,9 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
 
     statement: StatementText
     observation_question: QuestionText | None = Field(default=None, repr=False)
+    fulfillment_question: QuestionText | None = Field(
+        default=None, repr=False, exclude_if=lambda question: question is None
+    )
     evidence: tuple[ContextualStatementEvidence, ...] = Field(
         min_length=1, max_length=M1_5_STATEMENT_EVIDENCE_LIMIT
     )
@@ -528,6 +550,8 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
 
         if not self.statement.strip():
             raise ValueError("support statement must contain a non-whitespace character")
+        if self.fulfillment_question is not None and not self.fulfillment_question.strip():
+            raise ValueError("fulfillment question must contain visible text")
         if self.observation_question is not None and not self.observation_question.strip():
             raise ValueError("observation question must contain a non-whitespace character")
         if any(not item.reference.exact_text.strip() for item in self.evidence):

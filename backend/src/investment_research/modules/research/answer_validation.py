@@ -9,10 +9,12 @@ from uuid import UUID, uuid4
 
 from investment_research.modules.evidence.application import ValidateGeneratedAnswerService
 from investment_research.modules.evidence.contracts import (
+    FULFILLMENT_VALIDATION,
     CanonicalEvidenceSource,
     ContextualStatementSupportInput,
     EvidenceValidationDecision,
     EvidenceValidationProfile,
+    QuestionFulfillment,
     StatementSupportBatchResult,
     StatementSupportDecision,
     StatementSupportJudgment,
@@ -127,6 +129,7 @@ class _RecordingStatementSupportEvaluator:
         self._evaluator = evaluator
         self.results: dict[SupportKey, StatementSupportResult] = {}
         self.batch_inputs: ContextualSupportBatch = {}
+        self.fulfillment: QuestionFulfillment | None = None
         self.batch_judgments: dict[int, StatementSupportJudgment] = {}
 
     def evaluate(self, statement: str, evidence_texts: Sequence[str]) -> StatementSupportResult:
@@ -150,6 +153,10 @@ class _RecordingStatementSupportEvaluator:
         if not isinstance(self._evaluator, BatchContextualStatementSupportEvaluator):
             raise StatementSupportProviderConfigurationError("batched support is unavailable")
         result = self._evaluator.evaluate_contextual_batch(requests)
+        required = any(item.fulfillment_question is not None for item in requests.values())
+        if required != (result.fulfillment is not None):
+            raise StatementSupportProviderContractError("unexpected fulfillment response")
+        self.fulfillment = result.fulfillment
         self.batch_inputs = requests.copy()
         self.batch_judgments = result.judgments
         return result.judgments
@@ -193,6 +200,35 @@ def _support_warnings(
         for index, statement in enumerate(proposal.statements)
         if index in reasons
     )
+
+
+def _apply_fulfillment(
+    decision: EvidenceValidationDecision, assessment: QuestionFulfillment | None
+) -> EvidenceValidationDecision:
+    """Only restrict an answer that already passed canonical support validation."""
+    if not decision.accepted or not decision.statements:
+        return decision
+    if assessment is None:
+        raise StatementSupportProviderContractError("missing question assessment")
+    if assessment.status == "none":
+        return EvidenceValidationDecision(
+            accepted=False,
+            coverage_status=None,
+            statements=(),
+            findings=tuple(
+                ValidationFinding(
+                    rule=ValidationRule.COVERAGE,
+                    passed=False,
+                    reason="Supported statements do not answer the question.",
+                )
+                if finding.rule is ValidationRule.COVERAGE
+                else finding
+                for finding in decision.findings
+            ),
+        )
+    if assessment.status == "partial" and decision.coverage_status is CoverageStatus.COMPLETE:
+        return decision.model_copy(update={"coverage_status": CoverageStatus.PARTIAL})
+    return decision
 
 
 class _PreValidation(NamedTuple):
@@ -450,6 +486,11 @@ class GenerateValidatedAnswerService:
             or not isinstance(support_evaluator, BatchContextualStatementSupportEvaluator)
         ):
             raise ValueError("support batching requires a batched contextual evaluator")
+        if (
+            validation_profile.validation_config_version == FULFILLMENT_VALIDATION
+            and not batch_contextual_support
+        ):
+            raise ValueError("question assessment requires batch support")
         self._batch_contextual_support = batch_contextual_support
         self._generation_profile = generation_profile
         self._validation_profile = validation_profile
@@ -720,6 +761,11 @@ class GenerateValidatedAnswerService:
                 support_evaluator.evaluate_batch if self._batch_contextual_support else None
             ),
             observation_question=observation_question,
+            fulfillment_question=(
+                generation_input.question
+                if self._validation_profile.validation_config_version == FULFILLMENT_VALIDATION
+                else None
+            ),
         )
         return _PreValidation(decision, support_evaluator, observation_question)
 
@@ -774,6 +820,12 @@ class GenerateValidatedAnswerService:
                         recorded.replay_batch if self._batch_contextual_support else None
                     ),
                     observation_question=pre_validation.observation_question,
+                    fulfillment_question=(
+                        generation_input.question
+                        if self._validation_profile.validation_config_version
+                        == FULFILLMENT_VALIDATION
+                        else None
+                    ),
                     expected_unsupported=unsupported,
                 )
                 if (
@@ -783,6 +835,10 @@ class GenerateValidatedAnswerService:
                     != (len(generated_answer.statements) - len(unsupported))
                 ):
                     decision = pre_validation.decision
+            if self._validation_profile.validation_config_version == FULFILLMENT_VALIDATION:
+                decision = _apply_fulfillment(
+                    decision, pre_validation.support_evaluator.fulfillment
+                )
             result = self._build_terminal_result(
                 answer=answer,
                 decision=decision,
@@ -846,6 +902,7 @@ class GenerateValidatedAnswerService:
         support_evaluator: StatementSupportEvaluator,
         evaluate_support_batch: EvaluateContextualSupportBatch | None,
         observation_question: str | None,
+        fulfillment_question: str | None,
         expected_unsupported: frozenset[int] = frozenset(),
     ) -> EvidenceValidationDecision:
         """Run the evidence validator with this service's shared support configuration."""
@@ -860,6 +917,7 @@ class GenerateValidatedAnswerService:
             retrieval_run_id,
             generated_answer,
             observation_question=observation_question,
+            fulfillment_question=fulfillment_question,
             expected_unsupported=expected_unsupported,
         )
 
