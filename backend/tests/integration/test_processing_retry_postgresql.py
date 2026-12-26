@@ -459,3 +459,237 @@ def test_failed_html_retry(
     assert extraction.extract(context, new_id).status == "SUCCESS"
     assert _publish(extraction, context, new_id, indexing_lease=uuid4())
     assert not click()
+
+
+def test_confirm_pdf_upgrade(integration_database_engine: Engine, tmp_path: Path) -> None:
+    from functools import partial
+
+    from investment_research.infrastructure.database.pdf_upgrade import process_claimed_pdf
+    from investment_research.infrastructure.evidence.sec_members import _members
+    from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
+    from investment_research.modules.documents.domain import SourceLocatorKind
+    from investment_research.modules.processing.application import ProcessDocumentService
+    from investment_research.modules.processing.contracts import ParsedBlockV2, ParsedPdfDocument
+    from investment_research.modules.processing.domain import StructureBlockType
+    from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade
+    from investment_research.modules.processing.persistence import (
+        ChunkSourceRangeRow,
+        StructureBlockRow,
+    )
+    from investment_research.modules.research.citable_unit_contracts import CitableUnitError
+    from investment_research.modules.research.contracts import (
+        CanonicalCandidateSource,
+        UnvalidatedEvidenceReference,
+    )
+    from investment_research.modules.search.contracts import LexicalSearchQuery
+    from investment_research.modules.search.domain import RetrievalFilters
+
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    context = workspace(engine)
+    storage = LocalObjectStorage(tmp_path / "objects")
+    capture = capture_fixture(engine, context, storage, profile=M1_PROCESSING_PROFILE)
+    version, run = capture.document_version_id, capture.processing_run_id
+    limits = ParserLimits(max_pages=10, max_extracted_characters=100000)
+    source_parser = Mock(parser_version=M1_PROCESSING_PROFILE.parser_version)
+    texts = ("Revenue increased.", "Margins improved.")
+    source_parser.parse.return_value = ParsedPdfDocument(
+        physical_page_count=1,
+        blocks=tuple(
+            ParsedBlockV2(
+                ordinal=i,
+                source_locator_kind=SourceLocatorKind.PDF_PAGE,
+                page_number=1,
+                block_type=StructureBlockType.PARAGRAPH,
+                text=value,
+                start_character=i * 20,
+                end_character=i * 20 + len(value),
+            )
+            for i, value in enumerate(texts)
+        ),
+    )
+    query = LexicalSearchQuery(
+        normalized_query="margins",
+        filters=RetrievalFilters(),
+        lexical_config_version=M1_PROCESSING_PROFILE.lexical_config_version,
+        candidate_limit=2,
+    )
+    initial = make_processing_service(
+        engine,
+        storage,
+        limits=limits,
+        parser=source_parser,
+        timestamps=iter((datetime.now(UTC), datetime.now(UTC))),
+        profile=M1_PROCESSING_PROFILE,
+    )
+    attempt = initial.process_attempt(context, run)
+    operations = create_provider_operation_unit_of_work_factory(sessions)
+    embeddings = Mock()
+    embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+    writer = ImmediatelyVisibleDenseIndexWriter()
+    index = IndexProcessingRunService(
+        unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+        indexing_service=IndexActiveChunksService(
+            embedding_provider=embeddings,
+            dense_index_writer=writer,
+            provider_operation_executor=ExecuteProviderOperationService(
+                reservation_service=ReserveProviderOperationService(
+                    operations, ProviderBudgetPolicy(monthly_limit_micro_usd=5000000)
+                ),
+                finalization_service=FinalizeProviderOperationService(operations),
+                tracer=create_operation_tracer(service_name="retry-test", service_version="1"),
+            ),
+            embedding_accounting=DocumentEmbeddingAccountingProfile(
+                provider="fake",
+                model="test",
+                cost_policy=ProviderCostPolicy(
+                    input_micro_usd_per_million_units=20000, output_micro_usd_per_million_units=0
+                ),
+            ),
+        ),
+    )
+
+    assert (
+        index.index(context, run, owned_lease_id=attempt.owned_indexing_lease_id).state
+        == ProcessingState.SEARCHABLE
+    )
+    with sessions() as db:
+        (legacy,) = MixedRetrievalProbe(db).search(context, query)
+        assert legacy.text == texts[1]
+    disabled = PostgresProcessingRecovery(sessions, True, False)
+    service = PostgresProcessingRecovery(sessions, True, False, enable_pdf_upgrade=True)
+    budget = ProviderBudgetPolicy(1000000)
+    assert not disabled.preview_pdf(context, version, run, budget).can_submit
+    preview = service.preview_pdf(context, version, run, budget)
+    assert preview.can_submit and not preview.pending_run_id
+    confirm = ConfirmPdfUpgrade(
+        request_id=uuid4(),
+        expected_run=run,
+        confirmed=True,
+        preview_config=preview.preview_config,
+        embedding_config_version=preview.embedding_config_version,
+        with_retries_micro_usd=preview.with_retries_micro_usd,
+    )
+    with pytest.raises(ProcessingRunUnavailableError):
+        disabled.queue_pdf(context, version, budget, confirm)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.queue_pdf(workspace(engine), version, budget, confirm)
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf(context, version, ProviderBudgetPolicy(0), confirm)
+    for field in ("preview_config", "embedding_config_version", "with_retries_micro_usd"):
+        with pytest.raises(ProcessingRunConflictError):
+            service.queue_pdf(
+                context,
+                version,
+                budget,
+                confirm.model_copy(update={field: 999 if field.endswith("usd") else "changed"}),
+            )
+    parser, original = Mock(), Mock()
+    worker = ProcessDocumentService(
+        parser=parser,
+        original_provider=original,
+        unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+        parser_limits=limits,
+        pdf_processor=partial(process_claimed_pdf, sessions),
+        profile=M1_PROCESSING_PROFILE,
+    )
+
+    def active() -> UUID:
+        with sessions() as db:
+            return db.scalars(
+                select(ChunkSetRow.processing_run_id).where(
+                    ChunkSetRow.document_version_id == version, ChunkSetRow.is_active.is_(True)
+                )
+            ).one()
+
+    for outcome in ("expired", "failure", "success"):
+        command = confirm.model_copy(update={"request_id": uuid4()})
+        key = service.queue_pdf(context, version, budget, command)
+        assert service.queue_pdf(context, version, budget, command) == key
+        with pytest.raises(ProcessingRunConflictError):
+            service.queue_pdf(context, version, budget, confirm)
+        pending = service.preview_pdf(context, version, run, budget)
+        assert not pending.can_submit and pending.pending_run_id == key
+        with sessions() as db:
+            assert db.scalars(
+                select(OutboxEventRow).where(OutboxEventRow.processing_run_id == key)
+            ).one()
+        with pytest.raises(ProcessingRunUnavailableError):
+            initial.process_attempt(context, key)
+        staged = worker.process_attempt(context, key)
+        assert staged.owned_indexing_lease_id and active() == run
+        with sessions() as db:
+            assert tuple(MixedRetrievalProbe(db).search(context, query)) == (legacy,)
+        assert not parser.mock_calls and not original.mock_calls
+        if outcome == "expired":
+            from datetime import timedelta
+
+            with sessions.begin() as db:
+                candidate_run = db.get(ProcessingRunRow, key)
+                assert candidate_run is not None
+                candidate_run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
+            future = IndexProcessingRunService(
+                unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+                indexing_service=Mock(),
+                clock=lambda: datetime.now(UTC) + timedelta(minutes=10),
+            )
+            assert future.index(context, key).state == ProcessingState.FAILED
+            assert active() == run and service.preview_pdf(context, version, run, budget).can_submit
+        elif outcome == "failure":
+            embeddings.embed.side_effect = OpenAIEmbeddingProviderConfigurationError(
+                http_status=401
+            )
+            with pytest.raises(OpenAIEmbeddingProviderConfigurationError):
+                index.index(context, key, owned_lease_id=staged.owned_indexing_lease_id)
+            assert active() == run and service.preview_pdf(context, version, run, budget).can_submit
+        else:
+            embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+            result = index.index(context, key, owned_lease_id=staged.owned_indexing_lease_id)
+            assert result.state == ProcessingState.SEARCHABLE and active() == key
+            with pytest.raises(ProcessingRunConflictError):
+                service.queue_pdf(context, version, budget, confirm)
+            assert service.queue_pdf(context, version, budget, command) == key
+            with sessions() as db:
+                block = StructureBlockRow
+                before = db.execute(
+                    select(
+                        block.text, block.page_number, block.start_character, block.end_character
+                    )
+                    .where(block.processing_run_id == run)
+                    .order_by(block.ordinal)
+                ).all()
+                after = db.execute(
+                    select(
+                        block.text, block.page_number, block.start_character, block.end_character
+                    )
+                    .where(block.processing_run_id == key)
+                    .order_by(block.ordinal)
+                ).all()
+                assert before == after and len(before) == preview.current_chunks
+                assert len(
+                    db.scalars(
+                        select(ChunkSourceRangeRow).where(
+                            ChunkSourceRangeRow.processing_run_id == key
+                        )
+                    ).all()
+                ) == len(before)
+
+                (hit,) = MixedRetrievalProbe(db).search(context, query)
+                assert hit.text == "\n".join(texts)
+                candidate = CanonicalCandidateSource(
+                    retrieval_candidate_id=uuid4(), **hit.model_dump(exclude={"raw_score"})
+                )
+                (binding,) = _members(db, context, (candidate,))
+                quote = UnvalidatedEvidenceReference(
+                    retrieval_candidate_id=candidate.retrieval_candidate_id,
+                    start_character=hit.text.index("Margins"),
+                    end_character=len(hit.text),
+                    exact_text=texts[1],
+                )
+                ref = binding.replay(quote)
+                assert ref.page_number == 1 and ref.start_character == 0
+                assert ref.structure_block_id == binding.members[1].block.id
+                with pytest.raises(CitableUnitError):
+                    binding.replay(
+                        quote.model_copy(update={"start_character": 0, "exact_text": hit.text})
+                    )

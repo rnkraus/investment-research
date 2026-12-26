@@ -394,3 +394,19 @@ Unknown and foreign run identifiers both return an empty sequence. A resumed `LE
 the original again or trusting vector-provider state.
 
 PostgreSQL derives `chunks.search_vector` from `chunks.text` using the explicit English configuration and stores it as a generated column. A GIN index supports lexical candidate lookup. The application never writes the vector directly, and the configuration version records which retrieval behavior produced the active set.
+
+### Confirmed PDF layout trial
+
+Under `/api/v1/processing-runs/by-version/{version_id}`, read
+`GET /pdf-layout-preview?expected_run={active_run_id}` for the embedding version,
+estimated costs, pending run and submission availability. This read never
+queues work. Production returns `can_submit=false` for A.11.
+
+Only an enabled offline fixture accepts `POST /pdf-layout-upgrade` with
+`confirmed=true`, a fresh `request_id`, `expected_run`, `preview_config`,
+`embedding_config_version` and `with_retries_micro_usd` from the reviewed quote.
+Reuse the request ID after ambiguous delivery. The 202 response identifies the
+candidate for `GET /api/v1/processing-runs/{processing_run_id}`.
+Refresh after a 409 conflict. Disabled or inaccessible upgrades return 404.
+[ADR-0025](../../../../../docs/adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement)
+defines the switch and retry boundaries.

@@ -272,13 +272,22 @@ def sqlalchemy_processing_unit_of_work(
     """Commit one processing state change and its related output atomically."""
 
     with transactional_session(session_factory) as session:
+        from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
+
+        from .pdf_upgrade import lock_current_pdf
         from .sec_extraction import html_original
 
         yield SqlAlchemyProcessingRepositories(
             processing=SqlAlchemyProcessingRepository(
                 session,
-                lock_current=lambda scope, version: (
-                    session.scalar(html_original(scope, version).with_for_update(nowait=True))
+                lock_current=lambda run: (
+                    lock_current_pdf(session, run)
+                    if run.chunker_version == PREVIEW_CHUNKER
+                    else session.scalar(
+                        html_original(run.workspace_id, run.document_version_id).with_for_update(
+                            nowait=True
+                        )
+                    )
                     is not None
                 ),
             ),

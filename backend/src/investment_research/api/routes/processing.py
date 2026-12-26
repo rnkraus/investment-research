@@ -23,7 +23,7 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
-from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 from investment_research.modules.processing.retry import ProcessingRecovery, RetryProcessing
 
 router = APIRouter(prefix="/api/v1/processing-runs", tags=["processing"])
@@ -239,6 +239,47 @@ def confirm_html_upgrade(
             request_id=command.request_id,
         )
         return HtmlUpgradeAccepted(
+            document_version_id=version_id, processing_run_id=run, request_id=command.request_id
+        )
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="Upgrade unavailable."
+        ) from error
+    except ProcessingRunConflictError as error:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Refresh the preview before confirming.",
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Check processing status."
+        ) from error
+
+
+class PdfUpgradeAccepted(StrictContract):
+    document_version_id: UUID
+    processing_run_id: UUID
+    request_id: UUID
+
+
+@router.post("/by-version/{version_id}/pdf-layout-upgrade", status_code=202)
+def confirm_pdf_upgrade(
+    version_id: UUID,
+    command: ConfirmPdfUpgrade,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfUpgradeAccepted:
+    """Queue only the confirmed PDF layout upgrade, preserving the active search version."""
+    try:
+        run = container.processing_recovery.queue_pdf(
+            context,
+            version_id,
+            _upgrade_budget(container, response),
+            command,
+        )
+        return PdfUpgradeAccepted(
             document_version_id=version_id, processing_run_id=run, request_id=command.request_id
         )
     except ProcessingRunUnavailableError as error:

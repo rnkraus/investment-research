@@ -1,4 +1,4 @@
-"""Document-aware grouping for the rollback-only PDF and text comparison."""
+"""Document-aware grouping for offline PDF upgrades and text comparisons."""
 
 import re
 from collections import defaultdict

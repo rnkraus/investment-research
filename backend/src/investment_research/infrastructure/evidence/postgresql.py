@@ -45,6 +45,7 @@ from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     StructureBlockRow,
 )
+from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 from investment_research.modules.processing.transcript_context import (
     TRANSCRIPT_CONTEXT_BLOCK_LIMIT,
     TranscriptSourceContext,
@@ -470,8 +471,9 @@ class PostgresCanonicalEvidenceSourceReader:
             author_name,
         ) = row
         binding = None
-        if structure_block.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
-            if not self._include_sec_html or candidate.selection_rank is None:
+        html = structure_block.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+        if html or processing_run.chunker_version == PREVIEW_CHUNKER:
+            if (html and not self._include_sec_html) or candidate.selection_rank is None:
                 return None
             try:
                 # The reader is scoped to one transaction. Persistence gets a fresh reader.

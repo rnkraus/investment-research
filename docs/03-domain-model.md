@@ -174,14 +174,18 @@ retains these filters for follow-ups and evidence checks.
 | `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional geometry |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |
 | `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal |
-| `ChunkSourceRange` | One whole HTML source block within a chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
+| `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
 
 [ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered
 `ChunkSourceRange` records for the first SEC HTML chunk profile. Each
 member maps a whole block to a half-open range within a single retrieval
 chunk. The first block ID on the chunk is insufficient for citation
-resolution. PDF and pasted-text chunks retain their single-block contract.
+resolution. Legacy PDF and pasted-text chunks retain their single-block contract.
+The [offline A.11 PDF candidate](adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement)
+uses the same range records for consecutive blocks within one physical page.
+It preserves the original version, parser identity and page-relative positions.
+Each replacement has its own block IDs. Historical references retain their old IDs.
 Evidence spans remain relative to one immutable block for all profiles.
 
 Structure blocks preserve source location independently of a particular chunking strategy. This allows chunks and embeddings to change without breaking historical citations.

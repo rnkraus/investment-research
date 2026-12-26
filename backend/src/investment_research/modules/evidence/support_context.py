@@ -178,8 +178,8 @@ def original_attribution_disclosure_range(
 def _matches_document_reference(
     reference: ValidatedEvidenceReference, source: CanonicalEvidenceSource
 ) -> bool:
-    """Check HTML citations against the actual member instead of the chunk's first block."""
-    if source.source_locator_kind != SourceLocatorKind.HTML_BLOCK:
+    """Check packed citations against the actual member instead of the chunk's first block."""
+    if source.source_locator_kind != SourceLocatorKind.HTML_BLOCK and source.html_binding is None:
         return _matches_original_reference(reference, source)
     binding = source.html_binding
     if binding is None or binding.source.text != source.chunk_text:
@@ -195,7 +195,8 @@ def _matches_document_reference(
                 and reference.document_version_id == source.document_version_id
                 and reference.source_locator_kind
                 == block.source_locator_kind
-                == SourceLocatorKind.HTML_BLOCK
+                == source.source_locator_kind
+                and reference.page_number == block.page_number == source.page_number
                 and 0 <= reference.start_character < reference.end_character <= len(block.text)
                 and block.text[reference.start_character : reference.end_character]
                 == reference.exact_text

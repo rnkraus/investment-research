@@ -198,3 +198,33 @@ of later chunk sets.
 Verify the [implementation gates](../17-sec-edgar-implementation-plan.md#block-734--chunk-mapping-decision)
 before enabling any new path. Keep [ADR-0024](0024-sec-html-isolation.md)
 in force, including inert display, omitted content and explicit product approval.
+
+## P3.1A.11 — Offline PDF replacement
+
+The approved offline trial extends ordered membership to PDFs using
+`shared-blocks-preview-v2`. Pasted text and all existing single-block runs keep
+their previous contract. Production continues to use the M1 PDF target.
+Only synthetic tests supply both the admission switch and the worker callback.
+A.13 requires separate quality acceptance and product authorization.
+
+The free preview reads one active, searchable PDF from the current workspace.
+It shows the unchanged embedding configuration, counts and conservative cost.
+Confirmation binds a request ID to the version, predecessor and layout. The
+server recomputes the quote under the document lock, checks the embedding
+configuration, price and available budget, then inserts the replacement run
+and outbox event together. A replay returns the same run. A competing update
+cannot create a second pending candidate. Deletion or loss of access prevents replay.
+
+Copy immutable page blocks under fresh IDs. Pack consecutive blocks only on
+the same physical page and record every range, including singletons. A newline
+separates adjacent PDF blocks. A quote must fit entirely inside one member.
+The mixed reader checks page, text, order and offsets before citation replay.
+Do not reparse the original or reuse vector IDs across processing runs.
+
+The budget ledger reserves each provider attempt. The estimate covers one
+indexing pass including the existing per-batch provider retries. An expired
+indexing lease or exhausted provider retries require a new confirmation before
+another paid pass. Keep the candidate inactive until every vector is visible.
+Under the same lease recheck the original checksum, layout, current document
+and predecessor, then switch the active sets and searchable state atomically.
+Retain previous blocks for historical citations and failed runs for purge.

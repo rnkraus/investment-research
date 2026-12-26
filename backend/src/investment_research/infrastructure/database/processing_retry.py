@@ -39,7 +39,7 @@ from investment_research.modules.processing.html_chunking import (
     REVIEW_CONFIG,
     REVIEW_CONFIGS,
 )
-from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -63,6 +63,7 @@ from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 
 from .outbox import SqlAlchemyOutboxRepository
 from .pdf_preview import preview_pdf
+from .pdf_upgrade import queue_pdf
 from .sec_extraction import ExtractionSummary, html_original
 from .sec_sources import lock_source_workspace
 from .session import SessionFactory
@@ -203,6 +204,20 @@ class PostgresProcessingRecovery:
     include_sec_html: bool
     review_sec_notices: bool = False
 
+    enable_pdf_upgrade: bool = False
+
+    def queue_pdf(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        budget: ProviderBudgetPolicy,
+        command: ConfirmPdfUpgrade,
+    ) -> UUID:
+        if not self.enabled or not self.enable_pdf_upgrade:
+            raise ProcessingRunUnavailableError
+        with self.sessions.begin() as db:
+            return queue_pdf(db, context, version, budget, command)
+
     def preview_pdf(
         self,
         context: WorkspaceContext,
@@ -214,7 +229,9 @@ class PostgresProcessingRecovery:
             raise ProcessingRunUnavailableError
         with self.sessions.begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-            return preview_pdf(db, context, version, expected_run, budget)
+            return preview_pdf(
+                db, context, version, expected_run, budget, enabled=self.enable_pdf_upgrade
+            )
 
     def preview_html(
         self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy

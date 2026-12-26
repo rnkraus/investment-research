@@ -81,3 +81,51 @@ def test_quote_route_is_free_scoped_and_bound_to_the_active_run() -> None:
         assert service.preview_pdf.call_count == 3
     finally:
         client.close()
+
+
+def test_confirm_pdf_requires_explicit_consent_and_a_bound_quote() -> None:
+    from investment_research.modules.processing.application import ProcessingRunConflictError
+
+    app = create_app(ApiSettings(environment="test"))
+    container = Mock()
+    container.settings.provider_monthly_budget_micro_usd = 5000
+    queue = container.processing_recovery.queue_pdf
+    app.dependency_overrides[get_container] = lambda: container
+    app.dependency_overrides[get_workspace_context] = make_context
+    version, request_id, run = uuid4(), uuid4(), uuid4()
+    path = f"/api/v1/processing-runs/by-version/{version}/pdf-layout-upgrade"
+    payload = dict(
+        request_id=str(request_id),
+        expected_run=str(uuid4()),
+        confirmed=True,
+        preview_config="report",
+        embedding_config_version="embedding-v1",
+        with_retries_micro_usd=35,
+    )
+    queue.return_value = run
+    client = TestClient(app)
+    try:
+        for change in (
+            {"confirmed": False},
+            {"confirmed": 1},
+            {"with_retries_micro_usd": -1},
+            {"workspace_id": str(uuid4())},
+        ):
+            assert client.post(path, json={**payload, **change}).status_code == 422
+        queue.assert_not_called()
+        response = client.post(path, json=payload)
+        assert response.status_code == 202 and "no-store" in response.headers["cache-control"]
+        assert response.json() == dict(
+            request_id=str(request_id), processing_run_id=str(run), document_version_id=str(version)
+        )
+        assert queue.call_args.args[:3] == (make_context(), version, ProviderBudgetPolicy(5000))
+        assert queue.call_args.args[3].model_dump(mode="json") == payload
+        for error, status in (
+            (ProcessingRunConflictError, 409),
+            (ProcessingRunUnavailableError, 404),
+            (SQLAlchemyError, 500),
+        ):
+            queue.side_effect = error
+            assert client.post(path, json=payload).status_code == status
+    finally:
+        client.close()

@@ -109,10 +109,13 @@ class CitableGenerationInputBuilder:
                         continue
                     report_title = canonical.document_title
                 tail: tuple[StructureBlock, ...] = ()
-                if selected.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
+                if (
+                    selected.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+                    or canonical.html_binding is not None
+                ):
                     binding = canonical.html_binding
                     if binding is None or binding.source != selected or not binding.members:
-                        raise CitableUnitError("selected HTML source has no matching binding")
+                        raise CitableUnitError("selected mapped source has no matching binding")
                     block: StructureBlock | None = binding.members[0].block
                     tail = tuple(member.block for member in binding.members[1:])
                 else:

@@ -19,7 +19,9 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
-from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
+
+from .preview_layout import PREVIEW_CHUNKER
 
 
 class RetryProcessing(BaseModel):
@@ -40,6 +42,14 @@ class ProcessingRecovery(BaseModel):
 
 
 class ProcessingRecoveryService(Protocol):
+    def queue_pdf(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        budget: ProviderBudgetPolicy,
+        command: ConfirmPdfUpgrade,
+    ) -> UUID: ...
+
     def preview_pdf(
         self,
         context: WorkspaceContext,
@@ -73,6 +83,7 @@ def retry_allowed(run: ProcessingRun, event: OutboxEvent | None) -> bool:
     profile = M1_PROCESSING_PROFILE
     return (
         run.state == ProcessingState.FAILED
+        and run.chunker_version != PREVIEW_CHUNKER
         and run.attempt_count < profile.maximum_attempts
         and run.embedding_config_version == profile.embedding_config_version
         and run.dense_index_config_version == profile.dense_index_config_version

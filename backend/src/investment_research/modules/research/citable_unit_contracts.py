@@ -118,7 +118,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     def blocks(self) -> Iterator[tuple[int, StructureBlock]]:
-        """Only verified HTML mappings have one separator between consecutive blocks."""
+        """Verified HTML and PDF mappings have one separator between consecutive blocks."""
         offset = 0
         for block in (self.block, *self.html_tail):
             yield offset, block
@@ -126,14 +126,18 @@ class CitableUnitSource(ImmutableCitableUnitContract):
 
     @model_validator(mode="after")
     def require_exact_block_mapping(self) -> Self:
-        """Keep single-block equality for legacy sources and lossless HTML member boundaries."""
+        """Keep single-block equality for legacy sources and lossless mapped member boundaries."""
 
         if (
             self.source.structure_block_id != self.block.id
             or self.source.document_version_id != self.block.document_version_id
             or self.source.source_locator_kind != self.block.source_locator_kind
             or self.source.page_number != self.block.page_number
-            or (self.html_tail and self.source.source_locator_kind != SourceLocatorKind.HTML_BLOCK)
+            or (
+                self.html_tail
+                and self.source.source_locator_kind
+                not in (SourceLocatorKind.HTML_BLOCK, SourceLocatorKind.PDF_PAGE)
+            )
             or any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts)
             or (
                 self.table_unit_header is not None
@@ -149,6 +153,12 @@ class CitableUnitSource(ImmutableCitableUnitContract):
                 or block.processing_run_id != self.block.processing_run_id
                 or block.document_version_id != self.block.document_version_id
                 or block.source_locator_kind != self.block.source_locator_kind
+                or block.page_number != self.block.page_number
+                or (
+                    offset
+                    and block.page_number is not None
+                    and self.source.text[end:offset] != "\n"
+                )
                 or (offset and block.ordinal != previous_ordinal + 1)
                 or (offset and self.source.text[end:offset] not in (" ", "\t", "\n"))
                 or not self.source.text.startswith(block.text, offset)

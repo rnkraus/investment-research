@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.operations.application import ProviderCostPolicy
@@ -19,11 +19,31 @@ from .domain import StructureBlock
 from .preview_layout import PREVIEW_CHUNKER, build_preview_layout, preview_config
 
 
+class ConfirmPdfUpgrade(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    request_id: UUID
+    expected_run: UUID
+    preview_config: str = Field(min_length=1, max_length=128)
+    embedding_config_version: str = Field(min_length=1, max_length=128)
+    with_retries_micro_usd: int = Field(strict=True, gt=0)
+    confirmed: Literal[True]
+
+    @field_validator("confirmed", mode="before")
+    @classmethod
+    def require_consent(cls, value: object) -> bool:
+        if value is not True:
+            raise ValueError("Explicit confirmation required")
+        return True
+
+
 class PdfLayoutPreview(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     document_version_id: UUID
     active_run_id: UUID
+    can_submit: bool = False
+    pending_run_id: UUID | None = None
     preview_chunker: str
     preview_config: str
     embedding_config_version: str

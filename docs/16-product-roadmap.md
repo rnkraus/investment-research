@@ -276,12 +276,17 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Answer quality remains an activation gate.
 - A.10 Preview the shared PDF layout and embedding budget for one active
   version from saved blocks. Keep the active profile and index unchanged.
-- A.11–13 Require confirmation and support selective and batch
-  background upgrades. Reuse unchanged inputs. Re-embed existing chunks for
-  embedding-only changes. Keep incompatible vector spaces separate, verify the
-  new index generation before atomic promotion and preserve search and old
-  citations on failure. Enable after quality gates, then migrate existing PDFs
-  under budget. Reranker and answer prompt changes require no re-embedding.
+- A.11 [Confirmed single PDF update](adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement).
+  Exercise the complete replacement with simulated providers. Show the embedding
+  version, require confirmation and retain the searchable generation through
+  indexing and visibility checks. Keep product admission and execution disabled.
+- A.12 Prepare selective batches with aggregate cost and progress. Reuse
+  unchanged inputs. Re-embed existing chunks for embedding-only changes.
+  Keep incompatible vector spaces separate. Reranker and answer prompt changes
+  require no re-embedding.
+- A.13 Verify retrieval, answer quality, retained citations and operational
+  recovery before explicit activation. Only then enable the new target profile
+  and migrate existing PDFs under budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

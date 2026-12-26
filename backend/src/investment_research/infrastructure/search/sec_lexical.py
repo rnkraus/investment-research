@@ -7,7 +7,12 @@ from sqlalchemy import Select, and_, case, exists, or_, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from investment_research.infrastructure.database.document_titles import display_title
-from investment_research.modules.documents.domain import RESEARCH_LOCATORS, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    RESEARCH_LOCATORS,
+    DocumentCategory,
+    OriginalMediaType,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentVersionRow,
@@ -23,6 +28,7 @@ from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     StructureBlockRow,
 )
+from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER, preview_config
 from investment_research.modules.search.archive import ArchiveSearchCandidate
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
@@ -91,8 +97,27 @@ class SecLexicalProbe(PostgresLexicalSearch):
                         html_source,
                     ),
                     and_(
+                        StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                        ProcessingRunRow.chunker_version == PREVIEW_CHUNKER,
+                        ChunkSetRow.chunker_version == PREVIEW_CHUNKER,
+                        ChunkSetRow.chunking_config_version
+                        == ProcessingRunRow.chunking_config_version,
+                        ProcessingRunRow.chunking_config_version.in_(
+                            (
+                                preview_config(DocumentCategory.TRANSCRIPT),
+                                preview_config(DocumentCategory.EARNINGS_BRIEF),
+                            )
+                        ),
+                        exists().where(
+                            original.workspace_id == ChunkRow.workspace_id,
+                            original.document_version_id == ChunkRow.document_version_id,
+                            original.media_type == OriginalMediaType.PDF,
+                            original.checksum_sha256 == DocumentVersionRow.content_sha256,
+                        ),
+                    ),
+                    and_(
                         StructureBlockRow.source_locator_kind.in_(RESEARCH_LOCATORS),
-                        ProcessingRunRow.chunker_version != HTML_CHUNKER,
+                        ProcessingRunRow.chunker_version.not_in((HTML_CHUNKER, PREVIEW_CHUNKER)),
                         ChunkRow.text == StructureBlockRow.text,
                     ),
                 )
@@ -125,13 +150,27 @@ class SecLexicalProbe(PostgresLexicalSearch):
                 block.ordinal.label("block_position"),
                 block.text,
                 block.source_locator_kind,
+                block.page_number,
+                ChunkSetRow.chunker_version,
             )
             .select_from(ranked)
+            .join(
+                ChunkRow, and_(ChunkRow.id == hit.id, ChunkRow.workspace_id == context.workspace_id)
+            )
+            .join(
+                ChunkSetRow,
+                and_(
+                    ChunkSetRow.id == ChunkRow.chunk_set_id,
+                    ChunkSetRow.workspace_id == context.workspace_id,
+                ),
+            )
             .outerjoin(
                 member,
                 and_(
                     member.workspace_id == context.workspace_id,
                     member.chunk_id == hit.id,
+                    member.chunk_set_id == ChunkRow.chunk_set_id,
+                    member.processing_run_id == ChunkRow.processing_run_id,
                     member.document_version_id == hit.document_version_id,
                 ),
             )
@@ -152,17 +191,22 @@ class SecLexicalProbe(PostgresLexicalSearch):
         for _, group in groupby(rows, key=lambda row: row[0]):
             parts = list(group)
             key, doc, version, first, kind, page, text, score = parts[0][:8]
-            if kind != SourceLocatorKind.HTML_BLOCK:
+            packed_pdf = parts[0][-1] == PREVIEW_CHUNKER
+            if kind != SourceLocatorKind.HTML_BLOCK and not packed_pdf:
                 if len(parts) != 1 or parts[0][8] is not None:
                     raise SecSourceUnavailableError
             else:
                 first_position = parts[0].block_position
                 end = 0
                 for index, row in enumerate(parts):
-                    ordinal, start, stop, identity, position, value, locator = row[8:]
+                    ordinal, start, stop, identity, position, value, locator, member_page, _ = row[
+                        8:
+                    ]
                     if (
                         ordinal != index
-                        or locator != SourceLocatorKind.HTML_BLOCK
+                        or locator != kind
+                        or member_page != page
+                        or (packed_pdf and index and text[end:start] != "\n")
                         or (index == 0 and identity != first)
                         or position != first_position + index
                         or start != end + bool(index)

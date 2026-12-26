@@ -424,6 +424,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-upgrade": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm Pdf Upgrade
+         * @description Queue only the confirmed PDF layout upgrade, preserving the active search version.
+         */
+        readonly post: operations["confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/by-version/{version_id}/retry": {
         readonly parameters: {
             readonly query?: never;
@@ -924,6 +944,30 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /** ConfirmPdfUpgrade */
+        readonly ConfirmPdfUpgrade: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            readonly confirmed: true;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /**
+             * Expected Run
+             * Format: uuid
+             */
+            readonly expected_run: string;
+            /** Preview Config */
+            readonly preview_config: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
         };
         /**
          * ContextPassage
@@ -1783,6 +1827,11 @@ export interface components {
             readonly active_run_id: string;
             /** Batches */
             readonly batches: number;
+            /**
+             * Can Submit
+             * @default false
+             */
+            readonly can_submit: boolean;
             /** Current Chunks */
             readonly current_chunks: number;
             /**
@@ -1794,6 +1843,8 @@ export interface components {
             readonly embedding_bytes: number;
             /** Embedding Config Version */
             readonly embedding_config_version: string;
+            /** Pending Run Id */
+            readonly pending_run_id?: string | null;
             /** Preview Chunker */
             readonly preview_chunker: string;
             /** Preview Config */
@@ -1812,6 +1863,24 @@ export interface components {
             readonly single_pass_micro_usd: number;
             /** With Retries Micro Usd */
             readonly with_retries_micro_usd: number;
+        };
+        /** PdfUpgradeAccepted */
+        readonly PdfUpgradeAccepted: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
         };
         /** ProcessingRecovery */
         readonly ProcessingRecovery: {
@@ -4195,6 +4264,41 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PdfLayoutPreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmPdfUpgrade"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfUpgradeAccepted"];
                 };
             };
             /** @description Validation Error */

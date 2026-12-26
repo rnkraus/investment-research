@@ -30,6 +30,8 @@ from investment_research.modules.search.ports import (
     SearchProviderTransientError,
 )
 
+from .preview_layout import PREVIEW_CHUNKER
+
 
 def indexing_failure_summary(error: Exception) -> str:
     """Expose only fixed messages, never SDK details, URLs or document content."""
@@ -92,7 +94,10 @@ class IndexProcessingRunService:
         try:
             self._indexing_service.index(context, indexing_run, claim.chunks)
         except SearchProviderTransientError as error:
-            if indexing_run.attempt_count >= self._profile.maximum_attempts:
+            if (
+                indexing_run.chunker_version == PREVIEW_CHUNKER
+                or indexing_run.attempt_count >= self._profile.maximum_attempts
+            ):
                 try:
                     self._mark_failed(
                         context,
@@ -167,7 +172,13 @@ class IndexProcessingRunService:
                         lease_id=self._lease_identifier_factory(),
                         claimed_at=claimed_at,
                         lease_expires_at=claimed_at + self._profile.lease_duration,
-                        maximum_attempts=self._profile.maximum_attempts,
+                        # The confirmed PDF estimate includes provider retries within
+                        # one pass. A second paid pass requires fresh consent.
+                        maximum_attempts=(
+                            1
+                            if current_run.chunker_version == PREVIEW_CHUNKER
+                            else self._profile.maximum_attempts
+                        ),
                     )
                 except ProcessingLeaseActiveError as error:
                     lease_expires_at = current_run.lease_expires_at

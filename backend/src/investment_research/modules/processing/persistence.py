@@ -558,7 +558,7 @@ class SqlAlchemyProcessingRepository:
     """Processing repository bound to one caller-owned SQLAlchemy session."""
 
     def __init__(
-        self, session: Session, *, lock_current: Callable[[UUID, UUID], bool] | None = None
+        self, session: Session, *, lock_current: Callable[[ProcessingRun], bool] | None = None
     ) -> None:
         self._lock_current = lock_current
         self._session = session
@@ -680,9 +680,7 @@ class SqlAlchemyProcessingRepository:
     def _promote(self, row: ProcessingRunRow, run: ProcessingRun) -> None:
         """Switch only after indexing has verified visibility under the same lease."""
         db = self._session
-        if self._lock_current is None or not self._lock_current(
-            run.workspace_id, run.document_version_id
-        ):
+        if self._lock_current is None or not self._lock_current(run):
             raise ProcessingRelationshipError("Replacement source is not current")
         sets = (
             select(ChunkSetRow)

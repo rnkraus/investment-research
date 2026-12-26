@@ -545,7 +545,10 @@ class ValidateGeneratedAnswerService:
 
         if source is None:
             return None
-        if source.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
+        if (
+            source.source_locator_kind is SourceLocatorKind.HTML_BLOCK
+            or source.html_binding is not None
+        ):
             if source.html_binding is None:
                 return None
             try:

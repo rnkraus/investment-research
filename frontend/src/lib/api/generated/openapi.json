@@ -843,6 +843,53 @@
         "title": "CompanySummary",
         "type": "object"
       },
+      "ConfirmPdfUpgrade": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "embedding_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          },
+          "preview_config": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Preview Config",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "with_retries_micro_usd": {
+            "exclusiveMinimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_run",
+          "preview_config",
+          "embedding_config_version",
+          "with_retries_micro_usd",
+          "confirmed"
+        ],
+        "title": "ConfirmPdfUpgrade",
+        "type": "object"
+      },
       "ContextPassage": {
         "additionalProperties": false,
         "description": "Client-only provenance, excluded from provider inputs.",
@@ -2941,6 +2988,11 @@
             "title": "Batches",
             "type": "integer"
           },
+          "can_submit": {
+            "default": false,
+            "title": "Can Submit",
+            "type": "boolean"
+          },
           "current_chunks": {
             "exclusiveMinimum": 0.0,
             "title": "Current Chunks",
@@ -2959,6 +3011,18 @@
           "embedding_config_version": {
             "title": "Embedding Config Version",
             "type": "string"
+          },
+          "pending_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Run Id"
           },
           "preview_chunker": {
             "title": "Preview Chunker",
@@ -3010,6 +3074,33 @@
           "remaining_micro_usd"
         ],
         "title": "PdfLayoutPreview",
+        "type": "object"
+      },
+      "PdfUpgradeAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "request_id"
+        ],
+        "title": "PdfUpgradeAccepted",
         "type": "object"
       },
       "ProcessingRecovery": {
@@ -7660,6 +7751,60 @@
           }
         },
         "summary": "Preview Pdf Layout",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-upgrade": {
+      "post": {
+        "description": "Queue only the confirmed PDF layout upgrade, preserving the active search version.",
+        "operationId": "confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPdfUpgrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfUpgradeAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Pdf Upgrade",
         "tags": [
           "processing"
         ]

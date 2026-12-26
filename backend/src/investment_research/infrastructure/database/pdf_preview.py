@@ -43,13 +43,12 @@ from investment_research.modules.processing.persistence import (
 _MAX_PREVIEW_BLOCKS = 20_000
 
 
-def preview_pdf(
+def read_pdf_blocks(
     db: Session,
     context: WorkspaceContext,
     version: UUID,
     expected_run: UUID,
-    budget: ProviderBudgetPolicy,
-) -> PdfLayoutPreview:
+) -> tuple[str, tuple[StructureBlock, ...]]:
     scope = context.workspace_id
     d, v, a = DocumentRow, DocumentVersionRow, OriginalArtifactRow
     r, s = ProcessingRunRow, ChunkSetRow
@@ -74,6 +73,7 @@ def preview_pdf(
             r.state == ProcessingState.SEARCHABLE,
             r.embedding_config_version == profile.embedding_config_version,
             r.chunker_version == profile.chunker_version,
+            r.dense_index_config_version == profile.dense_index_config_version,
             r.lexical_config_version == profile.lexical_config_version,
             s.workspace_id == scope,
             s.is_active.is_(True),
@@ -116,15 +116,38 @@ def preview_pdf(
         .where(*block_scope, *chunk_scope, c.ordinal == b.ordinal, c.text == b.text)
         .order_by(b.ordinal)
     )
+    try:
+        blocks = tuple(StructureBlock.model_validate(row, from_attributes=True) for row in rows)
+        if len(blocks) != count:
+            raise ProcessingRunUnavailableError
+        return category, blocks
+    except ValueError:
+        raise ProcessingRunUnavailableError from None
+
+
+def preview_pdf(
+    db: Session,
+    context: WorkspaceContext,
+    version: UUID,
+    expected_run: UUID,
+    budget: ProviderBudgetPolicy,
+    *,
+    enabled: bool = False,
+) -> PdfLayoutPreview:
+    category, blocks = read_pdf_blocks(db, context, version, expected_run)
+    pending = db.scalar(
+        select(ProcessingRunRow.id).where(
+            ProcessingRunRow.workspace_id == context.workspace_id,
+            ProcessingRunRow.document_version_id == version,
+            ProcessingRunRow.state.not_in((ProcessingState.SEARCHABLE, ProcessingState.FAILED)),
+        )
+    )
     start, end = utc_month_window(datetime.now(UTC))
     usage = SqlAlchemyProviderOperationRepository(db).summarize_cost(
         context, started_at_from=start, started_at_before=end
     )
     try:
-        blocks = tuple(StructureBlock.model_validate(row, from_attributes=True) for row in rows)
-        if len(blocks) != count:
-            raise ProcessingRunUnavailableError
-        return estimate_pdf_layout(
+        quote = estimate_pdf_layout(
             blocks,
             document_type=category,
             remaining_micro_usd=max(
@@ -137,3 +160,11 @@ def preview_pdf(
         )
     except ValueError:
         raise ProcessingRunUnavailableError from None
+    return quote.model_copy(
+        update={
+            "can_submit": enabled
+            and pending is None
+            and quote.remaining_micro_usd >= quote.with_retries_micro_usd,
+            "pending_run_id": pending,
+        }
+    )

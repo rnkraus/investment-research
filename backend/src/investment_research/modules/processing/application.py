@@ -51,6 +51,8 @@ from investment_research.modules.sec.html_extraction import (
     RUN_PARSER,
 )
 
+from .preview_layout import PREVIEW_CHUNKER
+
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
 
@@ -357,6 +359,7 @@ class ProcessDocumentService:
         original_provider: ProcessingOriginalProvider,
         unit_of_work_factory: ProcessingUnitOfWorkFactory,
         parser_limits: ParserLimits,
+        pdf_processor: Callable[[WorkspaceContext, ProcessingRun], ProcessingRun] | None = None,
         html_processor: Callable[[WorkspaceContext, ProcessingRun], ProcessingRun | None]
         | None = None,
         profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
@@ -369,6 +372,7 @@ class ProcessDocumentService:
         self._unit_of_work_factory = unit_of_work_factory
         self._parser_limits = parser_limits
         self._html_processor = html_processor
+        self._pdf_processor = pdf_processor
         self._profile = profile
         self._clock = clock
         self._identifier_factory = identifier_factory
@@ -401,6 +405,10 @@ class ProcessDocumentService:
         if lease_id is None:
             raise RuntimeError("claimed processing run has no lease identifier")
         try:
+            if parsing_run.chunker_version == PREVIEW_CHUNKER:
+                if self._pdf_processor is None:
+                    raise ProcessingParserVersionError
+                return ProcessingAttemptResult(self._pdf_processor(context, parsing_run), lease_id)
             if parsing_run.parser_version == RUN_PARSER:
                 if self._html_processor is None:
                     raise ProcessingParserVersionError
@@ -497,6 +505,8 @@ class ProcessDocumentService:
             if current_run is None:
                 raise ProcessingRunUnavailableError("processing run is unavailable")
 
+            if current_run.chunker_version == PREVIEW_CHUNKER and self._pdf_processor is None:
+                raise ProcessingRunUnavailableError("processing run is unavailable")
             if current_run.parser_version == RUN_PARSER and self._html_processor is None:
                 raise ProcessingRunUnavailableError("processing run is unavailable")
 
