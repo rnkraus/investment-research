@@ -25,9 +25,8 @@ from scripts.pdf_packed_probe import PackedReplay
 VERSION = "pdf-call-a139-min1-v1"
 CAP = 150_000
 MAX_CALLS = 12
-# Pin the reviewed pair after the authorized offline capture. Refuse all
-# real payloads until the question and both candidate sequences are fixed.
-FROZEN: str | None = None
+# Bind the approved question and both ordered pools to the reviewed A.13.9 v2 capture.
+FROZEN = "ebe353cf053a7f3f1dd924cf8cea8c236d49be9d89bc5e6120befe7c55deae47"
 KEY = "2A70"
 ARMS: tuple[Literal["baseline"], Literal["preview"]] = ("baseline", "preview")
 
@@ -57,7 +56,7 @@ class AnswerBudget(product.Budget):
 
 
 def pair(raw: bytes) -> tuple[Pair, dict[str, stability.Pool]]:
-    if FROZEN is None or sha256(raw).hexdigest() != FROZEN:
+    if sha256(raw).hexdigest() != FROZEN:
         raise ValueError("unapproved pair")
     pools = stability.POOLS.validate_json(raw)
     if tuple(pools) != ARMS or any(not 2 <= len(p.hits) <= 40 for p in pools.values()):

@@ -300,8 +300,10 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   gained one replacement target in the top ten. A separate distinction between
   earnings calls and follow-up calls recovered 2A70 at fusion rank 11.
   [A.13.9](../eval/pdf-shared-ranking.md#a139-earnings-call-selection-and-citation-checks)
-  tests that distinction on separate cases and follows the passage
-  through reranking and citation checks before adoption. Review chart alignment on 2A29 and
+  resolved two additional requests across 176 questions. Both layouts
+  cited the target on page 19 of 2A70 after Luna ranked it first. Only
+  1A80 independently changed resolution. Keep the existing search
+  profile active pending broader validation. Review chart alignment on 2A29 and
   reported versus adjusted margins on 1A97 before treating validation
   counts as correctness. Require explicit activation and a separate
   migration budget.

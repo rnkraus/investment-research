@@ -797,3 +797,51 @@ conclusions about coverage.
 The local archive comparison and the live question pair each require
 separate approval. Only the latter uses providers. Keep both reports
 private and Git-ignored. Neither path activates a new search profile.
+
+**Offline result.** The single replay used 176 questions, 129 versions
+and 231 target passages. Only 1A80 and 2A70 changed from ambiguous to
+resolved. Both selected reports contained the expected target. Of the 13
+call requests besides 2A70, two resolved, nine lacked a matched issuer,
+one had an ambiguous issuer and one had an ambiguous report. Only 1A80
+independently exercised a new resolution.
+
+| Target | Existing rank, A.13.8 → A.13.9 | Replacement rank, A.13.8 → A.13.9 |
+| --- | ---: | ---: |
+| 1A80.1 | 9 → 1 | 2 → 2 |
+| 2A70.1 | 3 → 1 | Absent → 11 |
+
+| Targets retrieved, A.13.8 → A.13.9 | Top 5 | Top 8 | Top 10 | Full pool |
+| --- | ---: | ---: | ---: | ---: |
+| Existing | 166 → 167 | 183 → 184 | 188 → 188 | 209 → 209 |
+| Replacement | 180 → 180 | 198 → 198 | 200 → 200 | 222 → 223 |
+
+No target dropped out at these cutoffs. The replacement top-ten gain for
+2A63.1 over global retrieval was already present in A.13.8. The new
+2A70.1 hit at rank 11 became available to the reranker beyond the top ten.
+
+**Paired Luna result for 2A70 only.** The trial used the exact question
+and both ordered 39-candidate pools from the reviewed capture. At minimum grade 1,
+each answer received three passages. The page 19 target scored 3 and
+ranked first after reranking in both layouts.
+
+| Check | Existing | Replacement |
+| --- | ---: | ---: |
+| Statements accepted / proposed | 1/1 | 1/2 |
+| Exact quotes across all proposals | 2/2 | 2/2 |
+| Accepted citations in the target block | 2 | 1 |
+| Accepted quotes containing the full marker | 1 | 1 |
+
+Both accepted answers covered the two expected measures, running jobs on
+off-peak or spare capacity and using smaller models. The evidence check
+rejected an additional inference-efficiency claim in the replacement.
+Its exact quote is included only in the proposal count. This single
+question cannot establish general answer quality or reranking stability.
+
+The offline run used zero provider calls. The paired run booked 5,548
+micro-USD of the 150,000 micro-USD limit across eight calls, including
+four pointwise groups. No new embeddings, index writes or activation.
+Read the saved summaries locally without repeating either test.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_calls && .venv/bin/python -m scripts.compare_pdf_call_answers)
+```
