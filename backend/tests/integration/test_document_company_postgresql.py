@@ -192,3 +192,29 @@ def test_document_company_writes_and_permanent_deletion_serialize(
         assert (
             SqlAlchemyCompanyRepository(session).get_by_id(source.context, company.id) is not None
         )
+
+
+def test_empty_short_name_does_not_shadow_reviewed_issuer(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine)
+    old = CompanyRow.from_domain(make_company(owner.context, "Alder"))
+    current = CompanyRow.from_domain(make_company(owner.context, "Alder Platforms"))
+    current.ticker = "ALDER"
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        session.add_all([old, current])
+        session.flush()
+        session.add(make_link(owner, current))
+    reader = PostgresCompanyPriorityReader(sessionmaker(engine))
+    docs = {owner.document.id}
+    question = "Which projects did Alder mention in its Q3 2026 earnings call?"
+    assert reader.resolve(owner.context, question, docs).document_ids == docs
+    other = CompanyRow.from_domain(make_company(owner.context, "Alder Manufacturing"))
+    other.ticker = "ALDER"
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        session.add(other)
+    assert not reader.resolve(owner.context, question, docs).document_ids
+    with Session(engine) as session, session.begin():
+        session.add(make_link(owner, old))
+    assert reader.resolve(owner.context, question, docs).document_ids == docs

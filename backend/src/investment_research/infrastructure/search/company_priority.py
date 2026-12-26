@@ -8,7 +8,7 @@ from sqlalchemy import or_, select
 
 from investment_research.infrastructure.database.session import SessionFactory
 from investment_research.modules.companies.persistence import CompanyRow
-from investment_research.modules.documents.persistence import DocumentCompanyRow
+from investment_research.modules.documents.persistence import DocumentCompanyRow, DocumentRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.company_priority import (
     CompanyPriorityMatch,
@@ -60,6 +60,42 @@ class PostgresCompanyPriorityReader:
                 )
             if len(matches) > 20:
                 return CompanyPriorityMatch(frozenset(), "match_limit_exceeded")
+            # A retired manual short name can hide a reviewed full company name.
+            # Only replace an empty, tickerless exact match. Check the entire
+            # workspace, since an active document may be outside the result set.
+            if len(matches) == 1:
+                old_id, short, symbol = matches[0]
+                if (
+                    symbol is None
+                    and short in names
+                    and len(short) >= 4
+                    and short.isascii()
+                    and short.isalpha()
+                ):
+                    linked = session.scalar(
+                        select(DocumentCompanyRow.document_id)
+                        .join(
+                            DocumentRow,
+                            (DocumentRow.workspace_id == DocumentCompanyRow.workspace_id)
+                            & (DocumentRow.id == DocumentCompanyRow.document_id),
+                        )
+                        .where(
+                            DocumentCompanyRow.workspace_id == context.workspace_id,
+                            DocumentCompanyRow.company_id == old_id,
+                            DocumentRow.lifecycle_state == "ACTIVE",
+                        )
+                        .limit(1)
+                    )
+                    if linked is None:
+                        alternatives = (
+                            session.execute(
+                                company_scope.where(CompanyRow.ticker == short.upper()).limit(2)
+                            )
+                            .tuples()
+                            .all()
+                        )
+                        if len(alternatives) == 1 and alternatives[0][1].startswith(short + " "):
+                            matches = alternatives
             ticker_matches = {ticker.casefold() for _, _, ticker in matches if ticker in tickers}
             company_ids = {
                 company_id
