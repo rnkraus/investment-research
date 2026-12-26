@@ -93,7 +93,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
     before = set(inspect(engine).get_table_names())
     command.upgrade(config, "head")
     command.check(config)
-    assert set(inspect(engine).get_table_names()) - before == {
+    assert set(inspect(engine).get_table_names()) == before | {
         "sec_import_jobs",
         "sec_import_tombstones",
         "sec_import_filings",
@@ -103,6 +103,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "chunk_source_ranges",
         "sec_source_issuers",
         "sec_company_groups",
+        "pdf_batch_members",
     }
     command.downgrade(config, PREVIOUS)
     assert set(inspect(engine).get_table_names()) == before
