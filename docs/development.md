@@ -671,6 +671,13 @@ run from the repository root:
 pnpm --filter @investment-research/frontend test:browser e2e/research-output-modes.spec.ts
 ```
 
+Each Playwright invocation writes to `frontend/test-results/run-<runner-pid>/`.
+CI HTML reports use `frontend/playwright-report/run-<runner-pid>/`. This keeps
+concurrent runs from clearing each other's recordings. Use the trace path printed
+by the failing run. By default, `--last-failed` follows the most recently
+finished run. To retain separate retry lists, pass a different
+`--last-failed-file` to each invocation and reuse that path for its retry.
+
 ### Compare individual and batched evidence checks
 
 From `backend/`, preview the comparison and its estimated upper cost bound:
