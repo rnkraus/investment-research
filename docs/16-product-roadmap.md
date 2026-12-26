@@ -349,7 +349,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - B.2.1 [Compared PDF rendering](../eval/visual-evidence.md#b21-pdf-rendering).
   All three engines preserved the 34 inspected PDF regions. Carry PDFium
   into B.2.2 for native text placement, with Poppler as a comparator.
-- B.2.2–B.5 Evaluate text positions and remaining local tools. Define shared
+- B.2.2 [Compared native text and positions](../eval/visual-evidence.md#b22-native-text-and-positions).
+  Retain the current pypdf profile. PDFium with a raised-digit separator
+  passed all seven financial controls, but only 18 of 23 native regions
+  passed localization. Keep it as a candidate for both tasks.
+- B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed
   assets, controlled downloads and byte/count limits. Skip logos and duplicates.

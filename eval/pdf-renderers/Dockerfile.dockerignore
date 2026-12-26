@@ -8,3 +8,11 @@
 !backend/
 !backend/scripts/
 !backend/scripts/compare_pdf_renderers.py
+!backend/scripts/compare_pdf_text.py
+!backend/scripts/pdf_financial_fixtures.py
+!backend/src/investment_research/infrastructure/parsing/pypdf.py
+!backend/src/investment_research/modules/identity/domain.py
+!backend/src/investment_research/modules/documents/domain.py
+!backend/src/investment_research/modules/processing/contracts.py
+!backend/src/investment_research/modules/processing/domain.py
+!backend/src/investment_research/modules/processing/ports.py
