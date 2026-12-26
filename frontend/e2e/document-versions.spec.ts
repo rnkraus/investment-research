@@ -45,6 +45,9 @@ test("update status filters the catalog and explains active and target versions"
     },
   };
   let quotes = 0;
+  let submissions = 0;
+  let statusChecks = 0;
+  const candidate = "10000000-0000-4000-8000-000000000004";
   await context.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
     if (
@@ -59,7 +62,9 @@ test("update status filters the catalog and explains active and target versions"
       return route.fulfill({
         json: {
           document_version_id: version,
-          active_run_id: quotes === 1 ? doc.processing.processing_run_id : id,
+          active_run_id: quotes === 2 ? id : doc.processing.processing_run_id,
+          can_submit: quotes === 4,
+          pending_run_id: quotes > 4 ? candidate : null,
           preview_chunker: "shared-blocks-preview-v2",
           preview_config: "shared-report-2000-64-preview-v2",
           embedding_config_version: target.embedding_config_version,
@@ -69,8 +74,42 @@ test("update status filters the catalog and explains active and target versions"
           embedding_bytes: 50000,
           single_pass_micro_usd: 1000,
           with_retries_micro_usd: 2000,
-          remaining_micro_usd: 1200,
+          remaining_micro_usd: quotes === 1 ? 1200 : 5000,
           preview_cost_micro_usd: 0,
+        },
+      });
+    }
+    if (
+      url.pathname ===
+      `/api/v1/processing-runs/by-version/${version}/pdf-layout-upgrade`
+    ) {
+      expect(route.request().method()).toBe("POST");
+      submissions++;
+      const body = route.request().postDataJSON();
+      expect(body).toEqual({
+        request_id: expect.any(String),
+        expected_run: doc.processing.processing_run_id,
+        preview_config: "shared-report-2000-64-preview-v2",
+        embedding_config_version: "embedding-v1",
+        with_retries_micro_usd: 2000,
+        confirmed: true,
+      });
+      return route.fulfill({
+        status: 202,
+        json: {
+          request_id: body.request_id,
+          processing_run_id: candidate,
+          document_version_id: version,
+        },
+      });
+    }
+    if (url.pathname === `/api/v1/processing-runs/${candidate}`) {
+      statusChecks++;
+      return route.fulfill({
+        json: {
+          processing_run_id: candidate,
+          document_version_id: version,
+          state: statusChecks === 1 ? "INDEXING" : "SEARCHABLE",
         },
       });
     }
@@ -134,4 +173,25 @@ test("update status filters the catalog and explains active and target versions"
   await expect(panel.getByText(/Preview unavailable/)).toBeVisible();
   await expect(panel.getByText("49 → 21")).toHaveCount(0);
   expect(quotes).toBe(2);
+  const refresh = panel.getByRole("button", { name: "Refresh cost preview" });
+  const confirm = panel.getByRole("button", { name: "Confirm PDF update" });
+  await refresh.click();
+  await expect(
+    panel.getByText("Embedding version · embedding-v1"),
+  ).toBeVisible();
+  await expect(panel.getByText(/PDF updates are not enabled/)).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await refresh.click();
+  await expect(confirm).toBeDisabled();
+  await panel.getByRole("checkbox", { name: /Update only this PDF/ }).check();
+  expect(submissions).toBe(0);
+  await confirm.click();
+  const status = panel.getByRole("button", { name: "Check update status" });
+  await status.click();
+  await expect(panel.getByText(/Update in progress/)).toBeVisible();
+  await refresh.click();
+  await expect(confirm).toHaveCount(0);
+  await status.click();
+  await expect(panel.getByText(/Update complete/)).toBeVisible();
+  expect(submissions).toBe(1);
 });

@@ -597,6 +597,11 @@ export function createApiClient(
           v.document_version_id === versionId &&
           v.active_run_id === runId &&
           v.preview_cost_micro_usd === 0 &&
+          typeof v.can_submit === "boolean" &&
+          (v.pending_run_id === null ||
+            (isUuid(v.pending_run_id) &&
+              v.pending_run_id !== runId &&
+              !v.can_submit)) &&
           [
             v.preview_chunker,
             v.preview_config,
@@ -613,8 +618,52 @@ export function createApiClient(
           count(v.single_pass_micro_usd) &&
           count(v.with_retries_micro_usd) &&
           v.with_retries_micro_usd >= v.single_pass_micro_usd &&
-          count(v.remaining_micro_usd),
+          count(v.remaining_micro_usd) &&
+          (!v.can_submit ||
+            (v.with_retries_micro_usd > 0 &&
+              v.remaining_micro_usd >= v.with_retries_micro_usd)),
         { signal },
+      );
+    },
+
+    async confirmPdfLayout(
+      quote: PdfLayoutPreview,
+      requestId: string,
+      signal?: AbortSignal,
+    ): Promise<components["schemas"]["PdfUpgradeAccepted"]> {
+      const version = quote.document_version_id;
+      if (
+        !quote.can_submit ||
+        quote.pending_run_id !== null ||
+        !isUuid(version) ||
+        !isUuid(quote.active_run_id) ||
+        !isUuid(requestId) ||
+        quote.with_retries_micro_usd > quote.remaining_micro_usd
+      )
+        throw new ApiProtocolError();
+      const confirmation: components["schemas"]["ConfirmPdfUpgrade"] = {
+        request_id: requestId,
+        expected_run: quote.active_run_id,
+        preview_config: quote.preview_config,
+        embedding_config_version: quote.embedding_config_version,
+        with_retries_micro_usd: quote.with_retries_micro_usd,
+        confirmed: true,
+      };
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/processing-runs/by-version/${version}/pdf-layout-upgrade`,
+        (v): v is components["schemas"]["PdfUpgradeAccepted"] =>
+          isRecord(v) &&
+          v.request_id === requestId &&
+          v.document_version_id === version &&
+          isUuid(v.processing_run_id) &&
+          v.processing_run_id !== quote.active_run_id,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(confirmation),
+          signal,
+        },
       );
     },
 
