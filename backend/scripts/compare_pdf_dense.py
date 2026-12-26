@@ -169,6 +169,7 @@ def reason(line: str) -> str:
         "profile",
         "duplicate",
         "category",
+        "cache_schema",
         "scope",
         "inactive",
         "cap",
@@ -238,10 +239,15 @@ def diagnose(*, hybrid: bool = False, pdf_only: bool = False) -> dict[str, objec
 
 @contextmanager
 def channel(
-    service: str, allowance: int, hybrid: bool = False, pdf_only: bool = False
+    service: str,
+    allowance: int,
+    hybrid: bool = False,
+    pdf_only: bool = False,
+    *,
+    document_cache: bool = False,
 ) -> Iterator[Channel]:
     with subprocess.Popen(
-        command(service, hybrid, pdf_only),
+        [*command(service, hybrid, pdf_only), *(["--document-cache"] if document_cache else [])],
         cwd=Path(__file__).resolve().parents[2],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -277,6 +283,7 @@ def compare_dense(
     live: bool,
     hybrid_rows: list[Rows] | None = None,
     pdf_only: bool = False,
+    document_cache: bool = False,
 ) -> dict[str, object]:
     # Only reuse identical inputs of the same role and processing run.
     groups: dict[UUID | None, dict[str, UUID]] = defaultdict(dict)
@@ -321,7 +328,9 @@ def compare_dense(
     start = perf_counter()
     with (
         channel("api", query_budget, hybrid, pdf_only) as api,
-        channel("worker", total - query_budget, hybrid, pdf_only) as worker,
+        channel(
+            "worker", total - query_budget, hybrid, pdf_only, document_cache=document_cache
+        ) as worker,
     ):
         for i, (owner, request) in enumerate(plan, 1):
             send = worker if owner else api
@@ -356,7 +365,14 @@ def main() -> None:
     mode.add_argument(
         "--diagnose", action="store_true", help="Check reservations and startup without embedding"
     )
+    parser.add_argument(
+        "--document-cache",
+        action="store_true",
+        help="Reuse document vectors in PostgreSQL for an approved live trial",
+    )
     args = parser.parse_args()
+    if args.document_cache and not args.live_approved_170000:
+        parser.error("--document-cache requires an approved live capture")
     if args.diagnose:
         print(json.dumps(diagnose(), indent=2))
         return
@@ -371,7 +387,9 @@ def main() -> None:
         raise ValueError("changed cohort")
     old = [c for d in docs for c in candidates(d, False)]
     new = [c for d in docs for c in candidates(d, True)]
-    result = compare_dense((old, new), questions, live=args.live_approved_170000)
+    result = compare_dense(
+        (old, new), questions, live=args.live_approved_170000, document_cache=args.document_cache
+    )
     if args.live_approved_170000 and fingerprint(read_archive(selected)) != CORPUS:
         raise ValueError("changed archive")
     print(json.dumps({"corpus": CORPUS, **result}, indent=2))

@@ -520,6 +520,21 @@ hybrid RRF or reranked contexts.
   The [A.18 decision](pdf-shared-ranking.md#a18-rollout-decision) retains
   the active layout and the same release gates.
 
+#### Optional document embedding reuse
+
+After migration 0044 and a matching worker build, a separately approved live
+capture in `scripts.compare_pdf_dense` or `scripts.compare_pdf_hybrid` may
+use `--document-cache`. This opts the worker into [ADR-0026](../docs/adr/0026-document-embedding-cache.md).
+The flag alone cannot authorize spending or repeat an earlier trial. Replay
+and diagnostics do not access the cache. Preserve all one-shot identifiers,
+destination checks and conservative cost ceilings. Questions still require
+embeddings. Existing rank files do not seed the cache.
+
+Indexing uses the separate process option
+`build_worker_container(..., document_embedding_cache=True)` with a real
+embedding provider. No deployed entry point enables it. Synthetic tests
+inject the store directly and never require a paid model or external index.
+
 #### Paired Weighted OR and BM25 run
 
 For an approved four-arm comparison on this same cohort, run once from the root.

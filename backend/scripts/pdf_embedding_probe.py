@@ -63,10 +63,25 @@ def run(
     app: ApiContainer | WorkerContainer,
     *,
     check: bool = False,
+    document_cache: bool = False,
     hybrid: bool = False,
     pdf_only: bool = False,
 ) -> None:
     query = isinstance(app, ApiContainer)
+    cache = None
+    if document_cache:
+        if query:
+            raise ValueError("scope")
+        # The probe can also run against older uncached worker images.
+        from investment_research.infrastructure.database.embedding_cache import (
+            PostgresDocumentEmbeddingCache,
+        )
+        from investment_research.infrastructure.health import PostgreSQLReadinessProbe
+        from investment_research.modules.search.embedding_cache import CacheScope, embed_documents
+
+        if not PostgreSQLReadinessProbe(app.database_engine).is_ready():
+            raise ValueError("cache_schema")
+        cache = PostgresDocumentEmbeddingCache(app.session_factory)
     provider = (
         app.query_embedding_provider if isinstance(app, ApiContainer) else app.embedding_provider
     )
@@ -132,31 +147,42 @@ def run(
                 {"workspace": ctx.workspace_id, "run": run_id},
             ):
                 raise ValueError("inactive")
-            usage = maximum(request)
-            allowance -= PRICE.cost_for(usage)
-            if allowance < 0:
-                raise ValueError("cap")
 
-            def send(req: EmbeddingRequest = request) -> EmbeddingResult:
-                return validate_embedding_response(req, provider.embed(req))
+            def paid(req: EmbeddingRequest, owner_id: UUID | None = run_id) -> EmbeddingResult:
+                nonlocal allowance
+                usage = maximum(req)
+                allowance -= PRICE.cost_for(usage)
+                if allowance < 0:
+                    raise ValueError("cap")
+                return executor.execute(
+                    ctx,
+                    ProviderOperationAttempt(
+                        correlation_id=correlation,
+                        research_request_id=None,
+                        processing_run_id=owner_id,
+                        operation=operation,
+                        provider="openai",
+                        model=provider.model,
+                        configuration_version=PROFILE,
+                        maximum_usage=usage,
+                        cost_policy=PRICE,
+                    ),
+                    lambda: validate_embedding_response(req, provider.embed(req)),
+                    lambda value: value.usage,
+                    lambda _: ProviderOperationErrorCode.UNAVAILABLE,
+                )
 
-            result = executor.execute(
-                ctx,
-                ProviderOperationAttempt(
-                    correlation_id=correlation,
-                    research_request_id=None,
-                    processing_run_id=run_id,
-                    operation=operation,
+            if cache is not None and run_id is not None:
+                result = embed_documents(
+                    cache,
+                    CacheScope(ctx, run_id),
+                    request,
                     provider="openai",
                     model=provider.model,
-                    configuration_version=PROFILE,
-                    maximum_usage=usage,
-                    cost_policy=PRICE,
-                ),
-                send,
-                lambda value: value.usage,
-                lambda _: ProviderOperationErrorCode.UNAVAILABLE,
-            )
+                    embed_missing=paid,
+                )
+            else:
+                result = paid(request)
             print(result.model_dump_json(), flush=True)
 
 
@@ -167,11 +193,14 @@ def main() -> None:
     check = args[-1:] == ["--check"]
     if check:
         args = args[:-1]
+    document_cache = args[-1:] == ["--document-cache"]
+    if document_cache:
+        args = args[:-1]
     pdf_only = args[-1:] == ["--pdf-only"]
     hybrid = pdf_only or args[-1:] == ["--hybrid"]
     if hybrid:
         args = args[:-1]
-    if args == ["--api"]:
+    if args == ["--api"] and not document_cache:
         with closing(build_api_container(load_api_settings(env_file=None))) as api:
             run(api, check=check, hybrid=hybrid, pdf_only=pdf_only)
     elif args == ["--worker"]:
@@ -189,7 +218,9 @@ def main() -> None:
                 settings.max_parser_request_bytes,
             )
         with closing(build_worker_container(settings, sec=sec)) as worker:
-            run(worker, check=check, hybrid=hybrid, pdf_only=pdf_only)
+            run(
+                worker, check=check, hybrid=hybrid, pdf_only=pdf_only, document_cache=document_cache
+            )
     else:
         raise ValueError("role")
 
@@ -203,6 +234,7 @@ if __name__ == "__main__":
             "profile",
             "duplicate",
             "category",
+            "cache_schema",
             "scope",
             "inactive",
             "cap",

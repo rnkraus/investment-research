@@ -58,7 +58,9 @@ def test_preview_deduplicates_before_billing_and_requires_approval(
         channel.assert_not_called()
 
 
+@pytest.mark.parametrize("cache_enabled", [False, True])
 def test_paired_cosine_uses_same_query_once_and_replays_both_layouts(
+    cache_enabled: bool,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("CI", raising=False)
@@ -67,7 +69,10 @@ def test_paired_cosine_uses_same_query_once_and_replays_both_layouts(
     calls = []
 
     @contextmanager
-    def fake(service: str, allowance: int, hybrid: bool, pdf_only: bool) -> Iterator[dense.Channel]:
+    def fake(
+        service: str, allowance: int, hybrid: bool, pdf_only: bool, *, document_cache: bool = False
+    ) -> Iterator[dense.Channel]:
+        assert document_cache == (cache_enabled and service == "worker")
         assert not hybrid and not pdf_only
 
         def send(owner: UUID | None, request: EmbeddingRequest) -> EmbeddingResult:
@@ -79,7 +84,9 @@ def test_paired_cosine_uses_same_query_once_and_replays_both_layouts(
         yield send
 
     with patch.object(dense, "channel", fake):
-        result = dense.compare_dense(layouts, [question("500 MW")], live=True)
+        result = dense.compare_dense(
+            layouts, [question("500 MW")], live=True, document_cache=cache_enabled
+        )
     assert calls == [("api", 1), ("worker", 4)]
     assert result["provider_cost_micro_usd"] == 2
     for name in ("baseline", "preview"):
@@ -87,6 +94,20 @@ def test_paired_cosine_uses_same_query_once_and_replays_both_layouts(
         assert isinstance(stats, dict) and "MRR=1.0000" in stats["direct"][0]
         assert stats["citation_units_replayed"] == 3
     assert "Capacity" not in json.dumps(result)
+
+
+def test_cache_requires_current_database_before_worker_signals_readiness() -> None:
+    worker = MagicMock(spec=WorkerContainer)
+    with (
+        patch(
+            "investment_research.infrastructure.health.PostgreSQLReadinessProbe.is_ready",
+            return_value=False,
+        ),
+        pytest.raises(ValueError, match="cache_schema"),
+    ):
+        probe.run(worker, document_cache=True)
+    worker.provider_operation_executor.execute.assert_not_called()
+    worker.embedding_provider.embed.assert_not_called()
 
 
 def test_order_norm_and_batch_limits() -> None:

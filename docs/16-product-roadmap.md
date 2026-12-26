@@ -336,6 +336,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Both layouts rejected the Marvell comparison. Revisit with chart evidence,
   an independent answer sample and end-to-end search measurements before
   requesting activation and a separate migration budget.
+- A.19 Prepared the [document embedding cache](adr/0026-document-embedding-cache.md)
+  for comparisons and indexing. Reuse identical inputs within one workspace,
+  document version and embedding profile. Keep both paths off by default.
+  The synthetic tests cover billing, index visibility and document purge.
+  No live backfill, migration or activation is part of this block.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

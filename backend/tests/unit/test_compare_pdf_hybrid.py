@@ -180,7 +180,10 @@ def test_mocked_hybrid_embeddings_round_trip(
     calls = []
 
     @contextmanager
-    def fake(service: str, allowance: int, hybrid: bool, pdf_only: bool) -> Iterator[dense.Channel]:
+    def fake(
+        service: str, allowance: int, hybrid: bool, pdf_only: bool, *, document_cache: bool = False
+    ) -> Iterator[dense.Channel]:
+        assert not document_cache
         assert pdf_only == only_pdf
         assert hybrid and 0 < allowance <= 100000
 

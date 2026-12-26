@@ -106,7 +106,7 @@ def preview_candidates(docs: list[Document], *, pdf_only: bool) -> list[BoundCan
     ]
 
 
-def collect(*, pdf_only: bool = False) -> None:
+def collect(*, pdf_only: bool = False, document_cache: bool = False) -> None:
     if os.environ.get("CI"):
         raise dense.TrialStoppedError("local execution only")
     destination = replay.PDF_CACHE if pdf_only else replay.CACHE
@@ -136,7 +136,12 @@ def collect(*, pdf_only: bool = False) -> None:
     sizes = verified_sizes(old), verified_sizes(new)
     semantic: list[Rows] = []
     usage = dense.compare_dense(
-        (old, new), questions, live=True, hybrid_rows=semantic, pdf_only=pdf_only
+        (old, new),
+        questions,
+        live=True,
+        hybrid_rows=semantic,
+        pdf_only=pdf_only,
+        document_cache=document_cache,
     )
     cost = usage["provider_cost_micro_usd"]
     if type(cost) is not int:
@@ -191,7 +196,16 @@ def main() -> None:
     budget.add_argument(
         "--fixed-budget", action="store_true", help="Divide 18 slots across active lanes"
     )
+    parser.add_argument(
+        "--document-cache",
+        action="store_true",
+        help="Reuse document vectors in PostgreSQL for an approved capture",
+    )
     args = parser.parse_args()
+    if args.document_cache and not (
+        args.collect_approved_100000 or args.collect_pdf_only_approved_100000
+    ):
+        parser.error("--document-cache requires an approved live capture")
     pdf_only = (
         args.collect_pdf_only_approved_100000 or args.diagnose_pdf_only or args.replay_pdf_only
     )
@@ -207,9 +221,9 @@ def main() -> None:
             parser.error("Use three integers 0..1000 with at least one positive weight")
         custom = (a, b, c)
     if args.collect_approved_100000:
-        collect()
+        collect(document_cache=args.document_cache)
     if args.collect_pdf_only_approved_100000:
-        collect(pdf_only=True)
+        collect(pdf_only=True, document_cache=args.document_cache)
     path = replay.PDF_CACHE if pdf_only else replay.CACHE
     if not path.is_file():
         raise dense.TrialStoppedError("no local ranking file for this comparison")
