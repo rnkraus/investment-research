@@ -177,6 +177,7 @@ retains these filters for follow-ups and evidence checks.
 | `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal |
 | `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
+| [Document embedding cache](adr/0026-document-embedding-cache.md) | Optional rebuildable vector owned by one document version | Workspace, version, input and profile digest, checked vector payload |
 
 [ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered
 `ChunkSourceRange` records for the first SEC HTML chunk profile. Each

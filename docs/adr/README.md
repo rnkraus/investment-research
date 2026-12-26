@@ -40,6 +40,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0023](./0023-sec-document-identity.md) | Workspace-scoped SEC source identity, joint filer provenance and amendment handling | Implemented for local opt-in imports |
 | [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | Approved for gated local use |
 | [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
+| [ADR-0026](./0026-document-embedding-cache.md) | Version-scoped PostgreSQL cache for reusable document embeddings | Accepted for gated implementation in P3.1A.19 |
 
 ## 3. Proposed ADRs
 

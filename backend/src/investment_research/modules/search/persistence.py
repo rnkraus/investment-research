@@ -12,6 +12,7 @@ from sqlalchemy import (
     Float,
     ForeignKeyConstraint,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -49,6 +50,26 @@ from investment_research.modules.search.page_context import (
 )
 from investment_research.modules.search.reranking_contracts import RRF_RERANK_SELECTOR_VERSION
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_SELECTOR_VERSIONS
+
+
+class DocumentEmbeddingCacheRow(Base):
+    """Rebuildable binary vectors with no source text or citation handles."""
+
+    __tablename__ = "document_embedding_cache"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_version_id"],
+            ["document_versions.workspace_id", "document_versions.id"],
+            name="fk_embedding_cache_version",
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("octet_length(input_key) = 32", name="key_size"),
+        CheckConstraint("octet_length(payload) = 12320", name="payload_size"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    document_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    input_key: Mapped[bytes] = mapped_column(LargeBinary, primary_key=True)
+    payload: Mapped[bytes] = mapped_column(LargeBinary)
 
 
 class RetrievalRunRow(Base):

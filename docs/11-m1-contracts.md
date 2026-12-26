@@ -387,6 +387,13 @@ identifier and configuration version. Every vector must have exactly 1536 finite
 extra, duplicate, reordered, wrong-version, wrong-dimension, NaN, or infinite results fail closed
 before Pinecone is called.
 
+The [A.19 cache](adr/0026-document-embedding-cache.md) is disabled by default.
+For explicitly enabled document runs only, reuse matching raw vectors before
+provider reservation. Account for each attempt on the missing subset. A complete
+hit has no provider operation. The original maximum cost estimate remains an
+upper bound. Every chunk still requires its own current index identity and
+visibility check. Questions stay on the existing uncached path.
+
 ### 6.2 Deterministic Pinecone identity
 
 The application derives:

@@ -35,6 +35,11 @@ from investment_research.modules.search.contracts import (
     EmbeddingRequest,
     EmbeddingResult,
 )
+from investment_research.modules.search.embedding_cache import (
+    CacheScope,
+    DocumentEmbeddingCache,
+    embed_documents,
+)
 from investment_research.modules.search.ports import (
     DenseIndexWriter,
     EmbeddingProvider,
@@ -121,6 +126,7 @@ class IndexActiveChunksService:
     retry_delay_seconds: float = M1_PROVIDER_RETRY_DELAY_SECONDS
     monotonic_clock: MonotonicClock = monotonic
     sleeper: Sleeper = sleep
+    embedding_cache: DocumentEmbeddingCache | None = None
 
     def __post_init__(self) -> None:
         """Reject policies that would remove or exceed the frozen M1 bounds."""
@@ -156,7 +162,23 @@ class IndexActiveChunksService:
                 ),
                 embedding_config_version=run.embedding_config_version,
             )
-            embedding_result = self._embed_with_retry(context, run, request)
+            if self.embedding_cache is None:
+                embedding_result = self._embed_with_retry(context, run, request)
+            else:
+                embedding_result = embed_documents(
+                    self.embedding_cache,
+                    CacheScope(
+                        context,
+                        run.id,
+                        run.lease_id,
+                        run.document_version_id,
+                        run.embedding_config_version,
+                    ),
+                    request,
+                    provider=self.embedding_accounting.provider,
+                    model=self.embedding_accounting.model,
+                    embed_missing=lambda subset: self._embed_with_retry(context, run, subset),
+                )
             embeddings = embedding_result.vectors
             vectors = tuple(
                 build_dense_index_vector(

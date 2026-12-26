@@ -18,6 +18,7 @@ EXPECTED_TABLE_NAMES = {
     "document_source_attribution_edits",
     "document_versions",
     "document_deletions",
+    "document_embedding_cache",
     "document_purge_attempts",
     "documents",
     "evidence_spans",

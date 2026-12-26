@@ -45,6 +45,9 @@ from investment_research.infrastructure.database.document_deletion import (
 from investment_research.infrastructure.database.document_source_attribution import (
     PostgresDocumentSourceAttributionWriter,
 )
+from investment_research.infrastructure.database.embedding_cache import (
+    PostgresDocumentEmbeddingCache,
+)
 from investment_research.infrastructure.database.metadata import get_model_metadata
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
@@ -997,6 +1000,7 @@ def build_worker_container(
     *,
     parser: DocumentParser | None = None,
     sec: SecWorkerOptions | None = None,
+    document_embedding_cache: bool = False,
 ) -> WorkerContainer:
     """Wire document processing without constructing API-only services."""
 
@@ -1090,6 +1094,11 @@ def build_worker_container(
                 dense_index_writer=active_dense_index_writer,
                 provider_operation_executor=provider_operation_executor,
                 embedding_accounting=embedding_accounting,
+                embedding_cache=(
+                    PostgresDocumentEmbeddingCache(database.session_factory)
+                    if document_embedding_cache and embedding_provider is not None
+                    else None
+                ),
             )
             index_processing_run_service = IndexProcessingRunService(
                 indexing_service=index_active_chunks_service,
