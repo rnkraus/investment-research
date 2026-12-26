@@ -84,9 +84,10 @@ def test_limits_before_first_provider_operation(
 def test_target_citations_exclude_another_chunk_on_same_page_and_rejected_claims() -> None:
     chunks = list(candidates(report(), False))
     hits = [calls.binding(c) for c in chunks[:2]]
+    marker = question("500 MW").case.context_targets[0].passages[0]
     keys = [str(h.blocks[0]) for h in hits]
     ids = [str(uuid4()), str(uuid4())]
-    row = dict(
+    row: audit.Row = dict(
         locators=[
             dict(block=keys[i], version=str(h.version), page=h.page, candidate=ids[i])
             for i, h in enumerate(hits)
@@ -96,24 +97,40 @@ def test_target_citations_exclude_another_chunk_on_same_page_and_rejected_claims
                 dict(units=[dict(before="", text=c.source.text)], after="") for c in chunks[:2]
             ]
         ),
-        members={key: [dict(block=key)] for key in keys},
+        members={
+            key: [dict(block=key, offset=0, length=len(chunks[i].source.text))]
+            for i, key in enumerate(keys)
+        },
         proposal=dict(
             statements=[
-                dict(text=str(i), evidence=[dict(retrieval_candidate_id=k)])
+                dict(
+                    text=str(i),
+                    evidence=[
+                        dict(
+                            retrieval_candidate_id=k,
+                            start_character=0,
+                            end_character=len(chunks[i].source.text),
+                            exact_text=chunks[i].source.text,
+                        )
+                    ],
+                )
                 for i, k in enumerate(ids)
             ]
         ),
         accepted=["0"],
     )
-    assert runner.check_context(row, hits, hits[1]) == dict(
-        in_context=True, accepted=1, target_citations=0
+    assert runner.check_context(row, hits, hits[1], marker) == dict(
+        in_context=True, accepted=1, target_citations=0, quotes_with_marker=0
     )
     row["accepted"] = ["1"]
-    assert runner.check_context(row, hits, hits[1])["target_citations"] == 1
+    assert runner.check_context(row, hits, hits[1], marker)["target_citations"] == 1
     with pytest.raises(ValueError, match="unexpected context"):
         runner.check_context(
-            row, [hits[0], hits[1].model_copy(update={"digest": "0" * 64})], hits[1]
+            row, [hits[0], hits[1].model_copy(update={"digest": "0" * 64})], hits[1], marker
         )
+    row["proposal"]["statements"][0]["text"] = "1"
+    with pytest.raises(ValueError, match="ambiguous acceptance"):
+        runner.check_context(row, hits, hits[1], marker)
 
 
 def test_selected_reference_reaches_an_accepted_answer_and_must_remain_exact(
@@ -171,3 +188,41 @@ def test_selected_reference_reaches_an_accepted_answer_and_must_remain_exact(
     )
     with pytest.raises(ValueError, match="inexact"):
         runner.summary(rows, q, raw, indices)
+
+
+def test_neighbour_in_same_chunk_cannot_credit_the_target_block() -> None:
+    chunk = next(candidates(report(), True))
+    target = calls.binding(chunk)
+    marker = question("500 MW").case.context_targets[0].passages[0]
+    key = str(target.blocks[0])
+    ref = dict(
+        retrieval_candidate_id="candidate",
+        start_character=0,
+        end_character=len(chunk.members[0].block.text),
+        exact_text=chunk.members[0].block.text,
+    )
+    row: audit.Row = dict(
+        locators=[dict(block=key, version=str(target.version), page=1, candidate="candidate")],
+        context=dict(sources=[dict(units=[dict(before="", text=chunk.source.text)], after="")]),
+        members={
+            key: [
+                dict(block=str(m.block.id), offset=m.start, length=len(m.block.text))
+                for m in chunk.members
+            ]
+        },
+        proposal=dict(statements=[dict(text="accepted", evidence=[ref])]),
+        accepted=["accepted"],
+    )
+    info = runner.check_context(row, [target], target, marker)
+    assert info["target_citations"] == 0
+    member = chunk.members[1]
+    ref.update(
+        start_character=member.start,
+        end_character=member.start + len(member.block.text),
+        exact_text=member.block.text,
+    )
+    info = runner.check_context(row, [target], target, marker)
+    assert info["target_citations"] == info["quotes_with_marker"] == 1
+    ref.update(end_character=member.start + 8, exact_text=member.block.text[:8])
+    info = runner.check_context(row, [target], target, marker)
+    assert info["target_citations"] == 1 and info["quotes_with_marker"] == 0

@@ -782,9 +782,14 @@ The paired test uses the same pointwise minimum grade 1 for both layouts.
 Check the source again before grading and verify the exact selected
 members against the generation context. Report the target's fusion rank,
 grade, selection rank, context membership and citations attached to
-accepted statements separately. A citation on the right page can still
-point to a different passage. Review the content of both answers against
-the source before drawing conclusions about coverage.
+accepted statements separately. Count a target citation only when the
+entire quote falls inside the original block containing the expected
+marker. A neighbouring block can belong to the same packed passage.
+Report separately how many of those exact quotes contain the full
+normalized marker. Stop if duplicate statements with identical wording
+were only partially accepted and their references cannot be distinguished.
+Review the content of both answers against the source before drawing
+conclusions about coverage.
 
 The local archive comparison and the live question pair each require
 separate approval. Only the latter uses providers. Keep both reports

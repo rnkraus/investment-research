@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from collections import Counter
 from hashlib import sha256
 from traceback import extract_tb
 from typing import Any
@@ -17,6 +18,7 @@ from scripts import pdf_stability_probe as stability
 from scripts.compare_pdf_hybrid import check_destination
 from scripts.pdf_comparison_corpus import Question, cohort
 from scripts.pdf_product_probe import Hit
+from scripts.score_portfolio_retrieval import EvidencePassage, matches_target, normalized
 
 REPORT = calls.REPORT.with_name("review-a139.jsonl")
 
@@ -47,9 +49,11 @@ def inputs() -> tuple[Question, bytes, dict[str, int]]:
     )
 
 
-def check_context(row: audit.Row, selected: list[Hit], target: Hit) -> dict[str, Any]:
+def check_context(
+    row: audit.Row, selected: list[Hit], target: Hit, marker: EvidencePassage
+) -> dict[str, Any]:
     by_block = {str(h.blocks[0]): h for h in selected}
-    targets = set()
+    targets: list[tuple[str, int, int]] = []
     for location, source in zip(row["locators"], row["context"]["sources"], strict=True):
         first = location["block"]
         h = by_block.pop(first)
@@ -62,14 +66,39 @@ def check_context(row: audit.Row, selected: list[Hit], target: Hit) -> dict[str,
         ):
             raise ValueError("unexpected context")
         if h == target:
-            targets.add(location["candidate"])
-    cited = sum(
-        ref["retrieval_candidate_id"] in targets
-        for statement in row["proposal"]["statements"]
-        if statement["text"] in row["accepted"]
+            for member in row["members"][first]:
+                start = member["offset"]
+                end = start + member["length"]
+                if matches_target(marker, h.page, normalized(body[start:end])):
+                    targets.append((location["candidate"], start, end))
+            if not targets:
+                raise ValueError("target marker missing")
+    # Accepted statements are recorded by text. Partial acceptance of duplicate
+    # wording cannot identify which proposed references survived validation.
+    statements = row["proposal"]["statements"]
+    proposed = Counter(statement["text"] for statement in statements)
+    accepted: Counter[str] = Counter(row["accepted"])
+    if any(proposed[text] != count for text, count in accepted.items()):
+        raise ValueError("ambiguous acceptance")
+    cited = [
+        ref
+        for statement in statements
+        if statement["text"] in accepted
         for ref in statement["evidence"]
+        if any(
+            ref["retrieval_candidate_id"] == candidate
+            and start <= ref["start_character"] < ref["end_character"] <= end
+            for candidate, start, end in targets
+        )
+    ]
+    return dict(
+        in_context=bool(targets),
+        accepted=len(row["accepted"]),
+        target_citations=len(cited),
+        quotes_with_marker=sum(
+            matches_target(marker, target.page, normalized(ref["exact_text"])) for ref in cited
+        ),
     )
-    return dict(in_context=bool(targets), accepted=len(row["accepted"]), target_citations=cited)
 
 
 def summary(
@@ -122,7 +151,7 @@ def summary(
             cost += row["cost_micro_usd"]
             count, markers = packed.audit_answer(row, q)
             info.update(exact_references=count, context_markers=markers)
-            info.update(check_context(row, [hits[i] for i in kept], hits[idx]))
+            info.update(check_context(row, [hits[i] for i in kept], hits[idx], target))
         elif kept or answer["status"] != "abstention" or answer["layout"] != name:
             raise ValueError("incomplete")
         result[name] = info
