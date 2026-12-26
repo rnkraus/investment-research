@@ -138,7 +138,14 @@ class CitableUnitSource(ImmutableCitableUnitContract):
                 and self.source.source_locator_kind
                 not in (SourceLocatorKind.HTML_BLOCK, SourceLocatorKind.PDF_PAGE)
             )
-            or any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts)
+            or any(
+                not any(
+                    offset <= turn.start_character
+                    and turn.end_character <= offset + len(block.text)
+                    for offset, block in self.blocks()
+                )
+                for turn in self.transcript_contexts
+            )
             or (
                 self.table_unit_header is not None
                 and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE

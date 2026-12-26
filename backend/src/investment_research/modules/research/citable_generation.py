@@ -134,7 +134,7 @@ class CitableGenerationInputBuilder:
                             source=selected,
                             block=block,
                             html_tail=tail,
-                            transcript_contexts=canonical.transcript_contexts,
+                            transcript_contexts=canonical.candidate_turns(),
                             table_unit_header=canonical.table_unit_header,
                             report_title=report_title,
                             text_source_author=canonical.text_source_author,

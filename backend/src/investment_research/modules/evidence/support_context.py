@@ -120,7 +120,7 @@ def build_document_contextual_support_input(
         transcript = next(
             (
                 turn
-                for turn in source.transcript_contexts
+                for turn in source.turns_for_block(reference.structure_block_id)
                 if turn.contains(reference.start_character, reference.end_character)
             ),
             None,

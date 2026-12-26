@@ -1,5 +1,6 @@
 """PostgreSQL reader for canonical evidence-validation source state."""
 
+from dataclasses import replace
 from uuid import UUID
 
 from sqlalchemy import and_, cast, func, or_, select
@@ -197,7 +198,7 @@ class PostgresCanonicalEvidenceSourceReader:
             tuple[UUID, UUID, UUID], dict[UUID, tuple[TranscriptSourceContext, ...]]
         ] = {}
 
-    def _pdf_table_unit_header(self, block: StructureBlockRow) -> str | None:
+    def _pdf_table_unit_header(self, block: StructureBlockRow | StructureBlock) -> str | None:
         page = block.page_number
         if (
             block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
@@ -222,7 +223,9 @@ class PostgresCanonicalEvidenceSourceReader:
             self._table_unit_headers[key] = pdf_page_table_unit_header(texts)
         return self._table_unit_headers[key]
 
-    def _transcript_context(self, block: StructureBlockRow) -> tuple[TranscriptSourceContext, ...]:
+    def _transcript_context(
+        self, block: StructureBlockRow | StructureBlock
+    ) -> tuple[TranscriptSourceContext, ...]:
         """Parse one version and processing run at most once in this canonical read scope."""
         key = (block.workspace_id, block.document_version_id, block.processing_run_id)
         if key not in self._transcripts:
@@ -495,6 +498,26 @@ class PostgresCanonicalEvidenceSourceReader:
                     return None
             except ValueError, TypeError, KeyError, SecSourceUnavailableError:
                 return None
+        table_block: StructureBlockRow | StructureBlock = structure_block
+        is_transcript = (
+            self._include_transcript_context
+            and document.document_type == DocumentCategory.TRANSCRIPT
+        )
+        if binding is not None and not html:
+            # All members are on one verified page. The first can be a heading.
+            if self._include_pdf_table_units:
+                for member in binding.members:
+                    if has_table_number_rows(member.block.text):
+                        table_block = member.block
+                        break
+            if is_transcript:
+                binding = replace(
+                    binding,
+                    members=tuple(
+                        replace(member, transcript_contexts=self._transcript_context(member.block))
+                        for member in binding.members
+                    ),
+                )
         return CanonicalEvidenceSource(
             html_binding=binding,
             workspace_id=context.workspace_id,
@@ -510,15 +533,11 @@ class PostgresCanonicalEvidenceSourceReader:
             processing_state=processing_run.state,
             processing_run_id=processing_run.id,
             table_unit_header=(
-                self._pdf_table_unit_header(structure_block)
-                if self._include_pdf_table_units
-                else None
+                self._pdf_table_unit_header(table_block) if self._include_pdf_table_units else None
             ),
             transcript_contexts=(
                 self._transcript_context(structure_block)
-                if self._include_transcript_context
-                and binding is None
-                and document.document_type == DocumentCategory.TRANSCRIPT
+                if is_transcript and binding is None
                 else ()
             ),
             document_attribution_context=(

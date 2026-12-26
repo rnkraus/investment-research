@@ -233,6 +233,11 @@ class BoundMember:
     ordinal: int
     start: int
     block: StructureBlock = field(repr=False)
+    transcript_contexts: tuple[TranscriptSourceContext, ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        if any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts):
+            raise ValueError("transcript turn exceeds its original member")
 
 
 @dataclass(frozen=True, slots=True)
@@ -319,6 +324,30 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     retrieval_lexical_config_version: ConfigurationVersion
     retrieval_embedding_config_version: ConfigurationVersion | None = None
     retrieval_dense_index_config_version: ConfigurationVersion | None = None
+
+    def turns_for_block(self, block_id: UUID) -> tuple[TranscriptSourceContext, ...]:
+        """Evidence references use offsets relative to their original block."""
+        if self.html_binding is None:
+            return self.transcript_contexts if block_id == self.structure_block_id else ()
+        return next(
+            (m.transcript_contexts for m in self.html_binding.members if m.block.id == block_id),
+            (),
+        )
+
+    def candidate_turns(self) -> tuple[TranscriptSourceContext, ...]:
+        """Generation addresses the joined candidate, including its separators."""
+        if self.html_binding is None:
+            return self.transcript_contexts
+        return tuple(
+            turn.model_copy(
+                update={
+                    "start_character": member.start + turn.start_character,
+                    "end_character": member.start + turn.end_character,
+                }
+            )
+            for member in self.html_binding.members
+            for turn in member.transcript_contexts
+        )
 
     @field_validator("chunk_text", "structure_block_text")
     @classmethod
