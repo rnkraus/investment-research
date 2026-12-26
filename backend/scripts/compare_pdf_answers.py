@@ -21,7 +21,12 @@ from scripts import compare_pdf_dense as dense
 from scripts import pdf_answer_probe as probe
 from scripts import pdf_hybrid_replay as replay
 from scripts.compare_pdf_chunking import candidates
-from scripts.compare_pdf_hybrid import check_destination, check_snapshot, preview_candidates
+from scripts.compare_pdf_hybrid import (
+    check_destination,
+    check_snapshot,
+    preview_candidates,
+    verified_sizes,
+)
 from scripts.pdf_comparison_corpus import SCOPE, cohort, fingerprint, paired_cohort, read_archive
 
 CACHE = replay.ROOT / "local-docs" / "pdf-pointwise-a96" / "rankings.json"
@@ -74,21 +79,35 @@ def arm(
     question: str,
     *,
     pointwise: bool = False,
+    lexical: list[int] | None = None,
 ) -> probe.Arm:
     case = next(case for case in layout.cases if case.key == key)
+    sizes = layout.sizes
+    if lexical is not None:
+        if (
+            len(lexical) != len(case.postgres)
+            or len(set(lexical)) != len(lexical)
+            or any(idx < 0 or idx >= len(chunks) for idx in lexical)
+        ):
+            raise ValueError("invalid supplemental lane")
+        case = case.model_copy(update={"postgres": lexical})
+        # A report search can introduce chunks outside every recorded top-20 list.
+        missing = [idx for idx in lexical if idx not in sizes]
+        verified = verified_sizes([chunks[idx] for idx in missing])
+        sizes = {**sizes, **dict(zip(missing, verified, strict=True))}
     ranked = replay.merge(case, replay.VARIANTS["postgres+dense"], replay.DEPTH)
     remaining = M1_CONTEXT_CHARACTER_LIMIT
     selected = []
     for idx in ranked[:M1_CONTEXT_CHUNK_LIMIT]:
         chunk = chunks[idx]
-        if len(chunk.source.text) != layout.sizes[idx].characters:
+        if len(chunk.source.text) != sizes[idx].characters:
             raise ValueError("chunk drift")
         remaining -= len(chunk.source.text)
         if remaining < 0:
             break
         selected.append(chunk)
-    pool = [passage(chunks[i], layout.sizes[i]) for i in ranked] if pointwise else []
-    refs = anchors(selected, [layout.sizes[i].units for i in ranked])
+    pool = [passage(chunks[i], sizes[i]) for i in ranked] if pointwise else []
+    refs = anchors(selected, [sizes[i].units for i in ranked])
     return probe.Arm(key=key, question=question, refs=refs, pool=pool)
 
 

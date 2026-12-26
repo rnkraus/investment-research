@@ -3,6 +3,7 @@
 import os
 import sys
 from contextlib import closing
+from dataclasses import replace
 from hashlib import sha256
 from traceback import extract_tb
 from typing import Literal
@@ -16,9 +17,11 @@ from investment_research.infrastructure.evidence.postgresql import (
 )
 from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.evidence.contracts import (
+    FULFILLMENT_VALIDATION,
     BoundCandidate,
     BoundMember,
     CanonicalEvidenceSource,
+    EvidenceValidationProfile,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.citable_unit_contracts import CitableAnswerGenerationInput
@@ -34,6 +37,15 @@ class Pairs(product.Trial):
     @property
     def version(self) -> str:
         return VERSION
+
+
+ROLLOUT_DIGEST = "cc53674654fe0079e8c58e2597be7f88dddd7fd8671ce3e666d3ed2ab6f0ee1f"
+
+
+class RolloutPairs(Pairs):
+    @property
+    def version(self) -> str:
+        return "pdf-a17-report-v1-fulfillment-v1"
 
 
 class Recheck(product.Trial):
@@ -187,13 +199,15 @@ class PackedReplay(product.Replay):
         return JoinedReader(db, validation, self.selected)
 
 
-def run(app: ApiContainer, trial: ranking.Trial, live: bool) -> None:
+def run(app: ApiContainer, trial: ranking.Trial, live: bool, *, rollout: bool = False) -> None:
+    if rollout and sha256(trial.model_dump_json().encode()).hexdigest() != ROLLOUT_DIGEST:
+        raise ValueError("unapproved candidate pools")
     rank = ranking.Experiment(app, trial)
     if not rank.pointwise or product.KEYS != ranking.KEYS:
         raise ValueError("profile")
     # Use the first ungraded hits only to exercise both catalog paths before spending.
     pairs = ordered(trial)
-    preview = Pairs(
+    preview = (RolloutPairs if rollout else Pairs)(
         workspace=trial.workspace,
         cases=[
             product.Case(
@@ -204,18 +218,36 @@ def run(app: ApiContainer, trial: ranking.Trial, live: bool) -> None:
     )
     replay = PackedReplay(app, preview)
     preview.verify(replay.ctx)
-    rank.version = VERSION
-    rank.owner = uuid5(NAMESPACE_URL, f"{VERSION}/{rank.context.workspace_id}")
+    rank.version = preview.version
+    rank.owner = uuid5(NAMESPACE_URL, f"{rank.version}/{rank.context.workspace_id}")
     if rank.owner != replay.owner:
         raise ValueError("owner")
     svc = replay.service()
+    if rollout:
+        accounting = svc._statement_support_accounting
+        if (
+            accounting is None
+            or accounting.model != product.MODEL
+            or svc._generation_profile.prompt_version != "m1-5-citable-units-en-answer-prompt-v28"
+            or svc._validation_profile.validation_config_version
+            != "m1-5-document-attribution-batch-validation-v12-gpt-6-luna"
+        ):
+            raise ValueError("answer profile drift")
+        svc._validation_profile = EvidenceValidationProfile(
+            validation_config_version=FULFILLMENT_VALIDATION
+        )
+        svc._statement_support_accounting = replace(
+            accounting,
+            configuration_version=FULFILLMENT_VALIDATION,
+            input_overhead_units=accounting.input_overhead_units + 2048,
+        )
     rank.preflight(False)
     for case in preview.cases:
         replay.prepare(svc, case)
     product.emit(
         dict(
             status="ready",
-            version=VERSION,
+            version=preview.version,
             minimum_score=1,
             groups=rank.planned_groups,
             cap=rank.cap,
@@ -272,7 +304,15 @@ def main() -> None:
         os.environ.get("CI")
         or sys.stdin.isatty()
         or sys.stdout.isatty()
-        or sys.argv[1:] not in (["check"], ["live"], ["answers-check"], ["answers-live"])
+        or sys.argv[1:]
+        not in (
+            ["check"],
+            ["live"],
+            ["answers-check"],
+            ["answers-live"],
+            ["rollout-check"],
+            ["rollout-live"],
+        )
     ):
         raise SystemExit(2)
     try:
@@ -283,7 +323,12 @@ def main() -> None:
                     sys.argv[1] == "answers-live"
                 )
             else:
-                run(app, ranking.Trial.model_validate_json(raw), sys.argv[1] == "live")
+                run(
+                    app,
+                    ranking.Trial.model_validate_json(raw),
+                    sys.argv[1] in ("live", "rollout-live"),
+                    rollout=sys.argv[1].startswith("rollout-"),
+                )
     except Exception as error:
         frame = extract_tb(error.__traceback__)[-1]
         product.emit(

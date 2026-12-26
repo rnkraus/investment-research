@@ -323,8 +323,19 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   behind a disabled process option. Reuse the A.13.9 resolution and ranking
   rules for both PDF layouts. Synthetic PostgreSQL checks cover the main
   call, follow-ups, competing titles and eligibility. The rollout stays on hold.
-- A.15 Evaluate direct quarterly release passages for both periods of a
-  cash flow comparison before the next paired answer trial.
+- A.15 Deferred a special ranking preference for quarterly release prose.
+  Keep the Marvell 2A29 chart as a regression case for P3.1B and P3.1C.
+- A.16 Added an opt-in [question coverage check](13-m1-5-rag-quality-plan.md#batched-statement-support-in-the-local-api)
+  to the existing batch support call. It can only restrict a validated answer.
+- A.17 Completed the [paired comparison](../eval/pdf-shared-ranking.md#a17-paired-comparison)
+  with report selection and question coverage on both sides. The candidate
+  improved top-ten recall from 188 to 200 of 231 targets and delivered the
+  requested figures on 10 of 11 quantitative questions versus 8 of 11.
+- A.18 [Keep the current PDF profile active](../eval/pdf-shared-ranking.md#a18-rollout-decision).
+  The candidate lost a complete Meta answer despite retrieving the passage.
+  Both layouts rejected the Marvell comparison. Revisit with chart evidence,
+  an independent answer sample and end-to-end search measurements before
+  requesting activation and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

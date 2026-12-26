@@ -68,10 +68,10 @@ def audit_targets(row: dict[str, Any], question: Question) -> tuple[int, set[str
     return count, matches
 
 
-def overview(rows: list[dict[str, Any]]) -> dict[str, object]:
+def overview(rows: list[dict[str, Any]], *, version: str = packed.VERSION) -> dict[str, object]:
     header, *body, end = rows
     if (
-        header["version"] != packed.VERSION
+        header["version"] != version
         or header["minimum_score"] != 1
         or end["status"] != "complete"
         or not 0 <= end["booked_micro_usd"] <= 1_040_000
@@ -158,7 +158,10 @@ def run_probe(payload: bytes, mode: str, destination: Path) -> list[dict[str, An
         mode,
     ]
     proc = subprocess.run(command, cwd=root, input=payload, capture_output=True, timeout=3600)
-    if mode in ("live", "answers-live", "stability-live", "call-live") and proc.stdout:
+    if (
+        mode in ("live", "answers-live", "stability-live", "call-live", "rollout-live")
+        and proc.stdout
+    ):
         with os.fdopen(
             os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
         ) as stream:

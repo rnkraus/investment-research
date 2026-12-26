@@ -214,3 +214,31 @@ def test_single_report_maps_local_ids_back_to_global_ranks_and_rejects_drift() -
                 case,
                 [other] * 5 + [binding(chunks[0]).model_copy(update={"digest": "0" * 64})],
             )
+
+
+def test_report_supplement_verifies_unseen_chunks_without_changing_the_recording() -> None:
+    from scripts.compare_pdf_answers import arm
+    from scripts.compare_pdf_hybrid import verified_sizes
+
+    chunks = []
+    for _ in range(21):
+        doc = report()
+        doc = replace(doc, blocks=(doc.blocks[0].model_copy(update={"id": uuid4()}),))
+        chunks.append(next(candidates(doc, False)))
+    ids = list(range(20))
+    q = question("500 MW")
+    layout = ranks.Layout(
+        chunker="offline",
+        cases=[
+            ranks.CaseRanks(
+                key=q.key, bm25=[], postgres=ids, dense=ids, matches=[[]], numeric=[True]
+            )
+        ],
+        sizes=dict(enumerate(verified_sizes(chunks[:20]))),
+    )
+    result = arm(
+        layout, chunks, q.key, q.case.question, pointwise=True, lexical=trial.supplement(ids, [20])
+    )
+    assert len(result.pool) == 21
+    assert any(p.document == chunks[20].source.document_id for p in result.pool)
+    assert 20 not in layout.sizes and layout.cases[0].postgres == ids

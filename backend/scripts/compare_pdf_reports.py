@@ -160,6 +160,7 @@ def compare(
     scopes: dict[str, UUID],
     *,
     observe: Callable[[str, list[BoundCandidate]], None] | None = None,
+    record_lane: Callable[[str, list[int]], None] | None = None,
 ) -> dict[str, Any]:
     local = local_rankings(chunks, scopes, questions)
     before: ranks.Scores = {}
@@ -173,6 +174,8 @@ def compare(
         lexical = supplement(case.postgres, extra)
         original = ranks.merge(case, WEIGHTS, ranks.DEPTH)
         revised = ranks.merge(case.model_copy(update={"postgres": lexical}), WEIGHTS, ranks.DEPTH)
+        if record_lane:
+            record_lane(q.key, lexical)
         if observe and q.key in scopes:
             observe(q.key, [chunks[i] for i in revised])
         # Only the assessment below can see target labels and source aliases.

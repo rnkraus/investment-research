@@ -528,6 +528,12 @@ class Replay:
             failures=[f.model_dump(mode="json") for f in prior.decision.findings if not f.passed],
             final_failures=[f.model_dump(mode="json") for f in decision.findings if not f.passed],
             state=final.answer.state,
+            coverage=final.answer.coverage_status,
+            fulfillment=(
+                prior.support_evaluator.fulfillment.model_dump()
+                if prior.support_evaluator.fulfillment is not None
+                else None
+            ),
             accepted=[s.text for s in final.statements],
         )
 

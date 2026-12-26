@@ -1062,3 +1062,99 @@ limit. Both readers recover the main call at rank five. An excluded main
 call, duplicate qualifying title or incomplete catalog leaves the scoped
 control unchanged. These checks cover candidate selection. The A.13.12
 answer and rollout gates remain open.
+
+### A.15 and A.16 Evidence and question coverage
+
+Defer the proposed preference for quarterly release prose. Keep the same
+ranking rules across metrics. Carry the adjacent cash-flow charts in 2A29
+into P3.1B and P3.1C to test whether a citation can establish which value
+belongs to which period.
+
+The [experimental batch profile](../docs/13-m1-5-rag-quality-plan.md#batched-statement-support-in-the-local-api)
+checks each claim against its citations, then evaluates the supported
+claims together against the question. This uses the same model call.
+The server can downgrade complete coverage or reject the answer. Preserve
+the distinction between a supported fact and an answer on the requested
+basis. The default application profile stays unchanged.
+
+### A.17 Paired comparison
+
+Use the 124 PDFs and five unchanged pasted texts from A.13. Compare both
+layouts with A.14 report selection, Weighted OR and the saved exact-cosine
+rankings at equal RRF weights. Nine questions resolved to one report.
+Rebuild any previously unseen supplemental chunk's size and citation units
+from the matching local blocks before freezing the pools. The initial local
+capture stopped on a missing size before any provider request.
+
+| Before Luna | Existing | PDF candidate |
+| --- | ---: | ---: |
+| Targets at five | 167/231 | 180/231 |
+| Targets at ten | 188/231 | 200/231 |
+| Questions with all targets at ten | 147/176 | 152/176 |
+| MRR at ten | 0.5633 | 0.5784 |
+| Targets in the full pool | 209/231 | 223/231 |
+
+Within each layout, adding report selection lost no target at five, ten
+or in the pool. It added 1A80.1 at five and 2A63.1 in the existing pool.
+For the candidate it added 2A63.1 at ten and 2A70.1 in the pool.
+
+The paired diagnostic used the same twelve previously inspected questions,
+Luna pointwise minimum 1, generation prompt v28 and fulfillment v1. Both
+layouts had context on all twelve questions. The two experimental changes
+apply to both arms. Changes since A.13.4 cannot be attributed to either
+change alone.
+
+| Diagnostic measure | Existing | PDF candidate |
+| --- | ---: | ---: |
+| Target markers in the answer context | 14/21 | 20/21 |
+| Exact proposed quotes inside a single member | 40/40 | 37/37 |
+| Accepted statements | 18/20 | 18/20 |
+| Complete / partial / no delivered answer | 9 / 1 / 2 | 10 / 1 / 1 |
+| Delivered answers matching requested core figures | 8/11 | 10/11 |
+| Median generation and validation | 2,381.5 ms | 2,407 ms |
+| Median sum of ranking, generation and validation per question | 4,711 ms | 4,198.5 ms |
+| Generation and validation cost | $0.012864 | $0.013243 |
+
+The 98 calls cost $0.078348 including $0.052241 for ranking. Timing
+excludes retrieval and embedding. Marker counts measure context availability.
+Exact ranges establish quote location. Neither metric alone establishes
+whether the answer addressed the question.
+
+Apply the A.13.12 core-figure review to the eleven quantitative cases.
+Count missing answers as misses. Both delivered the requested figures on
+1A22, 1A24, 1A38, 2A07, 2A10, 2A34, 2A50 and 2A54. The existing layout
+answered 2A54 with alternative evidence despite missing both target markers.
+Review the remaining cases individually.
+
+| Case | Outcome |
+| --- | --- |
+| 1A57 | Only the candidate established the requested consolidated operating income for both periods. The existing quotes left the consolidation basis unclear. |
+| 1A97 | The existing answer supplied revenue and adjusted margins. The coverage check marked it partial. The candidate supplied the requested reported margins and revenue in both periods. |
+| 2A29 | Both missed one target and withheld the answer. The correct values appeared in proposals, but flattened chart text left their period alignment ambiguous. |
+| 2A70 | Both retrieved the target. The existing answer gave both requested measures. The candidate's proposed link between the measures and compute efficiency failed support. The remaining accepted statement was general and the answer was partial. |
+
+The two private files in `local-docs/pdf-hybrid-a13/` remain outside Git.
+`selection-a17.json` binds the pools to the saved rankings. The probe checks
+the approved trial digest before provider access. `review-a17.jsonl` contains
+private excerpts and judgments. Read aggregate results without provider calls
+or archive access using the following command.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_rollout --summary)
+```
+
+### A.18 Rollout decision
+
+**Hold.** Keep `m1-source-block-v1` active. Leave report selection, the new
+assessment, PDF replacement and worker promotion disabled by default.
+The candidate gained two complete answers and lost one. Meta demonstrates
+why counting any accepted statement as a success hides a regression.
+The twelve cases are a diagnostic set with repeated prior inspection.
+They cannot establish an archive-wide accuracy improvement.
+
+Retain the shared candidate for the next comparison. Check the Meta citation
+in context and revisit Marvell with chart and table evidence. Use an
+independent question sample and measure the production-equivalent route
+including Pinecone, full latency, costs, lost answers and unsupported claims.
+Keep the existing source, rollback and recovery gates. Activation and a
+migration budget each require separate approval.

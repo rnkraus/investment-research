@@ -192,3 +192,71 @@ def test_paired_metrics_keep_losses_and_compare_costs_on_the_same_questions() ->
         paired_outcomes([empty[0], row("D", "baseline", 0, 0)])
     with pytest.raises(ValueError, match="invalid paired measurement"):
         paired_outcomes([empty[0], row("D", "baseline", 1, -1, accepted=False)])
+
+
+def test_rollout_rejects_unapproved_pools_before_provider_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, runner = pointwise_trial(monkeypatch)
+    with pytest.raises(ValueError, match="unapproved candidate pools"):
+        packed.run(app, runner.trial, True, rollout=True)
+    app.provider_operation_executor.execute.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "coverage,assessment",
+    [("COMPLETE", "partial"), ("PARTIAL", "none"), ("COMPLETE", "bad"), ("PARTIAL", None)],
+)
+def test_rollout_cannot_overstate_fulfillment(coverage: str, assessment: str | None) -> None:
+    from scripts.compare_pdf_rollout import check_coverage
+
+    with pytest.raises(ValueError):
+        check_coverage(
+            dict(
+                accepted=["One fact."],
+                support={"0": {"supported": True}},
+                coverage=coverage,
+                fulfillment=dict(status=assessment, reason="One fact.") if assessment else None,
+            )
+        )
+
+
+def test_rollout_tracks_lost_complete_answer_even_with_accepted_claims(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typing import Any
+
+    from investment_research.modules.evidence.contracts import FULFILLMENT_VALIDATION
+    from scripts import compare_pdf_packed, compare_pdf_recheck
+    from scripts import compare_pdf_rollout as rollout
+
+    monkeypatch.setattr(compare_pdf_packed, "overview", lambda *args, **kwargs: {})
+    rows: list[dict[str, Any]] = [
+        dict(
+            status="ready",
+            generation=compare_pdf_recheck.GENERATION,
+            validation=dict(validation_config_version=FULFILLMENT_VALIDATION),
+        )
+    ]
+    for label, status in (("baseline", "complete"), ("preview", "partial")):
+        rows.append(dict(status="ranking", layout=label, key="q", elapsed_ms=21))
+        rows.append(
+            dict(
+                status="case",
+                result=dict(
+                    key="q",
+                    layout=label,
+                    used=1,
+                    elapsed_ms=15,
+                    cost_micro_usd=1,
+                    accepted=["Fact."],
+                    support={"0": {"supported": True}},
+                    coverage=status.upper(),
+                    fulfillment=dict(status=status, reason="Checked."),
+                ),
+            )
+        )
+    result = rollout.summary(rows)
+    assert result["lost_complete"] == ["q"]
+    assert result["gained_complete"] == []
+    assert result["preview_median_rank_and_answer_ms"] == 36

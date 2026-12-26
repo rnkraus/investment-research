@@ -515,6 +515,10 @@ hybrid RRF or reranked contexts.
   actual costs and review of lost evidence. Live tests need separate approval.
   The [A.13.12 decision](pdf-shared-ranking.md#a1312-pdf-rollout-decision)
   records the PDF-only comparison, matched costs and remaining rollout gates.
+  The [A.17 comparison](pdf-shared-ranking.md#a17-paired-comparison) adds
+  report selection and a separate question coverage judgment to both layouts.
+  The [A.18 decision](pdf-shared-ranking.md#a18-rollout-decision) retains
+  the active layout and the same release gates.
 
 #### Paired Weighted OR and BM25 run
 
