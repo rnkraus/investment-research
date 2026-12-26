@@ -634,3 +634,60 @@ authorization and refuses to replace an existing capture.
 ```sh
 (cd backend && .venv/bin/python -m scripts.diagnose_pdf_losses)
 ```
+
+### A.13.7 Luna pointwise stability
+
+Replay the four frozen A.13.5 candidate lists for 1A57 and 2A70 using
+the production Luna pointwise prompt and grouping. Verify active sources,
+ordered blocks and text digests before grading. Five rounds rotated the
+starting condition. Each round used eight original groups plus four
+reordered copies of the first 1A57 group. The approved trial completed
+60 calls for 82,725 micro-USD against a 360,000 micro-USD cap. It generated
+no answers or embeddings and left the index unchanged.
+
+| Identical requests across five rounds | Positions | Grade varied | Both zero and positive |
+| --- | ---: | ---: | ---: |
+| 1A57 existing | 38 | 1 | 0 |
+| 1A57 replacement | 39 | 2 | 2 |
+| 2A70 existing | 39 | 5 | 1 |
+| 2A70 replacement | 38 | 6 | 5 |
+| Total | 154 | 14 | 8 |
+
+Each position counts once per layout. At minimum grade 1, eight positions
+(5.2%) changed eligibility at least once before selection limits. Among
+58 passages shared across layouts, five passed in a majority of rounds
+in only one layout. Three of these passed five times in one layout and
+zero times in the other. The surrounding passages and positions can both
+change between layouts.
+
+**1A57, second target.** The previous 3 versus 0 difference did not recur.
+The controls preserved all 20 passages in the group. Reverse kept the
+target first and reversed the other 19. Last moved the target to the end
+without changing the relative order of the other 19. Remap IDs to their
+original positions before comparing eligibility.
+
+| Order | Existing target grades | Replacement target grades | Majority flips vs original, existing / replacement |
+| --- | --- | --- | --- |
+| Original | 3 3 3 3 3 | 3 3 3 3 3 | — |
+| Reverse | 3 1 1 3 1 | 3 3 3 3 3 | 3 / 0 |
+| Last | 3 3 3 3 3 | 3 3 3 3 3 | 1 / 2 |
+
+The target cleared the cutoff in all 30 ratings. Other passages changed
+majority eligibility after reordering. No control produced a unanimous
+change across all five rounds. Variation under identical inputs limits
+what these two selected questions can establish about order effects.
+The trial measures repeatability, not answer correctness.
+
+**2A70, Meta.** Page 19 scored 3 in all five existing-layout rounds.
+The replacement pool contained no page 19 passage. Changing the cutoff
+cannot recover it. Keep minimum grade 1 and activation blocked. Evaluate
+report-scoped retrieval separately using only eligible metadata and the
+question, with independent checks for ambiguous report requests.
+
+The owner-only, Git-ignored trial report contains scores, group sizes,
+condition IDs and accounting metadata. Summarize it locally with the
+frozen bindings and question set, without database or provider access.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_stability --summary)
+```

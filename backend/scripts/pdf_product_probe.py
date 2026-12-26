@@ -199,7 +199,13 @@ class Budget:
 
 
 def sources(app: ApiContainer, ctx: WorkspaceContext, case: Case) -> list[CanonicalCandidateSource]:
-    ids = [b for hit in case.hits for b in hit.blocks]
+    return sources_for_hits(app, ctx, case.hits)
+
+
+def sources_for_hits(
+    app: ApiContainer, ctx: WorkspaceContext, hits: list[Hit]
+) -> list[CanonicalCandidateSource]:
+    ids = [b for hit in hits for b in hit.blocks]
     if len(set(ids)) != len(ids):
         raise ValueError("duplicate block")
     with app.database_engine.connect() as conn:
@@ -234,7 +240,7 @@ def sources(app: ApiContainer, ctx: WorkspaceContext, case: Case) -> list[Canoni
         raise ValueError("missing sources")
     by_id = {row[0]: row for row in rows}
     selected = []
-    for hit in case.hits:
+    for hit in hits:
         pieces = []
         for i, b in enumerate(hit.blocks):
             _, version, run, body, chunk, doc, page, ordinal = by_id[b]

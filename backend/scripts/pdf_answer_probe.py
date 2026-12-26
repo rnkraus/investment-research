@@ -17,6 +17,7 @@ from investment_research.bootstrap import ApiContainer, build_api_container
 from investment_research.infrastructure.generation.openai_luna_reranker import OpenAILunaReranker
 from investment_research.infrastructure.openai_models import RESEARCH_MODEL_PRICES
 from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import (
     ProviderCostPolicy,
     ProviderOperationAttempt,
@@ -371,6 +372,55 @@ def selected_arm(arm: Arm, order: list[int]) -> tuple[Arm, list[int]]:
     return Arm(key=arm.key, question=arm.question, refs=refs), retained
 
 
+def account_trial(
+    app: ApiContainer,
+    ctx: WorkspaceContext,
+    owner: UUID,
+    version: str,
+    bound: int,
+    cap: int,
+    *,
+    live: bool,
+) -> None:
+    """Check total spend and claim one durable, workspace-scoped trial ID before any call."""
+    limit = app.settings.provider_monthly_budget_micro_usd or 0
+    with app.session_factory.begin() as db:
+        now = datetime.now(UTC)
+        start, end = utc_month_window(now)
+        costs = SqlAlchemyProviderOperationRepository(db).summarize_cost(
+            ctx, started_at_from=start, started_at_before=end
+        )
+        if bound > cap or costs.accounted_cost_micro_usd + bound > limit:
+            raise ValueError("budget")
+        if db.scalar(
+            select(ResearchRequestRow.id).where(
+                ResearchRequestRow.workspace_id == ctx.workspace_id,
+                ResearchRequestRow.id == owner,
+            )
+        ) or db.scalar(
+            select(ProviderOperationRow.id)
+            .where(
+                ProviderOperationRow.workspace_id == ctx.workspace_id,
+                ProviderOperationRow.correlation_id == owner,
+            )
+            .limit(1)
+        ):
+            raise ValueError("duplicate")
+        if live:
+            # The deterministic primary key also serializes simultaneous starts.
+            label = f"{version} (technical accounting only)"
+            SqlAlchemyResearchRepository(db).add_request(
+                ctx,
+                ResearchRequest(
+                    id=owner,
+                    workspace_id=ctx.workspace_id,
+                    question=label,
+                    temporal_mode=ResearchRetrievalInput(question=label).temporal_mode,
+                    created_at=now,
+                ),
+            )
+
+
 class Experiment:
     def __init__(self, app: ApiContainer, trial: Trial) -> None:
         self.app = app
@@ -422,43 +472,13 @@ class Experiment:
             )
             if not quota or quota[0] + self.planned_groups > quota[1]:
                 raise ValueError("quota")
-        with app.session_factory.begin() as db:
-            self.stage = "budget"
-            now = datetime.now(UTC)
-            start, end = utc_month_window(now)
-            costs = SqlAlchemyProviderOperationRepository(db).summarize_cost(
-                ctx, started_at_from=start, started_at_before=end
-            )
-            if self.bound > self.cap or costs.accounted_cost_micro_usd + self.bound > limit:
-                raise ValueError("budget")
-            self.stage = "duplicate"
-            if db.scalar(
-                select(ResearchRequestRow.id).where(
-                    ResearchRequestRow.workspace_id == ctx.workspace_id,
-                    ResearchRequestRow.id == self.owner,
-                )
-            ) or db.scalar(
-                select(ProviderOperationRow.id)
-                .where(
-                    ProviderOperationRow.workspace_id == ctx.workspace_id,
-                    ProviderOperationRow.correlation_id == self.owner,
-                )
-                .limit(1)
-            ):
-                raise ValueError("duplicate")
-            if live:
-                # The deterministic primary key also serializes simultaneous starts.
-                label = f"{self.version} (technical accounting only)"
-                SqlAlchemyResearchRepository(db).add_request(
-                    ctx,
-                    ResearchRequest(
-                        id=self.owner,
-                        workspace_id=ctx.workspace_id,
-                        question=label,
-                        temporal_mode=ResearchRetrievalInput(question=label).temporal_mode,
-                        created_at=now,
-                    ),
-                )
+        self.stage = "budget"
+        try:
+            account_trial(app, ctx, self.owner, self.version, self.bound, self.cap, live=live)
+        except ValueError as error:
+            if str(error) == "duplicate":
+                self.stage = "duplicate"
+            raise
 
     def call[T: (Answer, Review)](self, body: str, schema: type[T]) -> T:
         generator = self.app.luna_answer_generator_provider

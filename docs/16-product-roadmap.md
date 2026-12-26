@@ -293,8 +293,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Both layouts passed 2A34 and 2A54. The [A.13.5 offline diagnostic](../eval/pdf-shared-ranking.md#a135-offline-diagnostic)
   and [A.13.6 loss analysis](../eval/pdf-shared-ranking.md#a136-page-recall-and-reranker-stability)
   distinguish a missing page in retrieval from changed grades on identical
-  passages. Evaluate report-scoped retrieval for unambiguous report requests
-  and reranking stability independently. Review chart alignment on 2A29 and
+  passages. The [A.13.7 stability trial](../eval/pdf-shared-ranking.md#a137-luna-pointwise-stability)
+  found cutoff changes on 8 of 154 candidate positions over five identical
+  repeats. The earlier zero for 1A57 did not recur. Keep minimum grade 1.
+  Evaluate report-scoped retrieval for unambiguous report requests next.
+  Review chart alignment on 2A29 and
   reported versus adjusted margins on 1A97 before treating validation
   counts as correctness. Require explicit activation and a separate
   migration budget.
