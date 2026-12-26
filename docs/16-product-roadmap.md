@@ -308,8 +308,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   verified both 2A29 proposals against the original chart and releases.
   Both layouts missed the Q1 release and left the Q2 prose uncited.
   Track the rejected replacement answer separately from factual accuracy.
-  Review reported versus adjusted margins on 1A97 in A.13.11. Require
-  explicit activation and a separate migration budget.
+  [A.13.11](../eval/pdf-shared-ranking.md#a1311-reported-and-adjusted-margins)
+  confirmed that the existing answer cited adjusted margins for a reported
+  comparison. The replacement cited all four requested release passages.
+  For A.13.12 assess question fulfillment separately from citation support
+  and decide whether the quality gate is met. Require explicit activation
+  and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

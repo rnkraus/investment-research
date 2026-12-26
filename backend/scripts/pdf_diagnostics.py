@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -266,6 +267,36 @@ def reviewed_references(row: Row) -> Iterator[tuple[Row, bool]]:
             yield ref, statement["text"] in accepted
 
 
+_ADJUSTED = r"\b(?:adjusted|non\s*(?:[-\u2010-\u2013]\s*)?gaap)\b"
+_ADJUSTED_MARGIN = re.compile(
+    rf"(?:{_ADJUSTED}\s+gross margin\b|\bgross margin\s*\(\s*{_ADJUSTED}\s*\)\*?)"
+    r"\s*(?:(?:of|was|at)\s+)?([\u2212+-]?\d+(?:\.\d+)?)\s*%"
+)
+
+
+def reported_margin_review(question: str, row: Row) -> dict[str, int] | None:
+    """Flag explicit substitutions for offline review, never override evidence decisions."""
+    request = normalized(question)
+    if re.search(_ADJUSTED, request) or not re.search(
+        r"\breported (?:net sales and )?gross margins?\b", request
+    ):
+        return None
+
+    def adjusted(text: str) -> set[str]:
+        return set(_ADJUSTED_MARGIN.findall(normalized(text)))
+
+    flagged = matched = 0
+    for statement in row["proposal"]["statements"]:
+        if statement["text"] not in row["accepted"]:
+            continue
+        values = adjusted(statement["text"])
+        if values:
+            flagged += 1
+            if any(values & adjusted(ref["exact_text"]) for ref in statement["evidence"]):
+                matched += 1
+    return dict(accepted_with_adjusted=flagged, also_in_quote=matched)
+
+
 def citation_trace(q: Question, d: Diagnostic) -> Row:
     """Trace already verified quotes. Marker overlap alone cannot verify a chart."""
     locations = {loc["candidate"]: loc for loc in d.result["locators"]}
@@ -284,7 +315,7 @@ def citation_trace(q: Question, d: Diagnostic) -> Row:
         ]
         source = sources.setdefault(loc["version"], len(sources) + 1)
         quotes.append(dict(source=source, page=loc["page"], accepted=accepted, targets=targets))
-    return dict(
+    trace: Row = dict(
         outcome=d.outcome,
         targets=[
             dict(
@@ -296,6 +327,10 @@ def citation_trace(q: Question, d: Diagnostic) -> Row:
         ],
         quotes=quotes,
     )
+    review = reported_margin_review(q.case.question, d.result)
+    if review is not None:
+        trace["reported_margin_review"] = review
+    return trace
 
 
 def compare(*, case: str | None = None) -> list[tuple[Question, Diagnostic, Diagnostic]]:

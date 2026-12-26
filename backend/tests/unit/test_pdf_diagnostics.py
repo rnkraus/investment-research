@@ -1,5 +1,6 @@
 """Small synthetic fixtures for the offline A.13.5 report."""
 
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
@@ -115,6 +116,55 @@ def test_trace_requires_marker_in_the_expected_version_and_page(change: audit.Ro
     d = example()
     d.result["locators"][0].update(change)
     assert audit.citation_trace(question("500 MW"), d)["quotes"][0]["targets"] == []
+
+
+def test_reported_request_flags_supported_adjusted_margin_without_changing_verdict() -> None:
+    q = question("Gross margin of 20%")
+    q = replace(
+        q,
+        case=q.case.model_copy(
+            update={"question": "Compare reported net sales and gross margin for two quarters."}
+        ),
+    )
+    d = example()
+    claim = "Revenue was $20 million and non-GAAP gross margin was 21.5%."
+    statement = d.result["proposal"]["statements"][0]
+    statement["text"] = claim
+    d.result["accepted"] = [claim]
+    quote = statement["evidence"][0]
+    quote["exact_text"] = "Gross Margin (Non\n-\nGAAP)* 21.5%"
+    trace = audit.citation_trace(q, d)
+    assert trace["outcome"] == "Validated"
+    assert trace["reported_margin_review"] == dict(accepted_with_adjusted=1, also_in_quote=1)
+    assert "21.5" not in str(trace)
+    for other in ("Adjusted gross margin was 121.5%", "Gross margin 21.5%"):
+        quote["exact_text"] = other
+        assert audit.citation_trace(q, d)["reported_margin_review"]["also_in_quote"] == 0
+    d.result["accepted"] = []
+    assert audit.citation_trace(q, d)["reported_margin_review"]["accepted_with_adjusted"] == 0
+
+
+@pytest.mark.parametrize(
+    "request_text",
+    [
+        "Compare reported and adjusted gross margins.",
+        "What was non-GAAP gross margin?",
+        "What was reported revenue and adjusted gross margin?",
+        "What was gross margin?",
+    ],
+)
+def test_review_does_not_infer_a_reported_only_request(request_text: str) -> None:
+    assert audit.reported_margin_review(request_text, example().result) is None
+
+
+def test_adjustment_must_belong_to_the_margin() -> None:
+    claim = "Adjusted EPS was $2 and gross margin was 32%."
+    row = example().result
+    row["accepted"] = [claim]
+    row["proposal"]["statements"][0]["text"] = claim
+    assert audit.reported_margin_review("What was reported gross margin?", row) == dict(
+        accepted_with_adjusted=0, also_in_quote=0
+    )
 
 
 def test_replay_agrees_with_cutoff_stable_ties_and_both_limits() -> None:

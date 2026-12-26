@@ -891,3 +891,62 @@ source can support a correct answer without matching that benchmark.
 Prioritize retrieval of both periods' explicit statements and check
 whether the answer cites them. Keep chart interpretation in P3.1B. No change
 to scoring, prompts, validation or the active index. No provider calls.
+
+### A.13.11 Reported and adjusted margins
+
+**Decision for 1A97.** The question requests reported net sales and gross
+margin for two fiscal quarters. Both A.13.4 answers passed statement
+validation. Only the replacement answered both quarters on the requested
+basis. The existing answer explicitly labelled its margins non-GAAP.
+Record a scope error for that answer even though its citations support
+the adjusted values. Preserve the recorded validation outcomes.
+
+All four local PDF hashes matched their active archive versions in the
+same workspace. An isolated check of page 1 of both earnings releases
+confirmed the four expected passages. The two presentations label their
+gross margins non-GAAP on the cited pages.
+
+| Quarter | Release net sales | Release gross margin | Presentation revenue | Presentation non-GAAP gross margin |
+| --- | ---: | ---: | ---: | ---: |
+| Q3 FY2026 | $10.2 billion | 9.9% | $10,243 million | 10.1% (page 9) |
+| Q1 FY2027 | $19.9 billion | 12.7% | $19,946 million | 12.8% (page 12) |
+
+The presentation amounts round to the release amounts at the displayed
+precision. The margins differ by 0.2 and 0.1 percentage points. The
+reported increase was 2.8 percentage points versus 2.7 on the adjusted
+basis, calculated from the displayed figures.
+
+**Where the answers diverged**
+
+- Existing layout. Only the Q3 margin marker reached the candidate pool,
+  at fusion rank 38. It scored zero. The other three markers were absent
+  even though the pool contained passages from the right pages. Neither
+  requested margin appeared in the generation context. Both accepted
+  statements cited the presentations.
+- Replacement. The two release passages ranked first and fourth after
+  fusion. Both scored 3 and entered the context first and second. Both
+  adjusted figures were also available. The accepted quotes covered all
+  four expected release markers, each on the correct version and page.
+
+**Why both passed.** The generator marked each answer complete. The
+support check received the statements and their evidence. This comparison
+does not specify an observation date, so the optional observation question
+was absent. The coverage check accepted the generator's completeness
+assessment once all statements passed. That leaves a gap between support
+for an explicitly labelled metric and fulfillment of the requested basis.
+
+The offline trace counts accepted statements that explicitly mention an
+adjusted gross margin when the question asks for reported gross margin
+only. It separately counts statements where the same adjusted percentage
+appears in an attached quote. The counts were 2 and 2 for the existing
+layout, 0 and 0 for the replacement. This narrow wording check flags cases
+for review. It cannot certify the accounting basis or period on its own.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.pdf_diagnostics --case 1A97)
+```
+
+Keep the evidence checks intact. For rollout, assess question fulfillment
+separately. When only adjusted figures are supported, the reported part
+must remain unanswered. This review used saved outputs and no new provider
+calls, prompt changes or index writes.
