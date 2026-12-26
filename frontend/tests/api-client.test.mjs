@@ -1415,3 +1415,50 @@ test("processing recovery validates version, failed attempt and receipt before r
     ApiProtocolError,
   );
 });
+
+test("PDF cost preview only accepts a free read for the requested version and active run", async () => {
+  const view = {
+    document_version_id: VERSION_ID,
+    active_run_id: PROCESSING_RUN_ID,
+    current_chunks: 40,
+    projected_chunks: 20,
+    embedding_bytes: 48001,
+    batches: 2,
+    preview_config: "shared-report-2000-64-preview-v2",
+    preview_chunker: "shared-blocks-preview-v2",
+    embedding_config_version: "embedding-v1",
+    single_pass_micro_usd: 961,
+    with_retries_micro_usd: 1922,
+    remaining_micro_usd: 0,
+    preview_cost_micro_usd: 0,
+  };
+  let reply = view;
+  const client = createApiClient(async (path, init) => {
+    assert.equal(
+      path,
+      `/api/v1/processing-runs/by-version/${VERSION_ID}/pdf-layout-preview?expected_run=${PROCESSING_RUN_ID}`,
+    );
+    assert.equal(init.method ?? "GET", "GET");
+    assert.equal(init.body, undefined);
+    return jsonResponse(reply);
+  });
+  const preview = () => client.previewPdfLayout(VERSION_ID, PROCESSING_RUN_ID);
+  assert.deepEqual(await preview(), view);
+  for (const changes of [
+    { active_run_id: DOCUMENT_ID },
+    { document_version_id: DOCUMENT_ID },
+    { batches: 0 },
+    { projected_chunks: 41 },
+    { preview_cost_micro_usd: 1 },
+    { remaining_micro_usd: -1 },
+    { with_retries_micro_usd: 960 },
+    { single_pass_micro_usd: 1.5 },
+  ]) {
+    reply = { ...view, ...changes };
+    await assert.rejects(preview(), ApiProtocolError);
+  }
+  await assert.rejects(
+    client.previewPdfLayout(VERSION_ID, "../run"),
+    ApiProtocolError,
+  );
+});

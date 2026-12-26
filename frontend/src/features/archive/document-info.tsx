@@ -170,7 +170,15 @@ export function DocumentInfo({
           onSaved={({ document_type }) => onCategorySaved(document_type)}
         />
       </details>
-      <ProcessingVersions comparison={document.processing_versions} />
+      <ProcessingVersions
+        key={document.document_type}
+        comparison={document.processing_versions}
+        pdfVersion={
+          document.media_type === "application/pdf"
+            ? document.document_version_id
+            : undefined
+        }
+      />
       <DocumentSourceAttributionEditor
         document={document}
         key={document.document_version_id}

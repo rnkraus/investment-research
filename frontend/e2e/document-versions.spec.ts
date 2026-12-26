@@ -44,8 +44,36 @@ test("update status filters the catalog and explains active and target versions"
       review_reason: null,
     },
   };
+  let quotes = 0;
   await context.route("**/api/**", (route) => {
     const url = new URL(route.request().url());
+    if (
+      url.pathname ===
+      `/api/v1/processing-runs/by-version/${version}/pdf-layout-preview`
+    ) {
+      expect(route.request().method()).toBe("GET");
+      expect(url.searchParams.get("expected_run")).toBe(
+        doc.processing.processing_run_id,
+      );
+      quotes++;
+      return route.fulfill({
+        json: {
+          document_version_id: version,
+          active_run_id: quotes === 1 ? doc.processing.processing_run_id : id,
+          preview_chunker: "shared-blocks-preview-v2",
+          preview_config: "shared-report-2000-64-preview-v2",
+          embedding_config_version: target.embedding_config_version,
+          current_chunks: 49,
+          projected_chunks: 21,
+          batches: 2,
+          embedding_bytes: 50000,
+          single_pass_micro_usd: 1000,
+          with_retries_micro_usd: 2000,
+          remaining_micro_usd: 1200,
+          preview_cost_micro_usd: 0,
+        },
+      });
+    }
     if (url.pathname === "/api/v1/documents") {
       expect(url.searchParams.get("include_processing_versions")).toBe("true");
       const filter = url.searchParams.get("version_status");
@@ -94,4 +122,16 @@ test("update status filters the catalog and explains active and target versions"
   await expect(row.locator("dd").first()).toContainText("layout-v1");
   await expect(row.locator("dd").last()).toContainText("layout-v2");
   await expect(info.getByText("synthetic · 1536 dimensions")).toHaveCount(2);
+  expect(quotes).toBe(0);
+  await info
+    .getByRole("button", { name: "Preview PDF embedding cost" })
+    .click();
+  const panel = info.getByRole("region", { name: "PDF embedding cost" });
+  await expect(panel.getByText("49 → 21")).toBeVisible();
+  await expect(panel.getByText("$0.0020")).toBeVisible();
+  await expect(panel.getByText(/exceeds the remaining budget/)).toBeVisible();
+  await panel.getByRole("button", { name: "Refresh cost preview" }).click();
+  await expect(panel.getByText(/Preview unavailable/)).toBeVisible();
+  await expect(panel.getByText("49 → 21")).toHaveCount(0);
+  expect(quotes).toBe(2);
 });

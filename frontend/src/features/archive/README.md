@@ -64,6 +64,12 @@ Open **Edit document info → Processing versions** to compare active and target
 A pending replacement can coexist with an older active output. After a processing status
 transition, refresh the list for a new comparison. The panel never triggers reprocessing.
 
+For a searchable PDF, **Preview PDF embedding cost** requests a free estimate
+for that active run. It shows the projected chunk count, embedding batches and
+conservative first-pass and retry costs against the remaining monthly budget.
+The preview uses saved text and never reserves funds. The shared PDF layout
+is experimental. The target column still describes the current runtime.
+
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
 reads fresh limits. Hover over or focus the information icon next to **Company filings**

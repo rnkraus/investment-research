@@ -1,5 +1,7 @@
 import type { DocumentCatalogEntry } from "@/lib/api/client";
 
+import { PdfCostPreview } from "./pdf-cost-preview";
+
 type Comparison = NonNullable<DocumentCatalogEntry["processing_versions"]>;
 type Profile = Comparison["target"];
 type Stage = Comparison["changed_stages"][number];
@@ -50,7 +52,9 @@ function settings(profile: Profile, stage: Stage) {
 
 export function ProcessingVersions({
   comparison,
+  pdfVersion,
 }: {
+  readonly pdfVersion?: string;
   readonly comparison: DocumentCatalogEntry["processing_versions"];
 }) {
   if (comparison === undefined) return null;
@@ -118,6 +122,16 @@ export function ProcessingVersions({
           );
         })}
       </dl>
+      {pdfVersion &&
+        comparison.active_run_id &&
+        comparison.active_state === "SEARCHABLE" &&
+        !review_reason && (
+          <PdfCostPreview
+            key={`${pdfVersion}:${comparison.active_run_id}`}
+            version={pdfVersion}
+            run={comparison.active_run_id}
+          />
+        )}
       <p className="border-t border-line pt-3 text-xs">
         OCR and table extraction are not configured.
       </p>
