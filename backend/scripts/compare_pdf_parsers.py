@@ -49,7 +49,7 @@ def image_id() -> str:
     return image
 
 
-def parse(image: str, data: bytes, engine: str) -> Result:
+def isolated(image: str, data: bytes, engine: str) -> bytes:
     command = [
         "docker",
         "run",
@@ -80,7 +80,11 @@ def parse(image: str, data: bytes, engine: str) -> Result:
     )
     if len(completed.stdout) > 16 * 1024**2:
         raise ValueError("oversized parser output")
-    return Result.model_validate_json(completed.stdout, strict=True)
+    return completed.stdout
+
+
+def parse(image: str, data: bytes, engine: str) -> Result:
+    return Result.model_validate_json(isolated(image, data, engine), strict=True)
 
 
 def original(doc: corpus.Document, checksum: str, size: int) -> bytes:

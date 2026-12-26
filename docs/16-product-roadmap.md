@@ -357,6 +357,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   PDFium improved lexical top-ten recall but lost seven marker matches
   before ranking and left three fewer questions complete under context
   limits. Retain pypdf for native text pending review of the lost passages.
+- B.2.2b–f [Reviewed numeric differences and tested hybrid retrieval](../eval/visual-evidence.md#b22f-hybrid-retrieval).
+  PDFium found 193 versus 190 targets at ten, but covered all required
+  passages for 140 versus 144 questions within the context limits.
+  Keep pypdf for native text and PDFium as a rendering candidate.
+  Use layout evidence to investigate doubled digits and missing separators.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

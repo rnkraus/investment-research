@@ -303,6 +303,141 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parsers --paired-129
 ```
 
+## B.2.2b–f Native text review and hybrid retrieval
+
+The [private capture](../backend/scripts/pdf_parser_audit.py) repeats the
+B.2.2a pair once on identical original bytes. It binds the cohort and
+questions to the frozen A.13 fingerprints. The Git-ignored directory
+`local-docs/pdf-b22/` holds sensitive extracted text, historical blocks
+and review images. Keep it private and outside demos and fixtures. The
+archive purge process cannot remove these development files.
+
+The [diagnostic](../backend/scripts/pdf_parser_findings.py) compares
+physical pages, then tests whether a missed marker reappears after
+joining blocks, removing whitespace or ignoring punctuation. These
+relaxations never award retrieval credit. For pages with unequal numeric
+occurrences, a separate offline MuPDF process extracts a third list and
+renders an example near a differing number. Each review row gives the
+cohort position and page, pypdf differences, PDFium differences and the
+crop. Lists are truncated for display. A repeated number can locate a
+different occurrence. Neither a crop nor majority agreement establishes
+the correctness of every value on a page.
+
+The [hybrid probe](../backend/scripts/compare_pdf_parser_hybrid.py)
+reuses the two text outputs and keeps pasted text fixed. For each query
+it combines 20 PostgreSQL Weighted OR results (including the existing
+fallback) and 20 exact cosine results with equal-weight RRF at 60 and
+deterministic ordinal ties. Score every target and apply the existing
+eight-chunk, character and citation limits. This isolates parser changes
+from report selection, reranking, answer generation and index behavior.
+Identical inputs share a vector within one active version and role for
+this run only. The text-free ranking file supports offline replay. The
+persistent embedding cache stays off under ADR-0026.
+
+### B.2.2b Missing target matches
+
+The new capture reproduces 229 versus 222 targets available before
+ranking. Five missing matches reappear when ignoring whitespace
+(`1A10.1`, `2A21.1`, `2A22.1`, `2A64.2`, `2A82.1`). They include fused
+words and spacing next to punctuation. `2A70.1` has U+FFFE where a
+hyphenated expression was expected. In `1A39.1`, the amount, percentage
+and individual label words are on the same page. Their expected sequences
+are absent even after punctuation removal. This is insufficient to decide
+which row or period owns each number. None of the seven recovered through
+joining blocks on the same page alone.
+
+### B.2.2c Numeric disagreements
+
+The 156 pages span 27 PDFs. Of those pages, 18 kept the same digit
+sequence, another 30 kept digit counts in a different order and 108
+changed digit counts. These categories include page labels and dates.
+On 59 pages the entire difference in numeric occurrences was a doubled
+page number under pypdf versus one copy under PDFium. Eight more had
+one extra occurrence of the page number under pypdf.
+
+Visual review of the seven sheets confirmed examples of repeated page
+numbers, doubled year digits and merged chart labels under pypdf. It
+also showed that ranges, hyphenated product names and spaces before
+percent signs can trigger the numeric check without changing a value.
+Ten rows had no matching word box. Some other crops were ambiguous or
+incomplete. The third extractor agreed with PDFium's complete numeric
+occurrences on 55 pages, pypdf's on 15 and neither on 86. These figures
+are agreement counts. No overall numeric accuracy is inferred.
+
+### B.2.2d Historical blocks
+
+| Archived parser | PDFs | Identical blocks | Equal after folding spaces | Equal only after removing spaces |
+| --- | ---: | ---: | ---: | ---: |
+| pypdf 7.0.1 | 113 | 24 | 9 | 80 |
+| pypdf 6.21.2 | 7 | 0 | 0 | 7 |
+| pypdf 6.16.2 | 4 | 0 | 0 | 4 |
+
+These are mutually exclusive comparisons against a fresh 7.4.2 parse.
+All 124 retained the same non-whitespace character sequence per physical
+page. Changed spaces can still alter words, amounts and block boundaries.
+The historical versions and configuration differ. This comparison does
+not isolate which library release or rule changed each space. Keep the
+stored blocks and their original citation offsets intact.
+
+### B.2.2e Normalization decision
+
+Keep the B.2.2 raised-digit candidate unchanged for the paired trial.
+PDFium emitted 986 U+FFFE noncharacters on 329 pages. Matching the 12
+surrounding characters on each side after case, Unicode and whitespace
+normalization found a unique pypdf hyphen for 667 occurrences and a NUL
+for 207. Another 89 had no unique alignment and 23 lacked clean context.
+The app replaces PDF NULs with spaces. A global hyphen substitution,
+manual marker rewrites and indiscriminate joins would be unsafe. Record
+the diagnostic and defer changes until independent layout evidence can
+support them. No production parser or historical document was changed.
+
+### B.2.2f Hybrid retrieval
+
+Retain pypdf for native text and continue evaluating PDFium for rendering.
+PDFium retrieved more individual targets in all three comparisons. Under
+the hybrid context limits, eight questions became complete and twelve
+lost at least one required target. Six of those losses involve markers
+already absent before ranking. Four are spacing cases, one is `2A70.1`
+and one is `1A39.1`. The remaining six had matching text available.
+This result does not justify replacing the native text profile.
+
+| Metric | pypdf 7.4.2 | PDFium with digit separation |
+| --- | ---: | ---: |
+| Weighted OR targets at 10 | 166/231 | 176/231 |
+| Exact cosine targets at 10 | 163/231 | 172/231 |
+| Hybrid targets at 5 | 167/231 | 169/231 |
+| Hybrid targets at 10 | 190/231 | 193/231 |
+| Hybrid numeric marker targets at 10 | 161/197 | 167/197 |
+| Hybrid complete questions at 10 | 148/176 | 147/176 |
+| Hybrid first-hit MRR at 10 | 0.5573 | 0.5612 |
+| Hybrid targets retained | 184/231 | 186/231 |
+| Hybrid complete questions retained | 144/176 | 140/176 |
+
+Hybrid retrieval gained 15 and lost 12 targets at ten. After the limits
+of eight chunks, 24,000 characters and 256 citation units, it gained
+16 and lost 14. The marker scores measure evidence coverage. Generated
+answers, their numeric accuracy and claim support were outside the trial.
+
+The two layouts contained 5,265 and 2,230 chunks including five unchanged
+pasted documents. Six questions used the lexical fallback. Embedding the
+two layouts and 176 questions required 7,051 distinct inputs across 523
+batches using OpenAI text-embedding-3-small with 1,536 dimensions.
+The recorded cost was USD 0.036551 against a USD 0.17 ceiling. Offline
+replay reproduced the recorded results. No vectors were persisted.
+
+### Reproduction of the paired review
+
+Build the archive image as in B.2.2a. Each archive capture and paid
+execution requires separate approval. Use the digest printed by capture
+for subsequent commands. The hybrid command defaults to a cost preview.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_parser_audit --capture
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_parser_findings "$digest"
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid "$digest"
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid "$digest" --replay
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

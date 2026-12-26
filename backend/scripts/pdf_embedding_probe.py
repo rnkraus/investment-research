@@ -1,4 +1,4 @@
-"""Private pipe for one A.9.3 benchmark. Runs inside the API or worker, never the parser."""
+"""Private pipe for a paired benchmark. Runs inside the API or worker, never the parser."""
 
 import os
 import sys
@@ -51,8 +51,17 @@ def maximum(request: EmbeddingRequest) -> ProviderUsage:
 
 
 def correlation_for(
-    workspace: UUID, role: EmbeddingPurpose, *, hybrid: bool = False, pdf_only: bool = False
+    workspace: UUID,
+    role: EmbeddingPurpose,
+    *,
+    hybrid: bool = False,
+    pdf_only: bool = False,
+    parser_trial: bool = False,
 ) -> UUID:
+    if parser_trial:
+        if hybrid or pdf_only:
+            raise ValueError("profile")
+        return uuid5(NAMESPACE_URL, f"paired-129-v1/parser-b22f-v1/{workspace}/{role}")
     if pdf_only and not hybrid:
         raise ValueError("profile")
     trial = "hybrid-pdf-only-1" if pdf_only else "hybrid-1" if hybrid else "dense-1"
@@ -66,7 +75,10 @@ def run(
     document_cache: bool = False,
     hybrid: bool = False,
     pdf_only: bool = False,
+    parser_trial: bool = False,
 ) -> None:
+    if parser_trial and document_cache:
+        raise ValueError("profile")
     query = isinstance(app, ApiContainer)
     cache = None
     if document_cache:
@@ -103,7 +115,9 @@ def run(
         if query
         else ProviderOperationKind.DOCUMENT_EMBEDDING
     )
-    correlation = correlation_for(ctx.workspace_id, role, hybrid=hybrid, pdf_only=pdf_only)
+    correlation = correlation_for(
+        ctx.workspace_id, role, hybrid=hybrid, pdf_only=pdf_only, parser_trial=parser_trial
+    )
     with app.database_engine.connect() as db:
         # Keep a process-scoped lock across reservations. A second invocation must
         # stop even after an interrupted trial with a single charged batch.
@@ -196,13 +210,16 @@ def main() -> None:
     document_cache = args[-1:] == ["--document-cache"]
     if document_cache:
         args = args[:-1]
+    parser_trial = args[-1:] == ["--parser-b22f"]
+    if parser_trial:
+        args = args[:-1]
     pdf_only = args[-1:] == ["--pdf-only"]
     hybrid = pdf_only or args[-1:] == ["--hybrid"]
     if hybrid:
         args = args[:-1]
     if args == ["--api"] and not document_cache:
         with closing(build_api_container(load_api_settings(env_file=None))) as api:
-            run(api, check=check, hybrid=hybrid, pdf_only=pdf_only)
+            run(api, check=check, hybrid=hybrid, pdf_only=pdf_only, parser_trial=parser_trial)
     elif args == ["--worker"]:
         settings = load_worker_settings(env_file=None)
         sec = None
@@ -219,7 +236,12 @@ def main() -> None:
             )
         with closing(build_worker_container(settings, sec=sec)) as worker:
             run(
-                worker, check=check, hybrid=hybrid, pdf_only=pdf_only, document_cache=document_cache
+                worker,
+                check=check,
+                hybrid=hybrid,
+                pdf_only=pdf_only,
+                document_cache=document_cache,
+                parser_trial=parser_trial,
             )
     else:
         raise ValueError("role")

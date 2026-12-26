@@ -128,6 +128,11 @@ def extract(data: bytes, engine: str) -> Result:
 
 if __name__ == "__main__":
     signal.alarm(30)
+    if sys.argv[1:] == ["proof"]:
+        from scripts.pdf_number_proof import render
+
+        render(MAX_BYTES)
+        sys.exit(0)
     body = sys.stdin.buffer.read(MAX_BYTES + 1)
     if not 0 < len(body) <= MAX_BYTES:
         sys.exit(10)

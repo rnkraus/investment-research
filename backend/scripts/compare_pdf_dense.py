@@ -11,6 +11,7 @@ import sys
 from collections import defaultdict
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from uuid import UUID, uuid4
@@ -122,7 +123,9 @@ def running_container(service: str) -> str:
     return identifier.decode("ascii")
 
 
-def command(service: str, hybrid: bool = False, pdf_only: bool = False) -> list[str]:
+def command(
+    service: str, hybrid: bool = False, pdf_only: bool = False, *, parser_trial: bool = False
+) -> list[str]:
     return [
         "docker",
         "exec",
@@ -133,6 +136,7 @@ def command(service: str, hybrid: bool = False, pdf_only: bool = False) -> list[
         "-c",
         Path(probe.__file__).read_text(),
         f"--{service}",
+        *(["--parser-b22f"] if parser_trial else []),
         *(["--pdf-only"] if pdf_only else ["--hybrid"] if hybrid else []),
     ]
 
@@ -190,11 +194,15 @@ def reason(line: str) -> str:
     return "unexpected_response" if line else "no_response"
 
 
-def diagnose(*, hybrid: bool = False, pdf_only: bool = False) -> dict[str, object]:
+def diagnose(
+    *, hybrid: bool = False, pdf_only: bool = False, parser_trial: bool = False
+) -> dict[str, object]:
     # Scope the check to the two original trial identifiers, including interrupted calls.
+    correlation = partial(
+        probe.correlation_for, SCOPE, hybrid=hybrid, pdf_only=pdf_only, parser_trial=parser_trial
+    )
     ids = ",".join(
-        f"'{probe.correlation_for(SCOPE, role, hybrid=hybrid, pdf_only=pdf_only)}'"
-        for role in (EmbeddingPurpose.QUERY, EmbeddingPurpose.DOCUMENT)
+        f"'{correlation(role)}'" for role in (EmbeddingPurpose.QUERY, EmbeddingPurpose.DOCUMENT)
     )
     raw = _execute(f"""
         BEGIN READ ONLY;
@@ -215,7 +223,7 @@ def diagnose(*, hybrid: bool = False, pdf_only: bool = False) -> dict[str, objec
     for service in ("api", "worker"):
         try:
             result = subprocess.run(
-                [*command(service, hybrid, pdf_only), "--check"],
+                [*command(service, hybrid, pdf_only, parser_trial=parser_trial), "--check"],
                 cwd=Path(__file__).resolve().parents[2],
                 input=b"",
                 capture_output=True,
@@ -245,9 +253,13 @@ def channel(
     pdf_only: bool = False,
     *,
     document_cache: bool = False,
+    parser_trial: bool = False,
 ) -> Iterator[Channel]:
     with subprocess.Popen(
-        [*command(service, hybrid, pdf_only), *(["--document-cache"] if document_cache else [])],
+        [
+            *command(service, hybrid, pdf_only, parser_trial=parser_trial),
+            *(["--document-cache"] if document_cache else []),
+        ],
         cwd=Path(__file__).resolve().parents[2],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -284,21 +296,27 @@ def compare_dense(
     hybrid_rows: list[Rows] | None = None,
     pdf_only: bool = False,
     document_cache: bool = False,
+    parser_owners: dict[UUID, UUID] | None = None,
 ) -> dict[str, object]:
     # Only reuse identical inputs of the same role and processing run.
+    if parser_owners is not None and (pdf_only or document_cache or hybrid_rows is None):
+        raise ValueError("invalid parser comparison")
+
+    def owner_for(c: BoundCandidate) -> UUID:
+        if parser_owners is not None:
+            return parser_owners[c.source.document_version_id]
+        return c.members[0].block.processing_run_id
+
     groups: dict[UUID | None, dict[str, UUID]] = defaultdict(dict)
     query_ids = [groups[None].setdefault(q.case.question, uuid4()) for q in questions]
     chunk_ids = [
-        [
-            groups[c.members[0].block.processing_run_id].setdefault(c.source.text, uuid4())
-            for c in chunks
-        ]
+        [groups[owner_for(c)].setdefault(c.source.text, uuid4()) for c in chunks]
         for chunks in layouts
     ]
     hybrid = hybrid_rows is not None
     if pdf_only and not hybrid:
         raise ValueError("PDF comparison requires both lanes")
-    cap = probe.HYBRID_CAP if hybrid else probe.CAP
+    cap = probe.HYBRID_CAP if hybrid and parser_owners is None else probe.CAP
     plan = batches(groups)
     total = estimate(plan)
     query_budget = estimate([b for b in plan if b[0] is None])
@@ -326,10 +344,12 @@ def compare_dense(
     vectors = {}
     cost = 0
     start = perf_counter()
+    open_channel = partial(channel, parser_trial=True) if parser_owners is not None else channel
+    legacy_hybrid = hybrid and parser_owners is None
     with (
-        channel("api", query_budget, hybrid, pdf_only) as api,
-        channel(
-            "worker", total - query_budget, hybrid, pdf_only, document_cache=document_cache
+        open_channel("api", query_budget, legacy_hybrid, pdf_only) as api,
+        open_channel(
+            "worker", total - query_budget, legacy_hybrid, pdf_only, document_cache=document_cache
         ) as worker,
     ):
         for i, (owner, request) in enumerate(plan, 1):
