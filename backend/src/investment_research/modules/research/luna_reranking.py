@@ -1,4 +1,4 @@
-"""Budget and validate optional listwise reranking of canonical passages."""
+"""Budget and validate optional Luna reranking of canonical passages."""
 
 import json
 from collections.abc import Callable
@@ -201,8 +201,15 @@ class AccountedLunaReranker:
         chunk_limit: int,
         character_limit: int,
         focus: FocusPolicy | None = None,
+        minimum_score: int = 0,
     ) -> tuple[SelectedRetrievalCandidate, ...] | None:
-        """Grade every group or fall back atomically. Input order breaks score ties."""
+        """Return None on fallback and an empty tuple when no graded passage qualifies.
+
+        Direct historical evaluations use the unfiltered default. Research requests
+        always pass their resolved cutoff explicitly.
+        """
+        if type(minimum_score) is not int or not 0 <= minimum_score <= 3:
+            raise ValueError("invalid pointwise minimum score")
         provider = self.grade_provider
         if provider is None or len(candidates) < 2:
             return None
@@ -247,12 +254,10 @@ class AccountedLunaReranker:
             scores.extend(result.scores)
         if not scores:
             return None
-        order = sorted(range(len(scores)), key=lambda i: -scores[i])
+        eligible = (i for i, score in enumerate(scores) if score >= minimum_score)
+        order = sorted(eligible, key=lambda i: -scores[i])
         if focus is not None:
-            return (
-                focus.select(tuple(candidates[i] for i in order), chunk_limit, character_limit)
-                or None
-            )
+            return focus.select(tuple(candidates[i] for i in order), chunk_limit, character_limit)
         selected: list[SelectedRetrievalCandidate] = []
         for index in order:
             candidate = candidates[index]
@@ -262,4 +267,4 @@ class AccountedLunaReranker:
             selected.append(candidate.model_copy(update={"selection_rank": len(selected) + 1}))
             if len(selected) == chunk_limit:
                 break
-        return tuple(selected) or None
+        return tuple(selected)

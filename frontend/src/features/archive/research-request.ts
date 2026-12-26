@@ -67,6 +67,9 @@ export const SEARCH_MODES = [
   "pointwise",
 ] as const;
 
+export const DEFAULT_POINTWISE_MIN_SCORE = 1;
+export type PointwiseMinimumScore = 0 | 1 | 2 | 3;
+
 export type SearchMode = (typeof SEARCH_MODES)[number];
 
 export function defaultSearchMode(options?: ResearchModelOptions): SearchMode {
@@ -85,6 +88,7 @@ export interface ResearchRequestChoices {
   readonly question: string;
   readonly incognito: boolean;
   readonly searchMode: SearchMode;
+  readonly pointwiseMinScore?: PointwiseMinimumScore;
   readonly lexicalStrategy: LexicalSearchStrategy;
   readonly generationModel: ResearchModel;
   readonly supportModel: ResearchModel;
@@ -112,6 +116,8 @@ export function buildResearchRequestInput(
   )
     return undefined;
   const { searchMode } = choices;
+  const pointwise =
+    options.luna_reranking_enabled === true && searchMode === "pointwise";
   return {
     question: choices.question,
     incognito: choices.incognito,
@@ -129,10 +135,13 @@ export function buildResearchRequestInput(
         : undefined,
     rerank_with_luna:
       options.luna_reranking_enabled === true && isLunaSearchMode(searchMode),
-    luna_strategy:
-      options.luna_reranking_enabled === true && searchMode === "pointwise"
-        ? "pointwise"
-        : undefined,
+    luna_strategy: pointwise ? "pointwise" : undefined,
+    ...(pointwise
+      ? {
+          pointwise_min_score:
+            choices.pointwiseMinScore ?? DEFAULT_POINTWISE_MIN_SCORE,
+        }
+      : {}),
     generation_model: options.provider_enabled
       ? choices.generationModel
       : DEFAULT_RESEARCH_MODEL,

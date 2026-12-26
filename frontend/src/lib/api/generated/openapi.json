@@ -4179,6 +4179,20 @@
             "default": "answer",
             "description": "answer streams a validated answer; prompt_export and sources_only stop after the shared research context and never generate or validate an answer"
           },
+          "pointwise_min_score": {
+            "anyOf": [
+              {
+                "description": "Inclusive Luna pointwise cutoff. Defaults to 1. Zero keeps all grades.",
+                "maximum": 3.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pointwise Min Score"
+          },
           "query_decomposition_mode": {
             "anyOf": [
               {

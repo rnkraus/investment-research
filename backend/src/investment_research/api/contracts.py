@@ -45,6 +45,7 @@ from investment_research.modules.research.contracts import (
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationSource,
     FinalContextRank,
+    PointwiseMinimumScore,
     QueryDecompositionSelection,
     ResearchContextSummary,
     ResearchModel,
@@ -324,6 +325,7 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
+    pointwise_min_score: PointwiseMinimumScore | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
     mode: ResearchOutputMode = Field(
         default=ResearchOutputMode.ANSWER,
@@ -351,6 +353,8 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
             raise ValueError("temporary history requires an incognito answer")
         if self.incognito and self.conversation is not None:
             raise ValueError("incognito research cannot be saved to a conversation")
+        if self.pointwise_min_score is not None and self.luna_strategy != "pointwise":
+            raise ValueError("A minimum score requires Luna pointwise")
         if self.luna_strategy is not None and not self.rerank_with_luna:
             raise ValueError("A Luna strategy requires Luna reranking")
         return self

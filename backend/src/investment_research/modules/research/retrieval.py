@@ -79,7 +79,7 @@ from investment_research.modules.search.domain import (
     ScopeRanks,
 )
 from investment_research.modules.search.fusion_contracts import (
-    LUNA_POINTWISE_SELECTOR_VERSION,
+    LUNA_POINTWISE_SELECTORS,
     LUNA_RERANK_SELECTOR_VERSION,
     RrfSelectionProfile,
 )
@@ -396,7 +396,7 @@ class RetrieveResearchService:
                     conversation_turn=retrieval_input.conversation_turn,
                     decomposition_mode=mode,
                     rerank_with_luna=retrieval_input.rerank_with_luna,
-                    pointwise=retrieval_input.luna_strategy == "pointwise",
+                    pointwise_cutoff=retrieval_input.pointwise_cutoff,
                     span=span,
                 )
             else:
@@ -557,7 +557,7 @@ class RetrieveResearchService:
         conversation_turn: ConversationTurnAdmission | None,
         decomposition_mode: QueryDecompositionMode,
         rerank_with_luna: bool,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         span: OperationSpan | None,
     ) -> ResearchRetrievalResult:
         """Run external query providers first, then commit canonical selection atomically."""
@@ -593,7 +593,7 @@ class RetrieveResearchService:
         luna: _LunaPreparation | None = None
         if rerank_with_luna:
             luna = self._prepare_luna_selection(
-                context, request, lanes, dependencies.selection_profile, pointwise, progress
+                context, request, lanes, dependencies.selection_profile, pointwise_cutoff, progress
             )
 
         with self._unit_of_work_factory() as unit_of_work:
@@ -617,7 +617,7 @@ class RetrieveResearchService:
                     unit_of_work.lexical_search,
                     current,
                     luna,
-                    pointwise,
+                    pointwise_cutoff,
                     span,
                 )
             _check_focus_versions(unit_of_work.lexical_search, context, query)
@@ -903,7 +903,7 @@ class RetrieveResearchService:
         request: ResearchRequest,
         lanes: _LaneQuery,
         selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
     ) -> _LunaPreparation:
         """Rank a baseline-plus-fusion pool with Luna outside any transaction."""
@@ -925,6 +925,7 @@ class RetrieveResearchService:
                 snapshot.lexical,
                 snapshot.dense,
             )
+        pointwise = pointwise_cutoff is not None
         pool = {item.chunk_id: item for item in baseline.candidates}
         fused = self._context_selector.fuse(
             lexical_hits=snapshot.lexical, dense_hits=snapshot.dense
@@ -951,12 +952,13 @@ class RetrieveResearchService:
         ranked_pool = tuple(
             sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
         )
-        if pointwise:
+        if pointwise_cutoff is not None:
             selection = luna_reranker.pointwise(
                 context,
                 request.id,
                 request.search_question,
                 ranked_pool,
+                minimum_score=pointwise_cutoff,
                 focus=policy if policy.pins else None,
                 chunk_limit=baseline.chunk_limit,
                 character_limit=selection_profile.context_character_limit,
@@ -1044,7 +1046,7 @@ class RetrieveResearchService:
         reader: LexicalSearch,
         current: _LaneSnapshot,
         luna: _LunaPreparation | None,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         span: OperationSpan | None,
     ) -> _DualLaneSelection:
         """Select context in the commit transaction and apply a still-valid Luna ranking."""
@@ -1068,7 +1070,9 @@ class RetrieveResearchService:
                 raise ResearchProviderUnavailableError(request.id, retriable=False)
             selected_candidates = luna.selection
             selector_version = (
-                LUNA_POINTWISE_SELECTOR_VERSION if pointwise else LUNA_RERANK_SELECTOR_VERSION
+                LUNA_POINTWISE_SELECTORS[pointwise_cutoff]
+                if pointwise_cutoff is not None
+                else LUNA_RERANK_SELECTOR_VERSION
             )
         selected_candidates, structured_hits = self._number_structured(selected_candidates)
         return _DualLaneSelection(

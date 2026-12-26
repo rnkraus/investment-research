@@ -181,8 +181,10 @@ def test_sec_hybrid_retrieval(
         )
         assert seen.count(prose.text) == seen.count("12%") == 1
         assert {"Revenue increased.", "Revenue from operations."} <= set(seen)
-        assert ranked.retrieval_run.selector_config_version == "m1-5-rrf-page-luna-pointwise-v1"
-        assert ranked.sources[0].chunk_id == prose.id
+        assert (
+            ranked.retrieval_run.selector_config_version == "m1-5-rrf-page-luna-pointwise-min1-v2"
+        )
+        assert [source.chunk_id for source in ranked.sources] == [prose.id]
         return
 
     service = make_service(

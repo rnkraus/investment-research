@@ -19,7 +19,15 @@ from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 RRF_CONFIG_VERSION: Final = "m1-5-rrf-k60-v1"
 RRF_RANK_CONSTANT: Final = 60
 LUNA_RERANK_SELECTOR_VERSION: Final = "m1-5-rrf-page-luna-v23"
-LUNA_POINTWISE_SELECTOR_VERSION: Final = "m1-5-rrf-page-luna-pointwise-v1"
+DEFAULT_POINTWISE_MIN_SCORE: Final = 1
+# Each index is the inclusive minimum grade. Zero preserves the original selector.
+LUNA_POINTWISE_SELECTORS: Final = (
+    "m1-5-rrf-page-luna-pointwise-v1",
+    "m1-5-rrf-page-luna-pointwise-min1-v2",
+    "m1-5-rrf-page-luna-pointwise-min2-v2",
+    "m1-5-rrf-page-luna-pointwise-min3-v2",
+)
+LUNA_POINTWISE_SELECTOR_VERSION: Final = LUNA_POINTWISE_SELECTORS[DEFAULT_POINTWISE_MIN_SCORE]
 LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-page-luna-v1",
@@ -45,7 +53,7 @@ LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-page-luna-v21",
         "m1-5-rrf-page-luna-v22",
         LUNA_RERANK_SELECTOR_VERSION,
-        LUNA_POINTWISE_SELECTOR_VERSION,
+        *LUNA_POINTWISE_SELECTORS,
     }
 )
 COMPANY_PAGE_RRF_SELECTOR_VERSION: Final = "m1-5-rrf-page-company-priority-v21"

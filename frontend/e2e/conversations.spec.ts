@@ -828,6 +828,7 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
     expect(input.support_model).toBe("gpt-6-luna");
     expect(input.rerank_with_luna).toBe(true);
     expect(input.luna_strategy).toBe("pointwise");
+    expect(input.pointwise_min_score).toBe(placements.length === 0 ? 1 : 0);
     expect(input.incognito).toBe(placements.length > 0);
     if (placements.length === 2) expect(input.question).toBe(search);
     placements.push(input.conversation);
@@ -885,11 +886,18 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
     "Search settings · Default",
   );
   await button("Search settings").click();
-  await expect(
-    page
-      .getByRole("group", { name: "Search settings" })
-      .getByLabel("Search mode", { exact: true }),
-  ).toHaveValue("pointwise");
+  const settings = page.getByRole("group", { name: "Search settings" });
+  const mode = settings.getByLabel("Search mode", { exact: true });
+  await expect(mode).toHaveValue("pointwise");
+  const minimum = settings.getByLabel("Minimum score", { exact: true });
+  await expect(minimum).toHaveValue("1");
+  await mode.selectOption("luna");
+  await expect(minimum).toHaveCount(0);
+  await mode.selectOption("pointwise");
+  for (const score of ["3", "2", "0", "1"]) {
+    await minimum.selectOption(score);
+    await expect(minimum).toHaveValue(score);
+  }
   await page.keyboard.press("Escape");
   await field.fill("Independent draft");
   await page.getByRole("tab", { name: "Chats" }).click();
@@ -919,6 +927,13 @@ test("new chat shows four steps and incognito follow-ups stay out of history", a
   await startIncognito.click();
   await expect(headerIcon).toBeVisible();
   await expect(field).toHaveValue("");
+  await button("Search settings").click();
+  await minimum.selectOption("0");
+  await page.keyboard.press("Escape");
+  await expect(button("Search settings")).toHaveAttribute(
+    "title",
+    "Search settings · Custom",
+  );
   await field.fill(privateQuestion);
   await button("Ask the archive").click();
   await expect(field).toHaveValue("");

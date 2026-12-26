@@ -55,7 +55,8 @@ from investment_research.modules.search.domain import (
     RetrievalRun,
 )
 from investment_research.modules.search.fusion_contracts import (
-    LUNA_POINTWISE_SELECTOR_VERSION,
+    DEFAULT_POINTWISE_MIN_SCORE,
+    LUNA_POINTWISE_SELECTORS,
     LUNA_RERANK_SELECTOR_VERSION,
 )
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
@@ -64,7 +65,7 @@ M1_GENERATED_STATEMENT_LIMIT = 8
 M1_STATEMENT_EVIDENCE_LIMIT = 2
 M1_5_STATEMENT_EVIDENCE_LIMIT = 10
 M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT = 5
-LUNA_SELECTOR_VERSIONS = frozenset({LUNA_POINTWISE_SELECTOR_VERSION, LUNA_RERANK_SELECTOR_VERSION})
+LUNA_SELECTOR_VERSIONS = frozenset({*LUNA_POINTWISE_SELECTORS, LUNA_RERANK_SELECTOR_VERSION})
 FinalContextRank = Annotated[int, Field(ge=1, le=MAX_CONTEXT_CHUNKS)]
 
 
@@ -133,6 +134,17 @@ class QueryDecompositionSelection(BaseModel):
         return self
 
 
+PointwiseMinimumScore = Annotated[
+    int,
+    Field(
+        strict=True,
+        ge=0,
+        le=3,
+        description="Inclusive Luna pointwise cutoff. Defaults to 1. Zero keeps all grades.",
+    ),
+]
+
+
 class ResearchRetrievalInput(
     ImmutableResearchContract,
     PublicationDateBounds,
@@ -151,10 +163,21 @@ class ResearchRetrievalInput(
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
+    pointwise_min_score: PointwiseMinimumScore | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
     incognito: bool = False
     # Staged with the request in one transaction; None keeps the legacy standalone request.
     conversation_turn: ConversationTurnAdmission | None = None
+
+    @property
+    def pointwise_cutoff(self) -> int | None:
+        if self.luna_strategy != "pointwise":
+            return None
+        return (
+            DEFAULT_POINTWISE_MIN_SCORE
+            if self.pointwise_min_score is None
+            else self.pointwise_min_score
+        )
 
     @field_validator("focus_document_ids")
     @classmethod
@@ -173,6 +196,8 @@ class ResearchRetrievalInput(
 
     @model_validator(mode="after")
     def require_luna_for_strategy(self) -> Self:
+        if self.pointwise_min_score is not None and self.luna_strategy != "pointwise":
+            raise ValueError("A minimum score requires Luna pointwise")
         if self.luna_strategy is not None and not self.rerank_with_luna:
             raise ValueError("A Luna strategy requires Luna reranking")
         return self

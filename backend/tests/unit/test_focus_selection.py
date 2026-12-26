@@ -87,6 +87,54 @@ def test_long_focus_does_not_displace_a_feasible_pair() -> None:
         POLICY.select((*pool, neighbor), 2, 10)
 
 
+@pytest.mark.parametrize("focus", [None, POLICY])
+@pytest.mark.parametrize(
+    ("minimum", "ranks"), [(0, [2, 4, 3, 5, 1]), (1, [2, 4, 3, 5]), (2, [2, 4]), (3, [2])]
+)
+def test_pointwise_filters_before_focus_and_keeps_stable_ties(
+    minimum: int, ranks: list[int], focus: FocusPolicy | None
+) -> None:
+    usage = ProviderUsage(input_units=1, output_units=1)
+    grader = Mock(return_value=PointwiseGrades((0, 3, 1, 2, 1), usage))
+    luna = AccountedLunaReranker(
+        Mock(),
+        hybrid.make_provider_operation_executor(),
+        "gpt-6-luna",
+        ProviderCostPolicy(0, 0),
+        grader,
+    )
+    pool = tuple(passage(i, i == 0) for i in range(5))
+    result = luna.pointwise(
+        make_context(),
+        UUID(int=1),
+        "Revenue?",
+        pool,
+        chunk_limit=8,
+        character_limit=24000,
+        focus=focus,
+        minimum_score=minimum,
+    )
+    assert result is not None
+    assert [hit.rank for hit in result] == ranks
+    assert [hit.selection_rank for hit in result] == list(range(1, len(ranks) + 1))
+    # A short zero cannot fill the last gap, even if the longer positive hits do not fit.
+    if minimum == 1:
+        short = (passage(0, True, 1), *(passage(i, False, 10) for i in range(1, 5)))
+        assert (
+            luna.pointwise(
+                make_context(),
+                UUID(int=2),
+                "Revenue?",
+                short,
+                chunk_limit=8,
+                character_limit=1,
+                focus=focus,
+                minimum_score=minimum,
+            )
+            == ()
+        )
+
+
 @pytest.mark.parametrize("mode", ["rrf", "m1", "bge", "fallback", "pointwise", "listwise"])
 def test_scoped_retrieval_respects_persistence_and_provider_order(mode: str) -> None:
     uow = hybrid.RecordingUnitOfWork()

@@ -147,6 +147,25 @@ test("the chosen output mode is sent and defaults to a validated answer", () => 
   assert.equal(buildResearchRequestInput(choices(), options()).mode, "answer");
 });
 
+test("the minimum score applies only to enabled pointwise search", () => {
+  const request = (searchMode, pointwiseMinScore, enabled = true) =>
+    buildResearchRequestInput(
+      choices({ searchMode, pointwiseMinScore }),
+      options({ luna_reranking_enabled: enabled }),
+    );
+  assert.equal(request("pointwise").pointwise_min_score, 1);
+  for (const score of [3, 2, 1, 0]) {
+    assert.equal(request("pointwise", score).pointwise_min_score, score);
+    assert.equal(
+      request("pointwise", score, false).pointwise_min_score,
+      undefined,
+    );
+    for (const mode of ["standard", "luna", "decomposition", "automatic"]) {
+      assert.equal(request(mode, score).pointwise_min_score, undefined);
+    }
+  }
+});
+
 test("search modes map to exactly one enabled server option", () => {
   const build = (searchMode, overrides) =>
     buildResearchRequestInput(choices({ searchMode }), options(overrides));

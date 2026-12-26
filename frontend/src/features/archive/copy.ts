@@ -398,7 +398,7 @@ export const archiveCopy = {
     decomposedSearch: "Query decomposition (experimental)",
     pointwiseSearch: "Luna pointwise (experimental)",
     pointwiseHint:
-      "Scores each passage in the full candidate pool in up to four paid Luna calls. Uses the standard selection if scoring fails.",
+      "Luna scores passages from 0 to 3 in up to four paid calls. Only passages at or above the minimum qualify. If scoring is unavailable, standard search applies without a cutoff.",
     lunaRerankedSearch: "Luna reranking (experimental)",
     lunaRerankedSearchHint:
       "Sends retrieved passages to Luna for selection before answering. Uses the standard selection if reranking is unavailable.",

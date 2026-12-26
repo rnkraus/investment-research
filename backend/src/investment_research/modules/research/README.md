@@ -176,7 +176,8 @@ always counts as focus. An unexpected version of that document fails closed.
 each group's target, then uses remaining capacity in rank order. Membership changes while
 the original ranking stays auditable. Page and text expansions are checked again against
 the same policy. The lexical-only path caps focused results at eight and 24,000 characters.
-RRF and M1 use the active profile limits. BGE and pointwise Luna use all validated scores.
+RRF and M1 use the active profile limits. BGE uses all validated scores. Pointwise
+Luna applies its minimum score before focus allocation, including backfill.
 Listwise Luna receives a bounded, balanced pool and retains only IDs the model chose. Its
 output can therefore be single-scope. An unavailable Luna selection retains the baseline.
 
@@ -360,10 +361,17 @@ stays available for ranking. If the request still cannot fit, the standard conte
 With `rerank_with_luna=true` and `luna_strategy="pointwise"`, Luna grades the full
 deduplicated fused pool plus standard passages in up to four separately accounted calls.
 Each group holds up to 20 passages and 52,000 serialized UTF-8 bytes. Groups are planned
-before the first call. Scores range from 0 to 3. Higher scores come first, ties preserve
-input order, and there is no minimum score. Selection skips passages that exceed the
-remaining character budget and respects the chunk limit. If planning or any group fails,
-the entire standard selection stays in use. Earlier calls can still incur costs.
+before the first call. The optional request field `pointwise_min_score` accepts integers
+from 0 to 3 only in this mode. The default 1 includes relevant background, 2 requires
+at least indirect evidence, and 3 requires direct evidence or a contradiction. Zero
+restores the original unfiltered v1 selector. Each positive cutoff has a distinct v2
+selector version. The grading prompt and billing configuration stay the same.
+
+Higher scores come first and ties preserve input order. Selection skips passages
+that exceed the remaining character budget and respects the chunk limit. When no
+graded passage qualifies or fits, the selected context is empty. If scoring is
+unavailable, the pool has fewer than two candidates, planning fails or any group
+fails, standard selection still applies without a cutoff. Earlier calls can incur costs.
 
 An explicit observation date in the question is preserved in lexical query refinements and
 required for added neighbor text. The v9 answer prompt applies date-precision guidance to

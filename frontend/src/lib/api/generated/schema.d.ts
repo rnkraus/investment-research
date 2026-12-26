@@ -2286,6 +2286,8 @@ export interface components {
              * @default answer
              */
             readonly mode: components["schemas"]["ResearchOutputMode"];
+            /** Pointwise Min Score */
+            readonly pointwise_min_score?: number | null;
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
             /** Question */
             readonly question: string;

@@ -23,6 +23,7 @@ export function researchScopeKey(input: ResearchRequestInput): string {
     input.query_decomposition_mode,
     input.rerank_with_luna,
     input.luna_strategy,
+    input.pointwise_min_score,
     context?.temporal_mode,
     context?.company_id,
     context?.company_ids?.slice().sort() ?? [],

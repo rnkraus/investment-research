@@ -107,6 +107,14 @@ test("pointwise results have a separate scope from listwise results", () => {
     researchScopeKey(luna),
     researchScopeKey({ ...luna, luna_strategy: "pointwise" }),
   );
+  const scopes = [0, 1, 2, 3].map((pointwise_min_score) =>
+    researchScopeKey({
+      ...luna,
+      luna_strategy: "pointwise",
+      pointwise_min_score,
+    }),
+  );
+  assert.equal(new Set(scopes).size, 4);
 });
 
 function citedSession(ids) {

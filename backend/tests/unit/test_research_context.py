@@ -174,7 +174,10 @@ def test_identical_input_builds_an_identical_context_that_the_answer_path_consum
     [
         (True, BASELINE_SELECTOR_VERSION, (ResearchContextFallback.LUNA_RERANKING_UNAVAILABLE,)),
         (True, LUNA_RERANK_SELECTOR_VERSION, ()),
+        (True, "m1-5-rrf-page-luna-pointwise-v1", ()),
         (True, LUNA_POINTWISE_SELECTOR_VERSION, ()),
+        (True, "m1-5-rrf-page-luna-pointwise-min2-v2", ()),
+        (True, "m1-5-rrf-page-luna-pointwise-min3-v2", ()),
         (False, BASELINE_SELECTOR_VERSION, ()),
     ],
 )

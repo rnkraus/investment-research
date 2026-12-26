@@ -2047,14 +2047,17 @@ def test_luna_preparation_rejects_a_non_rrf_profile_without_assert() -> None:
             Mock(),
             Mock(),
             M1SelectionProfile(),
-            False,
+            None,
             None,
         )
     uow.lexical_search_mock.search.assert_not_called()
 
 
 @pytest.mark.parametrize("valid", [True, False])
-def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) -> None:
+@pytest.mark.parametrize("minimum", [None, 0, 2, 3])
+def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
+    valid: bool, minimum: int | None
+) -> None:
     lexical = tuple(
         make_lexical_hit().model_copy(update={"chunk_id": UUID(int=500 + i)}) for i in range(20)
     )
@@ -2070,8 +2073,8 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) 
     usage = ProviderUsage(input_units=100, output_units=10)
     grade = Mock(
         side_effect=[
-            PointwiseGrades((0, 3) + (0,) * 18, usage),
-            PointwiseGrades((0,) * 19 + ((3,) if valid else (4,)), usage),
+            PointwiseGrades((0, 1) + (0,) * 18, usage),
+            PointwiseGrades((0,) * 19 + ((2,) if valid else (4,)), usage),
         ]
     )
     executor = make_provider_operation_executor()
@@ -2092,18 +2095,30 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) 
     result = service.retrieve(
         make_context(),
         ResearchRetrievalInput(
-            question="What is the result?", rerank_with_luna=True, luna_strategy="pointwise"
+            question="What is the result?",
+            rerank_with_luna=True,
+            luna_strategy="pointwise",
+            pointwise_min_score=minimum,
         ),
     )
     assert grade.call_count == 2
     assert executor.execute.call_count == 2
+    expected = [last.chunk_id, dense_hits[0].chunk_id]
+    if minimum == 2:
+        expected = [last.chunk_id]
+    elif minimum == 3:
+        expected = []
     assert [s.chunk_id for s in result.sources] == (
-        [dense_hits[0].chunk_id, last.chunk_id]
-        if valid
-        else [lexical[0].chunk_id, dense_hits[0].chunk_id]
+        expected if valid else [lexical[0].chunk_id, dense_hits[0].chunk_id]
+    )
+    cutoff = 1 if minimum is None else minimum
+    version = (
+        f"m1-5-rrf-page-luna-pointwise-min{cutoff}-v2"
+        if cutoff
+        else "m1-5-rrf-page-luna-pointwise-v1"
     )
     assert result.retrieval_run.selector_config_version == (
-        "m1-5-rrf-page-luna-pointwise-v1" if valid else PAGE_SELECTOR_VERSION
+        version if valid else PAGE_SELECTOR_VERSION
     )
 
 
