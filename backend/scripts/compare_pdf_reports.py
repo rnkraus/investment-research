@@ -5,6 +5,7 @@ import json
 import os
 import re
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from hashlib import sha256
 from typing import Any
@@ -32,6 +33,7 @@ POLICY = "pdf-report-weighted-or-v1"
 PROTECTED = 4
 LOCAL_LIMIT = 8
 WEIGHTS = ranks.VARIANTS["postgres+dense"]
+_FOLLOW_UP = re.compile(r"\bfollow[\s_\-\u2010-\u2015]*up\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -113,11 +115,9 @@ def resolve(
         and request.format == "call"
         and re.search(r"\bearnings\s+call\b", question, re.I)
     ):
-        eligible = [
-            r
-            for r in eligible
-            if not re.search(r"\bfollow[\s-]*up\b", r.title.replace("_", " "), re.I)
-        ]
+        if _FOLLOW_UP.search(question.replace("_", " ")):
+            return "ambiguous_report", None
+        eligible = [r for r in eligible if not _FOLLOW_UP.search(r.title.replace("_", " "))]
     if len(eligible) != 1 or len(eligible[0].issuers) != 1:
         return "ambiguous_report" if eligible else "missing_report", None
     return "resolved", eligible[0].version
@@ -231,6 +231,8 @@ def compare(
     chunks: list[BoundCandidate],
     questions: list[corpus.Question],
     scopes: dict[str, UUID],
+    *,
+    observe: Callable[[str, list[BoundCandidate]], None] | None = None,
 ) -> dict[str, Any]:
     local = local_rankings(chunks, scopes, questions)
     before: ranks.Scores = {}
@@ -244,6 +246,8 @@ def compare(
         lexical = supplement(case.postgres, extra)
         original = ranks.merge(case, WEIGHTS, ranks.DEPTH)
         revised = ranks.merge(case.model_copy(update={"postgres": lexical}), WEIGHTS, ranks.DEPTH)
+        if observe and q.key in scopes:
+            observe(q.key, [chunks[i] for i in revised])
         # Only the assessment below can see target labels and source aliases.
         old = recorded_positions(case, original)
         before[q.key] = old
@@ -295,8 +299,7 @@ def compare(
     )
 
 
-def run() -> dict[str, Any]:
-    check_destination(REPORT)
+def inputs() -> tuple[ranks.Snapshot, list[corpus.Question], list[corpus.Document], list[Report]]:
     snapshot = ranks.load(ranks.PDF_CACHE)
     check_snapshot(snapshot, pdf_only=True)
     versions, questions = corpus.cohort()
@@ -308,6 +311,12 @@ def run() -> dict[str, Any]:
     docs, reports = read_snapshot(corpus.paired_cohort(versions, questions))
     if corpus.fingerprint(docs) != snapshot.corpus:
         raise ValueError("archive drift")
+    return snapshot, questions, docs, reports
+
+
+def run() -> dict[str, Any]:
+    check_destination(REPORT)
+    snapshot, questions, docs, reports = inputs()
     decisions = {q.key: resolve(q.case.question, reports) for q in questions}
     scopes = {k: v for k, (_, v) in decisions.items() if v is not None}
     old = [c for doc in docs for c in candidates(doc, False)]
