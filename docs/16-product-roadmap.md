@@ -353,6 +353,10 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Retain the current pypdf profile. PDFium with a raised-digit separator
   passed all seven financial controls, but only 18 of 23 native regions
   passed localization. Keep it as a candidate for both tasks.
+- B.2.2a [Replayed 176 questions on 124 real PDFs](../eval/visual-evidence.md#b22a-paired-archive-retrieval).
+  PDFium improved lexical top-ten recall but lost seven marker matches
+  before ranking and left three fewer questions complete under context
+  limits. Retain pypdf for native text pending review of the lost passages.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

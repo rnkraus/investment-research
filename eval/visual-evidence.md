@@ -214,6 +214,95 @@ citations against their original stored blocks under
 [ADR-0009](../docs/adr/0009-stable-source-anchors.md). A new text profile
 would require explicit activation and a separate migration decision.
 
+## B.2.2a Paired archive retrieval
+
+The [local comparison](../backend/scripts/compare_pdf_parsers.py) uses the
+[A.13 cohort](pdf-shared-ranking.md#a1312-pdf-rollout-decision) of 124
+active PDF originals and five unchanged pasted texts. It evaluates 176
+questions against 231 page-anchored targets, including 197 with digits
+in their markers. Both arms use the existing M1 source-block layout,
+PostgreSQL Weighted OR and the same deterministic tie order. A match
+requires every marker for one accepted passage in one block of the
+specified version and physical page. A separate availability count
+searches all eligible blocks before ranking.
+
+The [probe](../backend/scripts/pdf_text_probe.py) compares the current
+pypdf 7.4.2 adapter with pypdfium2 5.15.2. PDFium keeps line breaks,
+normalizes CRLF and CR to LF and applies the raised-digit rule on
+unrotated pages with aligned digit indices. Both use the application's
+page splitter and lexical output builder. The first attempt stopped on
+PDF 34 because the test rejected a NUL before the existing M1 conversion
+to a space. The corrected path applies that conversion after splitting,
+preserving offsets and dropping blocks containing only whitespace.
+
+The harness verifies the local version, size and digest before sending
+identical bytes to separate disposable containers. Each runs as a non-root
+user with no network, host mounts, Docker logging or app credentials.
+Limits per input are 25 MiB, 250 pages, two million characters, one CPU,
+640 MiB of memory and a 30-second process alarm. Only temporary PostgreSQL
+tables are populated for search and transactions roll back. No live SEC
+requests, new embeddings, reranking, answers or index changes are involved.
+The existing dense rankings are tied to the former chunks.
+
+### Results on the local archive
+
+**Decision.** Retain pypdf for native text. Keep PDFium as the rendering
+candidate. Inspect the seven missing marker matches and the changes in
+block boundaries before considering a text profile change.
+
+The corrected run completed all 124 pairs and 1,995 physical pages.
+The A.13 archive fingerprint starts with `9e2c374f7b1d`. Six queries used
+the standard lexical fallback in both arms. Columns compare fresh parses.
+
+| Metric | Current pypdf | PDFium with digit separation |
+| --- | ---: | ---: |
+| Targets matched in any eligible block | 229/231 | 222/231 |
+| Targets in top 5 | 136/231 | 141/231 |
+| Targets in top 10 | 166/231 | 176/231 |
+| Questions complete in top 10 | 127/176 | 128/176 |
+| First-hit MRR at 10 | 0.4861 | 0.4883 |
+| Targets with numeric markers in top 10 | 139/197 | 149/197 |
+| Targets retained under context and citation limits | 159/231 | 162/231 |
+| Questions complete under those limits | 121/176 | 118/176 |
+| Search chunks including pasted texts | 5,265 | 2,230 |
+| PDF characters before lexical normalization | 3,977,896 | 3,889,216 |
+| Median extraction process CPU per PDF | 180.67 ms | 80.93 ms |
+
+PDFium gained 22 and lost 12 targets at ten. Six losses also failed
+the pre-ranking marker check (`1A10.1`, `1A39.1`, `2A21.1`, `2A22.1`,
+`2A64.2`, `2A82.1`). The seventh missing match, `2A70.1`, was already
+outside the pypdf top ten. No previously unavailable marker was recovered.
+A missing match can reflect formatting or a block split. It does not by
+itself establish omitted content. Larger chunks can match more markers
+while consuming more of the context budget. The context check replays
+the lexical list with an eight-chunk ceiling and the existing character
+and citation limits. Historical citation replay and answer quality remain
+unmeasured here.
+
+After whitespace folding, 1,064 pages had identical text. A diagnostic
+pattern for signed numeric strings, currency and percentages gave the
+same sequence on 1,718 pages. Another 121 pages had the same occurrences
+in a different order. The remaining 156 differed in values, formatting
+or counts. These are disagreements without visual adjudication.
+PDFium inserted 13 digit separators. The pypdf path emitted 262 NULs
+before M1 normalization. Only 24 fresh pypdf results reproduced the
+ordered page and block texts in the archive exactly. Differences from
+previous retrieval experiments cannot be attributed to PDFium alone.
+CPU excludes container start, archive access and ranking. These timings
+describe the two adapters including their different import costs.
+
+### Reproduction
+
+Build the B.2.2 text image first. The default probe uses one synthetic
+footnote. The archive option requires separate approval, the local app
+on port 3000 and the frozen A.13 recordings. Do not retry automatically.
+
+```sh
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-archive -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parsers
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parsers --paired-129
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

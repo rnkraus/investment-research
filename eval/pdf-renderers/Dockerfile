@@ -27,6 +27,12 @@ COPY backend/src/investment_research/modules/processing/*.py investment_research
 COPY backend/scripts/compare_pdf_text.py backend/scripts/compare_pdf_renderers.py backend/scripts/pdf_financial_fixtures.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.compare_pdf_text"]
 
+# Build offline on top of the local B.2.2 comparison image.
+FROM investment-research-pdf-comparison:b2-text AS archive
+COPY backend/src/investment_research/infrastructure/parsing/pypdf.py investment_research/infrastructure/parsing/
+COPY backend/scripts/pdf_text_probe.py scripts/
+ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.pdf_text_probe"]
+
 FROM base AS render
 COPY --from=tools /opt/render /opt/render
 COPY backend/scripts/compare_pdf_renderers.py ./render.py
