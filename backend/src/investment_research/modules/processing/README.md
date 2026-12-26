@@ -15,6 +15,24 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `ports.py`       | Defines parser, verified-original-provider, repository, and processing unit-of-work contracts.   |
 | `persistence.py` | Maps four PostgreSQL tables, generated lexical vectors, indexes, and scoped repository behavior. |
 
+## PDF cost preview (P3.1A.10)
+
+`GET /api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview?expected_run={run_id}`
+requires an enabled M1 profile with a configured monthly budget. Only the
+current, active, searchable PDF in the caller's workspace qualifies. Verify
+the artifact checksum and complete one-to-one block mapping in a read-only
+snapshot. Return an unavailable response for stale or inconsistent layouts.
+Bound the on-demand read to 20,000 blocks, the parser's maximum character
+count and 4,000 characters per block. This limit applies to previews only.
+
+Use the saved blocks and current document category for the shared layout.
+Preserve page boundaries. The estimate uses the indexer's batch sizes,
+UTF-8 reservation units, per-request rounding and maximum provider attempts.
+It assumes a full pass without reuse. The remaining monthly budget includes
+outstanding reservations. The projection excludes vector-store charges and
+any subsequent job resubmissions. It never authorizes or schedules an update,
+changes processing versions, sends source text or reserves money.
+
 ## Ownership and provenance
 
 ```mermaid

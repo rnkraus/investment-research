@@ -23,6 +23,7 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
+from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
 from investment_research.modules.processing.retry import ProcessingRecovery, RetryProcessing
 
 router = APIRouter(prefix="/api/v1/processing-runs", tags=["processing"])
@@ -165,6 +166,29 @@ def _upgrade_budget(container: ContainerDependency, response: Response) -> Provi
     if limit is None:
         raise ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="Upgrade unavailable.")
     return ProviderBudgetPolicy(limit)
+
+
+@router.get("/by-version/{version_id}/pdf-layout-preview")
+def preview_pdf_layout(
+    version_id: UUID,
+    expected_run: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfLayoutPreview:
+    """Estimate a shared layout from one active PDF. Never enqueue or reserve funds."""
+    try:
+        return container.processing_recovery.preview_pdf(
+            context, version_id, expected_run, _upgrade_budget(container, response)
+        )
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="Preview unavailable."
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Preview unavailable."
+        ) from error
 
 
 @html_router.get(_UPGRADE)

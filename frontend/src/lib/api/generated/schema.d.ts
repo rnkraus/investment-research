@@ -404,6 +404,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Preview Pdf Layout
+         * @description Estimate a shared layout from one active PDF. Never enqueue or reserve funds.
+         */
+        readonly get: operations["preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/by-version/{version_id}/retry": {
         readonly parameters: {
             readonly query?: never;
@@ -1753,6 +1773,45 @@ export interface components {
             readonly title: string;
             /** Username */
             readonly username?: string | null;
+        };
+        /** PdfLayoutPreview */
+        readonly PdfLayoutPreview: {
+            /**
+             * Active Run Id
+             * Format: uuid
+             */
+            readonly active_run_id: string;
+            /** Batches */
+            readonly batches: number;
+            /** Current Chunks */
+            readonly current_chunks: number;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Embedding Bytes */
+            readonly embedding_bytes: number;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /** Preview Chunker */
+            readonly preview_chunker: string;
+            /** Preview Config */
+            readonly preview_config: string;
+            /**
+             * Preview Cost Micro Usd
+             * @default 0
+             * @constant
+             */
+            readonly preview_cost_micro_usd: 0;
+            /** Projected Chunks */
+            readonly projected_chunks: number;
+            /** Remaining Micro Usd */
+            readonly remaining_micro_usd: number;
+            /** Single Pass Micro Usd */
+            readonly single_pass_micro_usd: number;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
         };
         /** ProcessingRecovery */
         readonly ProcessingRecovery: {
@@ -4112,6 +4171,39 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get: {
+        readonly parameters: {
+            readonly query: {
+                readonly expected_run: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfLayoutPreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

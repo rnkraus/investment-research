@@ -2928,6 +2928,90 @@
         "title": "PastedTextDocumentInput",
         "type": "object"
       },
+      "PdfLayoutPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "active_run_id": {
+            "format": "uuid",
+            "title": "Active Run Id",
+            "type": "string"
+          },
+          "batches": {
+            "exclusiveMinimum": 0.0,
+            "title": "Batches",
+            "type": "integer"
+          },
+          "current_chunks": {
+            "exclusiveMinimum": 0.0,
+            "title": "Current Chunks",
+            "type": "integer"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "embedding_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Embedding Bytes",
+            "type": "integer"
+          },
+          "embedding_config_version": {
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "preview_chunker": {
+            "title": "Preview Chunker",
+            "type": "string"
+          },
+          "preview_config": {
+            "title": "Preview Config",
+            "type": "string"
+          },
+          "preview_cost_micro_usd": {
+            "const": 0,
+            "default": 0,
+            "title": "Preview Cost Micro Usd",
+            "type": "integer"
+          },
+          "projected_chunks": {
+            "exclusiveMinimum": 0.0,
+            "title": "Projected Chunks",
+            "type": "integer"
+          },
+          "remaining_micro_usd": {
+            "minimum": 0.0,
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "single_pass_micro_usd": {
+            "minimum": 0.0,
+            "title": "Single Pass Micro Usd",
+            "type": "integer"
+          },
+          "with_retries_micro_usd": {
+            "minimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "active_run_id",
+          "preview_chunker",
+          "preview_config",
+          "embedding_config_version",
+          "current_chunks",
+          "projected_chunks",
+          "embedding_bytes",
+          "batches",
+          "single_pass_micro_usd",
+          "with_retries_micro_usd",
+          "remaining_micro_usd"
+        ],
+        "title": "PdfLayoutPreview",
+        "type": "object"
+      },
       "ProcessingRecovery": {
         "properties": {
           "document_version_id": {
@@ -7524,6 +7608,60 @@
         "summary": "Resolve Evidence Span",
         "tags": [
           "evidence"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview": {
+      "get": {
+        "description": "Estimate a shared layout from one active PDF. Never enqueue or reserve funds.",
+        "operationId": "preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_run",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expected Run",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfLayoutPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Pdf Layout",
+        "tags": [
+          "processing"
         ]
       }
     },

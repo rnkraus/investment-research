@@ -271,7 +271,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   update status and explain which stages are stale and why.
 - A.9 Compare the existing PDF questions, Recall@5/10, MRR, numeric accuracy,
   citations, unsupported claims, latency, vectors and costs before activation.
-- A.10–13 Preview costs, require confirmation and support selective and batch
+  The [paired offline replay and one-shot Luna check](../eval/pdf-shared-ranking.md)
+  keep the existing Weighted OR and dense RRF strategy for both formats.
+  Answer quality remains an activation gate.
+- A.10 Preview the shared PDF layout and embedding budget for one active
+  version from saved blocks. Keep the active profile and index unchanged.
+- A.11–13 Require confirmation and support selective and batch
   background upgrades. Reuse unchanged inputs. Re-embed existing chunks for
   embedding-only changes. Keep incompatible vector spaces separate, verify the
   new index generation before atomic promotion and preserve search and old

@@ -226,6 +226,32 @@ def test_failed_embedding_retry(
     assert embeddings.embed.call_args_list[0] == embeddings.embed.call_args_list[1]
     assert len(writer.upsert_calls) == 1
     budget = ProviderBudgetPolicy(1000000)
+    if kind == "pdf":
+        estimate = recovery.preview_pdf(context, version, run, budget)
+        assert estimate.document_version_id == version and estimate.active_run_id == run
+        assert 0 < estimate.projected_chunks <= estimate.current_chunks
+        assert 0 < estimate.single_pass_micro_usd <= estimate.with_retries_micro_usd
+        assert estimate.preview_cost_micro_usd == 0
+        assert recovery.preview_pdf(context, version, run, budget) == estimate
+        assert (
+            recovery.preview_pdf(context, version, run, ProviderBudgetPolicy(0)).remaining_micro_usd
+            == 0
+        )
+        assert recovery.inspect(context, version).processing_run_id == run
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(workspace(engine), version, run, budget)
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, uuid4(), budget)
+        with sessions.begin() as db:
+            batch = db.scalars(
+                select(ChunkSetRow).where(ChunkSetRow.processing_run_id == run)
+            ).one()
+            batch.is_active = False
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, run, budget)
+    else:
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, run, budget)
     if kind != "html":
         with pytest.raises(ProcessingRunUnavailableError):
             recovery.preview_html(context, version, budget)

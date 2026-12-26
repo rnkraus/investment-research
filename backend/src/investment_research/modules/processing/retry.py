@@ -19,6 +19,7 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
 
 
 class RetryProcessing(BaseModel):
@@ -39,6 +40,13 @@ class ProcessingRecovery(BaseModel):
 
 
 class ProcessingRecoveryService(Protocol):
+    def preview_pdf(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        expected_run: UUID,
+        budget: ProviderBudgetPolicy,
+    ) -> PdfLayoutPreview: ...
     def preview_html(
         self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
     ) -> dict[str, str | int | bool]: ...
