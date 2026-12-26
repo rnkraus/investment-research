@@ -296,8 +296,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   passages. The [A.13.7 stability trial](../eval/pdf-shared-ranking.md#a137-luna-pointwise-stability)
   found cutoff changes on 8 of 154 candidate positions over five identical
   repeats. The earlier zero for 1A57 did not recur. Keep minimum grade 1.
-  Evaluate report-scoped retrieval for unambiguous report requests next.
-  Review chart alignment on 2A29 and
+  The [A.13.8 offline comparison](../eval/pdf-shared-ranking.md#a138-report-scoped-retrieval)
+  gained one replacement target in the top ten. A separate distinction between
+  earnings calls and follow-up calls recovered 2A70 at fusion rank 11.
+  Check that distinction on independent examples and verify selection
+  through reranking before adoption. Review chart alignment on 2A29 and
   reported versus adjusted margins on 1A97 before treating validation
   counts as correctness. Require explicit activation and a separate
   migration budget.

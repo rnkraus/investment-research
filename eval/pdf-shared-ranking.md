@@ -691,3 +691,72 @@ frozen bindings and question set, without database or provider access.
 ```sh
 (cd backend && .venv/bin/python -m scripts.compare_pdf_stability --summary)
 ```
+
+### A.13.8 Report-scoped retrieval
+
+**Offline experiment.** Keep the application, active index and minimum
+grade unchanged. The original 176 questions, 129 versions and 231 target
+passages use the A.13 PDF-only ranking snapshot. Read titles and reviewed
+company links alongside eligible blocks in one workspace-scoped read-only
+snapshot. Require the original corpus and question digests.
+
+Use the existing explicit citation request and title-period matchers.
+Resolve the issuer within the paired PDF cohort using exact names,
+tickers or a ticker of at least four characters matching the first word
+of the company name. Require one company and one single-company report.
+This experiment cannot establish uniqueness outside the cohort. Benchmark
+aliases, expected answers, page numbers and target markers are available
+only for scoring.
+
+For eligible requests run PostgreSQL Weighted OR on the original question,
+computing term frequencies within the whole report before limiting results.
+Keep the first four global lexical hits, insert up to eight report hits,
+then refill from the global list in order. Deduplicate and cap at the
+original lexical count. Fuse with the unchanged dense top 20 using the
+existing equal-weight RRF. Keep original results for unsupported syntax.
+The pool is the complete union before reranking, with at most 40 hits.
+
+**Full comparison.** 145 questions lacked a recognized single reference.
+Of the other 31, 18 lacked a matched issuer, two had an issuer ambiguity,
+one had no matching report and three had ambiguous reports. Seven resolved
+to reports containing at least one target each. One used lexical fallback,
+leaving six questions with a local search.
+
+| Layout | Top 5 | Top 8 | Top 10 | Pool |
+| --- | ---: | ---: | ---: | ---: |
+| Existing | 166 → 166 | 183 → 183 | 188 → 188 | 208 → 209 |
+| Replacement | 180 → 180 | 198 → 198 | 199 → 200 | 222 → 222 |
+
+Only 2A63.1 crossed a measured cutoff. It entered the existing pool at
+rank 12 and moved from 13 to 9 in the replacement. No target dropped
+out at these cutoffs, though some individual ranks worsened. For
+example, 1A10 moved from 11 to 13 in the existing layout. Replacement
+Recall@10 rose from 86.15% to 86.58%. These counts measure retrieval
+before the model or any answer validation.
+
+**Separate Meta diagnostic.** The original matcher treated a Q3 2026
+follow-up call transcript and the earnings call transcript as possible
+matches for 2A70. Preserve the full comparison above. In a separate
+one-question check, exclude titles marked as follow-ups when the
+question explicitly asks for an earnings call. Leave multiple remaining
+reports unresolved. Use the reviewed title match to select the version.
+Reconstruct its contiguous chunk positions from saved fusion hits,
+checking document, version, run, page, ordered blocks and text digest.
+
+| Page 19 target | Original fusion | Report-only Weighted OR | Revised fusion |
+| --- | ---: | ---: | ---: |
+| Existing | 3 | 1 | 1 |
+| Replacement | Absent | 2 | 11 |
+
+Rank 11 admits the replacement passage to the reranking pool. Its grade
+and final selection remain unknown. The call distinction was designed
+after inspecting this case. Check it on independent examples before any
+product change. No model calls, new embeddings or archive writes occurred.
+
+Read both private, text-free reports without database access. A new
+`--capture-local` requires separate authorization for the full comparison
+and refuses to overwrite the previous recording.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_reports)
+```

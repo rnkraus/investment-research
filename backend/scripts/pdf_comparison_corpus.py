@@ -57,21 +57,46 @@ def cohort() -> tuple[dict[UUID, UUID], list[Question]]:
     return versions, questions
 
 
-def _begin(versions: dict[UUID, UUID]) -> str:
+def _wanted(versions: dict[UUID, UUID]) -> str:
     # Only UUIDs from the validated recording enter this statement. No free text.
     pairs = ",".join(
         f"('{UUID(str(v))}'::uuid,'{UUID(str(d))}'::uuid)" for v, d in versions.items()
     )
+    return f"WITH wanted(version_id, document_id) AS (VALUES {pairs})"
+
+
+def _begin(versions: dict[UUID, UUID]) -> str:
     return f"""
     BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
     SET LOCAL statement_timeout = '60s';
-    WITH wanted(version_id, document_id) AS (VALUES {pairs})
+    {_wanted(versions)}
     """
 
 
-def query(versions: dict[UUID, UUID]) -> str:
+def query(versions: dict[UUID, UUID], *, with_reports: bool = False) -> str:
+    metadata = ""
+    if with_reports:
+        # Return one ordered metadata row per version in the same read-only
+        # snapshot. The block query and decode still require complete eligibility.
+        metadata = f"""
+        SELECT json_build_array(v.id, v.title, coalesce((
+            SELECT json_agg(json_build_array(c.id, c.normalized_name, c.ticker) ORDER BY c.id)
+            FROM document_companies dc
+            JOIN companies c ON c.workspace_id=dc.workspace_id AND c.id=dc.company_id
+            WHERE dc.workspace_id=v.workspace_id AND dc.document_id=v.document_id
+                AND dc.review_status='REVIEWED'
+        ), '[]'::json))
+        FROM wanted w
+        JOIN document_versions v ON v.workspace_id='{SCOPE}'
+            AND v.id=w.version_id AND v.document_id=w.document_id
+        JOIN documents d ON d.workspace_id=v.workspace_id AND d.id=v.document_id
+            AND d.current_version_id=v.id AND d.lifecycle_state='ACTIVE'
+        ORDER BY v.id;
+        {_wanted(versions)}
+        """
     return (
         _begin(versions)
+        + metadata
         + f"""
     SELECT json_build_array(d.id,d.document_type,a.media_type,b,
         c.structure_block_id=b.id AND c.text=b.text)
