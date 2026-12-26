@@ -23,6 +23,12 @@ REPORT = replay.ROOT / "local-docs" / "pdf-hybrid-a13" / "review.jsonl"
 
 def audit_answer(row: dict[str, Any], question: Question) -> tuple[int, int]:
     """Verify exact quotes and compute frozen target hits inside individual members."""
+    count, matches = audit_targets(row, question)
+    return count, len(matches)
+
+
+def audit_targets(row: dict[str, Any], question: Question) -> tuple[int, set[str]]:
+    """Keep target identities for the side-by-side offline diagnostic."""
     if row["context"]["question"] != question.case.question:
         raise ValueError("question drift")
     count = check_case(row, None)
@@ -59,7 +65,7 @@ def audit_answer(row: dict[str, Any], question: Question) -> tuple[int, int]:
                 for start, end in ranges[ref["retrieval_candidate_id"]]
             ):
                 raise ValueError("quote crosses members")
-    return count, len(matches)
+    return count, matches
 
 
 def overview(rows: list[dict[str, Any]]) -> dict[str, object]:

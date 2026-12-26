@@ -515,8 +515,9 @@ neither call. Inspect the private report offline without provider access.
 - 2A34 passed on both sides using only page 1 for the proposed citations.
   Both layouts also passed 2A54 with a decrease of 273.1 million.
 - 2A70 recovered one eligible source on page 19 in the existing layout.
-  The replacement pool lacked the target report. None of its seven
-  selected candidates survived filtering. Keep report eligibility intact.
+  None of the seven selected replacement candidates survived filtering.
+  A.13.5 corrected the initial diagnosis. The target report was present
+  before reranking, but page 19 was absent. Keep report eligibility intact.
 - 2A29 proposed the expected endpoints in both layouts. The replacement
   cited only page 14 and the checker rejected ambiguous chart alignment.
   The existing layout cited pages 14 and 9. Verify the chart independently
@@ -527,5 +528,59 @@ neither call. Inspect the private report offline without provider access.
 
 Hold activation and migration. These repeated cases diagnose failures.
 They cannot establish overall accuracy or isolate the effect of one
-prompt change. Investigate candidate recall for 2A70 and the chart on
+prompt change. Investigate page recall for 2A70 and the chart on
 2A29 before another promotion decision. Paid trials require new approval.
+
+### A.13.5 offline diagnostic
+
+The local report compares all twelve pairs using the A.13 ranks and
+A.13.4 answers. The first step needs separate approval to read the
+129-version cohort. Run it once if the bindings do not already exist.
+It stores candidate identifiers, grades, pages, member order and digests
+without document text. The second step reads local files only. Neither
+step calls a provider. Both outputs are exclusive, owner-only files in
+the Git-ignored `local-docs/pdf-hybrid-a13/` directory.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.pdf_diagnostics --capture-local)
+(cd backend && .venv/bin/python -m scripts.pdf_diagnostics)
+```
+
+Open `diagnostics-a135.html` locally. Keep it private. It includes
+questions, benchmark answers, source text, model output and judgments.
+Each panel expands to show source quotes, reviewer reasons, candidate
+ranks, grades and the final text. Amber navigation links flag missing
+targets, incomplete validation or differences in adjusted terminology.
+The latter is a review hint. A human must still check the metric.
+
+| Fate of each of the 21 target markers | Existing | PDF replacement |
+| --- | ---: | ---: |
+| Target document version outside the fused pool | 1 | 1 |
+| Version present, target page outside the pool | 1 | 1 |
+| Page present, required markers absent from those candidates | 4 | 0 |
+| Matching candidates all scored zero | 1 | 1 |
+| Lost to selection limits or later context preparation | 0 | 0 |
+| Reached the generation context | 14 | 18 |
+
+- 2A70. The existing page 19 hit ranked first in dense search, third
+  after fusion and scored 3. The only replacement hit for this version
+  was page 8, second in Weighted OR and sixth after fusion. It scored 0.
+  The saved top 20 per lane cannot reveal the rank of page 19 below that cutoff.
+- 1A57. The second target reached fusion rank 1 in the replacement layout
+  and scored 0. The baseline hit at fusion rank 1 scored 3. Other passages
+  still produced accepted claims in both layouts.
+- 2A29. Neither pool contained the version for the first target. The
+  second target reached both contexts. The rejected chart attribution
+  requires independent visual review.
+- 2A54. BM25 alone found the baseline targets at ranks 4 and 5. Both
+  appeared in the replacement context without BM25. This comparison
+  supplies no general recommendation to add another search lane.
+
+All 135 selected candidates were reconstructed in the original order.
+The 118 retained sources matched their version, page, ordered blocks and
+text digest. Of the 17 omitted candidates, seven can be attributed to
+report filtering and five to input limits by inference from the control
+flow. Five remain ambiguous. The report never assigns an exact rule to
+those five. Raw search scores, original page images and full validator
+inputs cannot be recovered from these recordings. The active profile
+and search index are unchanged.
