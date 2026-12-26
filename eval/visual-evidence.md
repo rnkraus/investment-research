@@ -67,6 +67,66 @@ would lose the drawing order and invalidate the comparison.
   rendering, text extraction and interpretation. A renderer alone cannot
   satisfy the chart association checks.
 
+## B.2.1 PDF rendering
+
+**Decision.** Carry pypdfium2 into the native text and position comparison.
+Keep Poppler as a reference. All three engines passed this narrow visual
+check. PDFium had the lowest elapsed time and container memory peak here.
+The application still uses pypdf. No runtime dependency, profile or
+evidence policy changed.
+
+### Results
+
+One fresh Linux ARM64 container per engine, Python 3.14.7, one CPU, 640 MiB,
+64 processes, a 20 second timeout and a read-only filesystem with 32 MiB of
+temporary space. Each run rendered the same five pages once at 144 dpi
+(1920 × 1080 RGB). The two SEC JPEGs need no PDF renderer.
+
+| Renderer | Pages | Readable crops | Render elapsed | Container CPU | Peak memory |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| pypdfium2 5.15.2, PDFium 159.0.8149.0 | 5/5 | 34/34 | 61.02 ms | 210.52 ms | 41.28 MiB |
+| Poppler pdftoppm 25.03.0-5+deb13u4 | 5/5 | 34/34 | 95.39 ms | 256.36 ms | 44.53 MiB |
+| PyMuPDF 2.3, MuPDF 1.28.7 | 5/5 | 34/34 | 346.71 ms | 489.88 ms | 149.23 MiB |
+
+Render elapsed includes initial engine import or CLI startup, document open,
+rendering and transfer into RGB buffers. Poppler starts once per PDF.
+Container CPU and peak memory include the harness and crop checks up to
+the measurement, before proof sheet encoding. These single observations
+do not establish steady-state performance or limits for full filings.
+
+The script checks dimensions, frame count and contrast in each frozen
+rectangle. A separate visual inspection of all three sheets confirmed the
+expected text at those locations, including both 638.8 labels, the raised
+footnote, rotated slide, embedded chart and the scan's minus sign.
+The rectangles were supplied by B.1. No engine had to detect a box,
+transcribe a value or associate it with a quarter. Those scores remain open.
+
+### Reproduction
+
+From the repository root, build the local test image and run the comparison.
+Only the build needs registry access. Its dedicated Docker ignore file
+limits the inputs to the script, frozen manifest and three synthetic PDFs.
+
+```sh
+docker build -t investment-research-pdf-comparison:b2 -f eval/pdf-renderers/Dockerfile .
+sh eval/pdf-renderers/compare.sh
+```
+
+The [launcher](pdf-renderers/compare.sh) resolves the local image once and
+starts three non-root containers without networking, capabilities or host
+mounts. It prints per-engine JSON and writes a new ignored review directory
+under `eval/local/`. Read the PNG strips in PDF order from the manifest's
+`sha256` keys (quarterly, operations, scan), then physical page and region
+order. Compare the strips to the expected text separately. Blank regions
+fail the automatic check even if every page was rendered.
+
+The [test image](pdf-renderers/Dockerfile) uses a fixed Python dependency
+cutoff and the Debian trixie Poppler package available at build time.
+Record actual versions on each run. Rebuilds can pick up distro updates.
+The [PDFium bindings](https://pypdfium2.readthedocs.io/en/stable/python_api.html)
+require serialization within a process. Review the specific native builds,
+licenses and advisories again before any production decision.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

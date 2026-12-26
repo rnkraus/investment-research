@@ -346,8 +346,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - B.1 Established the [offline visual reference set](../eval/visual-evidence.md).
   The current parsers expose nine of fifteen answerable value occurrences.
   Six require image processing. One additional case must abstain.
-- B.2–5 Evaluate local tools and define shared image provenance. Extract PDF
-  images and render pages in isolation. For SEC, require same-filing indexed
+- B.2.1 [Compared PDF rendering](../eval/visual-evidence.md#b21-pdf-rendering).
+  All three engines preserved the 34 inspected PDF regions. Carry PDFium
+  into B.2.2 for native text placement, with Poppler as a comparator.
+- B.2.2–B.5 Evaluate text positions and remaining local tools. Define shared
+  image provenance. Extract PDF images and render pages in isolation.
+  For SEC, require same-filing indexed
   assets, controlled downloads and byte/count limits. Skip logos and duplicates.
 - B.6–9 Compare OCR with existing text, record quality and versions, and evaluate
   optional visual interpretation of charts and maps separately. Respect private

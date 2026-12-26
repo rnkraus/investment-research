@@ -1,0 +1,10 @@
+**
+!fixtures/
+!fixtures/p3_1b/
+!fixtures/p3_1b/visual-v1.json
+!fixtures/p3_1b/operations.pdf
+!fixtures/p3_1b/quarterly.pdf
+!fixtures/p3_1b/scan.pdf
+!backend/
+!backend/scripts/
+!backend/scripts/compare_pdf_renderers.py
