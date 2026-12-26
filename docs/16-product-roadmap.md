@@ -343,7 +343,10 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   No live backfill, migration or activation is part of this block.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
-- B.1–5 Evaluate local tools and define shared image provenance. Extract PDF
+- B.1 Established the [offline visual reference set](../eval/visual-evidence.md).
+  The current parsers expose nine of fifteen answerable value occurrences.
+  Six require image processing. One additional case must abstain.
+- B.2–5 Evaluate local tools and define shared image provenance. Extract PDF
   images and render pages in isolation. For SEC, require same-filing indexed
   assets, controlled downloads and byte/count limits. Skip logos and duplicates.
 - B.6–9 Compare OCR with existing text, record quality and versions, and evaluate

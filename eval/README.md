@@ -1,5 +1,8 @@
 # Evaluation
 
+The [P3.1B visual reference set](visual-evidence.md) checks native text,
+scans, financial charts and SEC exhibit images offline.
+
 See the [retrieval experiment log](retrieval-experiments-2026-12.md) for the path from lexical search to Gold v1, the implemented changes and the remaining validation work.
 
 ## Short workflow commands
