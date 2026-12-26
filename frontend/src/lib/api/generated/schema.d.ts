@@ -468,6 +468,66 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/processing-runs/pdf-batches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm Pdf Batch
+         * @description Accept the complete reviewed selection or queue nothing.
+         */
+        readonly post: operations["confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/pdf-batches/preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Preview Pdf Batch
+         * @description Quote every selected current version without creating any work.
+         */
+        readonly post: operations["preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/pdf-batches/{request_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Pdf Batch Status
+         * @description List current, accessible members of the confirmed selection in order.
+         */
+        readonly get: operations["pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/{processing_run_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -944,6 +1004,25 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /** ConfirmPdfBatch */
+        readonly ConfirmPdfBatch: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            readonly confirmed: true;
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfTarget"][];
+            /** Quote Digest */
+            readonly quote_digest: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
         };
         /** ConfirmPdfUpgrade */
         readonly ConfirmPdfUpgrade: {
@@ -1818,8 +1897,53 @@ export interface components {
             /** Username */
             readonly username?: string | null;
         };
+        /** PdfBatchPreview */
+        readonly PdfBatchPreview: {
+            /** Can Submit */
+            readonly can_submit: boolean;
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfLayoutPreview"][];
+            /** Quote Digest */
+            readonly quote_digest: string;
+            /** Remaining Micro Usd */
+            readonly remaining_micro_usd: number;
+            /** Single Pass Micro Usd */
+            readonly single_pass_micro_usd: number;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
+        };
+        /** PdfBatchResult */
+        readonly PdfBatchResult: {
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfBatchResultItem"][];
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+        };
+        /** PdfBatchResultItem */
+        readonly PdfBatchResultItem: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            readonly state: components["schemas"]["ProcessingState"];
+        };
         /** PdfLayoutPreview */
         readonly PdfLayoutPreview: {
+            /**
+             * Action
+             * @default layout
+             * @enum {string}
+             */
+            readonly action: "layout" | "embedding";
             /**
              * Active Run Id
              * Format: uuid
@@ -1834,6 +1958,11 @@ export interface components {
             readonly can_submit: boolean;
             /** Current Chunks */
             readonly current_chunks: number;
+            /**
+             * Dense Index Config Version
+             * @default pinecone-serverless-cosine-1536-aws-us-east-1-v1
+             */
+            readonly dense_index_config_version: string;
             /**
              * Document Version Id
              * Format: uuid
@@ -1863,6 +1992,24 @@ export interface components {
             readonly single_pass_micro_usd: number;
             /** With Retries Micro Usd */
             readonly with_retries_micro_usd: number;
+        };
+        /** PdfSelection */
+        readonly PdfSelection: {
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfTarget"][];
+        };
+        /** PdfTarget */
+        readonly PdfTarget: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Expected Run
+             * Format: uuid
+             */
+            readonly expected_run: string;
         };
         /** PdfUpgradeAccepted */
         readonly PdfUpgradeAccepted: {
@@ -4365,6 +4512,103 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmPdfBatch"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PdfSelection"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchPreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchResult"];
                 };
             };
             /** @description Validation Error */

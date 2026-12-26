@@ -170,6 +170,7 @@ retains these filters for follow-ups and evidence checks.
 | Entity | Meaning | Important properties |
 |---|---|---|
 | `ProcessingRun` | One versioned intent to process a document version | Configuration versions, state, attempt count, current execution lease, timestamps, error summary |
+| `PdfBatchMember` | One confirmed PDF replacement at a stable position in a workspace request | Request ID, position, selection digest, document version and processing run. Progress comes from the run. Purge cascades from that run. |
 | `ProcessingStage` | Independently retryable step within a run | Stage type, attempt, state, input/output references |
 | `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional geometry |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |

@@ -19,6 +19,12 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.pdf_batch import (
+    ConfirmPdfBatch,
+    PdfBatchPreview,
+    PdfBatchResult,
+    PdfSelection,
+)
 from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 
 from .preview_layout import PREVIEW_CHUNKER
@@ -42,6 +48,14 @@ class ProcessingRecovery(BaseModel):
 
 
 class ProcessingRecoveryService(Protocol):
+    def preview_pdf_batch(
+        self, context: WorkspaceContext, selection: PdfSelection, budget: ProviderBudgetPolicy
+    ) -> PdfBatchPreview: ...
+    def queue_pdf_batch(
+        self, context: WorkspaceContext, command: ConfirmPdfBatch, budget: ProviderBudgetPolicy
+    ) -> PdfBatchResult: ...
+    def pdf_batch_status(self, context: WorkspaceContext, request_id: UUID) -> PdfBatchResult: ...
+
     def queue_pdf(
         self,
         context: WorkspaceContext,

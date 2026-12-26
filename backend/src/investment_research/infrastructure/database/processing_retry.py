@@ -39,6 +39,12 @@ from investment_research.modules.processing.html_chunking import (
     REVIEW_CONFIG,
     REVIEW_CONFIGS,
 )
+from investment_research.modules.processing.pdf_batch import (
+    ConfirmPdfBatch,
+    PdfBatchPreview,
+    PdfBatchResult,
+    PdfSelection,
+)
 from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 from investment_research.modules.processing.persistence import (
     ChunkRow,
@@ -62,7 +68,8 @@ from investment_research.modules.sec.html_extraction import (
 from investment_research.modules.sec.persistence import SecHtmlExtractionRow
 
 from .outbox import SqlAlchemyOutboxRepository
-from .pdf_preview import preview_pdf
+from .pdf_batch import batch_status, preview_batch, queue_batch
+from .pdf_preview import PreviousSpaces, preview_pdf
 from .pdf_upgrade import queue_pdf
 from .sec_extraction import ExtractionSummary, html_original
 from .sec_sources import lock_source_workspace
@@ -205,6 +212,38 @@ class PostgresProcessingRecovery:
     review_sec_notices: bool = False
 
     enable_pdf_upgrade: bool = False
+
+    previous_pdf_spaces: PreviousSpaces = frozenset()
+
+    def preview_pdf_batch(
+        self, context: WorkspaceContext, selection: PdfSelection, budget: ProviderBudgetPolicy
+    ) -> PdfBatchPreview:
+        if not self.enabled:
+            raise ProcessingRunUnavailableError
+        with self.sessions.begin() as db:
+            db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
+            return preview_batch(
+                db,
+                context,
+                selection,
+                budget,
+                enabled=self.enable_pdf_upgrade,
+                previous_spaces=self.previous_pdf_spaces,
+            )
+
+    def queue_pdf_batch(
+        self, context: WorkspaceContext, command: ConfirmPdfBatch, budget: ProviderBudgetPolicy
+    ) -> PdfBatchResult:
+        if not self.enabled or not self.enable_pdf_upgrade:
+            raise ProcessingRunUnavailableError
+        with self.sessions.begin() as db:
+            return queue_batch(db, context, command, budget, self.previous_pdf_spaces)
+
+    def pdf_batch_status(self, context: WorkspaceContext, request_id: UUID) -> PdfBatchResult:
+        if not self.enabled:
+            raise ProcessingRunUnavailableError
+        with self.sessions() as db:
+            return batch_status(db, context, request_id)
 
     def queue_pdf(
         self,

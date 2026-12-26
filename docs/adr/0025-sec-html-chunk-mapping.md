@@ -228,3 +228,32 @@ another paid pass. Keep the candidate inactive until every vector is visible.
 Under the same lease recheck the original checksum, layout, current document
 and predecessor, then switch the active sets and searchable state atomically.
 Retain previous blocks for historical citations and failed runs for purge.
+
+## P3.1A.12 — Offline PDF batches
+
+Apply the A.11 switch independently to each explicitly selected PDF. Cap one
+request at 20 distinct versions to bound the number of layouts read and
+documents locked per transaction. Preview a consistent snapshot with one
+monthly balance. Sum the per-document estimates after rounding each provider
+batch. The estimate includes retries and excludes vector database fees.
+Preview and confirmation reserve no funds. Each paid attempt still requires
+its own budget reservation.
+
+Bind confirmation to the ordered versions, active runs, target configurations
+and quoted prices. Lock the workspace and documents in a stable order and
+recompute the quote. Reject the entire selection on conflict or insufficient
+remaining budget. Commit membership, candidates and outbox events atomically.
+A repeated request with the same payload reads progress. Reject changed
+payloads under the same request ID. Each worker promotes only its own verified
+replacement. Failure leaves that PDF's prior search and citations available.
+
+Reuse immutable page text for layout changes. For an embedding-only change,
+require the existing shared layout and lexical configuration to match, and
+allow only a trusted historical embedding and dense index pair. Both versions
+must differ from the destination. Verify the saved chunk boundaries, text and
+source ranges, then remap the same ranges to fresh block IDs. Never repack or
+mix vector spaces. A reranker or prompt change alone creates no embedding work.
+
+Keep submission and worker execution disabled in the product through A.12.
+The historical pair list defaults to empty. Only offline fixtures enable
+these paths. A.13 requires separate quality checks and explicit activation.

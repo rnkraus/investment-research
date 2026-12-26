@@ -280,10 +280,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Exercise the complete replacement with simulated providers. Show the embedding
   version, require confirmation and retain the searchable generation through
   indexing and visibility checks. Keep product admission and execution disabled.
-- A.12 Prepare selective batches with aggregate cost and progress. Reuse
-  unchanged inputs. Re-embed existing chunks for embedding-only changes.
-  Keep incompatible vector spaces separate. Reranker and answer prompt changes
-  require no re-embedding.
+- A.12 [Selected PDF batches](adr/0025-sec-html-chunk-mapping.md#p31a12--offline-pdf-batches).
+  Preview up to 20 PDFs with per-file and aggregate costs. Confirm the whole
+  selection in one transaction and track independent replacement runs.
+  Reuse verified chunks for embedding-only changes in a separate vector space.
+  Reranker and answer prompt changes require no re-embedding. Exercise writes
+  only with simulated providers until A.13.
 - A.13 Verify retrieval, answer quality, retained citations and operational
   recovery before explicit activation. Only then enable the new target profile
   and migrate existing PDFs under budget.

@@ -843,6 +843,49 @@
         "title": "CompanySummary",
         "type": "object"
       },
+      "ConfirmPdfBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfTarget"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "quote_digest": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Quote Digest",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "with_retries_micro_usd": {
+            "exclusiveMinimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "request_id",
+          "quote_digest",
+          "with_retries_micro_usd",
+          "confirmed"
+        ],
+        "title": "ConfirmPdfBatch",
+        "type": "object"
+      },
       "ConfirmPdfUpgrade": {
         "additionalProperties": false,
         "properties": {
@@ -2975,9 +3018,108 @@
         "title": "PastedTextDocumentInput",
         "type": "object"
       },
+      "PdfBatchPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_submit": {
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfLayoutPreview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "quote_digest": {
+            "title": "Quote Digest",
+            "type": "string"
+          },
+          "remaining_micro_usd": {
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "single_pass_micro_usd": {
+            "title": "Single Pass Micro Usd",
+            "type": "integer"
+          },
+          "with_retries_micro_usd": {
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "quote_digest",
+          "single_pass_micro_usd",
+          "with_retries_micro_usd",
+          "remaining_micro_usd",
+          "can_submit"
+        ],
+        "title": "PdfBatchPreview",
+        "type": "object"
+      },
+      "PdfBatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfBatchResultItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "items"
+        ],
+        "title": "PdfBatchResult",
+        "type": "object"
+      },
+      "PdfBatchResultItem": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProcessingState"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "state"
+        ],
+        "title": "PdfBatchResultItem",
+        "type": "object"
+      },
       "PdfLayoutPreview": {
         "additionalProperties": false,
         "properties": {
+          "action": {
+            "default": "layout",
+            "enum": [
+              "layout",
+              "embedding"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
           "active_run_id": {
             "format": "uuid",
             "title": "Active Run Id",
@@ -2997,6 +3139,11 @@
             "exclusiveMinimum": 0.0,
             "title": "Current Chunks",
             "type": "integer"
+          },
+          "dense_index_config_version": {
+            "default": "pinecone-serverless-cosine-1536-aws-us-east-1-v1",
+            "title": "Dense Index Config Version",
+            "type": "string"
           },
           "document_version_id": {
             "format": "uuid",
@@ -3074,6 +3221,46 @@
           "remaining_micro_usd"
         ],
         "title": "PdfLayoutPreview",
+        "type": "object"
+      },
+      "PdfSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfTarget"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PdfSelection",
+        "type": "object"
+      },
+      "PdfTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "expected_run"
+        ],
+        "title": "PdfTarget",
         "type": "object"
       },
       "PdfUpgradeAccepted": {
@@ -7901,6 +8088,134 @@
           }
         },
         "summary": "Retry Processing",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches": {
+      "post": {
+        "description": "Accept the complete reviewed selection or queue nothing.",
+        "operationId": "confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPdfBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Pdf Batch",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches/preview": {
+      "post": {
+        "description": "Quote every selected current version without creating any work.",
+        "operationId": "preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PdfSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Pdf Batch",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches/{request_id}": {
+      "get": {
+        "description": "List current, accessible members of the confirmed selection in order.",
+        "operationId": "pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pdf Batch Status",
         "tags": [
           "processing"
         ]

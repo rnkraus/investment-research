@@ -410,3 +410,19 @@ candidate for `GET /api/v1/processing-runs/{processing_run_id}`.
 Refresh after a 409 conflict. Disabled or inaccessible upgrades return 404.
 [ADR-0025](../../../../../docs/adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement)
 defines the switch and retry boundaries.
+
+### Selected PDF updates
+
+Under `/api/v1/processing-runs/pdf-batches`, use `POST /preview` with
+`items` containing 1–20 distinct `document_version_id` and `expected_run`
+pairs. The free quote reports the action, target embedding version and cost
+per PDF, the aggregate retry ceiling and the shared remaining budget.
+Changing the selection invalidates the quote and consent.
+
+Only enabled offline fixtures accept a POST to the collection with the same
+ordered items plus `request_id`, `quote_digest`, `with_retries_micro_usd`
+and `confirmed=true`. The 202 response and `GET /{request_id}` return progress
+in selection order for accessible current members. Reuse the same request ID
+and body after ambiguous submission. Refresh the selection on conflict.
+The archive dialog can resume tracking while mounted. Closing it does not
+cancel processing. Missing members must never be treated as completed work.

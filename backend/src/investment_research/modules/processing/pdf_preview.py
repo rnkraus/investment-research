@@ -15,6 +15,7 @@ from investment_research.modules.search.indexing import (
 )
 
 from .application import M1_PROCESSING_PROFILE
+from .chunk_layout import PackedChunk
 from .domain import StructureBlock
 from .preview_layout import PREVIEW_CHUNKER, build_preview_layout, preview_config
 
@@ -47,6 +48,8 @@ class PdfLayoutPreview(BaseModel):
     preview_chunker: str
     preview_config: str
     embedding_config_version: str
+    action: Literal["layout", "embedding"] = "layout"
+    dense_index_config_version: str = M1_PROCESSING_PROFILE.dense_index_config_version
     current_chunks: int = Field(gt=0)
     projected_chunks: int = Field(gt=0)
     embedding_bytes: int = Field(gt=0)
@@ -68,17 +71,39 @@ def estimate_pdf_layout(
     chunks = build_preview_layout(
         blocks, locator=SourceLocatorKind.PDF_PAGE, document_type=document_type
     )
+    return estimate_pdf_chunks(
+        blocks[0],
+        chunks,
+        current_chunks=len(blocks),
+        config=preview_config(document_type),
+        remaining_micro_usd=remaining_micro_usd,
+        cost_policy=cost_policy,
+        embedding_only=False,
+    )
+
+
+def estimate_pdf_chunks(
+    first: StructureBlock,
+    chunks: tuple[PackedChunk, ...],
+    *,
+    current_chunks: int,
+    config: str,
+    remaining_micro_usd: int,
+    cost_policy: ProviderCostPolicy,
+    embedding_only: bool,
+) -> PdfLayoutPreview:
     sizes = [embedding_input_bytes(batch) for batch in document_embedding_batches(chunks)]
     single = sum(
         cost_policy.cost_for(ProviderUsage(input_units=size, output_units=0)) for size in sizes
     )
     return PdfLayoutPreview(
-        document_version_id=blocks[0].document_version_id,
-        active_run_id=blocks[0].processing_run_id,
+        document_version_id=first.document_version_id,
+        active_run_id=first.processing_run_id,
         preview_chunker=PREVIEW_CHUNKER,
-        preview_config=preview_config(document_type),
+        preview_config=config,
+        action="embedding" if embedding_only else "layout",
         embedding_config_version=M1_PROCESSING_PROFILE.embedding_config_version,
-        current_chunks=len(blocks),
+        current_chunks=current_chunks,
         projected_chunks=len(chunks),
         embedding_bytes=sum(sizes),
         batches=len(sizes),

@@ -26,13 +26,15 @@ from investment_research.modules.processing.application import (
     ProcessingRunUnavailableError,
     create_captured_processing_run,
 )
+from investment_research.modules.processing.chunk_layout import PackedChunk
 from investment_research.modules.processing.domain import (
     ProcessingRun,
     ProcessingState,
     StructureBlock,
 )
-from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 from investment_research.modules.processing.persistence import (
+    ChunkRow,
     ChunkSetRow,
     ProcessingRunRow,
     StructureBlockRow,
@@ -45,7 +47,7 @@ from investment_research.modules.processing.preview_layout import (
 
 from .chunk_membership import insert_layout, verify_layout
 from .outbox import SqlAlchemyOutboxRepository
-from .pdf_preview import preview_pdf, read_pdf_blocks
+from .pdf_preview import PreviousSpaces, preview_pdf, read_pdf_blocks, saved_chunks
 from .sec_sources import lock_source_workspace
 from .session import SessionFactory
 
@@ -111,6 +113,19 @@ def queue_pdf(
         or command.with_retries_micro_usd != quote.with_retries_micro_usd
     ):
         raise ProcessingRunConflictError
+    return enqueue_pdf(db, context, old, quote, key)
+
+
+def enqueue_pdf(
+    db: Session,
+    context: WorkspaceContext,
+    old: ProcessingRunRow,
+    quote: PdfLayoutPreview,
+    key: UUID,
+) -> UUID:
+    """Persist one previously locked and verified quote in the caller's transaction."""
+    version = quote.document_version_id
+    scope = context.workspace_id
     now = datetime.now(UTC)
     profile = replace(
         M1_PROCESSING_PROFILE,
@@ -119,7 +134,7 @@ def queue_pdf(
         chunker_version=PREVIEW_CHUNKER,
         chunking_config_version=quote.preview_config,
     )
-    candidate = r.from_domain(
+    candidate = ProcessingRunRow.from_domain(
         create_captured_processing_run(
             context=context,
             document_version_id=version,
@@ -138,7 +153,11 @@ def queue_pdf(
 
 
 def process_claimed_pdf(
-    sessions: SessionFactory, context: WorkspaceContext, run: ProcessingRun
+    sessions: SessionFactory,
+    context: WorkspaceContext,
+    run: ProcessingRun,
+    *,
+    previous_spaces: PreviousSpaces = frozenset(),
 ) -> ProcessingRun:
     """Reuse the immutable page text and offsets. Keep each run's block IDs independent."""
     scope, version = context.workspace_id, run.document_version_id
@@ -163,16 +182,26 @@ def process_claimed_pdf(
             or run.dense_index_config_version != M1_PROCESSING_PROFILE.dense_index_config_version
         ):
             raise ProcessingRunConflictError
-        category, originals = read_pdf_blocks(db, context, version, row.replaces_run_id)
+        inputs = read_pdf_blocks(db, context, version, row.replaces_run_id, previous_spaces)
+        category, originals = inputs.category, inputs.blocks
         if run.chunking_config_version != preview_config(category):
             raise ProcessingRunConflictError
         blocks = tuple(
             b.model_copy(update={"id": uuid4(), "processing_run_id": run.id, "created_at": now})
             for b in originals
         )
-        plans = build_preview_layout(
-            blocks, locator=SourceLocatorKind.PDF_PAGE, document_type=category
-        )
+        if inputs.existing is None:
+            plans = build_preview_layout(
+                blocks, locator=SourceLocatorKind.PDF_PAGE, document_type=category
+            )
+        else:
+            ids = {a.id: b.id for a, b in zip(originals, blocks, strict=True)}
+            plans = tuple(
+                PackedChunk(
+                    plan.text, tuple(replace(m, block_id=ids[m.block_id]) for m in plan.members)
+                )
+                for plan in inputs.existing
+            )
         batch = ChunkSetRow(
             id=uuid4(),
             workspace_id=scope,
@@ -240,6 +269,24 @@ def lock_current_pdf(db: Session, run: ProcessingRun) -> bool:
             .order_by(b.ordinal)
         )
     )
+    predecessor = db.scalar(
+        select(ChunkSetRow).where(
+            ChunkSetRow.workspace_id == scope,
+            ChunkSetRow.document_version_id == run.document_version_id,
+            ChunkSetRow.is_active.is_(True),
+            ChunkSetRow.lexical_config_version == run.lexical_config_version,
+        )
+    )
+    if predecessor is None:
+        return False
+    if predecessor.chunker_version == PREVIEW_CHUNKER:
+        plans = saved_chunks(db, batch, blocks)
+        original_texts = db.scalars(
+            select(ChunkRow.text)
+            .where(ChunkRow.workspace_id == scope, ChunkRow.chunk_set_id == predecessor.id)
+            .order_by(ChunkRow.ordinal)
+        ).all()
+        return [plan.text for plan in plans] == list(original_texts)
     plans = build_preview_layout(blocks, locator=SourceLocatorKind.PDF_PAGE, document_type=category)
     verify_layout(db, batch, plans)
     return bool(plans)

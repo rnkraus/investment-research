@@ -819,3 +819,31 @@ class SqlAlchemyProcessingRepository:
 
         if workspace_id != context.workspace_id:
             raise ProcessingScopeError("processing write is outside the active workspace")
+
+
+class PdfBatchMemberRow(Base):
+    """Processing-owned membership, removed together with the underlying run."""
+
+    __tablename__ = "pdf_batch_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_version_id", "processing_run_id"],
+            [
+                "processing_runs.workspace_id",
+                "processing_runs.document_version_id",
+                "processing_runs.id",
+            ],
+            name="fk_pdf_batch_run",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "workspace_id", "request_id", "document_version_id", name="uq_pdf_batch_version"
+        ),
+        CheckConstraint("position >= 0 AND position < 20", name="position"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    document_version_id: Mapped[UUID]
+    processing_run_id: Mapped[UUID] = mapped_column(unique=True)
+    selection_digest: Mapped[str] = mapped_column(String(64))

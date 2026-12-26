@@ -8,6 +8,7 @@ EXPECTED_TABLE_NAMES = {
     "answers",
     "chunk_sets",
     "chunk_source_ranges",
+    "pdf_batch_members",
     "chunks",
     "companies",
     "conversation_turns",

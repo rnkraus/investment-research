@@ -129,3 +129,82 @@ def test_confirm_pdf_requires_explicit_consent_and_a_bound_quote() -> None:
             assert client.post(path, json=payload).status_code == status
     finally:
         client.close()
+
+
+def test_pdf_batch_requires_distinct_targets_explicit_consent_and_scoped_progress() -> None:
+    from investment_research.modules.processing.application import ProcessingRunConflictError
+    from investment_research.modules.processing.domain import ProcessingState
+    from investment_research.modules.processing.pdf_batch import (
+        PdfBatchResult,
+        PdfBatchResultItem,
+        summarize_batch,
+    )
+
+    app = create_app(ApiSettings(environment="test"))
+    container = Mock()
+    container.settings.provider_monthly_budget_micro_usd = 5000
+    service = container.processing_recovery
+    app.dependency_overrides[get_container] = lambda: container
+    app.dependency_overrides[get_workspace_context] = make_context
+    path = "/api/v1/processing-runs/pdf-batches"
+    item_quote = quote(["Synthetic"]).model_copy(
+        update={"remaining_micro_usd": 5000, "can_submit": True}
+    )
+    preview = summarize_batch((item_quote,))
+    service.preview_pdf_batch.return_value = preview
+    target = dict(
+        document_version_id=str(item_quote.document_version_id),
+        expected_run=str(item_quote.active_run_id),
+    )
+    result = PdfBatchResult(
+        request_id=uuid4(),
+        items=(
+            PdfBatchResultItem(
+                document_version_id=item_quote.document_version_id,
+                processing_run_id=uuid4(),
+                state=ProcessingState.CAPTURED,
+            ),
+        ),
+    )
+    service.queue_pdf_batch.return_value = service.pdf_batch_status.return_value = result
+    payload = dict(
+        items=[target],
+        request_id=str(result.request_id),
+        quote_digest=preview.quote_digest,
+        with_retries_micro_usd=preview.with_retries_micro_usd,
+        confirmed=True,
+    )
+    client = TestClient(app)
+    try:
+        oversized = [
+            dict(document_version_id=str(uuid4()), expected_run=str(uuid4())) for _ in range(21)
+        ]
+        for items in ([], [target, target], oversized):
+            assert client.post(path + "/preview", json={"items": items}).status_code == 422
+        service.preview_pdf_batch.assert_not_called()
+        response = client.post(path + "/preview", json={"items": [target]})
+        assert response.json() == preview.model_dump(mode="json")
+        assert "no-store" in response.headers["cache-control"]
+        for change in (
+            {"confirmed": False},
+            {"confirmed": 1},
+            {"with_retries_micro_usd": 0},
+            {"quote_digest": "invalid"},
+            {"workspace_id": str(uuid4())},
+        ):
+            assert client.post(path, json={**payload, **change}).status_code == 422
+        service.queue_pdf_batch.assert_not_called()
+        response = client.post(path, json=payload)
+        assert response.status_code == 202 and "no-store" in response.headers["cache-control"]
+        assert response.json() == result.model_dump(mode="json")
+        assert service.queue_pdf_batch.call_args.args[1].model_dump(mode="json") == payload
+        status_url = f"{path}/{result.request_id}"
+        status = client.get(status_url)
+        assert status.json() == response.json() and "no-store" in status.headers["cache-control"]
+        service.pdf_batch_status.assert_called_once_with(make_context(), result.request_id)
+        service.pdf_batch_status.side_effect = ProcessingRunUnavailableError
+        assert client.get(status_url).status_code == 404
+        service.queue_pdf_batch.side_effect = ProcessingRunConflictError
+        assert client.post(path, json=payload).status_code == 409
+    finally:
+        client.close()
