@@ -1466,3 +1466,80 @@ test("PDF cost preview only accepts a free read for the requested version and ac
     ApiProtocolError,
   );
 });
+
+test("PDF batch totals, source runs and progress stay bound to the reviewed documents", async () => {
+  const targets = [
+    { document_version_id: VERSION_ID, expected_run: PROCESSING_RUN_ID },
+  ];
+  const item = {
+    document_version_id: VERSION_ID,
+    active_run_id: PROCESSING_RUN_ID,
+    action: "embedding",
+    current_chunks: 2,
+    projected_chunks: 2,
+    can_submit: true,
+    pending_run_id: null,
+    batches: 1,
+    embedding_bytes: 200,
+    preview_config: "report",
+    preview_chunker: "shared",
+    embedding_config_version: "embedding-v1",
+    dense_index_config_version: "dense-v1",
+    single_pass_micro_usd: 4,
+    with_retries_micro_usd: 8,
+    remaining_micro_usd: 10,
+    preview_cost_micro_usd: 0,
+  };
+  const quote = {
+    items: [item],
+    quote_digest: "a".repeat(64),
+    single_pass_micro_usd: 4,
+    with_retries_micro_usd: 8,
+    remaining_micro_usd: 10,
+    can_submit: true,
+  };
+  let reply = quote;
+  let calls = 0;
+  const api = createApiClient(async () => {
+    calls++;
+    return jsonResponse(reply);
+  }).pdfBatches;
+  for (const invalid of [[], [...targets, ...targets]])
+    await assert.rejects(api.preview(invalid), ApiProtocolError);
+  await assert.rejects(
+    api.confirm(targets, { ...quote, with_retries_micro_usd: 1 }, DOCUMENT_ID),
+    ApiProtocolError,
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(await api.preview(targets), quote);
+  for (const changes of [
+    { items: [{ ...item, projected_chunks: 1 }] },
+    { items: [{ ...item, active_run_id: DOCUMENT_ID }] },
+    { single_pass_micro_usd: 3 },
+    { remaining_micro_usd: 5 },
+    { quote_digest: "" },
+  ]) {
+    reply = { ...quote, ...changes };
+    await assert.rejects(api.preview(targets), ApiProtocolError);
+  }
+  const row = {
+    document_version_id: VERSION_ID,
+    processing_run_id: STATEMENT_ID,
+    state: "INDEXING",
+  };
+  const progress = { request_id: DOCUMENT_ID, items: [row] };
+  reply = progress;
+  assert.deepEqual(await api.confirm(targets, quote, DOCUMENT_ID), progress);
+  for (const changes of [
+    { items: [] },
+    { request_id: RESEARCH_REQUEST_ID },
+    { items: [{ ...row, processing_run_id: RESEARCH_REQUEST_ID }] },
+    { items: [{ ...row, document_version_id: DOCUMENT_ID }] },
+  ]) {
+    reply = { ...progress, ...changes };
+    await assert.rejects(
+      api.status(targets, DOCUMENT_ID, progress),
+      ApiProtocolError,
+    );
+  }
+});

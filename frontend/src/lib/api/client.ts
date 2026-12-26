@@ -1,5 +1,6 @@
 import type { components } from "./generated/schema";
 import { conversationApi, type Admission } from "./conversations.ts";
+import { pdfBatches, isPdfQuote } from "./pdf-batches.ts";
 import { secApi } from "./sec.ts";
 export {
   joinPages,
@@ -173,6 +174,7 @@ export function createApiClient(
   return {
     conversations: conversationApi(fetchImplementation),
     sec: secApi(fetchImplementation),
+    pdfBatches: pdfBatches(fetchImplementation),
     async listCompanies(
       query: string,
       cursor?: string,
@@ -587,41 +589,10 @@ export function createApiClient(
       signal?: AbortSignal,
     ): Promise<PdfLayoutPreview> {
       if (!isUuid(versionId) || !isUuid(runId)) throw new ApiProtocolError();
-      const count = (n: unknown): n is number =>
-        typeof n === "number" && Number.isSafeInteger(n) && n >= 0;
       return requestJson(
         fetchImplementation,
         `/api/v1/processing-runs/by-version/${versionId}/pdf-layout-preview?expected_run=${runId}`,
-        (v): v is PdfLayoutPreview =>
-          isRecord(v) &&
-          v.document_version_id === versionId &&
-          v.active_run_id === runId &&
-          v.preview_cost_micro_usd === 0 &&
-          typeof v.can_submit === "boolean" &&
-          (v.pending_run_id === null ||
-            (isUuid(v.pending_run_id) &&
-              v.pending_run_id !== runId &&
-              !v.can_submit)) &&
-          [
-            v.preview_chunker,
-            v.preview_config,
-            v.embedding_config_version,
-          ].every((key) => typeof key === "string" && key.length > 0) &&
-          count(v.current_chunks) &&
-          count(v.projected_chunks) &&
-          v.projected_chunks <= v.current_chunks &&
-          count(v.batches) &&
-          v.batches > 0 &&
-          v.batches <= v.projected_chunks &&
-          count(v.embedding_bytes) &&
-          v.embedding_bytes > 0 &&
-          count(v.single_pass_micro_usd) &&
-          count(v.with_retries_micro_usd) &&
-          v.with_retries_micro_usd >= v.single_pass_micro_usd &&
-          count(v.remaining_micro_usd) &&
-          (!v.can_submit ||
-            (v.with_retries_micro_usd > 0 &&
-              v.remaining_micro_usd >= v.with_retries_micro_usd)),
+        (v): v is PdfLayoutPreview => isPdfQuote(v, versionId, runId),
         { signal },
       );
     },

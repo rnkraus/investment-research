@@ -41,6 +41,7 @@ import { OriginalViewer } from "./original-viewer";
 import { DocumentInfo } from "./document-info";
 import { ScopeDocuments } from "./scope-documents";
 import { ContextChips, type ContextChip } from "./context-chips";
+import { PdfBatchUpdates } from "./pdf-batch-updates";
 import { BulkCompanyEditor } from "./bulk-company-editor";
 import { DocumentCatalogRow } from "./document-catalog-row";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
@@ -633,7 +634,7 @@ export function ArchiveResearch({
                 dispatch({ type: "scope", scope: "SELECTED" });
               }}
               toolbar={(deleteButton) => (
-                <div className="sticky top-0 z-20 grid grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-x-1 bg-surface">
+                <div className="sticky top-0 z-20 grid grid-cols-[minmax(0,1fr)_auto_auto_auto_auto] items-center gap-x-1 bg-surface">
                   <h2
                     id="catalog-heading"
                     className="text-base font-semibold tracking-tight text-ink"
@@ -662,6 +663,17 @@ export function ArchiveResearch({
                       <path d="M20 5v6h-6M20 11a8 8 0 1 0-1.6 6" />
                     </svg>
                   </button>
+                  <PdfBatchUpdates
+                    documents={companyTargets}
+                    disabled={
+                      controlsLocked ||
+                      isLoading ||
+                      loadingMore ||
+                      listFailed ||
+                      !!showNextPage
+                    }
+                    refresh={() => setRefreshCount((current) => current + 1)}
+                  />
                   <BulkCompanyEditor
                     documents={companyTargets}
                     disabled={
