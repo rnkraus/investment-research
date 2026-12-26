@@ -8,7 +8,6 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.research.answer_validation import GenerateValidatedAnswerService
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
-    LUNA_SELECTOR_VERSIONS,
     PreparedGenerationInput,
     ResearchContext,
     ResearchContextFallback,
@@ -18,6 +17,7 @@ from investment_research.modules.research.contracts import (
     ResearchRetrievalResult,
 )
 from investment_research.modules.research.retrieval import RetrieveResearchService
+from investment_research.modules.search.fusion_contracts import LUNA_SELECTOR_VERSIONS
 
 _LEGACY_MODEL_PAIRS = frozenset(
     {

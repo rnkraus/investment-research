@@ -319,6 +319,12 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   production search path end to end before promotion. Assess question
   fulfillment separately from citation support. Require explicit activation
   and a separate migration budget.
+- A.14 Implemented the [report-scoped PDF search experiment](../eval/pdf-shared-ranking.md#a14-report-selection-in-research)
+  behind a disabled process option. Reuse the A.13.9 resolution and ranking
+  rules for both PDF layouts. Synthetic PostgreSQL checks cover the main
+  call, follow-ups, competing titles and eligibility. The rollout stays on hold.
+- A.15 Evaluate direct quarterly release passages for both periods of a
+  cash flow comparison before the next paired answer trial.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**
 - B.1–5 Evaluate local tools and define shared image provenance. Extract PDF

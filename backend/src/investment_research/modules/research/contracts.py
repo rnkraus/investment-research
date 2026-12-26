@@ -56,8 +56,7 @@ from investment_research.modules.search.domain import (
 )
 from investment_research.modules.search.fusion_contracts import (
     DEFAULT_POINTWISE_MIN_SCORE,
-    LUNA_POINTWISE_SELECTORS,
-    LUNA_RERANK_SELECTOR_VERSION,
+    LUNA_SELECTOR_VERSIONS,
 )
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
 
@@ -65,7 +64,7 @@ M1_GENERATED_STATEMENT_LIMIT = 8
 M1_STATEMENT_EVIDENCE_LIMIT = 2
 M1_5_STATEMENT_EVIDENCE_LIMIT = 10
 M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT = 5
-LUNA_SELECTOR_VERSIONS = frozenset({*LUNA_POINTWISE_SELECTORS, LUNA_RERANK_SELECTOR_VERSION})
+
 FinalContextRank = Annotated[int, Field(ge=1, le=MAX_CONTEXT_CHUNKS)]
 
 

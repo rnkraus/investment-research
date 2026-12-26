@@ -137,7 +137,7 @@ def search_lexical_queries(
     scores: dict[UUID, Fraction] = {}
     rankings = [original_hits]
     for terms in additional_queries:
-        query = original.model_copy(update={"normalized_query": terms})
+        query = original.model_copy(update={"normalized_query": terms, "report_question": None})
         rankings.append(tuple(reader.search(context, query)))
     for ranking in rankings:
         for rank, hit in enumerate(ranking, 1):

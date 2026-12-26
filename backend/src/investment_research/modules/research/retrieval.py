@@ -68,6 +68,7 @@ from investment_research.modules.search.contracts import (
     M1SelectionProfile,
     QualifiedDenseHit,
     SelectedRetrievalCandidate,
+    report_selector_version,
 )
 from investment_research.modules.search.domain import (
     LEXICAL_ORDER_SELECTOR_CONFIG_VERSION,
@@ -268,6 +269,7 @@ class RetrieveResearchService:
         luna_reranker: AccountedLunaReranker | None = None,
         expand_text_neighbors: bool = False,
         expand_page_context: bool = False,
+        report_scope: bool = False,
         focus_target: int = 5,
         tracer: OperationTracer | None = None,
         clock: Clock = lambda: datetime.now(UTC),
@@ -289,6 +291,12 @@ class RetrieveResearchService:
         self._search_profile = search_profile
         self._m1_query_retrieval = m1_query_retrieval
         self._query_planner = query_planner
+        self._report_scope = (
+            report_scope
+            and expand_page_context
+            and m1_query_retrieval is not None
+            and isinstance(m1_query_retrieval.selection_profile, RrfSelectionProfile)
+        )
         self._context_selector = ResearchContextSelector(
             focus_target=FocusPolicy((), focus_target).target,
             company_priority=company_priority,
@@ -363,6 +371,8 @@ class RetrieveResearchService:
             candidate_limit=self._search_profile.candidate_limit,
             lexical_strategy=retrieval_input.lexical_strategy,
         )
+        if self._report_scope:
+            query = query.model_copy(update={"report_question": request.search_question})
         if retrieval_input.focus_document_ids:
             query = self._pin_focus(context, query, retrieval_input.focus_document_ids)
         retrieval_run_id = self._identifier_factory()
@@ -633,7 +643,11 @@ class RetrieveResearchService:
                 lexical_config_version=query.lexical_config_version,
                 embedding_config_version=dense_query.embedding_config_version,
                 dense_index_config_version=dense_query.dense_index_config_version,
-                selector_config_version=selection.selector_version,
+                selector_config_version=(
+                    report_selector_version(selection.selector_version)
+                    if self._report_scope
+                    else selection.selector_version
+                ),
                 lexical_candidate_limit=query.candidate_limit,
                 dense_candidate_limit=dense_query.candidate_limit,
                 context_chunk_limit=selection.chunk_limit,

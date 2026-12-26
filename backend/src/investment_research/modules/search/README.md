@@ -75,6 +75,13 @@ The application retains the user's raw question on `ResearchRequest` and `Retrie
 normalization, collapses whitespace, and case-folds text. The normalized value, effective filters,
 lexical configuration version, and bounded candidate limit form `LexicalSearchQuery`.
 
+The internal A.14 research experiment adds a transient, non-serialized
+`report_question` for ticker case and explicit report references. Only
+`ApiCompositionOptions(report_scope=True)` with page-context RRF enables it.
+Archive discovery and planner-generated subqueries keep their ordinary ranking.
+The [experiment contract](../../../../../eval/pdf-shared-ranking.md#a14-report-selection-in-research)
+describes scope limits, merging and the selector version.
+
 ```mermaid
 flowchart LR
     RAW[Raw question<br/>preserved unchanged] --> NORMALIZE[NFKC, whitespace collapse,<br/>and case folding]

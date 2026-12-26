@@ -41,6 +41,7 @@ from investment_research.modules.sec.persistence import SecDocumentSourceRow, Se
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
 from .postgresql import (
+    LexicalStatement,
     PostgresArchiveSearchReader,
     PostgresDenseCandidateQualifier,
     PostgresLexicalSearch,
@@ -124,11 +125,11 @@ class SecLexicalProbe(PostgresLexicalSearch):
             )
         )
 
-    def search(
-        self, context: WorkspaceContext, query: LexicalSearchQuery
+    def _read_lexical(
+        self, context: WorkspaceContext, statement: LexicalStatement
     ) -> tuple[LexicalSearchHit, ...]:
-        """Limit chunks before expanding ranges, all within one PostgreSQL snapshot."""
-        return self._read(self.ranked_statement(context, query), context, LexicalSearchHit)
+        """Validate all member ranges for each ranking before merging candidate IDs."""
+        return self._read(statement, context, LexicalSearchHit)
 
     def _read[Hit: (LexicalSearchHit, QualifiedDenseHit)](
         self,

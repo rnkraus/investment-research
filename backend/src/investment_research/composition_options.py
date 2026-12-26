@@ -17,6 +17,7 @@ class ApiCompositionOptions:
     text_neighbors: bool = True
     page_expansion: bool = True
     company_priority: bool = True
+    report_scope: bool = False
     admit_provider_attempt: Callable[[ProviderOperationAttempt], None] | None = None
     wrap_dense_retriever: Callable[[DenseRetriever], DenseRetriever] | None = None
     observe_provider_completion: (

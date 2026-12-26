@@ -55,6 +55,14 @@ from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     StructureBlockRow,
 )
+from investment_research.modules.research.report_scope import (
+    LOCAL_LIMIT,
+    PROTECTED,
+    Issuer,
+    Report,
+    resolve,
+    supplement,
+)
 from investment_research.modules.search.archive import (
     ARCHIVE_SEARCH_LIMIT,
     ArchiveDocumentHit,
@@ -83,8 +91,12 @@ from investment_research.modules.search.quarter_context import (
     QuarterPassage,
     QuarterReport,
 )
+from investment_research.modules.search.report_source_context import requested_citation_report
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_RADIUS, TextNeighbor
 
+type LexicalStatement = Select[
+    tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]
+]
 TICKER_ADAPTER = TypeAdapter(CompanyTicker)
 WEIGHTED_OR_TERM_LIMIT = 16
 _EXPLICIT_WEBSEARCH_SYNTAX = re.compile(r'"|(?:^|\s)-|\bor\b')
@@ -95,7 +107,7 @@ _ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
 @contextmanager
 def _weighted_or_query_scope(
     session: Session,
-    statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+    statement: LexicalStatement,
 ) -> Iterator[None]:
     """Keep the measured join order local to an unfiltered Weighted OR select."""
     if not statement.get_execution_options().get(_ORDER_WEIGHTED_OR_JOINS):
@@ -139,7 +151,87 @@ class PostgresLexicalSearch:
     ) -> tuple[LexicalSearchHit, ...]:
         """Return bounded hits after all canonical eligibility predicates pass."""
 
-        statement = self.ranked_statement(context, query)
+        statement, terms = self._ranking(context, query)
+        hits = self._read_lexical(context, statement)
+        question = query.report_question
+        if (
+            not terms
+            or len(hits) <= PROTECTED
+            or question is None
+            or requested_citation_report(question) is None
+        ):
+            return hits
+        _, version = resolve(question, self._pdf_reports(context, query), distinguish_calls=True)
+        if version is None:
+            return hits
+        local = self._read_lexical(
+            context, self.build_weighted_or_statement(context, query, terms, report_version=version)
+        )
+        # Retain global scores on overlap. Only lane positions contribute to RRF.
+        by_id = {hit.chunk_id: hit for hit in (*local, *hits)}
+        order = supplement([hit.chunk_id for hit in hits], [hit.chunk_id for hit in local])
+        return tuple(by_id[key] for key in order)
+
+    def _pdf_reports(self, context: WorkspaceContext, query: LexicalSearchQuery) -> list[Report]:
+        """Resolve against all eligible PDFs, including titles outside the lexical top K."""
+        link = DocumentCompanyRow
+        eligible = (
+            self._eligible_chunks(context, query)
+            .where(StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE)
+            .with_only_columns(
+                DocumentVersionRow.id,
+                DocumentVersionRow.title,
+                DocumentVersionRow.document_id,
+                DocumentRow.document_type,
+            )
+            .distinct()
+            .subquery()
+        )
+        rows = self._session.execute(
+            select(
+                eligible.c.id,
+                eligible.c.title,
+                eligible.c.document_type,
+                CompanyRow.id,
+                CompanyRow.normalized_name,
+                CompanyRow.ticker,
+            )
+            .select_from(eligible)
+            .join(
+                link,
+                and_(
+                    link.workspace_id == context.workspace_id,
+                    link.document_id == eligible.c.document_id,
+                    link.review_status == "REVIEWED",
+                ),
+            )
+            .join(
+                CompanyRow,
+                and_(
+                    CompanyRow.workspace_id == link.workspace_id, CompanyRow.id == link.company_id
+                ),
+            )
+            .order_by(eligible.c.id, CompanyRow.id)
+            .limit(QUARTER_REPORT_LIMIT + 1)
+        ).all()
+        # A truncated set could turn an ambiguous issuer or title into a unique match.
+        if len(rows) > QUARTER_REPORT_LIMIT:
+            return []
+        issuers: dict[UUID, list[Issuer]] = defaultdict(list)
+        titles: dict[UUID, tuple[str, DocumentCategory]] = {}
+        for version, title, category, company, name, ticker in rows:
+            if category not in DocumentCategory:
+                return []
+            titles[version] = (title, DocumentCategory(category))
+            issuers[version].append(Issuer(company, name, ticker))
+        return [
+            Report(version, title, category, tuple(issuers[version]))
+            for version, (title, category) in titles.items()
+        ]
+
+    def _read_lexical(
+        self, context: WorkspaceContext, statement: LexicalStatement
+    ) -> tuple[LexicalSearchHit, ...]:
         with _weighted_or_query_scope(self._session, statement):
             rows = self._session.execute(statement).tuples().all()
         return tuple(
@@ -167,8 +259,13 @@ class PostgresLexicalSearch:
 
     def ranked_statement(
         self, context: WorkspaceContext, query: LexicalSearchQuery
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+    ) -> LexicalStatement:
         """Build the selected lexical ranking for both research and archive discovery."""
+        return self._ranking(context, query)[0]
+
+    def _ranking(
+        self, context: WorkspaceContext, query: LexicalSearchQuery
+    ) -> tuple[LexicalStatement, tuple[str, ...]]:
         strategy = query.lexical_strategy or self._strategy
         if strategy != "websearch" and _EXPLICIT_WEBSEARCH_SYNTAX.search(query.normalized_query):
             strategy = "websearch"
@@ -182,8 +279,8 @@ class PostgresLexicalSearch:
                 or ()
             )
             if 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT:
-                return self.build_weighted_or_statement(context, query, terms)
-        return self.build_statement(context, query, use_disjunction=strategy == "plain_or")
+                return self.build_weighted_or_statement(context, query, terms), terms
+        return self.build_statement(context, query, use_disjunction=strategy == "plain_or"), ()
 
     @classmethod
     def build_statement(
@@ -192,7 +289,7 @@ class PostgresLexicalSearch:
         query: LexicalSearchQuery,
         *,
         use_disjunction: bool = False,
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+    ) -> LexicalStatement:
         """Build one query that filters canonical state before ranking and limiting."""
 
         if use_disjunction:
@@ -213,8 +310,13 @@ class PostgresLexicalSearch:
 
     @classmethod
     def build_weighted_or_statement(
-        cls, context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+        cls,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        terms: tuple[str, ...],
+        *,
+        report_version: UUID | None = None,
+    ) -> LexicalStatement:
         """Rank partial chunk matches with IDF from the same eligible scope."""
         if not 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT or len(set(terms)) != len(terms):
             raise ValueError("weighted OR requires bounded distinct lexemes")
@@ -227,6 +329,13 @@ class PostgresLexicalSearch:
             for term in terms
         )
         eligible = cls._eligible_chunks(context, query)
+        limit = query.candidate_limit
+        if report_version is not None:
+            eligible = eligible.where(
+                DocumentVersionRow.id == report_version,
+                StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+            )
+            limit = min(limit, LOCAL_LIMIT)
         # Reuse the same eligible matches for frequencies and ranking, without materializing text.
         scoped_matches = (
             eligible.with_only_columns(
@@ -261,7 +370,7 @@ class PostgresLexicalSearch:
             .select_from(scoped_matches.join(frequencies, true()))
             .where(or_(*matches))
             .order_by(raw_score.desc(), scoped_matches.c.chunk_id.asc())
-            .limit(query.candidate_limit)
+            .limit(limit)
             .subquery()
         )
         statement = (
@@ -785,7 +894,7 @@ class PostgresArchiveSearchReader:
     @staticmethod
     def _read_candidates[Hit: LexicalSearchHit | QualifiedDenseHit](
         session: Session,
-        statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+        statement: LexicalStatement,
         hit_type: type[Hit],
     ) -> tuple[ArchiveSearchCandidate[Hit], ...]:
         """Attach original metadata to either canonical lane in the same database query."""

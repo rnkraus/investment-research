@@ -204,8 +204,10 @@ def test_decomposition_fuses_keyword_hits_under_the_same_scope_and_limit() -> No
         candidate_limit=1,
     )
 
+    query = query.model_copy(update={"report_question": "How did sales and profitability develop?"})
     assert search_lexical_queries(reader, make_context(), query, ("sales", "margin")) == (repeated,)
     searches = [call.args[1] for call in reader.search.call_args_list]
+    assert [item.report_question for item in searches] == [query.report_question, None, None]
     assert [item.normalized_query for item in searches] == [
         query.normalized_query,
         "sales",
@@ -351,6 +353,7 @@ def make_service(
     sleeper: Mock | None = None,
     provider_operation_executor: Mock | None = None,
     selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile | None = None,
+    report_scope: bool = False,
     lexical_limit: int = 10,
     dense_limit: int = 10,
     reranking: AccountedRerankingService | None = None,
@@ -399,6 +402,7 @@ def make_service(
         ),
         clock=clock_values.__next__,
         identifier_factory=identifier_values.__next__,
+        report_scope=report_scope,
         expand_text_neighbors=expand_text_neighbors,
         expand_page_context=expand_page_context,
         company_priority=company_priority,
@@ -2055,8 +2059,9 @@ def test_luna_preparation_rejects_a_non_rrf_profile_without_assert() -> None:
 
 @pytest.mark.parametrize("valid", [True, False])
 @pytest.mark.parametrize("minimum", [None, 0, 2, 3])
+@pytest.mark.parametrize("report_scope", [False, True])
 def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
-    valid: bool, minimum: int | None
+    valid: bool, minimum: int | None, report_scope: bool
 ) -> None:
     lexical = tuple(
         make_lexical_hit().model_copy(update={"chunk_id": UUID(int=500 + i)}) for i in range(20)
@@ -2090,6 +2095,7 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
         selection_profile=RrfSelectionProfile(context_chunk_limit=2),
         expand_page_context=True,
         luna_reranker=reranker,
+        report_scope=report_scope,
         identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=1500 + i) for i in range(40))),
     )
     result = service.retrieve(
@@ -2117,9 +2123,10 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
         if cutoff
         else "m1-5-rrf-page-luna-pointwise-v1"
     )
-    assert result.retrieval_run.selector_config_version == (
-        version if valid else PAGE_SELECTOR_VERSION
-    )
+    expected_version = version if valid else PAGE_SELECTOR_VERSION
+    if report_scope:
+        expected_version += ":pdf-report-v1"
+    assert result.retrieval_run.selector_config_version == expected_version
 
 
 def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranker() -> None:
@@ -2186,3 +2193,25 @@ def test_incognito_dual_lane_redacts_before_and_after_provider_calls() -> None:
     stored = uow.research_mock.add_request.call_args.args[1]
     run = uow.retrieval_mock.add_result.call_args.args[1]
     assert stored.question == run.query_text == run.normalized_query == "[incognito]"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_report_scope_is_internal_versioned_and_keeps_original_case(enabled: bool) -> None:
+    uow = RecordingUnitOfWork(lexical_hits=())
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        report_scope=enabled,
+    )
+    question = "What did CDRI discuss in its Q2 2025 earnings call?"
+    result = service.retrieve(make_context(), ResearchRetrievalInput(question=question))
+    query = uow.lexical_search_mock.search.call_args.args[1]
+    assert query.report_question == (question if enabled else None)
+    assert "report_question" not in query.model_dump()
+    assert result.retrieval_run.selector_config_version == (
+        PAGE_SELECTOR_VERSION + (":pdf-report-v1" if enabled else "")
+    )

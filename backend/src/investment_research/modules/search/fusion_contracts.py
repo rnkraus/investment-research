@@ -12,6 +12,7 @@ from investment_research.modules.search.contracts import (
     ImmutableSearchContract,
     LexicalSearchHit,
     QualifiedDenseHit,
+    report_selector_version,
 )
 from investment_research.modules.search.domain import RetrievalOrigin
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
@@ -28,6 +29,10 @@ LUNA_POINTWISE_SELECTORS: Final = (
     "m1-5-rrf-page-luna-pointwise-min3-v2",
 )
 LUNA_POINTWISE_SELECTOR_VERSION: Final = LUNA_POINTWISE_SELECTORS[DEFAULT_POINTWISE_MIN_SCORE]
+CURRENT_LUNA_SELECTORS = frozenset({LUNA_RERANK_SELECTOR_VERSION, *LUNA_POINTWISE_SELECTORS})
+LUNA_SELECTOR_VERSIONS = CURRENT_LUNA_SELECTORS | frozenset(
+    report_selector_version(version) for version in CURRENT_LUNA_SELECTORS
+)
 LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
     {
         "m1-5-rrf-page-luna-v1",
@@ -52,8 +57,7 @@ LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-page-luna-v20",
         "m1-5-rrf-page-luna-v21",
         "m1-5-rrf-page-luna-v22",
-        LUNA_RERANK_SELECTOR_VERSION,
-        *LUNA_POINTWISE_SELECTORS,
+        *LUNA_SELECTOR_VERSIONS,
     }
 )
 COMPANY_PAGE_RRF_SELECTOR_VERSION: Final = "m1-5-rrf-page-company-priority-v21"
@@ -80,6 +84,7 @@ COMPANY_PAGE_RRF_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-page-company-priority-v19",
         "m1-5-rrf-page-company-priority-v20",
         COMPANY_PAGE_RRF_SELECTOR_VERSION,
+        report_selector_version(COMPANY_PAGE_RRF_SELECTOR_VERSION),
     }
 )
 COMPANY_RRF_RANK_BONUS: Final = 2

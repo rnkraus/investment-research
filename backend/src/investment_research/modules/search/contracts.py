@@ -19,6 +19,7 @@ from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.search.domain import (
     ConfigurationVersion,
     NormalizedQuery,
+    QueryText,
     RetrievalFilters,
     RetrievalOrigin,
 )
@@ -71,6 +72,13 @@ class LexicalSearchQuery(ImmutableSearchContract):
     lexical_config_version: ConfigurationVersion
     candidate_limit: int = Field(ge=1, le=100)
     lexical_strategy: LexicalSearchStrategy | None = None
+
+    # Internal only. Company lookup needs the original ticker capitalization.
+    report_question: QueryText | None = Field(default=None, exclude=True, repr=False)
+
+
+def report_selector_version(base: str) -> str:
+    return f"{base}:pdf-report-v1"
 
 
 class LexicalSearchHit(ImmutableSearchContract):

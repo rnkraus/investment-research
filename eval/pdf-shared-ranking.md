@@ -1028,3 +1028,37 @@ flag and costs refer to A.13.4. This command makes no provider calls.
 3. Keep the [source and recovery checks](#source-and-recovery-checks) in
    force. Separate approval is required for live evaluation, activation
    and a budget for replacing existing PDFs.
+
+### A.14 Report selection in research
+
+The process-local `ApiCompositionOptions(report_scope=True)` experiment
+uses the same issuer, title and merge functions as A.13.9. It defaults
+to off. There is no HTTP switch, change to archive discovery, reindexing
+or new provider request. Use the same option on both sides of a future
+paired comparison.
+
+For page-context RRF, preserve ticker case on the original effective question.
+Skip generated subqueries. Apply the supplement only to Weighted OR with
+valid terms, an explicit dated quarterly reference and more than four
+global hits. Explicit web syntax and the existing term limit keep their
+ordinary fallback. Read PDF metadata across the eligible scope, including
+versions absent from the global top hits. Require one reviewed issuer and
+one single-issuer report. For an explicit earnings call, distinguish follow-ups
+and require a clear main call title. Keep global results on ambiguity or
+if more than 256 reviewed PDF links would have to be considered.
+
+Reapply workspace, active version, processing, document, company, attribution
+and date eligibility before computing frequencies within the selected PDF.
+Keep the first four global hits, insert up to eight local hits and refill in
+global order. Deduplicate by chunk ID and retain the original count. Overlaps
+keep their global raw score. Fusion uses ranks. The mixed reader validates
+chunk membership for both reads. Each focus scope and post-reranking check
+repeats resolution within its own eligible documents. The recorded selector
+suffix `:pdf-report-v1` identifies the enabled policy including fallback runs.
+The dense lane, RRF weights, grade threshold and evidence rules stay fixed.
+
+In the synthetic PostgreSQL fixture six follow-up hits fill the global
+limit. Both readers recover the main call at rank five. An excluded main
+call, duplicate qualifying title or incomplete catalog leaves the scoped
+control unchanged. These checks cover candidate selection. The A.13.12
+answer and rollout gates remain open.

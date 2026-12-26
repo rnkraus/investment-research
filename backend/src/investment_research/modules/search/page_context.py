@@ -12,6 +12,7 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
+    report_selector_version,
 )
 from investment_research.modules.search.domain import RetrievalOrigin
 from investment_research.modules.search.observation_dates import (
@@ -43,6 +44,7 @@ PAGE_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-k60-page-context-v19",
         "m1-5-rrf-k60-page-context-v20",
         PAGE_SELECTOR_VERSION,
+        report_selector_version(PAGE_SELECTOR_VERSION),
     }
 )
 PAGE_CONTEXT_SLOTS = 4

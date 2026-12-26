@@ -818,6 +818,7 @@ def _assemble_api_container(
         company_priority=company_reader if options.company_priority else None,
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
         expand_page_context=citable_units_enabled and options.page_expansion,
+        report_scope=options.report_scope,
         tracer=operation_tracer,
     )
     answers = build_answer_services(
