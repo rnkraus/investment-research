@@ -289,7 +289,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - A.13 [PDF-only acceptance](../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance).
   Retrieval improved with pasted text held fixed. Replacement, retained
   citations and recovery passed with simulated providers. Keep activation
-  blocked pending paired answer validation on the actual joined candidates.
+  blocked after the paired Luna check. Resolve the 2A34 regression in
+  table attribution and review the remaining answer risks before promotion.
   Require explicit activation and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**

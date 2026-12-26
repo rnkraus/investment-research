@@ -72,6 +72,10 @@ def test_product_budget_blocks_retries_other_models_and_overspend() -> None:
     ]:
         with pytest.raises(ValueError):
             budget.admit(invalid)
+    budget.limit = 149
+    with pytest.raises(ValueError):
+        budget.admit(attempt)
+    budget.limit = probe.LIMIT
     budget.admit(attempt)
     with pytest.raises(ValueError):
         budget.admit(attempt)

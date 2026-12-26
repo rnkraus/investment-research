@@ -21,7 +21,7 @@ from scripts import compare_pdf_dense as dense
 from scripts import pdf_answer_probe as probe
 from scripts import pdf_hybrid_replay as replay
 from scripts.compare_pdf_chunking import candidates
-from scripts.compare_pdf_hybrid import check_destination, check_snapshot
+from scripts.compare_pdf_hybrid import check_destination, check_snapshot, preview_candidates
 from scripts.pdf_comparison_corpus import SCOPE, cohort, fingerprint, paired_cohort, read_archive
 
 CACHE = replay.ROOT / "local-docs" / "pdf-pointwise-a96" / "rankings.json"
@@ -92,9 +92,9 @@ def arm(
     return probe.Arm(key=key, question=question, refs=refs, pool=pool)
 
 
-def prepare(*, pointwise: bool = False) -> probe.Trial:
-    data = replay.load(replay.CACHE)
-    check_snapshot(data)
+def prepare(*, pointwise: bool = False, pdf_only: bool = False) -> probe.Trial:
+    data = replay.load(replay.PDF_CACHE if pdf_only else replay.CACHE)
+    check_snapshot(data, pdf_only=pdf_only)
     versions, questions = cohort()
     if (
         hashlib.sha256("".join(q.case.model_dump_json() for q in questions).encode()).hexdigest()
@@ -107,8 +107,12 @@ def prepare(*, pointwise: bool = False) -> probe.Trial:
     prompts = {q.key: q.case.question for q in questions}
     arms: list[probe.Arm] = []
     for preview, layout in ((False, data.baseline), (True, data.preview)):
-        chunks = [c for doc in docs for c in candidates(doc, preview)]
-        if len(chunks) != (3050 if preview else 10957):
+        chunks = (
+            preview_candidates(docs, pdf_only=pdf_only)
+            if preview
+            else [c for doc in docs for c in candidates(doc, False)]
+        )
+        if len(chunks) != ((3080 if pdf_only else 3050) if preview else 10957):
             raise ValueError("layout drift")
         arms.extend(
             arm(layout, chunks, key, prompts[key], pointwise=pointwise) for key in probe.KEYS

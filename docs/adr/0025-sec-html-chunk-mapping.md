@@ -274,5 +274,5 @@ numeric quote. Page units and transcript context remain supporting metadata.
 A citation still resolves to an exact span in one original block.
 
 The [acceptance comparison](../../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance)
-keeps the existing profile active. Require a paired answer check using the
-actual joined candidates and separate owner authorization before activation.
+keeps the existing profile active. Resolve regressions from the paired
+answer check and obtain separate owner authorization before activation.

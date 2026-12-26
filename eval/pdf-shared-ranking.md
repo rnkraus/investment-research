@@ -368,9 +368,8 @@ This run does not establish a causal accuracy improvement.
 
 ## A.13 — PDF-only acceptance
 
-**Decision — hold activation.** The retrieval result supports the PDF
-layout. The earlier answer trials expanded candidates back into separate
-blocks. They cannot establish answer quality with the joined context.
+**Decision — hold activation.** Retrieval improved. The paired answer
+check identified a new failure on 2A34 involving evidence from two tables.
 
 ### Retrieval
 
@@ -425,13 +424,58 @@ revokes both generations on deletion. Repeated purge reuses its receipt.
 Existing recovery checks exercise failed indexing with the prior search
 still active and independent progress across selected PDFs.
 
+### A.13 paired answers on joined candidates
+
+Use the A.13 ranks for the same twelve questions, alternating which layout
+runs first. Luna grades the fused pool pointwise with a minimum score of 1.
+Keep the selected PDF members together through the production catalog,
+answer generation and batch validation. The replay uses the existing first
+chunk as a temporary database key, rechecks the original members, their
+order, version, run, page and digest, and binds them to the joined text
+in memory. The first chunk alone cannot certify later quotes. Temporary
+retrieval and answer transactions roll back. Only technical accounting
+persists in PostgreSQL. The active index stays unchanged.
+
+The one approved run used 50 ranking calls and 44 answer and support calls.
+Ranking cost 52,914 micro-USD. Total Luna cost was 76,646 micro-USD within
+the separate 1,040,000 micro-USD ceiling. Keep the owner-only review file
+private. Use the local summary command for an offline audit.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_packed --summary)
+```
+
+| Twelve diagnostic questions | Existing | PDF replacement |
+| --- | ---: | ---: |
+| Target markers in final context | 13/21 | 18/21 |
+| Questions with validated claims | 9/12 | 10/12 |
+| Statements passing validation | 15/17 | 20/22 |
+| Exact proposed quotes within one member | 36/36 | 47/47 |
+| Median generation and validation time (ms) | 1,877.5 | 1,978 |
+
+Exactness checks include rejected proposals. The marker check measures
+each member separately. Neither proves which column a number belongs to.
+These questions are a repeated diagnostic sample. Grades and answers can
+vary between calls. Do not infer general accuracy from one extra answer.
+
+- 2A34 regressed. The existing answer used the earnings release. The
+  replacement proposed the expected GAAP figures but cited rows on page 6
+  together with a Non-GAAP header on page 1. Both claims failed validation.
+- 2A29 gained an accepted answer with the expected amounts and direction.
+  The chart labels remain ambiguous. Check the original chart before
+  treating this as an independently verified improvement.
+- 2A54 gained an accepted answer. The baseline validator incorrectly
+  rejected the difference between 925.3 and 652.2 million. Both proposals
+  gave the correct decrease of 273.1 million.
+- 1A97 again passed validation with adjusted margins in the baseline.
+  The replacement used the expected reported margins.
+- 2A70 had zero sources after report filtering on both sides. Inspect
+  matching before generation. No answer provider was called for this pair.
+
 ### Remaining decision
 
-The A.9.8 review found the expected core figures in nine existing and ten
-preview answers out of twelve. In the preview, 2A29 remained unresolved
-and both layouts lacked usable context for 2A70. Recheck these cases and
-the reported versus adjusted figures in 1A97 with the actual joined catalog.
-Before activation, compare both layouts with the same production reranker,
-minimum score, prompts and evidence checks. Review numerical correctness,
-abstentions, unsupported claims and individual regressions. A further
-paid test, activation and migration each require separate approval.
+Keep the existing profile. Investigate table attribution on 2A34 first.
+Test that period, unit and metric belong together before accepting a table
+claim. Preserve narrative evidence where available. Recheck chart ambiguity,
+numeric validation and the empty report selection separately. Require
+another explicit authorization for paid tests, activation or migration.

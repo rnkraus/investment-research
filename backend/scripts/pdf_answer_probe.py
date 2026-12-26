@@ -448,7 +448,7 @@ class Experiment:
                 raise ValueError("duplicate")
             if live:
                 # The deterministic primary key also serializes simultaneous starts.
-                label = f"A.9 {self.version} (technical accounting only)"
+                label = f"{self.version} (technical accounting only)"
                 SqlAlchemyResearchRepository(db).add_request(
                     ctx,
                     ResearchRequest(
@@ -525,7 +525,7 @@ class Experiment:
         self.booked += PRICE.cost_for(usage)
         return parsed
 
-    def rerank(self, arm: Arm) -> Arm:
+    def rank_positions(self, arm: Arm, *, minimum_score: int) -> tuple[list[int], list[int], int]:
         self.stage = "reranking"
         start = perf_counter()
         pool = pool_for(self.app, self.context.workspace_id, arm)
@@ -560,14 +560,21 @@ class Experiment:
             pool,
             chunk_limit=M1_CONTEXT_CHUNK_LIMIT,
             character_limit=M1_CONTEXT_CHARACTER_LIMIT,
+            minimum_score=minimum_score,
         )
-        if not selection or len(grades) != len(pool):
+        if selection is None or len(grades) != len(pool):
             raise ValueError("incomplete ranking")
         positions = {c.chunk_id: i for i, c in enumerate(pool)}
-        selected, retained = selected_arm(arm, [positions[c.chunk_id] for c in selection])
-        self.rankings.append(
-            Ranking(grades=grades, kept=retained, elapsed_ms=round((perf_counter() - start) * 1000))
+        return (
+            [positions[c.chunk_id] for c in selection],
+            grades,
+            round((perf_counter() - start) * 1000),
         )
+
+    def rerank(self, arm: Arm) -> Arm:
+        order, grades, elapsed = self.rank_positions(arm, minimum_score=0)
+        selected, retained = selected_arm(arm, order)
+        self.rankings.append(Ranking(grades=grades, kept=retained, elapsed_ms=elapsed))
         return selected
 
     def one(self, arm: Arm, preview: bool) -> Score:

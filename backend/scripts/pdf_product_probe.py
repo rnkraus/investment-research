@@ -149,6 +149,7 @@ class Budget:
     """Additional cap on the ordinary application ledger, including outstanding reservations."""
 
     def __init__(self, owner: UUID) -> None:
+        self.limit = LIMIT
         self.owner = owner
         self.calls = self.cost = self.pending = 0
         self.next: ProviderOperationKind | None = ProviderOperationKind.ANSWER_GENERATION
@@ -162,7 +163,7 @@ class Budget:
         if (
             self.pending
             or self.calls >= 48
-            or self.cost + amount > LIMIT
+            or self.cost + amount > self.limit
             or amount <= 0
             or attempt.provider != "openai"
             or attempt.model != MODEL
@@ -354,14 +355,18 @@ class Replay:
             finally:
                 db.rollback()
 
+    def reader(self, db: Session, *, validation: bool) -> PostgresCanonicalEvidenceSourceReader:
+        return PostgresCanonicalEvidenceSourceReader(
+            db,
+            include_transcript_context=True,
+            include_pdf_table_units=True,
+            include_document_attribution=validation,
+        )
+
     @contextmanager
     def catalog(self) -> Iterator[SqlAlchemyCitableSourceRepositories]:
         with self.temporary() as db:
-            yield SqlAlchemyCitableSourceRepositories(
-                PostgresCanonicalEvidenceSourceReader(
-                    db, include_transcript_context=True, include_pdf_table_units=True
-                )
-            )
+            yield SqlAlchemyCitableSourceRepositories(self.reader(db, validation=False))
 
     @contextmanager
     def validation(self) -> Iterator[SqlAlchemyAnswerValidationRepositories]:
@@ -369,7 +374,7 @@ class Replay:
             yield SqlAlchemyAnswerValidationRepositories(
                 SqlAlchemyResearchRepository(db),
                 SqlAlchemyEvidenceRepository(db),
-                PostgresCanonicalEvidenceSourceReader(db, include_document_attribution=True),
+                self.reader(db, validation=True),
                 db,
             )
 
@@ -447,11 +452,14 @@ class Replay:
                 )
         self.live = start
 
+    def select_sources(self, case: Case) -> list[CanonicalCandidateSource]:
+        return sources(self.app, self.ctx, case)
+
     def prepare(
         self, svc: GenerateValidatedAnswerService, case: Case
     ) -> tuple[CitableAnswerGenerationInput, str, int]:
         self.stage = "snapshot"
-        selected = sources(self.app, self.ctx, case)
+        selected = self.select_sources(case)
         self.current = retrieval(self.ctx, self.owner, case, selected, version=self.trial.version)
         self.stage = "catalog"
         data = svc.prepare_generation_input(self.ctx, self.current)
