@@ -38,6 +38,24 @@ def test_resolve_main_call_only_for_explicit_request(suffix: str) -> None:
     )
 
 
+@pytest.mark.parametrize("event", ["Investor Day", "Results Video", ""])
+def test_remaining_transcript_does_not_establish_an_earnings_call(event: str) -> None:
+    follow = replace(CALL, version=uuid4(), title="Cedar Q2 2025 Follow-up Call Transcript")
+    other = replace(CALL, title=f"Cedar Q2 2025 {event} Transcript")
+    assert reports.resolve(ASK, [follow, other]) == ("ambiguous_report", None)
+    for catalog in ([other], [follow, other]):
+        assert reports.resolve(ASK, catalog, distinguish_calls=True)[1] is None
+
+
+def test_explicit_earnings_conference_call_with_filename_separators() -> None:
+    main = replace(CALL, title="Cedar_Q2_2025_Earnings-Conference-Call_Transcript")
+    follow = replace(CALL, version=uuid4(), title="Cedar Q2 2025 Follow-up Call Transcript")
+    assert reports.resolve(ASK, [main, follow], distinguish_calls=True) == (
+        "resolved",
+        main.version,
+    )
+
+
 def test_wrong_year_other_company_or_duplicate_cannot_supply_a_missing_main_call() -> None:
     other = reports.Issuer(uuid4(), "beech systems", "BCH")
     competing = [

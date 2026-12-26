@@ -19,7 +19,7 @@ from scripts.pdf_product_probe import Hit
 
 KEY = "2A70"
 ARMS = ("baseline", "preview")
-POLICY = "pdf-report-calls-a139-v1"
+POLICY = "pdf-report-calls-a139-v2"
 REPORT = reports.REPORT.with_name("call-pools-a139.json")
 
 

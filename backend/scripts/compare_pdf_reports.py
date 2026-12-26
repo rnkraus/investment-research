@@ -34,6 +34,7 @@ PROTECTED = 4
 LOCAL_LIMIT = 8
 WEIGHTS = ranks.VARIANTS["postgres+dense"]
 _FOLLOW_UP = re.compile(r"\bfollow[\s_\-\u2010-\u2015]*up\b", re.I)
+_EARNINGS_CALL = re.compile(r"\bearnings\s+(?:conference\s+)?call\b", re.I)
 
 
 @dataclass(frozen=True)
@@ -118,6 +119,12 @@ def resolve(
         if _FOLLOW_UP.search(question.replace("_", " ")):
             return "ambiguous_report", None
         eligible = [r for r in eligible if not _FOLLOW_UP.search(r.title.replace("_", " "))]
+        # A transcript alone does not identify the event. Never use this
+        # positive check to break a tie between remaining transcripts.
+        if len(eligible) == 1:
+            title = re.sub(r"[_\-\u2010-\u2015]+", " ", eligible[0].title)
+            if not _EARNINGS_CALL.search(title):
+                return "ambiguous_report", None
     if len(eligible) != 1 or len(eligible[0].issuers) != 1:
         return "ambiguous_report" if eligible else "missing_report", None
     return "resolved", eligible[0].version

@@ -765,7 +765,10 @@ and refuses to overwrite the previous recording.
 
 Keep the A.13.8 full comparison as the control. For explicit earnings
 call requests, exclude titles marked as follow-ups before testing for a
-single eligible report. Leave unresolved references on the global path.
+single eligible report. In the A.13.9 v2 experiment the remaining title
+must identify an earnings call or earnings conference call. A synthetic
+test showed that a lone investor day, results video or generic transcript
+could otherwise be selected. Keep ties and unclear titles on the global path.
 Do not infer the original call from a question that also mentions a
 follow-up. Do not select by evaluation alias, expected page or answer.
 
