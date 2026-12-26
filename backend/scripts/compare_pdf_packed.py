@@ -122,6 +122,10 @@ def overview(rows: list[dict[str, Any]]) -> dict[str, object]:
 
 def run_probe(payload: bytes, mode: str, destination: Path) -> list[dict[str, Any]]:
     root = replay.ROOT
+    module = {
+        "call-live": "scripts.pdf_call_probe",
+        "stability-live": "scripts.pdf_stability_probe",
+    }.get(mode, "scripts.pdf_packed_probe")
     # Run the checkout in a disposable process. The application and its active index stay unchanged.
     command = [
         "docker",
@@ -150,11 +154,11 @@ def run_probe(payload: bytes, mode: str, destination: Path) -> list[dict[str, An
         "-B",
         "-u",
         "-m",
-        "scripts.pdf_stability_probe" if mode == "stability-live" else "scripts.pdf_packed_probe",
+        module,
         mode,
     ]
     proc = subprocess.run(command, cwd=root, input=payload, capture_output=True, timeout=3600)
-    if mode in ("live", "answers-live", "stability-live") and proc.stdout:
+    if mode in ("live", "answers-live", "stability-live", "call-live") and proc.stdout:
         with os.fdopen(
             os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb"
         ) as stream:

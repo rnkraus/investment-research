@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
 from traceback import extract_tb
-from uuid import NAMESPACE_URL, uuid5
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import TypeAdapter
 
@@ -126,6 +126,59 @@ def plan(app: ApiContainer, ctx: WorkspaceContext, pools: dict[str, Pool]) -> li
     return originals + controls
 
 
+def score_condition(
+    app: ApiContainer,
+    ctx: WorkspaceContext,
+    owner: UUID,
+    adapter: OpenAILunaReranker,
+    condition: Condition,
+    calls: int,
+    bound: int,
+) -> tuple[list[int], list[int], int]:
+    """Grade exactly the planned groups and retain the product's selection order."""
+    executor = app.provider_operation_executor
+    if (
+        not executor
+        or len(condition.payloads) > calls
+        or sum(ranking.grade_bound(p) for p, _ in condition.payloads) > bound
+    ):
+        raise ValueError("unplanned call")
+    positions = {c.chunk_id: i for i, c in enumerate(condition.items)}
+    if len(positions) != len(condition.items):
+        raise ValueError("duplicate candidate")
+    grades: list[int] = []
+    pending = iter(condition.payloads)
+    spent = attempts = 0
+
+    def grade(body: str, count: int) -> PointwiseGrades:
+        nonlocal attempts, spent
+        limit = ranking.grade_bound(body)
+        if next(pending, None) != (body, count) or attempts >= calls or spent + limit > bound:
+            raise ValueError("unplanned call")
+        attempts += 1
+        result = adapter.grade(body, count)
+        cost = ranking.PRICE.cost_for(result.usage)
+        if not 0 <= cost <= limit:
+            raise ValueError("usage")
+        spent += cost
+        grades.extend(result.scores)
+        return result
+
+    ranker = AccountedLunaReranker(adapter, executor, ranking.MODEL.value, ranking.PRICE, grade)
+    selected = ranker.pointwise(
+        ctx,
+        owner,
+        condition.question,
+        condition.items,
+        chunk_limit=M1_CONTEXT_CHUNK_LIMIT,
+        character_limit=M1_CONTEXT_CHARACTER_LIMIT,
+        minimum_score=1,
+    )
+    if selected is None or len(grades) != len(condition.items) or next(pending, None):
+        raise ValueError("incomplete")
+    return grades, [positions[c.chunk_id] for c in selected], spent
+
+
 def run(app: ApiContainer, raw: bytes) -> None:
     pools = verify(raw)
     ctx = app.identity_context_provider.resolve()
@@ -162,43 +215,19 @@ def run(app: ApiContainer, raw: bytes) -> None:
     spent = attempts = 0
 
     def run_condition(condition: Condition, turn: int) -> None:
-        grades: list[int] = []
-        pending = iter(condition.payloads)
-        before = spent
-
-        def grade(body: str, count: int) -> PointwiseGrades:
-            nonlocal attempts, spent
-            limit = ranking.grade_bound(body)
-            if next(pending, None) != (body, count) or attempts >= calls or spent + limit > bound:
-                raise ValueError("unplanned call")
-            attempts += 1
-            result = adapter.grade(body, count)
-            cost = ranking.PRICE.cost_for(result.usage)
-            if not 0 <= cost <= limit:
-                raise ValueError("usage")
-            spent += cost
-            grades.extend(result.scores)
-            return result
-
-        ranker = AccountedLunaReranker(adapter, executor, ranking.MODEL.value, ranking.PRICE, grade)
-        selected = ranker.pointwise(
-            ctx,
-            owner,
-            condition.question,
-            condition.items,
-            chunk_limit=M1_CONTEXT_CHUNK_LIMIT,
-            character_limit=M1_CONTEXT_CHARACTER_LIMIT,
-            minimum_score=1,
+        nonlocal attempts, spent
+        grades, _, cost = score_condition(
+            app, ctx, owner, adapter, condition, calls - attempts, bound - spent
         )
-        if selected is None or len(grades) != len(condition.items) or next(pending, None):
-            raise ValueError("incomplete")
+        spent += cost
+        attempts += len(condition.payloads)
         product.emit(
             dict(
                 status="grades",
                 turn=turn,
                 name=condition.name,
                 scores=grades,
-                cost=spent - before,
+                cost=cost,
             )
         )
 

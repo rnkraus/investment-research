@@ -760,3 +760,32 @@ and refuses to overwrite the previous recording.
 ```sh
 (cd backend && .venv/bin/python -m scripts.compare_pdf_reports)
 ```
+
+### A.13.9 Earnings call selection and citation checks
+
+Keep the A.13.8 full comparison as the control. For explicit earnings
+call requests, exclude titles marked as follow-ups before testing for a
+single eligible report. Leave unresolved references on the global path.
+Do not infer the original call from a question that also mentions a
+follow-up. Do not select by evaluation alias, expected page or answer.
+
+Synthetic checks cover six title spellings, ambiguous main transcripts,
+multiple issuers, a missing main call, a different year and generic call
+requests. The offline replay compares all decisions to the original
+resolver and checks unchanged cases against the prior ranking report.
+Count other call requests separately from the known 2A70 example.
+Preserve only the two revised 2A70 pools as ordered block identifiers,
+source metadata and text digests. The ordinary question set supplies
+the question at replay time.
+
+The paired test uses the same pointwise minimum grade 1 for both layouts.
+Check the source again before grading and verify the exact selected
+members against the generation context. Report the target's fusion rank,
+grade, selection rank, context membership and citations attached to
+accepted statements separately. A citation on the right page can still
+point to a different passage. Review the content of both answers against
+the source before drawing conclusions about coverage.
+
+The local archive comparison and the live question pair each require
+separate approval. Only the latter uses providers. Keep both reports
+private and Git-ignored. Neither path activates a new search profile.

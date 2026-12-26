@@ -299,8 +299,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   The [A.13.8 offline comparison](../eval/pdf-shared-ranking.md#a138-report-scoped-retrieval)
   gained one replacement target in the top ten. A separate distinction between
   earnings calls and follow-up calls recovered 2A70 at fusion rank 11.
-  Check that distinction on independent examples and verify selection
-  through reranking before adoption. Review chart alignment on 2A29 and
+  [A.13.9](../eval/pdf-shared-ranking.md#a139-earnings-call-selection-and-citation-checks)
+  tests that distinction on separate cases and follows the passage
+  through reranking and citation checks before adoption. Review chart alignment on 2A29 and
   reported versus adjusted margins on 1A97 before treating validation
   counts as correctness. Require explicit activation and a separate
   migration budget.
