@@ -1,0 +1,202 @@
+"""Private pipe for one A.9.3 benchmark. Runs inside the API or worker, never the parser."""
+
+import os
+import sys
+from contextlib import closing
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from sqlalchemy import select, text
+
+from investment_research.bootstrap import (
+    ApiContainer,
+    SecWorkerOptions,
+    WorkerContainer,
+    build_api_container,
+    build_worker_container,
+)
+from investment_research.infrastructure.search.openai import (
+    OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS,
+    OPENAI_EMBEDDING_MODEL,
+)
+from investment_research.modules.documents.domain import DocumentCategory
+from investment_research.modules.operations.application import (
+    ProviderCostPolicy,
+    ProviderOperationAttempt,
+)
+from investment_research.modules.operations.domain import (
+    ProviderOperationErrorCode,
+    ProviderOperationKind,
+    ProviderUsage,
+)
+from investment_research.modules.operations.persistence import ProviderOperationRow
+from investment_research.modules.processing.application import M1_PROCESSING_PROFILE
+from investment_research.modules.search.application import validate_embedding_response
+from investment_research.modules.search.contracts import (
+    EmbeddingPurpose,
+    EmbeddingRequest,
+    EmbeddingResult,
+)
+from investment_research.settings import load_api_settings, load_worker_settings
+
+PROFILE = M1_PROCESSING_PROFILE.embedding_config_version
+PRICE = ProviderCostPolicy(OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS, 0)
+CAP = 170_000
+HYBRID_CAP = 100_000
+
+
+def maximum(request: EmbeddingRequest) -> ProviderUsage:
+    return ProviderUsage(
+        input_units=sum(len(i.text.encode()) for i in request.inputs), output_units=0
+    )
+
+
+def correlation_for(workspace: UUID, role: EmbeddingPurpose, *, hybrid: bool = False) -> UUID:
+    trial = "hybrid-1" if hybrid else "dense-1"
+    return uuid5(NAMESPACE_URL, f"paired-129-v1/{trial}/{workspace}/{role}")
+
+
+def run(app: ApiContainer | WorkerContainer, *, check: bool = False, hybrid: bool = False) -> None:
+    query = isinstance(app, ApiContainer)
+    provider = (
+        app.query_embedding_provider if isinstance(app, ApiContainer) else app.embedding_provider
+    )
+    executor = app.provider_operation_executor
+    if (
+        app.settings.environment != "development"
+        or app.settings.runtime_location != "container"
+        or provider is None
+        or executor is None
+        or provider.embedding_config_version != PROFILE
+        or provider.model != OPENAI_EMBEDDING_MODEL
+        or provider.client.max_retries != 0
+    ):
+        raise ValueError("profile")
+    ctx = app.identity_context_provider.resolve()
+    role = EmbeddingPurpose.QUERY if query else EmbeddingPurpose.DOCUMENT
+    operation = (
+        ProviderOperationKind.ARCHIVE_QUERY_EMBEDDING
+        if query
+        else ProviderOperationKind.DOCUMENT_EMBEDDING
+    )
+    correlation = correlation_for(ctx.workspace_id, role, hybrid=hybrid)
+    with app.database_engine.connect() as db:
+        # Keep a process-scoped lock across reservations. A second invocation must
+        # stop even after an interrupted trial with a single charged batch.
+        if not db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": correlation.int % (2**63)}
+        ) or db.scalar(
+            select(ProviderOperationRow.id)
+            .where(
+                ProviderOperationRow.workspace_id == ctx.workspace_id,
+                ProviderOperationRow.correlation_id == correlation,
+            )
+            .limit(1)
+        ):
+            raise ValueError("duplicate")
+        print(
+            f"READY {ctx.workspace_id} {role} {PROFILE} {PRICE.input_micro_usd_per_million_units}",
+            flush=True,
+        )
+        if check:
+            return
+        allowance = int(sys.stdin.readline())
+        if not 0 < allowance <= (HYBRID_CAP if hybrid else CAP):
+            raise ValueError("allowance")
+        for line in sys.stdin:
+            owner, body = line.split(" ", 1)
+            request = EmbeddingRequest.model_validate_json(body)
+            if (
+                request.embedding_config_version != PROFILE
+                or any(i.purpose != role for i in request.inputs)
+                or query != (owner == "-")
+            ):
+                raise ValueError("scope")
+            run_id = None if query else UUID(owner)
+            if run_id is not None and not db.scalar(
+                text("""
+                SELECT 1 FROM chunk_sets s JOIN documents d
+                ON d.workspace_id=s.workspace_id AND d.current_version_id=s.document_version_id
+                WHERE s.workspace_id=:workspace AND s.processing_run_id=:run AND s.is_active
+                AND d.lifecycle_state='ACTIVE'
+                """),
+                {"workspace": ctx.workspace_id, "run": run_id},
+            ):
+                raise ValueError("inactive")
+            usage = maximum(request)
+            allowance -= PRICE.cost_for(usage)
+            if allowance < 0:
+                raise ValueError("cap")
+
+            def send(req: EmbeddingRequest = request) -> EmbeddingResult:
+                return validate_embedding_response(req, provider.embed(req))
+
+            result = executor.execute(
+                ctx,
+                ProviderOperationAttempt(
+                    correlation_id=correlation,
+                    research_request_id=None,
+                    processing_run_id=run_id,
+                    operation=operation,
+                    provider="openai",
+                    model=provider.model,
+                    configuration_version=PROFILE,
+                    maximum_usage=usage,
+                    cost_policy=PRICE,
+                ),
+                send,
+                lambda value: value.usage,
+                lambda _: ProviderOperationErrorCode.UNAVAILABLE,
+            )
+            print(result.model_dump_json(), flush=True)
+
+
+def main() -> None:
+    if os.environ.get("CI") or sys.stdin.isatty() or sys.stdout.isatty():
+        raise ValueError("private pipe required")
+    args = sys.argv[1:]
+    check = args[-1:] == ["--check"]
+    if check:
+        args = args[:-1]
+    hybrid = args[-1:] == ["--hybrid"]
+    if hybrid:
+        args = args[:-1]
+    if args == ["--api"]:
+        with closing(build_api_container(load_api_settings(env_file=None))) as api:
+            run(api, check=check, hybrid=hybrid)
+    elif args == ["--worker"]:
+        settings = load_worker_settings(env_file=None)
+        sec = None
+        # Mirror create_worker_application without importing its Celery entry point.
+        if settings.sec is not None and (
+            settings.sec.mode == "pdf" or settings.sec.permits_html(settings)
+        ):
+            if settings.sec_category is None:
+                raise ValueError("category")
+            sec = SecWorkerOptions(
+                settings.sec.client,
+                DocumentCategory(settings.sec_category),
+                settings.max_parser_request_bytes,
+            )
+        with closing(build_worker_container(settings, sec=sec)) as worker:
+            run(worker, check=check, hybrid=hybrid)
+    else:
+        raise ValueError("role")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        reason = type(error).__name__
+        if type(error) is ValueError and str(error) in {
+            "profile",
+            "duplicate",
+            "category",
+            "scope",
+            "inactive",
+            "cap",
+            "allowance",
+        }:
+            reason = str(error)
+        print("STOP " + reason, flush=True)
+        raise SystemExit(1) from None

@@ -475,6 +475,22 @@ versions by title. The recordings identify versions but lack original hashes.
 The comparison fingerprint includes current categories, run IDs and block
 coordinates so edits or reprocessing affect repeatability.
 
+For a count mismatch, append `--diagnose` to the command. This separate
+read-only query reports the first failed eligibility check per version,
+using one-based positions in sorted version UUID order. It reads no archive
+text and performs no ranking. Affected question keys include alternative
+evidence. Even an unreferenced version can change the ranking as a competitor.
+The full comparison additionally verifies exact chunk and block matches.
+
+For the local archive where positions 58 and 100 were unavailable, use
+`--paired-129` instead of `--diagnose` to select the separate fixed cohort
+`paired-129-v1`. The reader verifies the original identity digest before
+excluding exactly those positions. All 176 questions, 231 targets and their
+alternatives must remain represented. Both rankings are computed from scratch
+on the same 129 versions. Missing additional versions still stop the run.
+Do not compare the scores directly with the original 131-version baseline.
+Without this option the full 131-version requirement remains unchanged.
+
 The [comparison](../backend/scripts/compare_pdf_chunking.py) builds two
 in-memory SQLite FTS5 indexes over those same blocks. Both use OR over
 quoted word tokens, BM25 and source order for ties. Report and transcript
@@ -497,6 +513,190 @@ hybrid RRF or reranked contexts.
 - Activation stays blocked pending production-equivalent retrieval,
   numeric answer accuracy, unsupported-claim checks, end-to-end latency,
   actual costs and review of lost evidence. Live tests need separate approval.
+
+#### Paired Weighted OR and BM25 run
+
+For an approved four-arm comparison on this same cohort, run once from the root.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_chunking --local-archive --paired-129 --weighted-or)
+```
+
+The top-level scores are SQLite FTS5 BM25. The `postgresql` section applies
+the application's Weighted OR and Websearch statement builders to those
+same two layouts. PostgreSQL derives English lexemes from the normalized
+questions. Explicit Websearch syntax and queries outside the allowed term
+count use the production fallback. The report lists their question keys.
+Each arm computes term frequencies over its own complete eligible set.
+Both engines break ties by source order instead of random preview UUIDs.
+
+The PostgreSQL arm uses temporary tables populated via COPY and rolled
+back at the end of each session. It neither writes to the archive nor
+queries vector or model providers. PostgreSQL timings measure individual
+ranking statements, excluding the separate query normalization pass.
+SQLite timings include constructing the FTS expression. Neither measures
+end-to-end production latency. `baseline_vs_bm25` and `preview_vs_bm25`
+list changes going from BM25 to PostgreSQL for a fixed layout. A reduced
+catalog is identified by its question key in `reduced_cases`.
+
+#### Owner-run paired-129-v1 result
+
+The local run used SQLite 3.53.1 and `pdf-fts5-bm25-v1` on corpus
+`9e2c374f7b1de58d832be7c568aeb9820f82c713e7d619aa99464b6ab7cee365`.
+Both arms used the same 176 questions and 231 targets.
+
+| Metric | m1-source-block-v1 | shared-blocks-preview-v2 |
+| --- | ---: | ---: |
+| Recall@5 | 121/231 | 154/231 |
+| Recall@10 | 150/231 | 182/231 |
+| Complete questions @5 | 93/176 | 116/176 |
+| Complete questions @10 | 114/176 | 136/176 |
+| MRR@5 | 0.3842 | 0.5176 |
+| MRR@10 | 0.4000 | 0.5326 |
+| Numeric marker recall@10 | 127/197 | 154/197 |
+| Projected vectors | 10,957 | 3,050 |
+| Embedding input bytes | 3,961,768 | 3,969,675 |
+| Estimated reservation (micro-USD) | 79,236 | 79,394 |
+| Median local search (ms) | 2.443 | 1.865 |
+| Citation units replayed | 10,137 | 18,773 |
+| Reduced citation catalogs | 0 | 1 |
+
+At five, 38 targets were gained and five lost. Three losses
+(`1A24.1`, `2A54.2`, `2A63.1`) still appeared within ten. At ten, 37
+targets were gained and five lost. All five losses involved numeric
+markers without alternatives. Case `1A09` lost all three targets from
+one source. Cases `1A53` and `2A25` each lost their only target. These
+three cases therefore went from complete to zero hits. The report does
+not identify the reduced catalog or explain rank changes. Inspect both
+before activation. Provider spend was zero. Answer quality remains unmeasured.
+
+#### Paired lexical diagnostics and fusion (A.9.2)
+
+The subsequent owner-run PostgreSQL comparison on the same fingerprint used
+170 Weighted OR queries and six Websearch fallbacks. Recall@5 went from
+137 to 150 of 231 targets and recall@10 from 164 to 185. MRR@10 rose
+from 0.4861 to 0.5123. Preview gained 22 targets at ten and lost
+`1A42.2`. Reduced catalogs occurred for `1A87` (PostgreSQL baseline),
+`2A33` (PostgreSQL preview) and `2A06` (BM25 preview). Of the preview
+targets, 163 appeared in both top tens, 19 only in BM25 and 22 only in
+PostgreSQL. The 204-target union permits up to 20 results per question.
+It is not a measured fusion score at ten.
+
+After batch approval, run the following once from the repository root.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_chunking --local-archive --paired-129 --weighted-or --rrf)
+```
+
+Rank each layout once per engine to depth 20. For fusion, sum 1/(60+rank)
+for the first ten hits of each lane, counting each chunk once in the
+output. Exact ties use source order. All three methods have 20 input
+slots and are scored at five and ten. Overlap can shorten the fused list.
+Fusion timings sum both depth-20 probes and the merge, excluding setup.
+`loss_ranks` compares target positions for losses at either cutoff. A null
+rank means absent from the probed list. The packing check requires the
+same complete ordered block set. `context_limits` separates losses caused
+by the character ceiling from losses at the citation-unit ceiling.
+`retained_member_hits` measures marker matches in retained chunks. It does
+not establish that a single citation supports an answer.
+
+#### Paired semantic retrieval (A.9.3)
+
+The default command only plans the batches from the scoped local archive.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_dense --paired-129)
+```
+
+Only with separate approval for **all** 129 versions including pasted text,
+the 176 questions and the paid run, append `--live-approved-170000`.
+This one-shot experiment requires local development API and worker containers
+with the live embedding profile. It verifies the recorded questions and
+archive fingerprints, deduplicates exact inputs within each processing run
+and reuses query vectors across layouts. Each role uses its own configured
+OpenAI adapter and monthly reservation service. The sum of byte-based
+reservations including batch rounding must fit USD 0.17. A prior reservation
+blocks a repeat. Do not retry an interrupted run. Only accounting persists.
+
+Rank the in-memory vectors by exhaustive cosine similarity with source
+order for ties. Timings separate embedding from local ranking. This
+measures neither Pinecone latency nor approximate-index recall. No
+Pinecone writes, answer generation, reranking or production changes.
+The host rechecks the archive fingerprint before releasing live results.
+
+The owner-run A.9.3 trial completed 717 batches for 24,754 micro-USD.
+Exact cosine recall@10 improved from 164 to 177 of 231 targets. On the
+same cohort the A.9.2 lexical fusion improved from 176 to 188. These
+reports contain aggregate scores, insufficient to reconstruct rankings.
+
+#### Reusable hybrid ranking experiment (A.9.4)
+
+Use the repository root. The following commands are **offline replay**.
+Missing or damaged data stops replay without starting a new collection.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid)
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid --weights 1 1 2)
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid --fixed-budget)
+```
+
+The default compares all seven nonempty subsets of BM25, PostgreSQL
+Weighted OR (including its Websearch fallbacks) and exact cosine retrieval.
+Use three integer weights in that order, each from 0 to 1000, with at least
+one positive. Zero disables a lane. Sum weight/(60+rank) per chunk with
+exact ties broken by layout ordinal. Compare the same 176 questions for
+both layouts. The default uses ten candidates per active lane, configurable
+with `--depth 1..20`. The separate `--fixed-budget` control uses 18 slots
+total (18, 9 or 6 per lane), without backfilling duplicate hits. The
+`adding_bm25_at_10` delta compares PostgreSQL plus dense with all three
+lanes. Repeated weight experiments are exploratory, not a held-out test.
+
+**One-time collection only with separate live and batch authorization.**
+The two commands below check A.9.4 startup and then perform a paid capture.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid --diagnose)
+(cd backend && .venv/bin/python -m scripts.compare_pdf_hybrid --collect-approved-100000)
+```
+
+This trial uses the same fixed corpus, question set and monthly accounting
+as A.9.3, a distinct one-shot reservation identity and a USD 0.10 ceiling.
+It checks the destination, computes both lexical rankings and verifies
+chunk citation mappings before embedding. Do not retry after an interruption.
+The host verifies the archive again before publishing the local file.
+
+`local-docs/pdf-hybrid-a94/rankings.json` is private, Git-ignored and
+created without replacing existing files. It contains the top 20 ordinals
+per lane, layout and question, marker matches, numeric flags, character and
+citation-unit counts, versions, fingerprints and cost. It excludes text,
+actual vectors, credentials and provider responses. The checksum detects
+accidental edits. Keep the file local and remove it when the cohort must
+be retired. Replay measures retrieval on this historical snapshot only.
+It never establishes source eligibility for current answers.
+
+#### Paired Luna answer diagnostic (A.9.5)
+
+The [decision record and run instructions](pdf-shared-ranking.md) describe
+the 12 fixed questions, free preflight, separate one-shot live approval,
+workspace cost ceiling and interpretation of model judgments. This check
+reuses the recorded PostgreSQL and dense rankings. It does not create
+embeddings or change the search index.
+
+#### Pointwise reranking (A.9.6)
+
+The [paired pointwise diagnostic](pdf-shared-ranking.md#a96--pointwise-reranking-on-the-same-twelve-pairs)
+uses the same questions and prompts with the full recorded RRF pool.
+It has a separate one-shot budget and records grades for offline replay.
+
+#### Production answer and evidence check (A.9.7)
+
+The [product replay](pdf-shared-ranking.md#a97--production-answer-and-evidence-check)
+reuses the two recorded pointwise selections. Its local review file contains
+source text and generated claims. Never commit or publish it.
+
+The [minimum-score comparison](pdf-shared-ranking.md#a98--minimum-score-1)
+uses the same selections and production prompts after dropping score-zero
+passages. The same handling rules apply to its separate local review file.
 
 ### Frozen baseline, scored December 14, 2026
 

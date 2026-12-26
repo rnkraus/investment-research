@@ -1,0 +1,367 @@
+# P3.1A.9 — PDF layout decision and answer check
+
+## Offline result
+
+Choose the existing SEC hybrid strategy for both formats. Keep Weighted OR
+(with its existing fallback), dense retrieval and equal-weight reciprocal
+rank fusion. Keep BM25 experimental. This decision adds no retrieval lane.
+
+The paired-129-v1 recording covers 176 questions with 231 evidence targets.
+Pasted text remained in the competition. Two unavailable, untargeted versions
+were excluded before the paired capture. The validated local recording cost
+24,754 micro-USD to collect. Offline replay costs zero. It contains ordinals
+and marker matches, no source text or vectors.
+
+Use the configured 20 candidates per lane, not the ten from the exploratory
+comparison. Sum 1/(60 + rank), break ties by layout ordinal, then retain
+the longest prefix fitting eight chunks, 24,000 characters and 256 citation
+units. The snapshot uses exhaustive cosine and ordinal ties. Production
+uses Pinecone and UUID ties. This replay excludes context expansion, model
+reranking and answers.
+
+| Measure | Single block | Shared preview |
+| --- | ---: | ---: |
+| Recall at 5 | 166/231 | 179/231 |
+| Recall at 10 | 188/231 | 199/231 |
+| Complete questions at 10 | 147/176 | 151/176 |
+| MRR at 10 | 0.5530 | 0.5780 |
+| Numeric markers at 10 | 158/197 | 169/197 |
+| Retained targets | 182/231 | 198/231 |
+| Complete retained questions | 142/176 | 150/176 |
+| Retained numeric markers | 153/197 | 168/197 |
+| Prefix limited by characters | 21 | 25 |
+| Prefix limited by citation units | 0 | 1 |
+| Total vectors | 10,957 | 3,050 |
+
+The shared layout gained 21 retained targets and lost five. Inspect each
+loss before rollout. The last column is the fused rank before truncation.
+
+| Lost target | Old rank | New rank |
+| --- | ---: | ---: |
+| 1A57.1 | 2 | 14 |
+| 2A10.1 | 5 | 16 |
+| 2A29.2 | 8 | 14 |
+| 2A50.1 | 2 | 28 |
+| 2A70.1 | 3 | Absent from both top-20 lanes |
+
+Two additional top-ten losses (1A02.1 and 1A33.3) were already beyond
+the old context. The preview for 2A34 stopped after five chunks at the
+citation-unit limit. Fewer vectors do not imply proportional embedding
+savings. The paired inputs grew from 3,961,768 to 3,969,675 UTF-8 bytes.
+
+## A.9.5 — One-shot paired Luna diagnostic
+
+Run the free preflight from the repository root with the local M1.5 API
+and PostgreSQL services running and the original A.9.4 recording available.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_answers)
+```
+
+Only with separate live approval for the exact cohort and cost cap, run
+once. This command repeats all preflight checks before the first request.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_answers --live-approved-500000)
+```
+
+Both modes reject CI. Live mode records a workspace-specific technical
+request before generation. Once that request exists, the trial cannot be
+started again, including after a partial failure. Investigate the reported
+stage and cost ledger before considering any further experiment.
+
+Use the five loss cases, 2A34, three gains (1A38, 1A97, 2A54) and three
+unchanged retained-target controls (1A22, 1A24, 2A07). Verify the frozen
+question and corpus digests and current eligibility before reconstructing
+each layout from canonical blocks. Fail closed on drift. Send only approved
+public or non-sensitive questions and bounded passages, including competing
+pasted text if eligible. Use identical prompts and budgets, no extra
+retrieval, reranking, follow-ups, new embeddings or vector writes.
+
+For each of 12 questions and each layout, allow one GPT-6 Luna answer and
+at most one Luna support check. Limit the whole experiment to 48 requests
+and USD 0.50 within the workspace monthly budget. Require a conservative
+preflight with current configured rates and per-call reservations before
+sending anything. Stop if the bound cannot fit or a call fails. No retries.
+At the [configured Luna rates](../backend/src/investment_research/infrastructure/openai_models.py),
+cap each call at 90,000 reserved input units including overhead, with
+2,000 output tokens per answer and 1,000 per support check. For 24 answers
+and 24 checks the reservation ceiling is USD 0.468. Reject over-limit
+inputs before sending them. Do not silently shorten one arm to fit.
+Keep the technical cost ledger, record aggregate metrics and case IDs only.
+
+Alternate layout order across questions. Neither prompt identifies the
+layout or supplies expected answers. Re-read the exact eligible source
+spans for the answer, for the support check and before scoring. The second
+call judges each claim against its cited passages for support, sign, value,
+scale, unit and period. Count a numeric error as unsupported. An empty
+answer counts as an abstention and skips the second call. Report counts
+per layout, affected case IDs, median elapsed time and total booked cost.
+
+These are model judgments using diagnostic prompts. They cannot establish
+answer completeness, appropriate abstention or independently verified
+numeric accuracy. Inspect the paired cases against the source before rollout.
+Investigate every regression. Block promotion for unresolved citation
+failures, new unsupported claims or numeric regressions. This targeted
+sample is diagnostic, not an independent estimate across the archive.
+
+### Recorded one-shot result
+
+The owner reported a successful free preflight and 46 live calls for
+18,521 micro-USD booked against a 468,000 micro-USD ceiling. The two
+abstentions explain the skipped support checks. Do not repeat this run.
+
+| Luna diagnostic | Single block | Shared preview |
+| --- | ---: | ---: |
+| Questions answered | 12/12 | 10/12 |
+| Answers with no flagged claims | 5/12 | 6/12 |
+| Claims judged supported | 9/18 | 8/13 |
+| Claims flagged as unsupported | 9/18 | 5/13 |
+| Quantitative claims flagged | 7/15 | 5/13 |
+| Citations | 29 | 28 |
+| Median elapsed time per question (ms) | 1,888 | 1,846 |
+
+Both layouts had five quantitative flags on the ten questions answered
+by both. The baseline had two additional flags on 2A10. The preview
+abstained on 2A10 and 2A70. The latter had no baseline flags. On common
+questions, quantitative flags disappeared for 2A50 and 2A07 and appeared for 1A57
+and 2A54. A flag can mean insufficient cited evidence for a number.
+It does not establish that the number is factually wrong. The aggregate
+report cannot identify the precise claim or establish answer completeness.
+
+The recorded Weighted OR and dense rankings show where to investigate.
+All eight top chunks fit both context budgets in these four pairs.
+Ranks are the first matching chunk per target. A dash means no match in
+either top-20 lane. Target matches do not establish which spans were cited.
+
+| Case | Single block ranks | Shared ranks | Preview outcome |
+| --- | --- | --- | --- |
+| 1A57 | 2, 1 | 14, 1 | New quantitative flag |
+| 2A54 | —, — | 9, 7 | Unsupported in both layouts, quantitative flag only in preview |
+| 2A10 | 5 | 16 | Abstained |
+| 2A70 | 3 | — | Abstained |
+
+**Activation remains blocked.** Investigate the two new quantitative flags
+and the lost answer on 2A70. Independently verified answer accuracy,
+production latency and a full pipeline comparison remain open. The
+preview median includes two fewer support checks. A.10 may estimate
+costs without activating a layout.
+
+## A.9.6 — Pointwise reranking on the same twelve pairs
+
+Use the twelve A.9.5 questions and the same recorded inputs, answer and
+support prompts, eligibility checks and citation budgets. Grade the entire
+deduplicated top-20-per-lane Weighted OR and dense pool, in recorded RRF
+order. There are no extra lookups for neighboring chunks, no new embeddings,
+no focus pins and no index changes. This isolates reranking on the recorded
+pool. It does not reproduce live Pinecone retrieval or full chat behavior.
+
+| Before reranking | Single block | Shared preview |
+| --- | ---: | ---: |
+| Passages across all twelve questions | 420 | 406 |
+| Targets retained for answers | 11/21 | 13/21 |
+| Targets present anywhere in the pool | 15/21 | 19/21 |
+
+These are offline marker counts. In the preview pool 1A57.1, 2A10.1 and
+2A54.1 can move into context. Neither 2A29.1 nor 2A70.1 can be recovered
+from this pool. The pool count is an upper bound, not a measured Luna result.
+
+Use the application's GPT-6 Luna pointwise adapter and selector with grades
+0–3, stable RRF ties, at most four groups of 20 passages and 52,000 UTF-8
+bytes each per arm. Retain up to eight chunks under 24,000 characters, then
+stop before exceeding 256 citation units. Abort on incomplete grades.
+The evaluation never substitutes the default context for a failed ranking.
+
+Run the free preflight with the API and PostgreSQL running. It verifies
+the current pool, planned groups, remaining reranking quota, cost ceiling,
+one-shot identity and local recording destination.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_answers --pointwise)
+```
+
+Only with separate live authorization, run once. This repeats the preflight
+before the first reservation. At most 96 ranking calls and 48 answer and
+support calls share a USD 1.04 ceiling within the workspace monthly budget.
+Do not repeat a live attempt after interruption or failure.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_answers --pointwise-live-approved-1040000)
+```
+
+The Git-ignored `local-docs/pdf-pointwise-a96/rankings.json` stores grades,
+retained pool positions, case IDs, timing, costs and counts, linked to the
+A.9.4 file checksum. It contains no passages, questions, generated text,
+archive identifiers or vectors. The following replay needs neither Docker
+nor provider access. Compare gained and lost targets with A.9.5, inspect
+abstentions and claim flags separately, and keep activation blocked.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_answers --pointwise-replay)
+```
+
+### Recorded pointwise result
+
+The local recording reproduced the reported 97 calls. The 51 grading
+groups cost 53,096 micro-USD of the 71,181 micro-USD booked. The remaining
+46 calls generated 24 answers and checked 22 nonempty answers. The
+preflight ceiling was 682,343 micro-USD. No new provider calls were made
+for replay. The first two columns below use the reported A.9.5 counts.
+
+| Twelve selected questions | Single, RRF | Shared, RRF | Single, pointwise | Shared, pointwise |
+| --- | ---: | ---: | ---: | ---: |
+| Targets retained | 11/21 | 13/21 | 14/21 | 18/21 |
+| Questions answered | 12 | 10 | 11 | 11 |
+| Answers with no flagged claims | 5 | 6 | 4 | 4 |
+| Claims flagged as unsupported | 9/18 | 5/13 | 9/17 | 11/17 |
+| Quantitative claims flagged | 7/15 | 5/13 | 8/17 | 10/17 |
+| Median elapsed time per question (ms) | 1,888 | 1,846 | 4,132 | 4,089 |
+
+Both pointwise arms retained all targets for nine questions and abstained
+on 2A70. In the shared arm, pointwise recovered six targets and displaced
+1A57.2. It recovered 2A10.1 and 2A50.1, yet the checker flagged every
+claim on those two questions. On 1A97 the shared arm retained all four
+targets and received three quantitative flags. The single-block arm
+retained none of the four and received no flags for three claims.
+The benchmark checks marker presence, while the model reviews only the
+passages cited by the answer. Neither independently establishes correctness.
+The recording omits answer text and claim-to-passage links, so it cannot
+isolate extraction, attribution, generation or grading errors.
+
+### Exploratory offline cutoff
+
+Discarding already selected passages graded 0 or 1 without backfilling
+gave the following results on the same twelve questions. Character counts
+refer to full chunk text before citation formatting.
+
+| Measure | Single block | Shared preview |
+| --- | ---: | ---: |
+| Selected passages before → after | 96 → 50 | 94 → 58 |
+| Selected characters before → after | 163,148 → 87,462 | 194,172 → 111,168 |
+| Retained targets before → after | 14 → 14 | 18 → 18 |
+
+Requiring grade 3 also lost 2A29.2 in the shared arm. A grade-2 threshold
+is a follow-up hypothesis. No answers were generated with this filter.
+
+## A.9.7 — Production answer and evidence check
+
+Replay the twelve A.9.6 pairs in the same order, without a grade cutoff.
+Use the local M1.5 application's GPT-6 Luna generator and batched support
+evaluator, including the production catalog, prompts, attribution context,
+budget fitting, exact source checks and final revalidation. No additional
+retrieval, embeddings, grading, chat history or live index writes are involved.
+
+The active PDF contract binds one candidate to one original block. Expand
+each recorded selection to those blocks in order and verify each packed
+text digest. Temporary candidate ranks describe that replay order. The
+32-source ceiling and the production report and metadata filters can
+reduce the context further. Count these reductions separately. This
+measures the current answer stage on recorded selections. It cannot
+establish end-to-end equivalence to a future packed PDF index.
+
+The free preflight runs with `(cd backend && .venv/bin/python -m scripts.compare_pdf_product)`.
+The separately authorized one-shot mode uses `--live-approved-1000000`.
+Allow at most one answer and one support batch per arm, 48 requests
+and USD 1.00 within the monthly budget. Roll back temporary retrieval
+and evidence rows, retaining only the technical request and cost ledger.
+Never retry a paid attempt. Treat the owner-only, Git-ignored file
+`local-docs/pdf-product-a97/review.jsonl` as sensitive. It contains questions,
+input passages, generated statements, source references and support decisions.
+The offline summary reads that file without an API connection.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_product --summary)
+```
+
+### A.9.7 recorded result
+
+The approved run completed 44 calls for 25,479 micro-USD with answer prompt
+`m1-5-citable-units-en-answer-prompt-v27` and validation profile
+`m1-5-document-attribution-batch-validation-v11-gpt-6-luna`. Both arms had
+one empty catalog (2A70) after report filtering. Neither made a provider
+call for that case. No further paid attempt is authorized.
+
+| Twelve selected questions | Single block | Shared preview |
+| --- | ---: | ---: |
+| Statements passing validation | 17/19 | 17/18 |
+| Questions with validated claims | 9/12 | 10/12 |
+| Accepted answers matching the expected core figures on review | 8/12 | 10/12 |
+| Target markers in the final model context | 13/21 | 18/21 |
+| Median generation and validation time (ms) | 1,878 | 2,055 |
+| Cost (micro-USD) | 12,470 | 13,009 |
+
+Review compared the retained claims with the frozen expected answers,
+allowing equivalent units and rounding. This is a manual review of the
+same diagnostic sample, not an independent factual accuracy estimate.
+All 68 proposed citation ranges, including those on rejected statements,
+matched the corresponding context text. Exact text alone does not establish
+that a claim answers the question or that its citations support it.
+
+- 1A97 exposed a metric mismatch. Single-block citations supported explicitly
+  adjusted margins, while the reference required reported margins. The shared
+  answer gave all four expected values and cited the periods and metrics.
+- 2A50 passed only with the shared layout. The single-block proposal cited
+  tax rates without establishing the relevant outlook period. The shared
+  proposal included the outlook and the tax assumptions.
+- 2A29 failed in both arms. The extracted chart text did not establish the
+  association between the two figures and the requested cash flow metric.
+- 2A70 lost the single-block target during report filtering. The shared pool
+  already lacked that target. Investigate report matching separately.
+
+The shared preview hit the original-block ceiling on 2A34 (32 of 202)
+and 1A97 (32 of 49). On 1A38 the catalog retained 22 of 24 blocks. The
+counts across both arms were 270 of 482 blocks. Do not attribute changes
+from A.9.6 solely to prompts. Catalog construction, attribution and the
+validation procedure changed as well. Keep the product profile unchanged.
+Keep activation blocked pending a claim-level review, particularly 1A97.
+
+## A.9.8 — Minimum score 1
+
+Filter the saved A.9.6 selections by their original pool grades. Keep scores
+1–3 in order without backfilling, before expansion to source blocks. All
+24 selections retained at least one passage. Use the same questions, order,
+catalog limits, Luna answer prompt v27 and batch validation v11 as A.9.7.
+This comparison changes only the diagnostic selector. It does not change
+the application or index.
+
+The separately authorized run used 44 of 48 calls and 22,467 micro-USD
+of the 1 USD ceiling. It reused the embeddings and reranking results.
+The technical request has its own identity and duplicate guard. No further
+paid attempt is authorized. Keep the owner-only, Git-ignored review file
+`local-docs/pdf-product-a98/review.jsonl` private. Read its aggregate results
+offline with the following command.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_product --minimum-score 1 --summary)
+```
+
+| Twelve selected questions | Single block, all → ≥1 | Shared preview, all → ≥1 |
+| --- | ---: | ---: |
+| Selected passages | 96 → 71 | 94 → 69 |
+| Source blocks in final context | 88 → 64 | 182 → 143 |
+| Target markers in final context | 13/21 → 13/21 | 18/21 → 18/21 |
+| Statements passing validation | 17/19 → 18/19 | 17/18 → 14/15 |
+| Questions with validated claims | 9/12 → 10/12 | 10/12 → 10/12 |
+| Accepted answers matching expected core figures on review | 8/12 → 9/12 | 10/12 → 10/12 |
+| Median generation and validation time (ms) | 1,878 → 1,724 | 2,055 → 1,919.5 |
+| Cost (micro-USD) | 12,470 → 10,805 | 13,009 → 11,662 |
+
+No individual target marker was gained or lost. All 72 proposed citation
+ranges matched their context text. As in A.9.7, the manual comparison
+allows equivalent units and rounding. The same small sample has been
+used repeatedly and cannot establish general accuracy.
+
+- Single block gained validated answers on 2A29 and 2A50. The 2A29 answer
+  matched the expected figures, though the chart text remains ambiguous.
+  The 2A50 citations now include the outlook period. On 2A54 validation
+  caught an incorrect cash flow figure and direction. On 1A97 the answer
+  again used adjusted margins instead of the requested reported margins.
+- Shared preview retained the same ten validated answers by question.
+  It still failed on 2A29 and both arms had empty catalogs on 2A70.
+  The source payload was unchanged for eight shared cases, including
+  1A97 (six accepted statements became two) and 1A22 (one became two).
+  Both retained their expected core figures. Statement counts depend on
+  how the model groups claims even with identical sources.
+
+The smaller context is promising for cost. Keep activation blocked.
+This run does not establish a causal accuracy improvement.
