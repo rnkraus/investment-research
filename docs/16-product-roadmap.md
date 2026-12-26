@@ -311,8 +311,13 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   [A.13.11](../eval/pdf-shared-ranking.md#a1311-reported-and-adjusted-margins)
   confirmed that the existing answer cited adjusted margins for a reported
   comparison. The replacement cited all four requested release passages.
-  For A.13.12 assess question fulfillment separately from citation support
-  and decide whether the quality gate is met. Require explicit activation
+  [A.13.12 decision](../eval/pdf-shared-ranking.md#a1312-pdf-rollout-decision)
+  keeps the existing PDF profile active. The candidate improved retrieval
+  and correctly answered 1A97 but lost delivered answers on 2A29 and 2A70.
+  Both layouts delivered the requested core figures on 10 of 11 quantitative
+  questions. Recheck both losses in one fixed configuration and measure the
+  production search path end to end before promotion. Assess question
+  fulfillment separately from citation support. Require explicit activation
   and a separate migration budget.
 
 **P3.1B Images and OCR for presentations and SEC HTML.**

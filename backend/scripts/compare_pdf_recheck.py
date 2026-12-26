@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from hashlib import sha256
+from statistics import median
 from typing import Any
 
 from scripts import compare_pdf_packed as prior
@@ -42,6 +43,46 @@ def selections(trial: ranking.Trial, ranks: list[dict[str, Any]]) -> packed.Rech
     return packed.Recheck(workspace=trial.workspace, cases=cases, minimum_score=1)
 
 
+def paired_outcomes(cases: list[dict[str, Any]]) -> dict[str, Any]:
+    """Keep availability losses visible even when generation skipped an empty context."""
+    baseline = {r["key"]: r for r in cases if r["layout"] == "baseline"}
+    preview = {r["key"]: r for r in cases if r["layout"] == "preview"}
+    if not baseline or baseline.keys() != preview.keys() or len(cases) != 2 * len(baseline):
+        raise ValueError("unpaired")
+    for row in cases:
+        if any(
+            type(row[k]) is not int or row[k] < 0 for k in ("elapsed_ms", "cost_micro_usd", "used")
+        ):
+            raise ValueError("invalid paired measurement")
+        if not row["used"] and (row["accepted"] or row["proposal"]["statements"]):
+            raise ValueError("answer without context")
+
+    def missing(row: dict[str, Any]) -> str:
+        if not row["used"]:
+            return "empty_context"
+        return "validation_rejected" if row["proposal"]["statements"] else "no_proposal"
+
+    common = [k for k in baseline if baseline[k]["used"] and preview[k]["used"]]
+
+    def metrics(arm: dict[str, dict[str, Any]]) -> dict[str, int | float | None]:
+        return dict(
+            median_ms=median(arm[k]["elapsed_ms"] for k in common) if common else None,
+            booked_micro_usd=sum(arm[k]["cost_micro_usd"] for k in common),
+        )
+
+    return dict(
+        lost={
+            k: missing(preview[k])
+            for k in baseline
+            if baseline[k]["accepted"] and not preview[k]["accepted"]
+        },
+        gained=sorted(k for k in preview if preview[k]["accepted"] and not baseline[k]["accepted"]),
+        both_with_context=len(common),
+        baseline=metrics(baseline),
+        preview=metrics(preview),
+    )
+
+
 def summary(rows: list[dict[str, Any]]) -> dict[str, object]:
     header, *body, end = rows
     if (
@@ -63,6 +104,7 @@ def summary(rows: list[dict[str, Any]]) -> dict[str, object]:
     if sum(r["cost_micro_usd"] for r in cases) != end["booked_micro_usd"]:
         raise ValueError("cost mismatch")
     result = overview(cases)
+    result["paired"] = paired_outcomes(cases)
     questions = {q.key: q for q in cohort()[1]}
     for label in ("baseline", "preview"):
         arm = [r for r in cases if r["layout"] == label]

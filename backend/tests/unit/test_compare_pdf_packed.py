@@ -147,3 +147,48 @@ def test_recheck_rejects_profile_drift(changed: str) -> None:
     header[changed] = {}
     with pytest.raises(ValueError, match="invalid trial"):
         recheck.summary([header, end])
+
+
+def test_paired_metrics_keep_losses_and_compare_costs_on_the_same_questions() -> None:
+    import json
+    from typing import Any
+
+    from scripts.compare_pdf_recheck import paired_outcomes
+
+    def row(key: str, layout: str, ms: int, cost: int, *, accepted: bool = True) -> dict[str, Any]:
+        return dict(
+            key=key,
+            layout=layout,
+            elapsed_ms=ms,
+            cost_micro_usd=cost,
+            used=int(cost > 0),
+            accepted=["private"] if accepted else [],
+            proposal=dict(statements=["private"] if cost else []),
+        )
+
+    rows = [
+        row("A", "baseline", 300, 10),
+        row("B", "preview", 90, 8, accepted=False),
+        row("C", "preview", 110, 12),
+        row("B", "baseline", 100, 15),
+        row("C", "baseline", 200, 25, accepted=False),
+        row("A", "preview", 1, 0, accepted=False),
+    ]
+    result = paired_outcomes(rows)
+    assert result["lost"] == {"A": "empty_context", "B": "validation_rejected"}
+    assert result["gained"] == ["C"]
+    assert result["both_with_context"] == 2
+    assert result["baseline"] == dict(median_ms=150, booked_micro_usd=40)
+    assert result["preview"] == dict(median_ms=100, booked_micro_usd=20)
+    assert "private" not in json.dumps(result)
+    with pytest.raises(ValueError, match="unpaired"):
+        paired_outcomes(rows[:-1])
+    with pytest.raises(ValueError, match="unpaired"):
+        paired_outcomes([*rows, rows[0]])
+
+    empty = [row("D", side, 1, 0, accepted=False) for side in ("preview", "baseline")]
+    assert paired_outcomes(empty)["baseline"]["median_ms"] is None
+    with pytest.raises(ValueError, match="answer without context"):
+        paired_outcomes([empty[0], row("D", "baseline", 0, 0)])
+    with pytest.raises(ValueError, match="invalid paired measurement"):
+        paired_outcomes([empty[0], row("D", "baseline", 1, -1, accepted=False)])

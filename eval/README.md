@@ -513,6 +513,8 @@ hybrid RRF or reranked contexts.
 - Activation stays blocked pending production-equivalent retrieval,
   numeric answer accuracy, unsupported-claim checks, end-to-end latency,
   actual costs and review of lost evidence. Live tests need separate approval.
+  The [A.13.12 decision](pdf-shared-ranking.md#a1312-pdf-rollout-decision)
+  records the PDF-only comparison, matched costs and remaining rollout gates.
 
 #### Paired Weighted OR and BM25 run
 

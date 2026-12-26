@@ -368,7 +368,8 @@ This run does not establish a causal accuracy improvement.
 
 ## A.13 — PDF-only acceptance
 
-**Decision — hold activation.** Retrieval improved. The first paired answer
+**[A.13.12 decision](#a1312-pdf-rollout-decision) — hold activation and migration.**
+Retrieval improved. The first paired answer
 check identified a failure on 2A34 involving evidence from two tables.
 The [A.13.4 replay](#a134-paired-replay) recovered this case but left
 two questions without validated claims in the replacement layout.
@@ -950,3 +951,80 @@ Keep the evidence checks intact. For rollout, assess question fulfillment
 separately. When only adjusted figures are supported, the reported part
 must remain unanswered. This review used saved outputs and no new provider
 calls, prompt changes or index writes.
+
+### A.13.12 PDF rollout decision
+
+**Keep `m1-source-block-v1` active.** Retain `shared-blocks-preview-v2`
+as the PDF candidate. Keep single and batch submission and worker promotion
+disabled. The comparison improved retrieval but lost two delivered answers.
+The [rollout criteria](README.md#p31a9-paired-offline-chunking-comparison)
+also require production-equivalent retrieval and end-to-end measurements.
+This decision uses existing recordings and reviews only.
+
+#### Evidence for the decision
+
+Use the [PDF-only comparison](#retrieval) with 124 PDFs and five unchanged
+pasted documents. The twelve [A.13.4 pairs](#a134-paired-replay) share the
+same generation and validation profiles and pointwise cutoff of 1. They
+were selected for diagnosis and repeatedly inspected. Keep the results
+of the later report-scoped experiment separate.
+
+| Measure | Existing | PDF candidate |
+| --- | ---: | ---: |
+| Retrieval@5, before reranking | 166/231 | 180/231 |
+| Retrieval@10, before reranking | 188/231 | 199/231 |
+| MRR@10 | 0.5530 | 0.5763 |
+| Numeric markers@10 | 158/197 | 169/197 |
+| Projected vectors including unchanged text | 10,957 | 3,080 |
+| Exact proposed quotes in a single member | 38/38 | 47/47 |
+| Statements rejected by the support check | 0/19 | 1/18 |
+| Questions with at least one accepted statement | 12/12 | 10/12 |
+| Delivered answers matching the requested core figures, manual review | 10/11 | 10/11 |
+| Median generation and validation, 11 common contexts | 1,866 ms | 1,924 ms |
+| Generation and validation cost, 11 common contexts | $0.011961 | $0.012327 |
+
+**Question fulfillment.** Compare accepted statements with the requested
+metric, period, basis, direction and reference figures, allowing equivalent
+units and rounding to the reference precision. Count a missing answer as
+a miss. The eleven quantitative questions exclude only the qualitative
+2A70. This is a review of core figures. It cannot certify every secondary
+claim or estimate an archive-wide unsupported-claim rate.
+
+| Cases | Finding |
+| --- | --- |
+| 1A22, 1A24, 1A38, 1A57, 2A07, 2A10, 2A34, 2A50, 2A54 | Both delivered the requested core figures. For 1A57 alternative evidence survived despite a missed target marker. |
+| 1A97 | Only the candidate delivered both reported margins. The existing answer accurately cited adjusted figures and missed the requested basis. |
+| 2A29 | Only the existing layout delivered the answer. The candidate proposed correct figures. Its sole statement failed support validation because the flattened chart did not establish the alignment. |
+| 2A70 | Only the existing layout delivered the two requested measures. The candidate had an empty context. A.13.9 recovered the passage with a separate retrieval change on one live question. That result cannot replace the original pair. |
+
+**Cost and latency.** Compare the same eleven questions for which both
+layouts had input, keeping the rejected answer in the comparison. The
+empty 2A70 catalog skipped generation and support. Including it makes the
+candidate look cheaper and faster in the original twelve-question summary.
+The candidate used 58 ms more at the median and $0.000366 more in total.
+The 71.9% reduction in projected vector count does not establish embedding
+or migration savings. The replay used exact cosine and ordinal ties.
+It did not measure the complete production path through Pinecone.
+
+Read the saved comparison locally. The `paired` section reports availability
+changes by case and the common-context costs and times. The recorded live
+flag and costs refer to A.13.4. This command makes no provider calls.
+
+```sh
+(cd backend && .venv/bin/python -m scripts.compare_pdf_recheck --summary)
+```
+
+#### Reopening the decision
+
+1. Evaluate one fixed search configuration on both layouts. Check that
+   explicit earnings calls remain distinct from follow-ups and that both
+   quarterly releases can supply direct evidence for cash flow. Keep the
+   chart checks and minimum score intact.
+2. Compare the same questions end to end, including retrieval, reranking,
+   validation, latency and booked costs. Review new losses, unsupported
+   claims and numeric errors. Check whether each answer addresses the
+   requested basis even when every citation is valid. The scope check is
+   useful to both layouts. No change to provider inputs is approved here.
+3. Keep the [source and recovery checks](#source-and-recovery-checks) in
+   force. Separate approval is required for live evaluation, activation
+   and a budget for replacing existing PDFs.
