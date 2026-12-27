@@ -2,7 +2,7 @@
 
 The default checks synthetic PDFs. --archive reads the originals of the local app and needs
 separate approval. It prints counts only. Sampled pages go to one local HTML page for review.
---second samples only pages outside the first sample, to test rules on new pages.
+A later --sample has only pages outside the earlier ones, to test rules on new pages.
 """
 
 import argparse
@@ -20,6 +20,7 @@ from scripts.pdf_extractor_trial import FIXTURES, IMAGE
 
 FOLDER = Path(__file__).resolve().parents[2] / "local-docs"
 SAMPLE = 30
+SAMPLES = ("first", "second", "third")
 UNREAD = ("only_image", "image_beside_text", "text_as_shapes")
 EXPECTED = {
     "quarterly": ["readable", "readable"],
@@ -76,6 +77,15 @@ def sample(
     return chosen
 
 
+def nth_sample(outcomes: list[Outcome], name: str, limit: int = SAMPLE) -> dict[int, list[int]]:
+    """Repeat the earlier samples to leave out their pages."""
+    seen: dict[int, list[int]] = {}
+    for _ in range(SAMPLES.index(name)):
+        for position, numbers in sample(outcomes, limit, skip=seen).items():
+            seen[position] = seen.get(position, []) + numbers
+    return sample(outcomes, limit, skip=seen)
+
+
 def write(output: Path, sections: list[str]) -> None:
     output.write_text(
         "<!doctype html><meta charset=utf-8><title>Image survey</title>"
@@ -110,7 +120,7 @@ def synthetic(image: str) -> dict[str, Any]:
     return {"checked": len(EXPECTED), "problems": problems}
 
 
-def archive(image: str, *, second: bool = False) -> dict[str, Any]:
+def archive(image: str, sample_name: str = "first") -> dict[str, Any]:
     docs, _, files = trial.inputs()
     pdfs = [d for d in docs if d.blocks[0].document_version_id in files]
     outcomes = []
@@ -121,11 +131,8 @@ def archive(image: str, *, second: bool = False) -> dict[str, Any]:
             outcomes.append(outcome(position, ask(image, original, [])))
         except subprocess.SubprocessError as error:
             failed.append(f"PDF {position}: {type(error).__name__}")
-    chosen = sample(outcomes)
-    if second:
-        chosen = sample(outcomes, skip=chosen)
     sections = []
-    for position, numbers in chosen.items():
+    for position, numbers in nth_sample(outcomes, sample_name).items():
         doc = pdfs[position - 1]
         original = trial.original(doc, *files[doc.blocks[0].document_version_id])
         try:
@@ -137,8 +144,8 @@ def archive(image: str, *, second: bool = False) -> dict[str, Any]:
             section(f"PDF {position}", n, answer["kinds"][n - 1], answer["images"][str(n)])
             for n in numbers
         ]
-    name = "pdf-image-survey-archive-second.html" if second else "pdf-image-survey-archive.html"
-    write(FOLDER / name, sections)
+    suffix = "" if sample_name == "first" else f"-{sample_name}"
+    write(FOLDER / f"pdf-image-survey-archive{suffix}.html", sections)
     return {
         "presentations": totals(o for o in outcomes if o.presentation),
         "other_pdfs": totals(o for o in outcomes if not o.presentation),
@@ -150,12 +157,12 @@ def archive(image: str, *, second: bool = False) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--archive", action="store_true")
-    parser.add_argument("--second", action="store_true")
+    parser.add_argument("--sample", choices=SAMPLES, default="first")
     args = parser.parse_args()
-    if args.second and not args.archive:
-        parser.error("--second needs --archive")
+    if args.sample != "first" and not args.archive:
+        parser.error("--sample needs --archive")
     image = trial.image_id(IMAGE)
-    result = archive(image, second=args.second) if args.archive else synthetic(image)
+    result = archive(image, args.sample) if args.archive else synthetic(image)
     print(json.dumps(result, indent=2))
     if result["problems"]:
         sys.exit(1)

@@ -149,5 +149,13 @@ def recognize(max_bytes: int) -> None:
         lines = ENGINES[request["engine"]](image, width, height)
     seconds = round(perf_counter() - started, 2)
     print(
-        json.dumps({"lines": lines, "regions": regions, "seconds": seconds, "peak_mib": peak_mib()})
+        json.dumps(
+            {
+                "lines": lines,
+                "regions": regions,
+                "aspect": width / height,
+                "seconds": seconds,
+                "peak_mib": peak_mib(),
+            }
+        )
     )

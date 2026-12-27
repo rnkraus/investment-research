@@ -1247,7 +1247,7 @@ found. A second sample takes up to 30 unread presentation pages that were not in
 sample:
 
 ```sh
-uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive --second
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive --sample second
 ```
 
 The owner created the sample on 2026-12-27. Claude looked at all 30 pages and recorded 217
@@ -1267,7 +1267,7 @@ person has checked the values.
 Run OCR once on these pages with the fixed rules:
 
 ```sh
-uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial --archive --second
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial --archive --sample second
 ```
 
 Report the result before changing any rule. Many pages come from the same companies as
@@ -1301,13 +1301,30 @@ script were unchanged since the values were recorded.
 The fixed rules are therefore not safe enough. Agreement between two sizes cannot expose
 an error that both sizes make.
 
-An offline check on the stored text suggests one more rule: reject two numbers in one line
-if they almost touch. With a gap below a tenth of the line height it removes `5B`. It also
-costs nine correct numbers, seven on the first pages and two on the new ones. They are
-years below narrow bars and a date. This rule was found on these pages, so they
-cannot confirm it. It is not part of the trial yet.
+The trial now has one more rule: reject two numbers in one line if they almost touch, with
+a gap below a tenth of the line height. Recomputed on the stored text of both sizes:
 
-Next, add this rule, fix it, and test it once on a third sample of new pages.
+| Pages | Found before | Found with the rule | Wrong with the rule |
+| --- | ---: | ---: | ---: |
+| First seven pages | 325 of 332 | 318 of 332 | 0 |
+| Second sample | 206 of 217 | 204 of 217 | 2, both from the tiny model name |
+| Synthetic pages | 30 of 32 | 30 of 32 | not measured |
+
+`5B` is rejected. The lost numbers are years below narrow bars and a date. The rule was
+found on these pages, so they cannot confirm it.
+
+#### Third sample
+
+The rules are fixed again for one test on up to 30 further pages. The order is the same as
+before: create the sample, record the reference values, then run OCR once.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive --sample third
+docker build --target ocr -t investment-research-pdf-comparison:b2-ocr -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial --archive --sample third
+```
+
+The image must be rebuilt because the OCR script now also reports the page shape.
 
 After that, write an ADR on dependencies, isolation, labels and the evidence contract
 (B.10).

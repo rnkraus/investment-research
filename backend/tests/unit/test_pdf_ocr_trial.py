@@ -19,6 +19,7 @@ def answer(*lines: tuple[str, float]) -> dict[str, Any]:
     return {
         "lines": [[text, 0.1, top, 0.2, top + 0.02, 0.9, []] for text, top in lines],
         "regions": [[0, 0, 1, 0.5]],
+        "aspect": 2.0,
         "seconds": 1.5,
         "peak_mib": 300,
     }
@@ -58,10 +59,35 @@ def test_incomplete_references_do_not_call_other_numbers_wrong() -> None:
 def test_agreement_needs_the_same_number_at_the_same_place_without_a_raised_sign() -> None:
     first = answer(("8.4", 0.1), ("19\u00b18", 0.2), ("5.6", 0.3), ("$5001", 0.4))["lines"]
     second = answer(("8.4", 0.1), ("199,488", 0.2), ("5.6", 0.7), ("$5001 million", 0.4))["lines"]
-    assert trial.agreed(first, second) == {"8.4": 1, "5001": 1}
+    assert trial.agreed(first, second, 2.0) == {"8.4": 1, "5001": 1}
     # Both sizes may misread a footnote mark alike. One raised sign is enough to reject it.
     second[3][6] = [*DIGITS, RAISED]
-    assert trial.agreed(first, second) == {"8.4": 1}
+    assert trial.agreed(first, second, 2.0) == {"8.4": 1}
+
+
+def line(text: str, left: float, right: float, top: float = 0.3) -> list[Any]:
+    return [text, left, top, right, top + 0.4, 0.9, []]
+
+
+def test_parts_of_one_large_number_are_rejected_even_if_both_sizes_agree() -> None:
+    parts = [line("$41", 0.05, 0.43), line("5B", 0.431, 0.71)]
+    assert trial.agreed(parts, parts, 2.0) == {}
+    # One size may read the whole number while the other one splits it.
+    assert trial.agreed([line("$41.5B", 0.05, 0.71)], parts, 2.0) == {}
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        line("$", 0.02, 0.099),
+        line("7.8", 0.45, 0.6),
+        line("7.8", 0.3, 0.5, top=0.71),
+    ],
+)
+def test_neighbors_that_are_not_parts_keep_the_number(other: list[Any]) -> None:
+    # A currency sign, a separate column and the next line.
+    lines = [line("5B", 0.1, 0.3), other]
+    assert trial.agreed(lines, lines, 2.0)["5"] == 1
 
 
 DIGITS = [(0, 10, 10, 40), (12, 10, 22, 40), (24, 10, 34, 40)]

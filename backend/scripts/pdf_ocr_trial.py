@@ -1,7 +1,7 @@
 """Compare local OCR tools by the exact numbers they read from the same page images.
 
 The default checks synthetic pages. --archive reads the pages of a local reference file from
-the running app and needs separate approval. --second uses the pages of the second image
+the running app and needs separate approval. --sample uses the pages of a later image
 survey sample, without the rejected Tesseract. Nothing is indexed. The console shows counts
 only. The recognized text stays in the ignored local-docs folder.
 """
@@ -17,6 +17,7 @@ from typing import Any, NamedTuple
 
 from scripts import compare_pdf_parsers as trial
 from scripts.pdf_extractor_trial import FIXTURES
+from scripts.pdf_image_survey import SAMPLES
 from scripts.pdf_ocr_probe import has_raised_sign
 
 IMAGE = "investment-research-pdf-comparison:b2-ocr"
@@ -26,6 +27,8 @@ RUNS = {
     "rapidocr-1500": ("rapidocr", 1_500),
     "tesseract": ("tesseract", 2_000),
 }
+# Numbers closer than this share of the line height may be parts of one number.
+MAX_SPLIT_GAP = 0.1
 LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
 _NUMBER = re.compile(
     r"(?P<open>\()?(?P<minus>(?<!\w)[-\u2010-\u2015\u2212])?[$\u20ac]?"
@@ -59,8 +62,27 @@ def inside(line: list[Any], regions: list[list[float]]) -> bool:
     return any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in regions)
 
 
-def agreed(first: list[list[Any]], second: list[list[Any]]) -> Counter[str]:
-    """Keep numbers read alike at the same place in both sizes, without raised signs."""
+def is_split(line: list[Any], lines: list[list[Any]], aspect: float) -> bool:
+    """Tell whether a number almost touches another one, like "$41" and "5B" for "$41.5B"."""
+    for other in lines:
+        if other is line:
+            continue
+        before, after = sorted((line, other), key=lambda each: each[1])
+        if not re.search(r"\d[.,]?\s*$", before[0]) or not re.match(r"\s*[.,]?\d", after[0]):
+            continue
+        height = min(before[4] - before[2], after[4] - after[2])
+        shared = min(before[4], after[4]) - max(before[2], after[2])
+        # Boxes are fractions of the page width and height.
+        gap = (after[1] - before[3]) * aspect
+        if shared >= 0.6 * height and gap < MAX_SPLIT_GAP * height:
+            return True
+    return False
+
+
+def agreed(first: list[list[Any]], second: list[list[Any]], aspect: float) -> Counter[str]:
+    """Keep whole numbers read alike at the same place in both sizes, without raised signs."""
+    first = [line for line in first if not is_split(line, first, aspect)]
+    second = [line for line in second if not is_split(line, second, aspect)]
     kept: Counter[str] = Counter()
     for line in first:
         same = [o for o in second if inside(line, [o[1:5]]) or inside(o, [line[1:5]])]
@@ -106,6 +128,7 @@ def score(page: Page, answer: dict[str, Any], actual: Counter[str] | None = None
         "seconds": answer["seconds"],
         "peak_mib": answer["peak_mib"],
         "regions": answer["regions"],
+        "aspect": answer["aspect"],
         "lines": answer["lines"],
     }
 
@@ -155,7 +178,7 @@ def compare(image: str, pages: list[Page], *, tesseract: bool = True) -> dict[st
         row = next((r for r in result["rapidocr"]["pages"] if r["page"] == page.name), None)
         other = small.get(page.name)
         if row and other:
-            kept = agreed(relevant(page, row), relevant(page, other))
+            kept = agreed(relevant(page, row), relevant(page, other), row["aspect"])
             both = row | {
                 "seconds": round(row["seconds"] + other["seconds"], 2),
                 "peak_mib": max(row["peak_mib"], other["peak_mib"]),
@@ -168,10 +191,13 @@ def compare(image: str, pages: list[Page], *, tesseract: bool = True) -> dict[st
     return result
 
 
+DETAILS = ("accepted", "regions", "aspect", "lines")
+
+
 def summary(result: dict[str, Any]) -> dict[str, Any]:
     """Count without repeating document content."""
     rows = [
-        {key: value for key, value in row.items() if key not in ("accepted", "regions", "lines")}
+        {key: value for key, value in row.items() if key not in DETAILS}
         | {
             "missing": len(row["missing"]),
             "wrong": None if row["wrong"] is None else len(row["wrong"]),
@@ -192,14 +218,14 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--archive", action="store_true")
-    parser.add_argument("--second", action="store_true")
+    parser.add_argument("--sample", choices=SAMPLES, default="first")
     args = parser.parse_args()
-    if args.second and not args.archive:
-        parser.error("--second needs --archive")
-    suffix = "-second" if args.second else ""
+    if args.sample != "first" and not args.archive:
+        parser.error("--sample needs --archive")
+    suffix = "" if args.sample == "first" else f"-{args.sample}"
     image = trial.image_id(IMAGE)
     pages = archive(f"pdf-ocr-reference{suffix}.json") if args.archive else synthetic()
-    result = compare(image, pages, tesseract=not args.second)
+    result = compare(image, pages, tesseract=args.sample == "first")
     details = LOCAL / f"pdf-ocr-{f'archive{suffix}' if args.archive else 'synthetic'}.json"
     details.parent.mkdir(exist_ok=True)
     details.write_text(json.dumps(result, ensure_ascii=False, indent=1))

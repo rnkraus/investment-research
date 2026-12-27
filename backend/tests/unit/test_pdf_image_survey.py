@@ -66,12 +66,15 @@ def test_sample_is_even_and_limited_to_presentations() -> None:
     assert sum(map(len, survey.sample(outcomes, 100).values())) == 20
 
 
-def test_second_sample_has_only_new_pages() -> None:
+def test_later_samples_have_only_new_pages() -> None:
     outcomes = [survey.Outcome(1, True, ["only_image"] * 6)]
     first = survey.sample(outcomes, 3)
     assert first == {1: [1, 3, 5]}
     assert survey.sample(outcomes, 3, skip=first) == {1: [2, 4, 6]}
     assert survey.sample(outcomes, 3, skip={1: [1, 2, 3, 4, 5, 6]}) == {}
+    assert survey.nth_sample(outcomes, "first", 2) == {1: [1, 4]}
+    assert survey.nth_sample(outcomes, "second", 2) == {1: [2, 5]}
+    assert survey.nth_sample(outcomes, "third", 2) == {1: [3, 6]}
 
 
 def test_synthetic_run_reports_unexpected_pages(
