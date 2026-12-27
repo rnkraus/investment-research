@@ -23,6 +23,7 @@ from investment_research.modules.processing.application import (
     create_captured_processing_run,
 )
 from investment_research.modules.processing.contracts import ParsedBlockV2, ParsedPdfDocument
+from investment_research.modules.processing.domain import StructureBlockType
 from scripts import compare_pdf_chunking as ranking
 from scripts import pdf_comparison_corpus as corpus
 from scripts import pdf_weighted_or
@@ -171,6 +172,14 @@ def rebuild(doc: corpus.Document, result: Result, engine: str = "pypdf") -> corp
         profile = replace(profile, parser_version="pypdfium2-5.15.2-raised-v1")
     elif engine == "layout":
         profile = replace(profile, parser_version="pypdfium2-5.15.2-layout-v2")
+    elif engine in ("pypdf-3000", "pdfium-3000"):
+        profile = replace(
+            profile,
+            chunker_version="pdf-page-3000-v1",
+            parser_version=profile.parser_version
+            if engine == "pypdf-3000"
+            else "pypdfium2-5.15.2-layout-v3",
+        )
     elif engine != "pypdf":
         raise ValueError("unrecognized parser")
     run = create_captured_processing_run(
@@ -187,6 +196,22 @@ def rebuild(doc: corpus.Document, result: Result, engine: str = "pypdf") -> corp
     )
     blocks: list[ParsedBlockV2] = []
     for page in result.document.pages:
+        if engine in ("pypdf-3000", "pdfium-3000"):
+            from scripts.pdf_layout_v3 import block_ranges
+
+            for start, end in block_ranges(page.text):
+                blocks.append(
+                    ParsedBlockV2(
+                        ordinal=len(blocks),
+                        source_locator_kind=PDF,
+                        page_number=page.page_number,
+                        block_type=StructureBlockType.PARAGRAPH,
+                        text=page.text[start:end],
+                        start_character=start,
+                        end_character=end,
+                    )
+                )
+            continue
         blocks.extend(
             _split_visible_source(
                 page.text,

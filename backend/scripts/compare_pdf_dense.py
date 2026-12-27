@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import UUID, uuid4
 
 from investment_research.modules.evidence.contracts import BoundCandidate
@@ -103,6 +103,10 @@ def rank(queries: list[Vector], vectors: list[Vector]) -> Rows:
 
 class TrialStoppedError(RuntimeError):
     """Only contain fixed diagnostic codes, never provider messages or texts."""
+
+
+class TransientBatchError(TrialStoppedError):
+    """The probe booked the failed attempt and can accept another request."""
 
 
 def running_container(service: str) -> str:
@@ -282,6 +286,8 @@ def channel(
         def invoke(owner: UUID | None, request: EmbeddingRequest) -> EmbeddingResult:
             print(owner or "-", request.model_dump_json(), file=writer, flush=True)
             line = reader.readline()
+            if parser_trial == "b22o2" and line.strip() == "TRANSIENT":
+                raise TransientBatchError(f"{service} transient error")
             if not line or line.startswith("STOP "):
                 raise TrialStoppedError(f"{service} embedding {reason(line)}")
             return EmbeddingResult.model_validate_json(line)
@@ -293,7 +299,7 @@ def channel(
 
 
 def compare_dense(
-    layouts: tuple[list[BoundCandidate], list[BoundCandidate]],
+    layouts: tuple[list[BoundCandidate], ...],
     questions: list[Question],
     *,
     live: bool,
@@ -304,6 +310,8 @@ def compare_dense(
     parser_trial: probe.ParserTrial | None = None,
 ) -> dict[str, object]:
     # Only reuse identical inputs of the same role and processing run.
+    if len(layouts) != (3 if parser_trial in ("b22o", "b22o2") else 2):
+        raise ValueError("unexpected comparison arm count")
     if (parser_owners is None) != (parser_trial is None):
         raise ValueError("unbound parser comparison")
     if parser_owners is not None and (pdf_only or document_cache or hybrid_rows is None):
@@ -323,10 +331,20 @@ def compare_dense(
     hybrid = hybrid_rows is not None
     if pdf_only and not hybrid:
         raise ValueError("PDF comparison requires both lanes")
-    cap = probe.HYBRID_CAP if hybrid and parser_owners is None else probe.CAP
+    cap = probe.ceiling(hybrid, parser_trial)
     plan = batches(groups)
     total = estimate(plan)
     query_budget = estimate([b for b in plan if b[0] is None])
+    worker_budget = total - query_budget
+    retries = 0
+    if parser_trial == "b22o2":
+        # Separate pipes have separate allowances. Reserve the worst case on
+        # both channels, but never send more than two extra batches in total.
+        retries = 2
+        margin = retries * max((estimate([b]) for b in plan), default=0)
+        query_budget += margin
+        worker_budget += margin
+        total = query_budget + worker_budget
     report: dict[str, object] = {
         "policy": "paired-exact-cosine-v1",
         "profile": probe.PROFILE,
@@ -358,12 +376,23 @@ def compare_dense(
     with (
         open_channel("api", query_budget, legacy_hybrid, pdf_only) as api,
         open_channel(
-            "worker", total - query_budget, legacy_hybrid, pdf_only, document_cache=document_cache
+            "worker", worker_budget, legacy_hybrid, pdf_only, document_cache=document_cache
         ) as worker,
     ):
         for i, (owner, request) in enumerate(plan, 1):
             send = worker if owner else api
-            result = validate_embedding_response(request, send(owner, request))
+            while True:
+                try:
+                    result = validate_embedding_response(request, send(owner, request))
+                    break
+                except TransientBatchError:
+                    if not retries:
+                        raise
+                    retries -= 1
+                    print(
+                        f"Retrying batch {i}, {retries} retries left", file=sys.stderr, flush=True
+                    )
+                    sleep(10 if retries else 30)
             cost += probe.PRICE.cost_for(result.usage)
             if cost > total:
                 raise ValueError("invalid cost")
@@ -371,6 +400,8 @@ def compare_dense(
                 vectors[v.input_id] = unit(v.values)
             if i % 50 == 0 or i == len(plan):
                 print(f"Embedded batches {i}/{len(plan)}", file=sys.stderr, flush=True)
+    if parser_trial == "b22o2":
+        report["extra_attempts"] = 2 - retries
     report["embedding_seconds"] = round(perf_counter() - start, 3)
     report["provider_cost_micro_usd"] = cost
     queries = [vectors[key] for key in query_ids]

@@ -37,13 +37,24 @@ from investment_research.modules.search.contracts import (
     EmbeddingRequest,
     EmbeddingResult,
 )
+from investment_research.modules.search.ports import SearchProviderTransientError
 from investment_research.settings import load_api_settings, load_worker_settings
 
 PROFILE = M1_PROCESSING_PROFILE.embedding_config_version
 PRICE = ProviderCostPolicy(OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS, 0)
-type ParserTrial = Literal["b22f", "b22l"]
+type ParserTrial = Literal["b22f", "b22l", "b22o", "b22o2"]
 CAP = 170_000
 HYBRID_CAP = 100_000
+THREE_ARM_CAP = 260_000
+RESTART_CAP = 220_000  # Leave 40,000 for the interrupted run, including its failed request.
+
+
+def ceiling(hybrid: bool, parser_trial: ParserTrial | None) -> int:
+    if parser_trial == "b22o2":
+        return RESTART_CAP
+    if parser_trial == "b22o":
+        return THREE_ARM_CAP
+    return HYBRID_CAP if hybrid and parser_trial is None else CAP
 
 
 def maximum(request: EmbeddingRequest) -> ProviderUsage:
@@ -61,7 +72,7 @@ def correlation_for(
     parser_trial: ParserTrial | None = None,
 ) -> UUID:
     if parser_trial is not None:
-        if hybrid or pdf_only or parser_trial not in ("b22f", "b22l"):
+        if hybrid or pdf_only or parser_trial not in ("b22f", "b22l", "b22o", "b22o2"):
             raise ValueError("profile")
         return uuid5(NAMESPACE_URL, f"paired-129-v1/parser-{parser_trial}-v1/{workspace}/{role}")
     if pdf_only and not hybrid:
@@ -141,7 +152,7 @@ def run(
         if check:
             return
         allowance = int(sys.stdin.readline())
-        if not 0 < allowance <= (HYBRID_CAP if hybrid else CAP):
+        if not 0 < allowance <= ceiling(hybrid, parser_trial):
             raise ValueError("allowance")
         for line in sys.stdin:
             owner, body = line.split(" ", 1)
@@ -198,7 +209,14 @@ def run(
                     embed_missing=paid,
                 )
             else:
-                result = paid(request)
+                try:
+                    result = paid(request)
+                except SearchProviderTransientError:
+                    if parser_trial != "b22o2":
+                        raise
+                    # The controller owns the single retry counter across both roles.
+                    print("TRANSIENT", flush=True)
+                    continue
             print(result.model_dump_json(), flush=True)
 
 
@@ -217,6 +235,10 @@ def main() -> None:
         parser_trial = "b22f"
     elif args[-1:] == ["--parser-b22l"]:
         parser_trial = "b22l"
+    elif args[-1:] == ["--parser-b22o"]:
+        parser_trial = "b22o"
+    elif args[-1:] == ["--parser-b22o2"]:
+        parser_trial = "b22o2"
     if parser_trial:
         args = args[:-1]
     pdf_only = args[-1:] == ["--pdf-only"]

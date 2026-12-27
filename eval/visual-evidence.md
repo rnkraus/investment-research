@@ -627,6 +627,85 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_layout_v3 
 This command validates pages and blocks only. The retrieval replica reads
 private text and stays in the Git-ignored `local-docs/pdf-b22n/`.
 
+## B.2.2o Three-way hybrid retrieval
+
+The [three-way trial](../backend/scripts/compare_pdf_layout_v3.py) reused
+124 PDF captures and five unchanged pasted texts. Each of the 176 questions
+ran against all three layouts. The current-block baseline uses freshly
+parsed pypdf 7.4.2 text from B.2.2b. The middle column changes only the
+block boundaries. The last column changes the parser while keeping the
+same block rule. All three use exact page slices for PDF sources.
+
+We combined the first 20 results from each of two searches with equal
+weight using reciprocal rank fusion. The lexical search ran the application
+SQL in temporary PostgreSQL tables, with Weighted OR for 170 questions
+and the standard fallback for six. Dense search used local exact cosine
+over 1,536-dimensional OpenAI text-embedding-3-small vectors. The context
+admitted up to eight chunks, 24,000 characters and 256 citation units.
+
+**Primary measure.** A complete question retains all its reference targets
+in context. Each passage requires all its normalized markers within one
+source block on the expected version and eligible page. A larger block can
+contain several paragraphs. These counts measure access to evidence. They
+do not establish answer quality or numeric correctness. The additional
+416 questions from the offline replica were outside this comparison.
+
+| Metric | pypdf, current blocks | pypdf, 3,000 | PDFium v3, 3,000 |
+| --- | ---: | ---: | ---: |
+| Search chunks | 5,265 | 2,537 | 2,500 |
+| PostgreSQL targets at 10 | 166 | 181 | 178 |
+| Exact cosine targets at 10 | 163 | 170 | 174 |
+| Hybrid targets at 5 | 167 | 175 | 173 |
+| Hybrid targets at 10 | 190 | 191 | 190 |
+| Hybrid numeric targets at 10 (of 197) | 161 | 165 | 164 |
+| Hybrid first-hit MRR at 10 | 0.5573 | 0.5662 | 0.5579 |
+| Hybrid targets retained (of 231) | 184 | 187 | 187 |
+| Complete questions retained (of 176) | 144 | 142 | 141 |
+| Complete with one target (of 126) | 110 | 106 | 104 |
+| Complete with multiple targets (of 50) | 34 | 36 | 37 |
+| Median context characters | 16,876 | 17,486.5 | 17,254 |
+
+With current blocks, the 50 multi-target questions retained 74 of their
+105 targets. With larger blocks, pypdf retained 81 and PDFium retained 83.
+The gain on multi-target questions coexisted with losses on single-target
+questions. The smaller number of chunks also did not reduce median context
+length.
+
+Against current blocks, larger pypdf blocks gained seven complete questions
+and lost nine. PDFium v3 gained eight and lost eleven. At equal block size,
+PDFium gained `1A57` and `2A89` and lost `1A39`, `1A82` and `2A82`.
+Two-sided exact sign tests for these paired comparisons gave p = 0.804,
+0.648 and 1.000 respectively. These exploratory comparisons on a familiar
+corpus establish neither superiority nor equivalence.
+
+**Sensitivity checks.** Reuse the same rankings and change only marker
+matching. Ignoring punctuation and spaces as in B.2.2n gave 145, 143 and
+143 complete questions in column order. Preserving delimited numeric tokens
+including signs, decimal separators, currency symbols and percent signs
+gave 131, 128 and 128. This stricter diagnostic can reject valid partial
+markers such as a number quoted without its currency. Neither diagnostic
+replaces the primary measure.
+
+**Decision.** Keep pypdf and the current block boundaries for native
+text. Retain PDFium as a candidate for positions and rendering. The
+3,000-character variants more than halved the number of search chunks
+but showed no overall gain in complete questions. No index change,
+reranking, answer generation or production activation took place.
+
+**Accounting and replay.** A transient failure stopped the first attempt
+at batch 424, with USD 0.033746 booked. The separately approved restart
+used 606 batches for 8,470 distinct inputs, with no extra attempts. It
+cost USD 0.048584, bringing both runs to USD 0.082330 against the combined
+USD 0.26 limit. Reuse identical inputs only within the same processing run
+and role. No vectors were persisted. The private, Git-ignored ranking file
+contains no source or question text. Offline replay reproduced the full
+summary. The approval is spent. Use only the replay with the capture digest
+from B.2.2k to review these results.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_layout_v3 "$layout_digest" --replay
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

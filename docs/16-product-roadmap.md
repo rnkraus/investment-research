@@ -369,7 +369,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Keep the PDFium geometry rules experimental.
 - B.2.2n [Tested PDFium with larger blocks offline](../eval/visual-evidence.md#b22n-pdfium-text-with-larger-blocks).
   At equal block size both parsers performed alike in lexical retrieval.
-  A hybrid comparison needs separate approval. pypdf remains active.
+- B.2.2o [Compared three PDF layouts with hybrid retrieval](../eval/visual-evidence.md#b22o-three-way-hybrid-retrieval).
+  Current pypdf retained complete evidence for 144 of 176 questions.
+  At 3,000 characters, pypdf retained 142 and PDFium v3 retained 141.
+  Keep the current native parser and block boundaries. Continue to
+  evaluate PDFium for rendering and positions.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed
