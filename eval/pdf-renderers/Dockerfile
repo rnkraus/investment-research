@@ -51,6 +51,23 @@ COPY backend/src/investment_research/modules/processing/*.py investment_research
 COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py backend/scripts/pdf_image_probe.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.pdf_text_probe"]
 
+# Local OCR candidates of B.2.3. Test image only, not approved for the application.
+FROM pdfium-tools AS ocr-tools
+RUN uv pip install --python /opt/render/bin/python --only-binary :all: \
+        --exclude-newer 2026-12-19 --exclude-newer-package pypdfium2=2026-12-27T00:00:00Z \
+        rapidocr==3.10.1 onnxruntime==1.32.0 'omegaconf>=2.4'
+
+FROM archive AS ocr
+USER 0:0
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/* /opt/render
+COPY --from=ocr-tools /opt/render /opt/render
+COPY backend/scripts/pdf_ocr_probe.py scripts/
+USER 65532:65532
+# Fail the build if a tool cannot start or its models would need a download.
+RUN --network=none tesseract --version && \
+    /opt/render/bin/python -B -c "from rapidocr import RapidOCR; RapidOCR()"
+
 FROM base AS render
 COPY --from=tools /opt/render /opt/render
 COPY backend/scripts/compare_pdf_renderers.py ./render.py
