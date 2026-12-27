@@ -438,6 +438,131 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid "$digest" --replay
 ```
 
+## B.2.2g–m PDFium layout trial
+
+### B.2.2g Extraction research
+
+[pypdfium2 text extraction](https://pypdfium2.readthedocs.io/en/stable/python_api.html#pypdfium2.PdfTextPage)
+returns text whose indices can diverge from the native character list.
+It leaves layout analysis to callers. The [PDFium text API](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/public/fpdf_text.h)
+provides loose character boxes, rotation, generated-character flags and
+hyphen flags. Its [text page implementation](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/core/fpdftext/cpdf_textpage.cpp)
+uses U+FFFE in multiple paths, including line-end hyphen processing.
+The [pdfminer.six layout guide](https://pdfminersix.readthedocs.io/en/latest/topic/converting_pdf_to_text.html)
+motivates comparing distances relative to character size. The thresholds
+below are experimental choices for this English-language trial.
+
+### B.2.2h–j Geometry rules
+
+The [layout v2 probe](../backend/scripts/pdfium_layout.py) uses the same
+pypdfium2 5.15.2 build as B.2.2f. Keep the raised-digit rule, physical
+pages and reading order. Skip the new rules on rotated pages or index
+drift. Require usable, upright boxes for the characters being compared.
+
+- **Word boundaries.** For adjacent Latin letters, before opening
+  parentheses and after a space-prefixed dash before a letter, check
+  horizontal separation on a shared baseline. Require at least 13% of
+  the larger box height. Below 40%, require a nearby letter gap at most
+  half as wide. Remove only PDFium-generated spaces between letters
+  when the signed gap is between −2% and +1%. Preserve explicit spaces.
+- **Hyphens.** Replace U+FFFE with a hyphen and line break only between
+  letters when PDFium marks a hyphen and the next line drops more than
+  half a character height. In a synthetic line wrap, the native value
+  was 2 and the text value U+FFFE. Preserve unresolved placeholders.
+- **Paragraphs.** Add a blank line only at an existing sentence-ending
+  line break followed by an uppercase letter with a downward step of at
+  least 1.55 character heights and a return to the left. Keep the M1
+  splitter unchanged. This can change the number of searchable chunks.
+
+### B.2.2k Extraction results
+
+The [paired capture](../backend/scripts/pdf_layout_trial.py) verified the
+frozen B.2.2b cohort, original checksums and current archive versions.
+It parsed each of the 124 PDFs once in isolation and reused the saved
+pypdf and PDFium v1 outputs. All five pasted texts stayed unchanged.
+The seven financial controls passed. All 1,995 physical pages preserved
+the v1 sequence of numeric tokens and the trial retained all 13 raised
+digit separators. This checks for regressions relative to v1 only.
+
+The rules edited 1,091 pages. Median extraction CPU was 119.30 ms per PDF.
+There were 459 added spaces, two removed generated spaces, 716 restored
+line-end hyphens, 270 remaining U+FFFE characters and 5,789 additional
+paragraph breaks. For each changed word boundary, look up the surrounding
+12 non-whitespace characters on either side in pypdf on the same page.
+Of the added spaces, 226 agreed, 133 disagreed and 100 lacked a unique
+full context. Both removals were unresolved. All 671 comparable hyphen
+boundaries agreed, with 45 unresolved. Agreement is a diagnostic only.
+
+Before ranking, exact target coverage rose from 222 to 226 of 231.
+The new profile recovered `1A10.1`, `2A21.1`, `2A22.1`, `2A64.2`
+and `2A70.1`. It split the two markers of `2A73.1` across adjacent
+blocks. The scorer still requires one matching block. The layout issue
+in `1A39.1` and the dash spacing in `2A82.1` remain unresolved.
+
+### B.2.2l Retrieval results
+
+The [paired hybrid trial](../backend/scripts/compare_pdf_parser_hybrid.py)
+used the B.2.2f scoring rules, same 176 questions and five unchanged
+pasted texts. The pypdf and layout v2 columns are from this run. The
+raised v1 column is historical. Across runs all 176 pypdf lexical lists
+and 151 of 176 pypdf dense lists were identical at depth 20. The pypdf
+hybrid recall and completion counts stayed the same. Avoid attributing
+every ranking difference across runs to extraction alone.
+
+| Metric | pypdf 7.4.2 | PDFium raised v1 | PDFium layout v2 |
+| --- | ---: | ---: | ---: |
+| Search chunks | 5,265 | 2,230 | 7,858 |
+| Available targets before ranking | 229 | 222 | 226 |
+| Weighted OR targets at 10 | 166 | 176 | 168 |
+| Exact cosine targets at 10 | 163 | 172 | 168 |
+| Hybrid targets at 5 | 167 | 169 | 159 |
+| Hybrid targets at 10 | 190 | 193 | 183 |
+| Hybrid numeric targets at 10 (of 197) | 161 | 167 | 154 |
+| Hybrid first-hit MRR at 10 | 0.5538 | 0.5612 | 0.5786 |
+| Hybrid complete questions at 10 | 148 | 147 | 138 |
+| Hybrid targets retained (of 231) | 184 | 186 | 174 |
+| Hybrid complete questions retained (of 176) | 144 | 140 | 132 |
+
+Relative to pypdf, layout v2 gained 17 and lost 24 targets at ten.
+After the context limits, 13 questions became complete and 25 lost full
+coverage. Only three of those 25 lacked a matching target before ranking.
+For the other 22, selection failed to retain all the available matches.
+Four of the five recovered v1 targets reached the final v2 context.
+
+The 790 embedding batches covered 11,580 distinct inputs. Recorded cost
+was USD 0.036452, below the estimated ceiling of USD 0.147069 and the
+approved USD 0.17. Offline replay reproduced the full result. Only the
+private capture and text-free rankings were saved. The run did not
+persist vectors, change the index, rerank or generate answers.
+
+### B.2.2m Parser decision
+
+Keep pypdf for native text and PDFium as a candidate for rendering and
+positions. The layout trial improved first-hit rank and restored several
+exact matches, but fewer questions retained all evidence. The extra
+paragraph breaks substantially increased the chunk count under M1.
+This run changed spacing and paragraph detection together. It cannot
+isolate their individual effects on retrieval. A future comparison should
+hold paragraph boundaries fixed while testing the spacing and hyphen
+rules. The existing pypdf digit duplication issues remain open. No
+production profile change, migration or reindexing is authorized here.
+
+### Reproducing the layout trial
+
+Use the base digest printed by the B.2.2b capture. The first Python
+command requires fresh archive approval and exclusive output paths.
+Use its printed layout digest for the local report, cost preview and
+offline replay. A live run requires separate approval. The B.2.2l probe
+has separate accounting identifiers and cannot overwrite B.2.2f.
+
+```sh
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-layout -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_layout_trial "$base_digest" --capture
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_layout_trial "$layout_digest"
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid --layout "$layout_digest"
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid --layout "$layout_digest" --replay
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

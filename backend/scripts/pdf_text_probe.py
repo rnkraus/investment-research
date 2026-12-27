@@ -3,6 +3,7 @@
 import ctypes
 import signal
 import sys
+from collections import Counter
 from importlib import import_module
 from importlib.metadata import version
 from io import BytesIO
@@ -40,6 +41,7 @@ class Result(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
     document: ParsedDocument = Field(repr=False)
+    changes: dict[str, int] = Field(default_factory=dict)
     separators: int = Field(ge=0)
     unaligned_pages: int = Field(ge=0)
     cpu_ms: float = Field(ge=0, allow_inf_nan=False)
@@ -57,15 +59,16 @@ class Result(BaseModel):
         return self
 
 
-def corrected_page(raw: Any, text: Any, rotation: int) -> tuple[str, int, int]:
+def corrected_page(
+    raw: Any, text: Any, rotation: int, changes: Counter[str] | None = None
+) -> tuple[str, int, int]:
     """Apply B.2.2 only to aligned character indices. Preserve line and paragraph breaks."""
     original: str = text.get_text_range()
     if rotation or not original:
         return original, 0, 0
     if text.count_chars() != len(original):
         return original, 0, 1
-    pieces = []
-    start = 0
+    positions: list[int] = []
     for i in range(1, len(original)):
         if not (original[i - 1].isdecimal() and original[i].isdecimal()):
             continue
@@ -81,17 +84,27 @@ def corrected_page(raw: Any, text: Any, rotation: int) -> tuple[str, int, int]:
             and x.value > px.value
             and 0 < y.value - py.value < old_size
         ):
-            pieces.append(original[start:i])
-            start = i
-    return " ".join([*pieces, original[start:]]), len(pieces), 0
+            positions.append(i)
+    if changes is not None:
+        from scripts.pdfium_layout import refine
+
+        original = refine(raw, text, original, changes, positions)
+    elif positions:
+        starts = [0, *positions]
+        original = " ".join(
+            original[start:end]
+            for start, end in zip(starts, [*positions, len(original)], strict=True)
+        )
+    return original, len(positions), 0
 
 
 def extract(data: bytes, engine: str) -> Result:
     started = process_time_ns()
+    changes: Counter[str] = Counter()
     separators = unaligned = 0
     if engine == "pypdf" and version("pypdf") == "7.4.2":
         doc = PypdfDocumentParser().parse(BytesIO(data), limits=LIMITS)
-    elif engine == "pdfium" and version("pypdfium2") == "5.15.2":
+    elif engine in ("pdfium", "layout") and version("pypdfium2") == "5.15.2":
         raw = import_module("pypdfium2.raw")
         pages = []
         remaining = LIMITS.max_extracted_characters
@@ -105,7 +118,9 @@ def extract(data: bytes, engine: str) -> Result:
                     try:
                         if not 0 <= text.count_chars() <= remaining:
                             sys.exit(17)
-                        value, added, skipped = corrected_page(raw, text, page.get_rotation())
+                        value, added, skipped = corrected_page(
+                            raw, text, page.get_rotation(), changes if engine == "layout" else None
+                        )
                     finally:
                         text.close()
                 finally:
@@ -120,6 +135,7 @@ def extract(data: bytes, engine: str) -> Result:
         raise ValueError("unexpected engine")
     return Result(
         document=doc,
+        changes=dict(changes),
         separators=separators,
         unaligned_pages=unaligned,
         cpu_ms=(process_time_ns() - started) / 1e6,

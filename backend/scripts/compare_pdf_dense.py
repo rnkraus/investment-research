@@ -124,7 +124,11 @@ def running_container(service: str) -> str:
 
 
 def command(
-    service: str, hybrid: bool = False, pdf_only: bool = False, *, parser_trial: bool = False
+    service: str,
+    hybrid: bool = False,
+    pdf_only: bool = False,
+    *,
+    parser_trial: probe.ParserTrial | None = None,
 ) -> list[str]:
     return [
         "docker",
@@ -136,7 +140,7 @@ def command(
         "-c",
         Path(probe.__file__).read_text(),
         f"--{service}",
-        *(["--parser-b22f"] if parser_trial else []),
+        *([f"--parser-{parser_trial}"] if parser_trial else []),
         *(["--pdf-only"] if pdf_only else ["--hybrid"] if hybrid else []),
     ]
 
@@ -195,7 +199,7 @@ def reason(line: str) -> str:
 
 
 def diagnose(
-    *, hybrid: bool = False, pdf_only: bool = False, parser_trial: bool = False
+    *, hybrid: bool = False, pdf_only: bool = False, parser_trial: probe.ParserTrial | None = None
 ) -> dict[str, object]:
     # Scope the check to the two original trial identifiers, including interrupted calls.
     correlation = partial(
@@ -253,7 +257,7 @@ def channel(
     pdf_only: bool = False,
     *,
     document_cache: bool = False,
-    parser_trial: bool = False,
+    parser_trial: probe.ParserTrial | None = None,
 ) -> Iterator[Channel]:
     with subprocess.Popen(
         [
@@ -297,8 +301,11 @@ def compare_dense(
     pdf_only: bool = False,
     document_cache: bool = False,
     parser_owners: dict[UUID, UUID] | None = None,
+    parser_trial: probe.ParserTrial | None = None,
 ) -> dict[str, object]:
     # Only reuse identical inputs of the same role and processing run.
+    if (parser_owners is None) != (parser_trial is None):
+        raise ValueError("unbound parser comparison")
     if parser_owners is not None and (pdf_only or document_cache or hybrid_rows is None):
         raise ValueError("invalid parser comparison")
 
@@ -344,7 +351,9 @@ def compare_dense(
     vectors = {}
     cost = 0
     start = perf_counter()
-    open_channel = partial(channel, parser_trial=True) if parser_owners is not None else channel
+    open_channel = (
+        partial(channel, parser_trial=parser_trial) if parser_owners is not None else channel
+    )
     legacy_hybrid = hybrid and parser_owners is None
     with (
         open_channel("api", query_budget, legacy_hybrid, pdf_only) as api,

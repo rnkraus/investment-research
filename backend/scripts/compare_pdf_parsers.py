@@ -36,10 +36,10 @@ PDF = SourceLocatorKind.PDF_PAGE
 NUMBER = re.compile(r"[+\u2212-]?\$?\d+(?:[.,]\d+)*%?")
 
 
-def image_id() -> str:
+def image_id(tag: str = IMAGE) -> str:
     image = (
         subprocess.check_output(
-            ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE], timeout=10
+            ["docker", "image", "inspect", "--format", "{{.Id}}", tag], timeout=10
         )
         .decode()
         .strip()
@@ -169,6 +169,10 @@ def rebuild(doc: corpus.Document, result: Result, engine: str = "pypdf") -> corp
     profile = M1_PROCESSING_PROFILE
     if engine == "pdfium":
         profile = replace(profile, parser_version="pypdfium2-5.15.2-raised-v1")
+    elif engine == "layout":
+        profile = replace(profile, parser_version="pypdfium2-5.15.2-layout-v2")
+    elif engine != "pypdf":
+        raise ValueError("unrecognized parser")
     run = create_captured_processing_run(
         context=FixedLocalIdentityContextProvider().resolve(),
         document_version_id=first.document_version_id,

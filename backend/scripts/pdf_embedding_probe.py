@@ -3,6 +3,7 @@
 import os
 import sys
 from contextlib import closing
+from typing import Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import select, text
@@ -40,6 +41,7 @@ from investment_research.settings import load_api_settings, load_worker_settings
 
 PROFILE = M1_PROCESSING_PROFILE.embedding_config_version
 PRICE = ProviderCostPolicy(OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS, 0)
+type ParserTrial = Literal["b22f", "b22l"]
 CAP = 170_000
 HYBRID_CAP = 100_000
 
@@ -56,12 +58,12 @@ def correlation_for(
     *,
     hybrid: bool = False,
     pdf_only: bool = False,
-    parser_trial: bool = False,
+    parser_trial: ParserTrial | None = None,
 ) -> UUID:
-    if parser_trial:
-        if hybrid or pdf_only:
+    if parser_trial is not None:
+        if hybrid or pdf_only or parser_trial not in ("b22f", "b22l"):
             raise ValueError("profile")
-        return uuid5(NAMESPACE_URL, f"paired-129-v1/parser-b22f-v1/{workspace}/{role}")
+        return uuid5(NAMESPACE_URL, f"paired-129-v1/parser-{parser_trial}-v1/{workspace}/{role}")
     if pdf_only and not hybrid:
         raise ValueError("profile")
     trial = "hybrid-pdf-only-1" if pdf_only else "hybrid-1" if hybrid else "dense-1"
@@ -75,7 +77,7 @@ def run(
     document_cache: bool = False,
     hybrid: bool = False,
     pdf_only: bool = False,
-    parser_trial: bool = False,
+    parser_trial: ParserTrial | None = None,
 ) -> None:
     if parser_trial and document_cache:
         raise ValueError("profile")
@@ -210,7 +212,11 @@ def main() -> None:
     document_cache = args[-1:] == ["--document-cache"]
     if document_cache:
         args = args[:-1]
-    parser_trial = args[-1:] == ["--parser-b22f"]
+    parser_trial: ParserTrial | None = None
+    if args[-1:] == ["--parser-b22f"]:
+        parser_trial = "b22f"
+    elif args[-1:] == ["--parser-b22l"]:
+        parser_trial = "b22l"
     if parser_trial:
         args = args[:-1]
     pdf_only = args[-1:] == ["--pdf-only"]

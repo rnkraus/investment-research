@@ -11,6 +11,7 @@
 !backend/scripts/compare_pdf_text.py
 !backend/scripts/pdf_text_probe.py
 !backend/scripts/pdf_number_proof.py
+!backend/scripts/pdfium_layout.py
 !backend/scripts/pdf_financial_fixtures.py
 !backend/src/investment_research/infrastructure/parsing/pypdf.py
 !backend/src/investment_research/modules/identity/domain.py

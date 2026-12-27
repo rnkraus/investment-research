@@ -362,6 +362,11 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   passages for 140 versus 144 questions within the context limits.
   Keep pypdf for native text and PDFium as a rendering candidate.
   Use layout evidence to investigate doubled digits and missing separators.
+- B.2.2g–m [Tested PDFium word spacing, hyphens and paragraphs](../eval/visual-evidence.md#b22m-parser-decision).
+  The new profile recovered five exact matches and split one across
+  blocks. Under the hybrid context limits, it covered 132 complete
+  questions versus 144 with pypdf. Retain the current native parser.
+  Keep the PDFium geometry rules experimental.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

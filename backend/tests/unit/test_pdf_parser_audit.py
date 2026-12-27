@@ -73,13 +73,14 @@ def test_crop_response_cannot_change_pages_or_expand_past_bound() -> None:
 
 def test_parser_trial_deduplicates_both_layouts_without_reusing_previous_billing() -> None:
     role = EmbeddingPurpose.DOCUMENT
-    assert probe.correlation_for(SCOPE, role, parser_trial=True) not in {
+    assert probe.correlation_for(SCOPE, role, parser_trial="b22f") not in {
+        probe.correlation_for(SCOPE, role, parser_trial="b22l"),
         probe.correlation_for(SCOPE, role),
         probe.correlation_for(SCOPE, role, hybrid=True),
         probe.correlation_for(SCOPE, role, hybrid=True, pdf_only=True),
     }
     with pytest.raises(ValueError):
-        probe.correlation_for(SCOPE, role, hybrid=True, parser_trial=True)
+        probe.correlation_for(SCOPE, role, hybrid=True, parser_trial="b22f")
     with patch.object(dense, "channel") as channel:
         plan = hybrid.compare(
             [record("500 MW", "500 MW", [])], [question("500 MW")], "a" * 64, live=False
@@ -89,12 +90,16 @@ def test_parser_trial_deduplicates_both_layouts_without_reusing_previous_billing
         channel.assert_not_called()
 
 
+@pytest.mark.parametrize("layout", [False, True])
 def test_mocked_trial_replays_without_text_vectors_or_archive_writes(
     monkeypatch: pytest.MonkeyPatch,
+    layout: bool,
 ) -> None:
     monkeypatch.delenv("CI", raising=False)
     monkeypatch.setattr(ranks, "DEPTH", 1)
     doc = record("Capacity 500 MW", "Capacity 5001 MW", ["500"])
+    if layout:
+        doc.outputs["layout"] = doc.outputs.pop("pdfium")
     run_id = doc.archived[0].processing_run_id
     monkeypatch.setattr(review, "parser_versions", lambda: {run_id: doc.parser})
     monkeypatch.setattr(lexical, "prepare", lambda qs, n: (["sql"], []))
@@ -104,8 +109,10 @@ def test_mocked_trial_replays_without_text_vectors_or_archive_writes(
     monkeypatch.setattr(hybrid, "publish", write)
 
     @contextmanager
-    def fake(service: str, allowance: int, *args: bool, **kwargs: bool) -> Iterator[dense.Channel]:
-        assert kwargs["parser_trial"] and not any(args)
+    def fake(
+        service: str, allowance: int, *args: bool, **kwargs: object
+    ) -> Iterator[dense.Channel]:
+        assert kwargs["parser_trial"] == ("b22l" if layout else "b22f") and not any(args)
 
         def send(owner: UUID | None, req: EmbeddingRequest) -> EmbeddingResult:
             assert owner == (None if service == "api" else run_id)
@@ -114,7 +121,8 @@ def test_mocked_trial_replays_without_text_vectors_or_archive_writes(
         yield send
 
     with patch.object(dense, "channel", fake):
-        results = hybrid.compare([doc], [question("500 MW")], "a" * 64, live=True)
+        results = hybrid.compare([doc], [question("500 MW")], "a" * 64, live=True, layout=layout)
+    assert write.call_args.args[0] == (hybrid.LAYOUT_OUTPUT if layout else hybrid.OUTPUT)
     payload = write.call_args.args[1]
     assert b"Capacity" not in payload and b'"values"' not in payload
     assert hybrid.summary(hybrid.Paired.model_validate_json(payload)) == results
