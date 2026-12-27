@@ -286,7 +286,7 @@ def channel(
         def invoke(owner: UUID | None, request: EmbeddingRequest) -> EmbeddingResult:
             print(owner or "-", request.model_dump_json(), file=writer, flush=True)
             line = reader.readline()
-            if parser_trial == "b22o2" and line.strip() == "TRANSIENT":
+            if parser_trial in probe.RETRYING and line.strip() == "TRANSIENT":
                 raise TransientBatchError(f"{service} transient error")
             if not line or line.startswith("STOP "):
                 raise TrialStoppedError(f"{service} embedding {reason(line)}")
@@ -337,7 +337,7 @@ def compare_dense(
     query_budget = estimate([b for b in plan if b[0] is None])
     worker_budget = total - query_budget
     retries = 0
-    if parser_trial == "b22o2":
+    if parser_trial in probe.RETRYING:
         # Separate pipes have separate allowances. Reserve the worst case on
         # both channels, but never send more than two extra batches in total.
         retries = 2
@@ -400,7 +400,7 @@ def compare_dense(
                 vectors[v.input_id] = unit(v.values)
             if i % 50 == 0 or i == len(plan):
                 print(f"Embedded batches {i}/{len(plan)}", file=sys.stderr, flush=True)
-    if parser_trial == "b22o2":
+    if parser_trial in probe.RETRYING:
         report["extra_attempts"] = 2 - retries
     report["embedding_seconds"] = round(perf_counter() - start, 3)
     report["provider_cost_micro_usd"] = cost

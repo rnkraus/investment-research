@@ -42,7 +42,9 @@ from investment_research.settings import load_api_settings, load_worker_settings
 
 PROFILE = M1_PROCESSING_PROFILE.embedding_config_version
 PRICE = ProviderCostPolicy(OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS, 0)
-type ParserTrial = Literal["b22f", "b22l", "b22o", "b22o2"]
+type ParserTrial = Literal["b22f", "b22l", "b22o", "b22o2", "b22r"]
+# These trials may resend a transiently failed batch within the same ceiling.
+RETRYING = ("b22o2", "b22r")
 CAP = 170_000
 HYBRID_CAP = 100_000
 THREE_ARM_CAP = 260_000
@@ -72,7 +74,7 @@ def correlation_for(
     parser_trial: ParserTrial | None = None,
 ) -> UUID:
     if parser_trial is not None:
-        if hybrid or pdf_only or parser_trial not in ("b22f", "b22l", "b22o", "b22o2"):
+        if hybrid or pdf_only or parser_trial not in ("b22f", "b22l", "b22o", "b22o2", "b22r"):
             raise ValueError("profile")
         return uuid5(NAMESPACE_URL, f"paired-129-v1/parser-{parser_trial}-v1/{workspace}/{role}")
     if pdf_only and not hybrid:
@@ -212,7 +214,7 @@ def run(
                 try:
                     result = paid(request)
                 except SearchProviderTransientError:
-                    if parser_trial != "b22o2":
+                    if parser_trial not in RETRYING:
                         raise
                     # The controller owns the single retry counter across both roles.
                     print("TRANSIENT", flush=True)
@@ -239,6 +241,8 @@ def main() -> None:
         parser_trial = "b22o"
     elif args[-1:] == ["--parser-b22o2"]:
         parser_trial = "b22o2"
+    elif args[-1:] == ["--parser-b22r"]:
+        parser_trial = "b22r"
     if parser_trial:
         args = args[:-1]
     pdf_only = args[-1:] == ["--pdf-only"]

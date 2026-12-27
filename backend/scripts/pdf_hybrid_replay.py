@@ -45,7 +45,7 @@ class Size(Frozen):
 
 
 class CaseRanks(Frozen):
-    key: str = Field(pattern=r"^[12]A[0-9]+$")
+    key: str = Field(pattern=r"^(?:[12]A|[1-5]R)[0-9]+$")
     numeric: list[bool] = Field(min_length=1)
     bm25: Order
     postgres: Order
@@ -149,6 +149,21 @@ def merge(case: CaseRanks, weights: Weights, depth: int) -> Order:
     return sorted(scores, key=lambda i: (-scores[i], i))
 
 
+def fitting(layout: Layout, order: Order) -> tuple[int, bool]:
+    """Count the leading chunks that fit the context. Report a citation unit cutoff."""
+    chars = units = count = 0
+    for idx in order[:M1_CONTEXT_CHUNK_LIMIT]:
+        size = layout.sizes[idx]
+        chars += size.characters
+        if chars > M1_CONTEXT_CHARACTER_LIMIT:
+            break
+        units += size.units
+        if units > M1_5_CITABLE_UNIT_LIMIT:
+            return count, True
+        count += 1
+    return count, False
+
+
 def score(layout: Layout, weights: Weights, depth: int) -> tuple[Scores, dict[str, object]]:
     ranks: Scores = {}
     retained = []
@@ -162,17 +177,8 @@ def score(layout: Layout, weights: Weights, depth: int) -> tuple[Scores, dict[st
         )
         ranks[case.key] = row
         numeric.extend((r,) for r, n in zip(row, case.numeric, strict=True) if n)
-        chars = units = count = 0
-        for idx in order[:M1_CONTEXT_CHUNK_LIMIT]:
-            size = layout.sizes[idx]
-            chars += size.characters
-            if chars > M1_CONTEXT_CHARACTER_LIMIT:
-                break
-            units += size.units
-            if units > M1_5_CITABLE_UNIT_LIMIT:
-                reduced += 1
-                break
-            count += 1
+        count, cut = fitting(layout, order)
+        reduced += cut
         retained.append(tuple(r if r and r <= count else None for r in row))
     return ranks, {
         "depth_per_lane": depth,

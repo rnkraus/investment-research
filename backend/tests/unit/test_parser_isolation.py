@@ -1,5 +1,7 @@
 """Process-level tests for bounded and recoverable parser execution."""
 
+import os
+import signal
 from io import BytesIO
 from multiprocessing.connection import Connection
 from time import sleep
@@ -21,6 +23,7 @@ from investment_research.modules.processing.contracts import (
     ParserRequestV2,
     ParserResponseV2,
 )
+from investment_research.modules.processing.ports import ParserTransportError
 
 
 def block_selected_body(
@@ -33,6 +36,8 @@ def block_selected_body(
     if body == b"block":
         sleep(60)
         return
+    if body.startswith(b"signal:"):
+        os.kill(os.getpid(), int(body.removeprefix(b"signal:")))
     if body == b"respond-and-block":
         request = ParserRequestV2.model_validate_json(serialized_request)
         document = MediaAwareDocumentParser().parse(
@@ -73,6 +78,24 @@ def test_timeout_reaps_child_and_releases_capacity_for_next_request() -> None:
 
     result = runner.parse(b"following request", text_request())
 
+    assert isinstance(result, ParsedTextDocument)
+    assert result.blocks[0].text == "following request"
+
+
+@pytest.mark.parametrize("number", [signal.SIGABRT, signal.SIGKILL])
+def test_killed_child_stays_contained_and_releases_capacity(number: signal.Signals) -> None:
+    """A native abort or an out-of-memory kill ends without a Python exception."""
+    runner = IsolatedParseRunner(
+        timeout_seconds=10,
+        max_concurrent_children=1,
+        child_target=block_selected_body,
+    )
+
+    with pytest.raises(ParserTransportError) as error:
+        runner.parse(b"signal:%d" % number, text_request())
+    assert not isinstance(error.value, ParserExecutionTimeoutError)
+
+    result = runner.parse(b"following request", text_request())
     assert isinstance(result, ParsedTextDocument)
     assert result.blocks[0].text == "following request"
 

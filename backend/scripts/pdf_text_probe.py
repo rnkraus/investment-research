@@ -1,12 +1,17 @@
 """One bounded PDF per offline benchmark container. Emit pages to a private pipe only."""
 
 import ctypes
+import json
 import signal
+import subprocess
 import sys
 from collections import Counter
+from hashlib import sha256
 from importlib import import_module
 from importlib.metadata import version
 from io import BytesIO
+from pathlib import Path
+from resource import RLIMIT_DATA, RUSAGE_CHILDREN, getrusage, setrlimit
 from time import process_time_ns
 from typing import Any
 
@@ -24,6 +29,8 @@ from investment_research.modules.processing.ports import (
 )
 
 MAX_BYTES = 25 * 1024**2
+# Two children and their parent must fit into the 640 MiB parser container.
+CHILD_MIB = 256
 LIMITS = ParserLimits(max_pages=250, max_extracted_characters=2_000_000)
 FAILURES = {
     10: "input_limit",
@@ -31,7 +38,7 @@ FAILURES = {
     12: "parser_rejected",
     13: "invalid_pages",
     15: "encoding",
-    16: "encrypted_or_page_limit",
+    16: "encrypted_or_page_count",
     17: "native_character_limit",
     18: "native_read_failure",
 }
@@ -59,21 +66,16 @@ class Result(BaseModel):
         return self
 
 
-def corrected_page(
-    raw: Any, text: Any, rotation: int, changes: Counter[str] | None = None
-) -> tuple[str, int, int]:
-    """Apply B.2.2 only to aligned character indices. Preserve line and paragraph breaks."""
-    original: str = text.get_text_range()
-    if rotation or not original:
-        return original, 0, 0
+def raised_digits(raw: Any, text: Any, original: str) -> list[int] | None:
+    """Find B.2.2 digit boundaries. Return None if native and string indices differ."""
     if text.count_chars() != len(original):
-        return original, 0, 1
+        return None
     positions: list[int] = []
     for i in range(1, len(original)):
         if not (original[i - 1].isdecimal() and original[i].isdecimal()):
             continue
         if any(raw.FPDFText_GetUnicode(text, j) != ord(original[j]) for j in (i - 1, i)):
-            return original, 0, 1
+            return None
         old_size = raw.FPDFText_GetFontSize(text, i - 1)
         if not 0 < raw.FPDFText_GetFontSize(text, i) < old_size:
             continue
@@ -85,6 +87,19 @@ def corrected_page(
             and 0 < y.value - py.value < old_size
         ):
             positions.append(i)
+    return positions
+
+
+def corrected_page(
+    raw: Any, text: Any, rotation: int, changes: Counter[str] | None = None
+) -> tuple[str, int, int]:
+    """Apply B.2.2 only to aligned character indices. Preserve line and paragraph breaks."""
+    original: str = text.get_text_range()
+    if rotation or not original:
+        return original, 0, 0
+    positions = raised_digits(raw, text, original)
+    if positions is None:
+        return original, 0, 1
     if changes is not None:
         from scripts.pdfium_layout import refine
 
@@ -104,12 +119,15 @@ def extract(data: bytes, engine: str) -> Result:
     separators = unaligned = 0
     if engine == "pypdf" and version("pypdf") == "7.4.2":
         doc = PypdfDocumentParser().parse(BytesIO(data), limits=LIMITS)
-    elif engine in ("pdfium", "layout") and version("pypdfium2") == "5.15.2":
+    elif engine in ("pdfium", "layout", "v3") and version("pypdfium2") == "5.15.2":
         raw = import_module("pypdfium2.raw")
         pages = []
         remaining = LIMITS.max_extracted_characters
         with import_module("pypdfium2").PdfDocument(data) as pdf:
-            if len(pdf) > LIMITS.max_pages or raw.FPDF_GetSecurityHandlerRevision(pdf) != -1:
+            if (
+                not 0 < len(pdf) <= LIMITS.max_pages
+                or raw.FPDF_GetSecurityHandlerRevision(pdf) != -1
+            ):
                 sys.exit(16)
             for index in range(len(pdf)):
                 page = pdf[index]
@@ -118,9 +136,19 @@ def extract(data: bytes, engine: str) -> Result:
                     try:
                         if not 0 <= text.count_chars() <= remaining:
                             sys.exit(17)
-                        value, added, skipped = corrected_page(
-                            raw, text, page.get_rotation(), changes if engine == "layout" else None
-                        )
+                        if engine == "v3":
+                            from scripts.pdfium_extractor import extract_page
+
+                            native = extract_page(raw, page, text)
+                            value, added, skipped = native.text, native.raised, native.unaligned
+                            changes.update(native.counts)
+                        else:
+                            value, added, skipped = corrected_page(
+                                raw,
+                                text,
+                                page.get_rotation(),
+                                changes if engine == "layout" else None,
+                            )
                     finally:
                         text.close()
                 finally:
@@ -142,18 +170,12 @@ def extract(data: bytes, engine: str) -> Result:
     )
 
 
-if __name__ == "__main__":
-    signal.alarm(30)
-    if sys.argv[1:] == ["proof"]:
-        from scripts.pdf_number_proof import render
-
-        render(MAX_BYTES)
-        sys.exit(0)
-    body = sys.stdin.buffer.read(MAX_BYTES + 1)
+def checked(body: bytes, engine: str) -> Result:
+    """Convert every handled failure to one fixed, content-free exit code."""
     if not 0 < len(body) <= MAX_BYTES:
         sys.exit(10)
     try:
-        sys.stdout.buffer.write(extract(body, sys.argv[1]).model_dump_json().encode())
+        return extract(body, engine)
     except ParserLimitExceededError:
         sys.exit(11)
     except DocumentParserError:
@@ -164,3 +186,92 @@ if __name__ == "__main__":
         sys.exit(15)
     except Exception:
         sys.exit(18)
+
+
+def measure(body: bytes, engine: str) -> dict[str, object]:
+    """Report the outcome without page text."""
+    try:
+        document = checked(body, engine).document
+    except SystemExit as error:
+        return {"outcome": FAILURES[int(str(error.code))]}
+    folded = " ".join(word for page in document.pages for word in page.text.split())
+    return {
+        "outcome": "ok",
+        "pages": document.page_count,
+        "characters": document.extracted_character_count,
+        "text_sha256": sha256(folded.encode()).hexdigest(),
+    }
+
+
+def own_peak() -> dict[str, float]:
+    """Read this process alone. Linux rusage also includes the parent before exec."""
+    status = Path("/proc/self/status")
+    if not status.exists():
+        return {}
+    line = next(x for x in status.read_text().splitlines() if x.startswith("VmHWM:"))
+    return {"peak_mib": round(int(line.split()[1]) / 1024, 1)}
+
+
+def contain(body: bytes, engine: str) -> dict[str, object]:
+    """Parse in one child. Report its end and resources even after a native crash."""
+    command = [sys.executable, "-B", "-m", "scripts.pdf_text_probe", f"measure-{engine}"]
+    before = getrusage(RUSAGE_CHILDREN)
+    report: dict[str, object]
+    try:
+        child = subprocess.run(
+            command, input=body, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20
+        )
+    except subprocess.TimeoutExpired:
+        report = {"outcome": "timeout"}
+    else:
+        if child.returncode == 0:
+            report = json.loads(child.stdout)
+        else:
+            report = {"outcome": "crash", "exit": child.returncode}
+    after = getrusage(RUSAGE_CHILDREN)
+    seconds = after.ru_utime + after.ru_stime - before.ru_utime - before.ru_stime
+    report["cpu_ms"] = round(seconds * 1000, 1)
+    if report["outcome"] in ("crash", "timeout"):
+        # Upper bound in KiB on Linux. It includes the parent before exec.
+        report["peak_mib"] = round(after.ru_maxrss / 1024, 1)
+    return report
+
+
+def contain_pair(data: bytes, engine: str) -> list[dict[str, object]]:
+    """Parse the case, then the valid control sent before it, below one surviving parent."""
+    size, _, rest = data.partition(b"\n")
+    control, body = rest[: int(size)], rest[int(size) :]
+    return [contain(body, engine), contain(control, engine)]
+
+
+if __name__ == "__main__":
+    signal.alarm(30)
+    if sys.argv[1:] == ["proof"]:
+        from scripts.pdf_number_proof import render
+
+        render(MAX_BYTES)
+        sys.exit(0)
+    if sys.argv[1:] == ["locate"]:
+        from scripts.pdfium_extractor import locate
+
+        locate(MAX_BYTES)
+        sys.exit(0)
+    if sys.argv[1:] == ["pages"]:
+        from scripts.pdf_page_proof import prove
+
+        prove(MAX_BYTES)
+        sys.exit(0)
+    name = sys.argv[1]
+    if name.startswith("contain-"):
+        # The child enforces MAX_BYTES. Leave room for the control and an oversized case.
+        data = sys.stdin.buffer.read(MAX_BYTES + 1024**2)
+        print(json.dumps(contain_pair(data, name.removeprefix("contain-"))))
+        sys.exit(0)
+    body = sys.stdin.buffer.read(MAX_BYTES + 1)
+    if name.startswith("measure-"):
+        # macOS rejects this limit. Only unit tests run there.
+        if Path("/proc/self/status").exists():
+            setrlimit(RLIMIT_DATA, (CHILD_MIB * 1024**2, CHILD_MIB * 1024**2))
+        print(json.dumps(measure(body, name.removeprefix("measure-")) | own_peak()))
+        sys.exit(0)
+    sys.stdout.buffer.write(checked(body, name).model_dump_json().encode())

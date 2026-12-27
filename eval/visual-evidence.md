@@ -706,6 +706,291 @@ from B.2.2k to review these results.
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_layout_v3 "$layout_digest" --replay
 ```
 
+## B.2.2p Single-pass PDFium extractor
+
+**Status.** The first run with the real PDFium build passed all seven financial
+controls and placed 22 of 23 native regions. The miss was the only reference
+phrase with repeated spaces. The locator had searched for exact spaces instead
+of folding whitespace as the B.1 scoring rule requires. The corrected run placed
+all 23. The archive comparison then passed on 124 PDFs. Production is unchanged.
+
+The [extractor](../backend/scripts/pdfium_extractor.py) reads each page once and
+applies the v3 word, hyphen and raised-digit rules without the v2 paragraph
+rule. Every output character keeps its native index or is marked as inserted.
+Positions are fractions of the displayed page from its top left, after rotation
+and cropping. An exact text range returns one region per displayed line.
+Unaligned characters get no position.
+
+One difference from saved v3 is expected. The offline derivation replaced the
+whitespace at a removed paragraph break with one line break. The extractor
+keeps the original spaces. The [comparison](../backend/scripts/pdf_extractor_trial.py)
+counts identical pages, whitespace-only changes, paragraph changes and other
+differences separately. It stops if a number or visible character changes.
+
+### Archive result
+
+| Check on 1,995 pages | Result |
+| --- | ---: |
+| Pages identical to derived v3 | 1,641 |
+| Pages with whitespace-only differences | 354 |
+| Pages with changed words, numbers or paragraph breaks | 0 |
+| Visible characters with a position | 3,267,308 |
+| Visible characters without a position | 0 |
+| Pages with unaligned native indices | 0 |
+| Median / maximum extraction CPU per PDF | 222.53 / 453.58 ms |
+
+The 1,188 inserted characters are 459 word spaces, 716 line breaks after
+hyphens and 13 raised-digit separators. The 270 unresolved U+FFFE characters
+remain. Both texts produce 2,500 search chunks, with the same words per block
+in 123 of 124 PDFs. The offline word-search replica returned the same summary
+counts for both texts on the 176 and 416 questions. The hybrid run was not repeated.
+
+This supports the text part of ADR-0027 gate 3. Position accuracy was checked
+against references on the synthetic pages only. Real rotated and cropped pages
+still need a visual sample. Computing positions raised median CPU above the
+119.30 ms of layout v2 and the 180.67 ms of pypdf in B.2.2a. Peak memory was
+not measured.
+
+### Reproduction
+
+The first two commands use public synthetic PDFs and the B.2.2 text image. They
+check financial controls and native reference regions. A region passes when one
+line is centered in the reference box and within 30% of its width.
+
+```sh
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-extractor -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial
+```
+
+The marker rule in B.2.2r later changed the text order on two pages. The table above
+describes the earlier run.
+
+The archive comparison needs separate approval. It reads the 124 originals from
+the local app once and stores private text in `local-docs/pdf-b22/`. It makes no
+provider calls or index changes. Omit `--capture` to repeat the report.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial "$layout_digest" --capture
+```
+
+## B.2.2q Damaged and hostile PDFs
+
+**Status.** Two runs with the real PDFium build met every expectation in all 23
+cases. The parent survived and read the control each time. The first run exposed
+a memory risk. The second confirmed a 256 MiB limit per child. All 124 archived
+PDFs also parsed within that limit. ADR-0027 gate 2 stays open until the
+production parser service passes with the limit and two concurrent children.
+
+The [trial](../backend/scripts/pdf_failure_trial.py) builds 23 synthetic
+[cases](../backend/scripts/pdf_failure_fixtures.py) in memory. Each runs with
+pypdf and v3 in a separate container with 640 MiB, one CPU and no network. A
+parent process starts one child for the case with a 20-second limit. It then
+parses a valid control in a second child to prove recovery.
+
+| Expected result | Cases |
+| --- | --- |
+| Exact text | Valid, blank, cropped and rotated pages, scripts and launch actions, an image declared as 60,000 × 60,000 pixels |
+| Clean rejection | Empty input, random bytes, header only, no pages, both encryption variants, 251 pages, over 2,000,000 characters, over 25 MiB |
+| Contained | Truncated file, broken cross-reference, huge page, false page count, cyclic pages, recursive form, deep nesting, 700 MiB compression bomb |
+
+A contained case may return the original text or no text, be rejected, crash or
+time out. It fails if it returns other text, stops the parent or prevents the
+control from being read. The report lists every v3 crash and timeout, and every
+case above 256 MiB.
+
+### First run without a child limit
+
+| Finding | pypdf | PDFium v3 |
+| --- | --- | --- |
+| Compression bomb | Rejected at 201.4 MiB | Killed at 618.5 MiB after 0.66 s |
+| Page of 1,000,000,000 points | Read at 85.8 MiB | Read at 302.5 MiB |
+| Over 2,000,000 characters | Rejected after 0.78 s CPU | Rejected after 12.63 s CPU |
+| Damaged files read despite the defect | 0 of 3 | 3 of 3, exact text |
+
+The damaged files are the broken cross-reference, false page count and deep
+nesting cases. Without a per-child limit, the bomb can take memory from the other
+production child. The trial therefore now limits each child to 256 MiB of data
+memory. Production has no such limit yet and would need one before a switch.
+
+Position calculation dominates the character-limit case. At one CPU, two such
+documents at once could exceed the 20-second deadline. The slowest archived PDF
+needed 0.45 s.
+
+### Second run with 256 MiB per child
+
+| Case | PDFium v3 |
+| --- | --- |
+| Compression bomb | Aborted itself, at most 276.8 MiB resident |
+| Page of 1,000,000,000 points | Aborted itself, at most 184.1 MiB resident |
+| Other 21 cases | Same outcomes as before |
+
+Both children ended with an abort instead of an out-of-memory kill. Resident
+memory can exceed the limit because it also counts mapped library files. The
+huge page is now lost, while pypdf still reads it.
+
+The second run read each surviving child's own peak. Most cases stayed at
+85.8 MiB with both parsers, so this is probably the startup peak from loading
+modules. Smaller differences between the parsers remain invisible. Crash
+figures are upper bounds.
+
+### Archive measurement with 256 MiB per child
+
+| 124 archived PDFs | pypdf | PDFium v3 |
+| --- | ---: | ---: |
+| Parsed successfully | 124 | 124 |
+| Median / maximum peak memory | 85.8 / 101.6 MiB | 85.8 / 107.9 MiB |
+| Median / maximum CPU including startup | 608.35 / 852.10 ms | 659.95 / 900.10 ms |
+
+The same PDF had the highest peak with both parsers. The report prints totals
+and positions only and stores no text.
+
+The production runner has a separate test for a child ended by an abort or an
+out-of-memory kill. The parent reports a transport error, frees the slot and
+reads the next document. The trial does not cover the full parser service with
+PDFium and two concurrent children. That check needs the production adapter.
+
+### Reproduction
+
+```sh
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-failures -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_trial
+```
+
+The archive measurement reads the originals from the local app and needs
+separate approval. It makes no provider calls or index changes.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_trial --archive
+```
+
+## B.2.2r Remaining gates before a parser switch
+
+**Status.** Gate 1 is reviewed. Gates 3 and 4 are met for the tested build 5.15.2
+and must be repeated with the build chosen for production. Gate 5 is prepared. Gates 6 and 7 and the service
+part of gate 2 need the production adapter.
+
+### Dependency and security review, 2026-12-27
+
+| Topic | Finding |
+| --- | --- |
+| License | pypdfium2 is Apache-2.0 or BSD-3-Clause. PDFium is BSD-style with other bundled licenses. Ship the license files from the wheel. |
+| Tested build | 5.15.2 of 2026-11-09 uses PDFium 8149. |
+| Known gap | [CVE-2026-153142](https://cveinfo.dev/cve/CVE-2026-153142) is a buffer overflow rated High. Its [fix](https://pdfium.googlesource.com/pdfium/+/0e1e2a6f7b72d979f6771d922c61c3c52323632a) of 2026-12-03 limits glyph outlines during rendering. Build 8149 predates it. |
+| Candidate | 5.16.1 of 2026-12-26. Version 5.16.0 already moved to PDFium 8216. By date this includes the fix. The commit was not looked up in that branch. |
+| Release age | The seven-day policy allows 5.16.1 from 2027-01-02. |
+| Untrusted input | The [maintainers](https://pypdfium2.readthedocs.io/en/stable/changelog.html) advise against it without a sandbox. Keep the isolated parser and the memory limit per child. |
+| Updates | Follow PDFium fixes in Chrome releases. Rerun gates 2 to 4 for every new build. |
+
+Text extraction does not render glyphs, so this gap mainly concerns the planned
+page images. Do not put 5.15.2 into production.
+
+### Numbers on 1,995 pages
+
+The [review](../backend/scripts/pdf_page_review.py) compares every value in the v3
+text with pypdf, including sign, currency and percent.
+
+| Values in the PDFium text | Count |
+| --- | ---: |
+| All | 66,194 |
+| Same value, sign and unit in pypdf | 65,278 |
+| Different count because one parser merged or repeated text | 786 |
+| Not confirmed by pypdf, needs the page image | 99 |
+| Different sign or unit context, needs the page image | 31 |
+
+No value found only by pypdf looked like a separate amount lost by PDFium. The
+cases were merged columns such as `38.260.1`, doubled digits and footer codes.
+pypdf read several tables in PDFs 117 and 125 in reverse column order. This is a
+text comparison. The next step compared the last two groups with the page images.
+
+| Pages under review | Pages | Check | Result |
+| --- | ---: | --- | --- |
+| Tables, charts and text | 27 | All images | Values, signs and units match |
+| Page numbers in PDFs 22, 61 and 109 | 49 | 3 images, the rest by text | Plain number where pypdf doubles it |
+| Overprinted slide footers in PDFs 3 and 42 | 10 | 2 images, the rest by text | Garbled by both libraries, no financial value |
+
+The image review found one new kind of PDFium error. On pages 16 and 17 of PDF 125,
+three superscript footnote markers moved from the row label to the row end. `(3)`
+behind the last amount can be read as a negative value. pypdf keeps these markers
+at the label. This affects 3 of 2,331 parenthesized markers.
+
+| Text of the same row | Result |
+| --- | --- |
+| Before the fix | `Term loan credit agreement repayment ... (42.3) (0.11) (3)` |
+| After the fix | `Term loan credit agreement repayment(3) ... (42.3) (0.11)` |
+
+The extractor now moves such a marker back when its position proves the error. The
+marker must be smaller than the label, directly follow it on the same displayed
+row, and fill an empty gap. Amounts in their own column stay in place. Unit tests
+and three synthetic PDFs cover this. The archive comparison accepts a moved marker
+only when all other characters keep their order, and lists the page for review.
+The synthetic container run confirmed that the rule moved the displaced marker
+and left both control amounts in place.
+
+| Archive rerun on 1,995 pages | Result |
+| --- | ---: |
+| Pages with a moved marker | 2 |
+| Moved markers | 3 |
+| Pages with any other text change from the previous capture | 0 |
+| Values with the same sign and unit as pypdf | 65,278 of 66,194 |
+
+All three markers now follow the same label as in pypdf. The position check was not
+repeated, because the rule changes only the text order and not the boxes. Some row labels on pages 14 and 16
+of PDF 125 also have scrambled word order. This does not change a value.
+
+### Positions and page images
+
+A second mode compares PDFium positions with MuPDF word boxes for every numeric
+word that occurs once on a page. It reports plain, rotated and cropped pages
+separately. MuPDF also renders each page under review with the PDFium positions
+drawn in red. Images stay in `local-docs/pdf-b22-pages/`.
+
+The first synthetic run missed the only word on the rotated page. Its characters
+were placed correctly, but sideways text was split into one region per character.
+The extractor now joins them along the reading direction. The extracted text did
+not change. The synthetic rerun placed both words correctly.
+
+| Archive pages | Pages | Numeric words checked | Misses |
+| --- | ---: | ---: | ---: |
+| Plain | 1,991 | 46,766 | 0 |
+| Cropped | 4 | 327 | 0 |
+| Rotated | 0 | 0 | - |
+
+The archive has no rotated page, so rotation is covered by the synthetic check only.
+
+### Retrieval run
+
+The [comparison](../backend/scripts/compare_pdf_gate.py) runs current pypdf blocks
+and the native v3 extractor on the 176 reference and 416 control questions. Strict
+marker matching as in B.2.2o is the primary measure. The offline preview plans
+7,838 inputs and at most USD 0.158 below a USD 0.17 cap.
+
+The 3-point margin needs a decision before the run. With the B.2.2o result of eight
+gained and eleven lost questions, the interval for the 176 questions alone is
+-6.60 to 3.23 points. That set is too small to pass at this margin even without a
+real loss. If it must pass alone, the gate would probably fail. The report shows
+both sets and their combination. Choosing the combination now is a decision made
+after seeing earlier results. Many control questions were written from the pypdf
+text, which may favor pypdf under strict matching.
+
+### Reproduction
+
+These commands use synthetic PDFs.
+
+```sh
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-extractor -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial
+docker build --network=none --target archive -t investment-research-pdf-comparison:b2-pages -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_review
+```
+
+The archive review reads the originals from the local app and needs separate
+approval. The retrieval command without a flag only prints the cost preview.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_review "$layout_digest"
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_gate "$layout_digest"
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

@@ -30,14 +30,16 @@ def horizontal_gap(a: Box, b: Box) -> float | None:
     return (b.left - a.right) / scale
 
 
-def spacing(
+def layout_edits(
     value: str,
     lookup: Lookup,
     generated: Callable[[int], bool],
     hyphen: Callable[[int], bool],
     counts: Counter[str],
     raised: list[int],
-) -> str:
+    *,
+    paragraphs: bool = True,
+) -> dict[int, str]:
     """Compare advance boxes, not ink edges. Preserve source order and real spaces."""
     edits = {i: " " + value[i] for i in raised}
     for match in re.finditer(r"(?<=[A-Za-z])(?=[A-Za-z(])|(?<= -)(?=[A-Za-z])", value):
@@ -79,6 +81,8 @@ def spacing(
             edits[i] = "-\n"
             counts["hyphen"] += 1
 
+    if not paragraphs:
+        return edits
     # Only add a blank line at an existing sentence break with a large downward step.
     for match in re.finditer(r"[.!?][ \t]*\r?\n[ \t]*[A-Z]", value):
         a, b = lookup(match.start()), lookup(match.end() - 1)
@@ -86,18 +90,40 @@ def spacing(
             i = value.index("\n", match.start(), match.end())
             edits[i] = "\n\n"
             counts["paragraph"] += 1
+    return edits
+
+
+def apply_edits(value: str, edits: dict[int, str]) -> str:
     if not edits:
         return value
     return "".join(edits.get(i, char) for i, char in enumerate(value))
 
 
-def refine(raw: Any, text: Any, value: str, counts: Counter[str], raised: list[int]) -> str:
+def spacing(
+    value: str,
+    lookup: Lookup,
+    generated: Callable[[int], bool],
+    hyphen: Callable[[int], bool],
+    counts: Counter[str],
+    raised: list[int],
+) -> str:
+    return apply_edits(value, layout_edits(value, lookup, generated, hyphen, counts, raised))
+
+
+def native_edits(
+    raw: Any,
+    text: Any,
+    value: str,
+    counts: Counter[str],
+    raised: list[int],
+    *,
+    paragraphs: bool = True,
+) -> dict[int, str]:
     """Skip pages with any unresolved index drift, even at matching string lengths."""
     for i, char in enumerate(value):
         if raw.FPDFText_GetUnicode(text, i) != ord(char) and char != "\ufffe":
             counts["drift"] += 1
-            boundaries = set(raised)
-            return "".join((" " if j in boundaries else "") + c for j, c in enumerate(value))
+            return {j: " " + value[j] for j in raised}
 
     @lru_cache(maxsize=64)
     def lookup(i: int) -> Box | None:
@@ -114,11 +140,16 @@ def refine(raw: Any, text: Any, value: str, counts: Counter[str], raised: list[i
             return None
         return box
 
-    return spacing(
+    return layout_edits(
         value,
         lookup,
         lambda i: raw.FPDFText_IsGenerated(text, i) == 1,
         lambda i: raw.FPDFText_IsHyphen(text, i) == 1,
         counts,
         raised,
+        paragraphs=paragraphs,
     )
+
+
+def refine(raw: Any, text: Any, value: str, counts: Counter[str], raised: list[int]) -> str:
+    return apply_edits(value, native_edits(raw, text, value, counts, raised))
