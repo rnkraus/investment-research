@@ -2,6 +2,7 @@
 
 The default checks synthetic PDFs. --archive reads the originals of the local app and needs
 separate approval. It prints counts only. Sampled pages go to one local HTML page for review.
+--second samples only pages outside the first sample, to test rules on new pages.
 """
 
 import argparse
@@ -56,14 +57,16 @@ def totals(outcomes: Iterable[Outcome]) -> dict[str, Any]:
     }
 
 
-def sample(outcomes: list[Outcome], limit: int = SAMPLE) -> dict[int, list[int]]:
+def sample(
+    outcomes: list[Outcome], limit: int = SAMPLE, *, skip: dict[int, list[int]] | None = None
+) -> dict[int, list[int]]:
     """Spread the review evenly over all unread presentation pages, before seeing any."""
     pages = [
         (row.position, number)
         for row in outcomes
         if row.presentation
         for number, kind in enumerate(row.kinds, 1)
-        if kind in UNREAD
+        if kind in UNREAD and number not in (skip or {}).get(row.position, [])
     ]
     count = min(limit, len(pages))
     chosen: dict[int, list[int]] = {}
@@ -107,7 +110,7 @@ def synthetic(image: str) -> dict[str, Any]:
     return {"checked": len(EXPECTED), "problems": problems}
 
 
-def archive(image: str) -> dict[str, Any]:
+def archive(image: str, *, second: bool = False) -> dict[str, Any]:
     docs, _, files = trial.inputs()
     pdfs = [d for d in docs if d.blocks[0].document_version_id in files]
     outcomes = []
@@ -118,8 +121,11 @@ def archive(image: str) -> dict[str, Any]:
             outcomes.append(outcome(position, ask(image, original, [])))
         except subprocess.SubprocessError as error:
             failed.append(f"PDF {position}: {type(error).__name__}")
+    chosen = sample(outcomes)
+    if second:
+        chosen = sample(outcomes, skip=chosen)
     sections = []
-    for position, numbers in sample(outcomes).items():
+    for position, numbers in chosen.items():
         doc = pdfs[position - 1]
         original = trial.original(doc, *files[doc.blocks[0].document_version_id])
         try:
@@ -131,7 +137,8 @@ def archive(image: str) -> dict[str, Any]:
             section(f"PDF {position}", n, answer["kinds"][n - 1], answer["images"][str(n)])
             for n in numbers
         ]
-    write(FOLDER / "pdf-image-survey-archive.html", sections)
+    name = "pdf-image-survey-archive-second.html" if second else "pdf-image-survey-archive.html"
+    write(FOLDER / name, sections)
     return {
         "presentations": totals(o for o in outcomes if o.presentation),
         "other_pdfs": totals(o for o in outcomes if not o.presentation),
@@ -143,9 +150,12 @@ def archive(image: str) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--second", action="store_true")
     args = parser.parse_args()
+    if args.second and not args.archive:
+        parser.error("--second needs --archive")
     image = trial.image_id(IMAGE)
-    result = archive(image) if args.archive else synthetic(image)
+    result = archive(image, second=args.second) if args.archive else synthetic(image)
     print(json.dumps(result, indent=2))
     if result["problems"]:
         sys.exit(1)

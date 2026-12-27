@@ -5,6 +5,7 @@ import io
 import json
 import subprocess
 import sys
+from collections.abc import Sequence
 from contextlib import redirect_stdout
 from importlib import import_module
 from pathlib import Path
@@ -13,8 +14,6 @@ from time import perf_counter
 from typing import Any, NamedTuple
 
 from scripts.pdf_image_probe import inspect, unread
-
-LONGEST_SIDE = 2_000
 
 
 class Line(NamedTuple):
@@ -25,6 +24,52 @@ class Line(NamedTuple):
     top: float
     right: float
     bottom: float
+    # The tool's own confidence from 0 to 1.
+    confidence: float
+    # Outlines of the separate signs in pixels, only for lines with a digit.
+    shapes: Sequence[Sequence[int]] = ()
+
+
+def has_raised_sign(text: str, shapes: Sequence[Sequence[int]]) -> bool:
+    """Find a small sign above the baseline of the signs before it.
+
+    Shapes are (left, top, right, bottom) in pixels.
+    """
+    for shape in shapes:
+        left, top, right, bottom = shape
+        height, slack = bottom - top, 0.3 * (right - left)
+        others = [s for s in shapes if s is not shape and s[3] - s[1] >= 0.7 * height]
+        # Parts of a percent sign or of a broken digit lie above each other.
+        if any(min(right, s[2]) - max(left, s[0]) > slack for s in shapes if s is not shape):
+            continue
+        before = sorted((s for s in others if s[2] <= left + slack), key=lambda s: s[2])[-2:]
+        # A bracket is taller than the digits after it.
+        if not before or (len(before) == 1 and text.startswith(("(", "["))):
+            continue
+        if all(
+            0.4 * (s[3] - s[1]) <= height < 0.8 * (s[3] - s[1])
+            and bottom < s[3] - 0.2 * (s[3] - s[1])
+            and top <= s[1] + 0.25 * (s[3] - s[1])
+            for s in before
+        ):
+            return True
+    return False
+
+
+def shapes(gray: Any, line: Line) -> list[tuple[int, int, int, int]]:
+    """Return the separate signs of one line."""
+    cv2: Any = import_module("cv2")
+    height, width = gray.shape
+    crop = gray[
+        max(0, int(line.top * height)) : int(line.bottom * height) + 1,
+        max(0, int(line.left * width)) : int(line.right * width) + 1,
+    ]
+    _, ink = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
+    # Light text on a dark background.
+    if ink.mean() > 127:
+        ink = 255 - ink
+    _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
+    return [(int(x), int(y), int(x + w), int(y + h)) for x, y, w, h, _ in stats[1:]]
 
 
 def tesseract_lines(table: str, width: int, height: int) -> list[Line]:
@@ -36,7 +81,10 @@ def tesseract_lines(table: str, width: int, height: int) -> list[Line]:
             continue
         left, top = int(row["left"]), int(row["top"])
         right, bottom = left + int(row["width"]), top + int(row["height"])
-        lines.append(Line(text, left / width, top / height, right / width, bottom / height))
+        confidence = float(row["conf"]) / 100
+        lines.append(
+            Line(text, left / width, top / height, right / width, bottom / height, confidence)
+        )
     return lines
 
 
@@ -56,12 +104,18 @@ def rapidocr(image: bytes, width: int, height: int) -> list[Line]:
         }
     )
     result = engine(image)
-    if result.boxes is None or result.txts is None:
+    if result.boxes is None or result.txts is None or result.scores is None:
         return []
+    cv2: Any = import_module("cv2")
+    pixels = import_module("numpy").frombuffer(image, dtype="uint8")
+    gray = cv2.imdecode(pixels, cv2.IMREAD_GRAYSCALE)
     lines = []
-    for box, text in zip(result.boxes, result.txts, strict=True):
+    for box, text, confidence in zip(result.boxes, result.txts, result.scores, strict=True):
         xs, ys = [float(p[0]) / width for p in box], [float(p[1]) / height for p in box]
-        lines.append(Line(text, min(xs), min(ys), max(xs), max(ys)))
+        line = Line(text, min(xs), min(ys), max(xs), max(ys), float(confidence))
+        if any(sign.isdigit() for sign in text):
+            line = line._replace(shapes=shapes(gray, line))
+        lines.append(line)
     return lines
 
 
@@ -84,7 +138,7 @@ def recognize(max_bytes: int) -> None:
     index = request["page"] - 1
     with module.open(stream=data, filetype=request["type"]) as document:
         page = document[index]
-        scale = LONGEST_SIDE / max(page.rect.width, page.rect.height)
+        scale = request["longest_side"] / max(page.rect.width, page.rect.height)
         pixmap = page.get_pixmap(matrix=module.Matrix(scale, scale), alpha=False)
         width, height, image = pixmap.width, pixmap.height, pixmap.tobytes("png")
         # Repeated logos can only be recognized with all pages.

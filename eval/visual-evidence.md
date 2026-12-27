@@ -1072,7 +1072,7 @@ docker stop page-view-redis
 ## B.2.3 OCR for images in earnings presentations
 
 **Status.** Started on 2026-12-27. The archive survey and page review are complete. The
-tool comparison has not been built. No OCR tool is installed or chosen.
+tool comparison favors RapidOCR with rules that reject uncertain numbers. No OCR tool is approved or part of the app.
 
 ### Survey
 
@@ -1137,13 +1137,124 @@ Checked on 2026-12-27. Nothing here is approved as a dependency.
 
 ### Comparison
 
-1. Run both local tools on identical images of the B.1 reference set, offline in the
-   test image. Score values, signs, units and boxes by the rules above. A missing minus
-   sign or decimal point counts as a wrong value, not as a partial match.
-2. Repeat on reviewed images from the archive sample.
-3. Record time and peak memory with the limits of the parser container.
-4. Choose a tool only if it adds correct values without adding wrong ones. Then write an
-   ADR on dependencies, isolation, labels and the evidence contract (B.10).
+Both tools read the same page image, 2,000 pixels on the longest side, offline and with
+the limits of the parser container (one CPU, 640 MiB). The separate `ocr` target installs
+them in the test image only. Its build fails if a tool cannot start without a network.
+
+- A number counts as found only with the same digits, separators, minus sign or
+  accounting brackets, and percent sign. A lost sign or point is one missing and one
+  wrong number.
+- The synthetic references are incomplete, so that run cannot report wrong numbers.
+- The archive run covers the seven reviewed pages with 332 numbers. Only text inside
+  images without native text counts. Claude read the reference values from the images.
+  The sums of both tables and the stacked chart agree. No second person has checked them.
+- The score covers numbers only. It does not check words, units such as `B`, position on
+  the page or the link between a value and its label.
+
+```sh
+docker build --target ocr -t investment-research-pdf-comparison:b2-ocr -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial --archive
+```
+
+The archive run needs separate approval. The console shows counts, time and peak memory.
+The recognized text stays in the ignored `local-docs/` folder.
+
+### Comparison result
+
+The owner ran both sets on 2026-12-27. No page failed.
+
+| Measure | RapidOCR 3.10.1 | Tesseract 5.5.0 |
+| --- | ---: | ---: |
+| Synthetic numbers found | 30 of 32 | 30 of 32 |
+| Archive numbers found | 330 of 332 | 277 of 332 |
+| Archive numbers wrong | 2 | 21 |
+| Slowest page | 4.23 s | 0.92 s |
+| Largest process | 577 MiB | 202 MiB |
+
+Tesseract is rejected. It changed leading digits in table values and apparently read the
+unit `B` as the digit 8. Such values look valid.
+
+RapidOCR remains the only candidate, but it is not approved. Open points:
+
+1. It misread one six-digit table value.
+2. It joined `$500` and the raised footnote mark `1` on a synthetic page to `$5001`.
+3. Its memory leaves too little room in the 640 MiB parser container. It probably needs
+   its own container.
+4. Seven pages from three companies are too few to state a general error rate.
+
+### Rejecting uncertain numbers
+
+A second run on 2026-12-27 stored the recognized text and confidence, and read each page
+at 1,500 pixels as well. Both rules below were then applied to the stored archive text.
+
+| Rule | Archive numbers found | Wrong |
+| --- | ---: | ---: |
+| None, 2,000 pixels | 330 of 332 | 2 |
+| None, 1,500 pixels | 331 of 332 | 2 |
+| Confidence of at least 0.90 | 329 of 332 | 0 |
+| Same number at the same place in both sizes | 329 of 332 | 0 |
+
+- The two sizes made different mistakes. The misread table value had confidence 0.72 at
+  2,000 pixels and was correct at 1,500 pixels. The smaller size read a stray `0` from
+  a logo on two pages.
+- Neither rule catches `$5001`. Both sizes read it, with confidence 0.95 and 0.99.
+- The rules were chosen on the same pages that measure them. New pages must confirm them.
+
+The trial therefore also looks for a small raised sign in the pixels of each line with a
+digit, and rejects the line in that case. It reports the combined result as
+`rapidocr-checked`.
+
+The first version of this check ran on 2026-12-27. It rejected `$5001` and the real
+footnote marks in the archive lines. It also rejected 40 correct numbers, so only 289 of
+332 remained, with none wrong. It treated digits in accounting brackets as raised,
+because brackets are taller than digits. Dates and a few other table values were also
+affected. The second version compares each sign only with the two signs before it and
+ignores parts of broken digits. The trial also stores the sign outlines, so later changes
+to this rule need no new OCR run.
+
+The second version ran on 2026-12-27:
+
+| Pages | Found | Wrong |
+| --- | ---: | ---: |
+| Archive | 325 of 332 | 0 |
+| Synthetic | 30 of 32 | not measured |
+
+- The synthetic loss is `$500` with its footnote mark. `$5001` is rejected in both sizes.
+- Four of the seven missing archive numbers belong to `FY27E` with a footnote mark, on
+  two pages. Two were lost because the sizes disagreed.
+- One correct year was rejected because of a false raised sign.
+- Reading both sizes took up to 8.1 seconds per page. The largest process used 573 MiB.
+
+### Values and labels
+
+One-off geometric checks on the stored 2,000-pixel text gave these results:
+
+| Page type | Rule | Result |
+| --- | --- | --- |
+| Two bar chart pages | Value above the quarter with the same horizontal center | 48 of 48 values |
+| Two tables | Values and row label at the same height | 22 of 22 rows, one with the misread value |
+
+These rules were written for these four pages. They did not cover column headings, chart
+titles, stacked charts or legends. The unit `B` was part of each bar value. This shows
+that positions are good enough for simple layouts, not that labels work in general.
+
+### Test on new pages
+
+The rules are now fixed for this test: both sizes must agree and no raised sign may be
+found. A second sample takes up to 30 unread presentation pages that were not in the first
+sample:
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive --second
+```
+
+First record the reference values from the page images, then run OCR once. Report the
+result before changing any rule. The pages may still come from the same companies, so
+this tests new pages, not new sources.
+
+After that, write an ADR on dependencies, isolation, labels and the evidence contract
+(B.10).
 
 ## Separate real-document checks
 

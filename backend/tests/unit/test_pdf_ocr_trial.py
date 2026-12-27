@@ -8,7 +8,7 @@ import pytest
 
 from scripts import compare_pdf_parsers
 from scripts import pdf_ocr_trial as trial
-from scripts.pdf_ocr_probe import tesseract_lines
+from scripts.pdf_ocr_probe import has_raised_sign, tesseract_lines
 
 
 def page(*texts: str, complete: bool = True) -> trial.Page:
@@ -17,7 +17,7 @@ def page(*texts: str, complete: bool = True) -> trial.Page:
 
 def answer(*lines: tuple[str, float]) -> dict[str, Any]:
     return {
-        "lines": [[text, 0.1, top, 0.2, top + 0.02] for text, top in lines],
+        "lines": [[text, 0.1, top, 0.2, top + 0.02, 0.9, []] for text, top in lines],
         "regions": [[0, 0, 1, 0.5]],
         "seconds": 1.5,
         "peak_mib": 300,
@@ -55,6 +55,45 @@ def test_incomplete_references_do_not_call_other_numbers_wrong() -> None:
     assert (result["found"], result["wrong"]) == (1, None)
 
 
+def test_agreement_needs_the_same_number_at_the_same_place_without_a_raised_sign() -> None:
+    first = answer(("8.4", 0.1), ("19\u00b18", 0.2), ("5.6", 0.3), ("$5001", 0.4))["lines"]
+    second = answer(("8.4", 0.1), ("199,488", 0.2), ("5.6", 0.7), ("$5001 million", 0.4))["lines"]
+    assert trial.agreed(first, second) == {"8.4": 1, "5001": 1}
+    # Both sizes may misread a footnote mark alike. One raised sign is enough to reject it.
+    second[3][6] = [*DIGITS, RAISED]
+    assert trial.agreed(first, second) == {"8.4": 1}
+
+
+DIGITS = [(0, 10, 10, 40), (12, 10, 22, 40), (24, 10, 34, 40)]
+RAISED = (36, 6, 41, 24)
+
+
+def test_raised_sign_is_found_after_digits_and_before_a_unit() -> None:
+    assert has_raised_sign("5001", [*DIGITS, RAISED])
+    small_letters = [(50, 19, 60, 40), (62, 19, 72, 40), (74, 19, 84, 40), (86, 19, 96, 40)]
+    assert has_raised_sign("5001 mono", [*DIGITS, RAISED, *small_letters])
+    assert has_raised_sign("71", [DIGITS[2], RAISED])
+
+
+@pytest.mark.parametrize(
+    ("text", "extra"),
+    [
+        ("500,", [(35, 36, 38, 46)]),
+        ("500-", [(36, 24, 44, 27)]),
+        ("500a", [(36, 19, 46, 40)]),
+        ("+500", [(-12, 12, -2, 30)]),
+        ("500%", [(38, 10, 56, 40), (36, 10, 44, 24), (50, 26, 58, 40)]),
+        # Brackets are taller and lower than digits.
+        ("(500)", [(-10, 6, -2, 49), (36, 6, 44, 49)]),
+        # Low contrast can break one digit into an upper and a lower part.
+        ("5005", [(36, 10, 46, 24), (36, 26, 46, 40)]),
+    ],
+)
+def test_other_signs_are_not_raised(text: str, extra: list[tuple[int, int, int, int]]) -> None:
+    assert not has_raised_sign(text, [*DIGITS, *extra])
+    assert not has_raised_sign(text, [])
+
+
 def test_tesseract_table_keeps_words_only() -> None:
     table = (
         "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num"
@@ -62,7 +101,7 @@ def test_tesseract_table_keeps_words_only() -> None:
         "1\t1\t0\t0\t0\t0\t0\t0\t200\t100\t-1\t\n"
         '5\t1\t1\t1\t1\t1\t20\t10\t40\t20\t90\t"8.2\n'
     )
-    assert tesseract_lines(table, 200, 100) == [('"8.2', 0.1, 0.1, 0.3, 0.3)]
+    assert tesseract_lines(table, 200, 100) == [('"8.2', 0.1, 0.1, 0.3, 0.3, 0.9, ())]
 
 
 def test_both_tools_get_the_same_page_and_the_summary_has_no_content(
@@ -73,17 +112,27 @@ def test_both_tools_get_the_same_page_and_the_summary_has_no_content(
     def isolated(image: str, body: bytes, mode: str) -> bytes:
         assert (image, mode) == ("image", "ocr")
         request, _, original = body.partition(b"\n")
-        engine = json.loads(request)["engine"]
-        seen.append((engine, original))
+        asked = json.loads(request)
+        engine = asked["engine"]
+        seen.append((engine, asked["longest_side"], original))
         if engine == "tesseract":
             raise subprocess.CalledProcessError(1, "docker")
         return json.dumps(answer(("84", 0.1))).encode()
 
     monkeypatch.setattr(compare_pdf_parsers, "isolated", isolated)
     result = trial.compare("image", [page("8.4")])
-    assert seen == [("rapidocr", b"%PDF"), ("tesseract", b"%PDF")]
+    assert seen == [
+        ("rapidocr", 2_000, b"%PDF"),
+        ("rapidocr", 1_500, b"%PDF"),
+        ("tesseract", 2_000, b"%PDF"),
+    ]
+    # The local details keep the evidence for each misread number.
+    assert result["rapidocr"]["pages"][0]["lines"] == answer(("84", 0.1))["lines"]
+    checked = result["rapidocr-checked"]["pages"][0]
+    assert (checked["accepted"], checked["seconds"]) == (["84"], 3.0)
     assert result["tesseract"]["failed"] == ["page: CalledProcessError"]
     counts = trial.summary(result["rapidocr"])
+    assert "84" not in json.dumps(counts)
     assert (counts["numbers"], counts["found"], counts["wrong"]) == (1, 0, 1)
     assert (counts["pages"][0]["missing"], counts["pages"][0]["wrong"]) == (1, 1)
 

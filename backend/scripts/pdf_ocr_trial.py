@@ -2,7 +2,7 @@
 
 The default checks synthetic pages. --archive reads the pages of a local reference file from
 the running app and needs separate approval. Nothing is indexed. The console shows counts
-only. The numbers themselves stay in the ignored local-docs folder.
+only. The recognized text stays in the ignored local-docs folder.
 """
 
 import argparse
@@ -16,9 +16,15 @@ from typing import Any, NamedTuple
 
 from scripts import compare_pdf_parsers as trial
 from scripts.pdf_extractor_trial import FIXTURES
+from scripts.pdf_ocr_probe import has_raised_sign
 
 IMAGE = "investment-research-pdf-comparison:b2-ocr"
-ENGINES = ("rapidocr", "tesseract")
+# Tool and longest image side in pixels. A second size shows which numbers are unstable.
+RUNS = {
+    "rapidocr": ("rapidocr", 2_000),
+    "rapidocr-1500": ("rapidocr", 1_500),
+    "tesseract": ("tesseract", 2_000),
+}
 LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
 REFERENCE = LOCAL / "pdf-ocr-reference.json"
 _NUMBER = re.compile(
@@ -48,33 +54,59 @@ def numbers(texts: list[str]) -> Counter[str]:
 
 
 def inside(line: list[Any], regions: list[list[float]]) -> bool:
-    _, left, top, right, bottom = line
+    left, top, right, bottom = line[1:5]
     x, y = (left + right) / 2, (top + bottom) / 2
     return any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in regions)
 
 
-def read(image: str, page: Page, engine: str) -> dict[str, Any]:
-    request = json.dumps({"page": page.number, "type": page.kind, "engine": engine}).encode()
+def agreed(first: list[list[Any]], second: list[list[Any]]) -> Counter[str]:
+    """Keep numbers read alike at the same place in both sizes, without raised signs."""
+    kept: Counter[str] = Counter()
+    for line in first:
+        same = [o for o in second if inside(line, [o[1:5]]) or inside(o, [line[1:5]])]
+        # A footnote mark may be joined to the number before it.
+        if not any(has_raised_sign(each[0], each[6]) for each in (line, *same)):
+            kept += numbers([line[0]]) & numbers([o[0] for o in same])
+    return kept
+
+
+def read(image: str, page: Page, engine: str, longest_side: int) -> dict[str, Any]:
+    request = json.dumps(
+        {
+            "page": page.number,
+            "type": page.kind,
+            "engine": engine,
+            "longest_side": longest_side,
+        }
+    ).encode()
     answer: dict[str, Any] = json.loads(
         trial.isolated(image, request + b"\n" + page.original, "ocr")
     )
     return answer
 
 
-def score(page: Page, answer: dict[str, Any]) -> dict[str, Any]:
-    lines = answer["lines"]
+def relevant(page: Page, answer: dict[str, Any]) -> list[list[Any]]:
+    lines: list[list[Any]] = answer["lines"]
     if page.complete:
-        lines = [line for line in lines if inside(line, answer["regions"])]
+        return [line for line in lines if inside(line, answer["regions"])]
+    return lines
+
+
+def score(page: Page, answer: dict[str, Any], actual: Counter[str] | None = None) -> dict[str, Any]:
     expected = numbers(page.texts)
-    actual = numbers([line[0] for line in lines])
+    if actual is None:
+        actual = numbers([line[0] for line in relevant(page, answer)])
     return {
         "page": page.name,
         "numbers": expected.total(),
         "found": (expected & actual).total(),
         "missing": sorted((expected - actual).elements()),
+        "accepted": sorted(actual.elements()),
         "wrong": sorted((actual - expected).elements()) if page.complete else None,
         "seconds": answer["seconds"],
         "peak_mib": answer["peak_mib"],
+        "regions": answer["regions"],
+        "lines": answer["lines"],
     }
 
 
@@ -105,22 +137,39 @@ def archive() -> list[Page]:
 
 
 def compare(image: str, pages: list[Page]) -> dict[str, dict[str, Any]]:
-    result = {}
-    for engine in ENGINES:
+    result: dict[str, dict[str, Any]] = {}
+    for run, (engine, longest_side) in RUNS.items():
         rows, failed = [], []
         for page in pages:
             try:
-                rows.append(score(page, read(image, page, engine)))
+                rows.append(score(page, read(image, page, engine, longest_side)))
             except subprocess.SubprocessError as error:
                 failed.append(f"{page.name}: {type(error).__name__}")
-        result[engine] = {"pages": rows, "failed": failed}
+        result[run] = {"pages": rows, "failed": failed}
+    # Combine the stored answers of both sizes. This needs no further OCR run.
+    small = {row["page"]: row for row in result["rapidocr-1500"]["pages"]}
+    checked = []
+    for page in pages:
+        row = next((r for r in result["rapidocr"]["pages"] if r["page"] == page.name), None)
+        other = small.get(page.name)
+        if row and other:
+            kept = agreed(relevant(page, row), relevant(page, other))
+            both = row | {
+                "seconds": round(row["seconds"] + other["seconds"], 2),
+                "peak_mib": max(row["peak_mib"], other["peak_mib"]),
+            }
+            checked.append(score(page, both, kept))
+    result["rapidocr-checked"] = {
+        "pages": checked,
+        "failed": result["rapidocr"]["failed"] + result["rapidocr-1500"]["failed"],
+    }
     return result
 
 
 def summary(result: dict[str, Any]) -> dict[str, Any]:
     """Count without repeating document content."""
     rows = [
-        row
+        {key: value for key, value in row.items() if key not in ("accepted", "regions", "lines")}
         | {
             "missing": len(row["missing"]),
             "wrong": None if row["wrong"] is None else len(row["wrong"]),

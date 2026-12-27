@@ -66,6 +66,14 @@ def test_sample_is_even_and_limited_to_presentations() -> None:
     assert sum(map(len, survey.sample(outcomes, 100).values())) == 20
 
 
+def test_second_sample_has_only_new_pages() -> None:
+    outcomes = [survey.Outcome(1, True, ["only_image"] * 6)]
+    first = survey.sample(outcomes, 3)
+    assert first == {1: [1, 3, 5]}
+    assert survey.sample(outcomes, 3, skip=first) == {1: [2, 4, 6]}
+    assert survey.sample(outcomes, 3, skip={1: [1, 2, 3, 4, 5, 6]}) == {}
+
+
 def test_synthetic_run_reports_unexpected_pages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
