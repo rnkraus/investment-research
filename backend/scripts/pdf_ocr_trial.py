@@ -1,7 +1,8 @@
 """Compare local OCR tools by the exact numbers they read from the same page images.
 
 The default checks synthetic pages. --archive reads the pages of a local reference file from
-the running app and needs separate approval. Nothing is indexed. The console shows counts
+the running app and needs separate approval. --second uses the pages of the second image
+survey sample, without the rejected Tesseract. Nothing is indexed. The console shows counts
 only. The recognized text stays in the ignored local-docs folder.
 """
 
@@ -26,7 +27,6 @@ RUNS = {
     "tesseract": ("tesseract", 2_000),
 }
 LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
-REFERENCE = LOCAL / "pdf-ocr-reference.json"
 _NUMBER = re.compile(
     r"(?P<open>\()?(?P<minus>(?<!\w)[-\u2010-\u2015\u2212])?[$\u20ac]?"
     r"(?P<digits>\d+(?:[.,]\d+)*)(?P<percent>%)?(?P<close>\))?"
@@ -122,9 +122,9 @@ def synthetic() -> list[Page]:
     return pages
 
 
-def archive() -> list[Page]:
+def archive(reference_file: str) -> list[Page]:
     """Load only the reviewed pages. PDF numbers are those of the image survey."""
-    reference = json.loads(REFERENCE.read_bytes())["pages"]
+    reference = json.loads((LOCAL / reference_file).read_bytes())["pages"]
     docs, _, files = trial.inputs()
     pdfs = [doc for doc in docs if doc.blocks[0].document_version_id in files]
     pages = []
@@ -136,9 +136,11 @@ def archive() -> list[Page]:
     return pages
 
 
-def compare(image: str, pages: list[Page]) -> dict[str, dict[str, Any]]:
+def compare(image: str, pages: list[Page], *, tesseract: bool = True) -> dict[str, dict[str, Any]]:
     result: dict[str, dict[str, Any]] = {}
     for run, (engine, longest_side) in RUNS.items():
+        if engine == "tesseract" and not tesseract:
+            continue
         rows, failed = [], []
         for page in pages:
             try:
@@ -190,10 +192,15 @@ def summary(result: dict[str, Any]) -> dict[str, Any]:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--second", action="store_true")
     args = parser.parse_args()
+    if args.second and not args.archive:
+        parser.error("--second needs --archive")
+    suffix = "-second" if args.second else ""
     image = trial.image_id(IMAGE)
-    result = compare(image, archive() if args.archive else synthetic())
-    details = LOCAL / f"pdf-ocr-{'archive' if args.archive else 'synthetic'}.json"
+    pages = archive(f"pdf-ocr-reference{suffix}.json") if args.archive else synthetic()
+    result = compare(image, pages, tesseract=not args.second)
+    details = LOCAL / f"pdf-ocr-{f'archive{suffix}' if args.archive else 'synthetic'}.json"
     details.parent.mkdir(exist_ok=True)
     details.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     details.chmod(0o600)

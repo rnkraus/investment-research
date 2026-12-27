@@ -137,6 +137,20 @@ def test_both_tools_get_the_same_page_and_the_summary_has_no_content(
     assert (counts["pages"][0]["missing"], counts["pages"][0]["wrong"]) == (1, 1)
 
 
+def test_new_pages_skip_tesseract_and_count_invented_numbers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def isolated(image: str, body: bytes, mode: str) -> bytes:
+        assert json.loads(body.partition(b"\n")[0])["engine"] == "rapidocr"
+        return json.dumps(answer(("7", 0.1))).encode()
+
+    monkeypatch.setattr(compare_pdf_parsers, "isolated", isolated)
+    result = trial.compare("image", [page()], tesseract=False)
+    assert set(result) == {"rapidocr", "rapidocr-1500", "rapidocr-checked"}
+    counts = trial.summary(result["rapidocr-checked"])
+    assert (counts["numbers"], counts["found"], counts["wrong"]) == (0, 0, 1)
+
+
 def test_synthetic_pages_cover_scans_and_image_exhibits() -> None:
     pages = trial.synthetic()
     assert len(pages) == 7

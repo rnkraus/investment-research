@@ -1072,7 +1072,8 @@ docker stop page-view-redis
 ## B.2.3 OCR for images in earnings presentations
 
 **Status.** Started on 2026-12-27. The archive survey and page review are complete. The
-tool comparison favors RapidOCR with rules that reject uncertain numbers. No OCR tool is approved or part of the app.
+tool comparison favors RapidOCR. A test on new pages still let one wrong financial value
+pass, so no OCR tool is approved or part of the app.
 
 ### Survey
 
@@ -1249,9 +1250,64 @@ sample:
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive --second
 ```
 
-First record the reference values from the page images, then run OCR once. Report the
-result before changing any rule. The pages may still come from the same companies, so
-this tests new pages, not new sources.
+The owner created the sample on 2026-12-27. Claude looked at all 30 pages and recorded 217
+reference numbers before any OCR run on them. The sums of both tables agree. No second
+person has checked the values.
+
+- Five of the 30 pages hold values only in the image: two tables, one chart, one large
+  revenue figure and one product claim. Together with the first sample, this is 12 of 60
+  pages (20%), or about 35 of the 174 pages. The 95% interval is about 21 to 55 pages.
+- The two tables and the chart hold 188 of the 217 numbers.
+- Fourteen pages have no number inside the images. Any accepted number there is invented.
+- Page numbers printed over an image count as numbers.
+- Three kinds of print were left out because they could not be read reliably: a rotated
+  mirrored number, a tiny model name on a machine and the keys of a keyboard. An accepted
+  number from these places counts as wrong at first and is then reported separately.
+
+Run OCR once on these pages with the fixed rules:
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial --archive --second
+```
+
+Report the result before changing any rule. Many pages come from the same companies as
+before, so this tests new pages more than new sources.
+
+#### Result on new pages
+
+The owner ran the test once on 2026-12-27. No page failed. The reference file and the OCR
+script were unchanged since the values were recorded.
+
+| Run | Found | Wrong |
+| --- | ---: | ---: |
+| 2,000 pixels without rules | 214 of 217 | 5 |
+| 1,500 pixels without rules | 209 of 217 | 7 |
+| Both sizes with the fixed rules | 206 of 217 | 3 |
+
+- **One wrong financial value passed.** The large print `$41.5B` was split at the decimal
+  point. Both sizes read `5B` as a separate number, so the rules accepted it. The correct
+  value was lost.
+- The other two wrong numbers, `5` and `500`, come from the tiny model name that was
+  left out in advance.
+- No number was invented on the 14 pages without numbers.
+- Both tables were read completely: 134 of 134 numbers. The chart lost six axis labels
+  but none of its values.
+- Two page numbers over photographs were missed. A false raised sign rejected one line
+  with two numbers.
+- The slowest page took 8.6 seconds for both sizes. The largest process reached 697 MiB,
+  measured as resident memory. This is more than on the first pages and another reason
+  against the current 640 MiB parser container.
+
+The fixed rules are therefore not safe enough. Agreement between two sizes cannot expose
+an error that both sizes make.
+
+An offline check on the stored text suggests one more rule: reject two numbers in one line
+if they almost touch. With a gap below a tenth of the line height it removes `5B`. It also
+costs nine correct numbers, seven on the first pages and two on the new ones. They are
+years below narrow bars and a date. This rule was found on these pages, so they
+cannot confirm it. It is not part of the trial yet.
+
+Next, add this rule, fix it, and test it once on a third sample of new pages.
 
 After that, write an ADR on dependencies, isolation, labels and the evidence contract
 (B.10).
