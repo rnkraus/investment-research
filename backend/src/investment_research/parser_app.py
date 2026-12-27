@@ -23,10 +23,9 @@ from investment_research.infrastructure.parsing.isolation import (
     ParserCapacityError,
     ParserExecutionTimeoutError,
 )
-from investment_research.infrastructure.parsing.media import MediaAwareDocumentParser
+from investment_research.infrastructure.parsing.media import parser_for_profile
 from investment_research.infrastructure.parsing.pypdf import PypdfDocumentParser
 from investment_research.modules.processing.contracts import (
-    M1_PARSER_CONFIG_VERSION,
     PDF_PARSER_CONFIG_VERSION_V1,
     ParsedDocument,
     ParsedDocumentV2,
@@ -155,7 +154,6 @@ def create_parser_app(
 
     active_settings = settings or get_parser_settings()
     active_parser = parser or PypdfDocumentParser()
-    active_v2_parser = MediaAwareDocumentParser()
     isolated = IsolatedParseRunner(
         timeout_seconds=active_settings.child_timeout_seconds,
         max_concurrent_children=active_settings.max_concurrent_children,
@@ -297,8 +295,7 @@ def create_parser_app(
         if metadata is None or metadata.media_type != content_type:
             return _failure_v2("invalid_request", status_code=400)
         if (
-            metadata.parser_version != active_v2_parser.parser_version
-            or metadata.parser_config_version != M1_PARSER_CONFIG_VERSION
+            parser_for_profile(metadata.parser_version, metadata.parser_config_version) is None
             or metadata.max_input_bytes > active_settings.max_request_bytes
             or metadata.max_extracted_characters > active_settings.max_extracted_characters
             or (
@@ -340,8 +337,8 @@ def create_parser_app(
         if not _v2_document_within_request(document, metadata):
             return _failure_v2("response_too_large", status_code=500)
         response = ParserResponseV2(
-            parser_version=active_v2_parser.parser_version,
-            parser_config_version=M1_PARSER_CONFIG_VERSION,
+            parser_version=metadata.parser_version,
+            parser_config_version=metadata.parser_config_version,
             document=document,
         )
         response_body = response.model_dump_json().encode("utf-8")

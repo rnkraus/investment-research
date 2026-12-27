@@ -1,5 +1,6 @@
 """Terminable child-process boundary for one untrusted parser input."""
 
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -11,8 +12,9 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from investment_research.infrastructure.parsing.media import MediaAwareDocumentParser
+from investment_research.infrastructure.parsing.media import parser_for_profile
 from investment_research.modules.processing.contracts import (
+    PDFIUM_PARSER_CONFIG_VERSION,
     ParsedDocumentV2,
     ParserFailureCode,
     ParserFailureV2,
@@ -29,6 +31,8 @@ from investment_research.modules.processing.ports import (
 from investment_research.modules.sec.html_extraction import ExtractionResult, ExtractRequest
 from investment_research.modules.sec.html_transfer import HtmlAdmission, HtmlReceipt
 
+# Two children and their parent must fit into the 640 MiB parser container.
+NATIVE_CHILD_BYTES: Final = 256 * 1024**2
 SUCCESS_PREFIX: Final = b"S"
 FAILURE_PREFIX: Final = b"F"
 type ParseChildTarget = Callable[[Connection, bytes, str], None]
@@ -176,7 +180,11 @@ def _parse_in_child(
 
     try:
         request = ParserRequestV2.model_validate_json(serialized_request)
-        parser = MediaAwareDocumentParser()
+        parser = parser_for_profile(request.parser_version, request.parser_config_version)
+        if parser is None:
+            raise RuntimeError("parser profile is unavailable")
+        if request.parser_config_version == PDFIUM_PARSER_CONFIG_VERSION:
+            _limit_native_memory()
         document = parser.parse(
             BytesIO(body),
             limits=ParserLimits(
@@ -199,6 +207,15 @@ def _parse_in_child(
         _send_failure(connection, "internal_error")
     finally:
         connection.close()
+
+
+def _limit_native_memory() -> None:
+    """End this child before native allocations exhaust the shared container."""
+
+    if sys.platform == "linux":
+        from resource import RLIMIT_DATA, setrlimit
+
+        setrlimit(RLIMIT_DATA, (NATIVE_CHILD_BYTES, NATIVE_CHILD_BYTES))
 
 
 def _send_failure(connection: Connection, code: ParserFailureCode) -> None:

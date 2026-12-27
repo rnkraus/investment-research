@@ -19,6 +19,7 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.contracts import (
     M1_PARSER_CONFIG_VERSION,
     PDF_PARSER_CONFIG_VERSION_V1,
+    PDFIUM_PARSER_CONFIG_VERSION,
     ParsedBlockV2,
     ParsedDocument,
     ParsedPage,
@@ -123,11 +124,13 @@ def make_parser(*, max_request_bytes: int = 1_024) -> HttpDocumentParser:
     )
 
 
-def make_v2_parser(*, max_request_bytes: int = 1_024) -> HttpDocumentParser:
+def make_v2_parser(
+    *, max_request_bytes: int = 1_024, config: str = M1_PARSER_CONFIG_VERSION
+) -> HttpDocumentParser:
     return HttpDocumentParser(
         endpoint_url="http://127.0.0.1:8100",
         parser_version=PARSER_VERSION,
-        parser_config_version=M1_PARSER_CONFIG_VERSION,
+        parser_config_version=config,
         timeout_seconds=30,
         max_request_bytes=max_request_bytes,
     )
@@ -277,7 +280,8 @@ def test_v2_client_sends_text_media_and_validates_exact_source_slices() -> None:
     assert request.max_block_characters == 4_000
 
 
-def test_v2_client_sends_pdf_media_and_validates_page_blocks() -> None:
+@pytest.mark.parametrize("config", [M1_PARSER_CONFIG_VERSION, PDFIUM_PARSER_CONFIG_VERSION])
+def test_v2_client_sends_pdf_media_and_validates_page_blocks(config: str) -> None:
     document = ParsedPdfDocument(
         physical_page_count=2,
         blocks=(
@@ -296,14 +300,14 @@ def test_v2_client_sends_pdf_media_and_validates_page_blocks() -> None:
         status=200,
         body=ParserResponseV2(
             parser_version=PARSER_VERSION,
-            parser_config_version=M1_PARSER_CONFIG_VERSION,
+            parser_config_version=config,
             document=document,
         )
         .model_dump_json()
         .encode("utf-8"),
     )
 
-    result = make_v2_parser().parse(
+    result = make_v2_parser(config=config).parse(
         BytesIO(PDF_BYTES),
         limits=LIMITS,
         media_type="application/pdf",

@@ -10,6 +10,8 @@ only receive bounded bytes and non-secret parsing metadata.
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
 | `__init__.py`         | Declares the parsing infrastructure package without import-time work.                                   |
 | `pypdf.py`            | Preserves the historical bounded PDF page extractor used by protocol v1 and the M1 PDF path.           |
+| `pdfium.py`           | Bounded PDFium adapter for the inactive ADR-0027 profile. Loads native code only inside a child.        |
+| `pdfium_text.py`      | PDFium spacing, hyphen, raised-digit and footnote rules. Also used by the offline acceptance checks.    |
 | `media.py`            | Decodes canonical UTF-8 text and divides PDF pages or pasted text into exact bounded source blocks.     |
 | `isolation.py`        | Runs each v2 parse in a terminable spawn child with bounded concurrency and a hard deadline.             |
 | `http_protocol.py`    | Defines separate v1/v2 private paths, allowed media types, the metadata header, and its size limit.      |
@@ -46,6 +48,18 @@ It validates actual output counts again before serialization. The worker treats 
 as untrusted and independently validates schema, versions, media kind, block order, ranges, page
 count, extracted-character count, and block size. For pasted text it also verifies every returned
 slice against the canonical original bytes.
+
+## Inactive PDFium profile
+
+`parser_for_profile` maps the recorded parser and configuration versions to one parser.
+PDFium always uses blocks of up to 3,000 characters. pypdf keeps its blocks. Mixed
+combinations are rejected. No setting selects PDFium, and the service rejects its
+profile unless pypdfium2 5.16.1 is installed. The dependency is not in the lockfile yet.
+
+On Linux a PDFium child may use at most 256 MiB of data memory. Two children and their
+parent then fit into the 640 MiB container. A native abort ends only the child. The
+worker receives a transport error and applies its bounded retries. See
+[ADR-0027](../../../../../docs/adr/0027-pdfium-as-single-pdf-library.md) for the open gates.
 
 ## Safe failures
 

@@ -11,6 +11,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import (
     M1_PARSER_CONFIG_VERSION,
     PDF_PARSER_CONFIG_VERSION_V1,
+    PDFIUM_PARSER_CONFIG_VERSION,
     ParsedDocument,
     ParserLimits,
     ProcessingJobV1,
@@ -104,6 +105,14 @@ M1_PROCESSING_PROFILE = ProcessingProfile(
     dense_index_config_version="pinecone-serverless-cosine-1536-aws-us-east-1-v1",
     maximum_attempts=3,
     lease_duration=timedelta(seconds=360),
+)
+
+# Inactive until the ADR-0027 gates pass. No setting selects this profile.
+# The parser cuts the blocks. The chunker still maps each block to one chunk.
+PDFIUM_PROCESSING_PROFILE = replace(
+    M1_PROCESSING_PROFILE,
+    parser_version="pypdfium2-5.16.1-layout-v3",
+    parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
 )
 
 

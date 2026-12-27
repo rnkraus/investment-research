@@ -374,6 +374,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   At 3,000 characters, pypdf retained 142 and PDFium v3 retained 141.
   Keep the current native parser and block boundaries. Continue to
   evaluate PDFium for rendering and positions.
+- [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) proposes PDFium as the single
+  production PDF library with acceptance gates. An inactive integration is approved.
+  pypdf stays active until every gate passes.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

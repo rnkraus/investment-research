@@ -18,7 +18,7 @@ from investment_research.infrastructure.parsing.http_protocol import (
     PARSER_V3_HTTP_PATH,
 )
 from investment_research.modules.processing.contracts import (
-    M1_PARSER_CONFIG_VERSION,
+    V2_PARSER_CONFIG_VERSIONS,
     ParsedDocument,
     ParsedDocumentV2,
     ParserFailureV1,
@@ -151,7 +151,7 @@ class HttpDocumentParser:
         """Send one bounded typed original and validate the complete response."""
 
         request_body = self._read_request_body(content)
-        if self.parser_config_version == M1_PARSER_CONFIG_VERSION:
+        if self.parser_config_version in V2_PARSER_CONFIG_VERSIONS:
             v2_metadata = ParserRequestV2(
                 media_type=media_type,
                 parser_version=self.parser_version,

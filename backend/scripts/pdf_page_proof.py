@@ -8,7 +8,7 @@ from collections import Counter
 from importlib import import_module
 from typing import Any, NamedTuple
 
-from scripts.pdfium_extractor import Region, extract_page, occurrences
+from scripts.pdfium_extractor import Region, extract_page, highlight, occurrences
 
 LONGEST_SIDE = 1400
 MAX_IMAGES = 24
@@ -49,7 +49,7 @@ def compare(result: Any, words: list[Word]) -> list[tuple[Word, list[Region], bo
         if ours[key] != 1 or theirs[key] != 1:
             continue
         (span,) = [m.span() for m in re.finditer(r"(?<!\S)" + re.escape(key) + r"(?!\S)", text)]
-        regions = result.highlight(*span)
+        regions = highlight(result, *span)
         outcomes.append((word, regions, len(regions) == 1 and agrees(regions[0], word)))
     return outcomes
 
@@ -137,7 +137,7 @@ def prove(max_bytes: int) -> None:
                 spans = [span for token in tokens for span in occurrences(result.text, token)]
             if len(images) == MAX_IMAGES:
                 raise ValueError("too many images")
-            regions = [region for span in spans for region in result.highlight(*span)]
+            regions = [region for span in spans for region in highlight(result, *span)]
             images[index + 1] = base64.b64encode(draw(module, page, regions)).decode()
     print(
         json.dumps(

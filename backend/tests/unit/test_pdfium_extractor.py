@@ -15,6 +15,7 @@ from scripts.pdfium_extractor import (
     assemble,
     attach_markers,
     extract_page,
+    highlight,
     occurrences,
 )
 from tests.unit.test_compare_pdf_parsers import parsed
@@ -85,7 +86,7 @@ def test_raised_digit_keeps_separate_positions_and_marks_the_added_space() -> No
     assert page.text == "$500 1"
     assert page.origins == (0, 1, 2, 3, None, 4)
     assert (page.raised, page.unaligned) == (1, 0)
-    (amount,), (marker,) = page.highlight(0, 4), page.highlight(5, 6)
+    (amount,), (marker,) = highlight(page, 0, 4), highlight(page, 5, 6)
     assert amount == pytest.approx((0, 0.4, 0.1, 0.5))
     assert marker == pytest.approx((0.1, 0.4, 0.125, 0.5))
     assert page.counts == {"inserted": 1, "placed": 5}
@@ -95,7 +96,7 @@ def test_line_end_hyphen_and_crlf_keep_origins_and_highlight_two_lines() -> None
     boxes = {0: (100, 50, 105, 60), 1: (105, 50, 110, 60), 2: (0, 30, 5, 40)}
     page = extract("a\ufffeb", boxes, hyphens=frozenset({1}))
     assert (page.text, page.origins) == ("a-\nb", (0, 1, None, 2))
-    first, second = page.highlight(0, 4)
+    first, second = highlight(page, 0, 4)
     assert first.right == pytest.approx(0.55)
     assert second.top > first.top
     assert assemble("a\r\n\rb", {}) == ("a\n\nb", (0, 2, 3, 4))
@@ -119,7 +120,7 @@ def stacked(text: str, step: float, width: float = 0.02) -> list[Region]:
         if not char.isspace()
     }
     page = PageText(text, tuple(range(len(text))), boxes, 0, 0, Counter())
-    return page.highlight(0, len(text))
+    return highlight(page, 0, len(text))
 
 
 @pytest.mark.parametrize("step", [0.01, -0.01])
@@ -133,7 +134,7 @@ def test_stacked_lines_stay_separate() -> None:
     assert len(stacked("1\n2\n3", 0.01)) == 3
     # A wide line above a narrow one is ordinary text, even without a line break.
     boxes = {0: Region(0.1, 0.1, 0.2, 0.11), 1: Region(0.1, 0.11, 0.12, 0.12)}
-    assert len(PageText("ab", (0, 1), boxes, 0, 0, Counter()).highlight(0, 2)) == 2
+    assert len(highlight(PageText("ab", (0, 1), boxes, 0, 0, Counter()), 0, 2)) == 2
 
 
 def test_index_drift_preserves_text_and_never_guesses_a_position() -> None:
@@ -148,10 +149,10 @@ def test_cropped_or_missing_boxes_have_no_region() -> None:
     assert page.regions.keys() == {1}
     assert page.regions[1].right == 1
     assert page.counts["unplaced"] == 2
-    assert page.highlight(0, 1) == []
+    assert highlight(page, 0, 1) == []
     for start, end in ((0, 0), (2, 1), (0, 4), (-1, 1)):
         with pytest.raises(ValueError, match="range"):
-            page.highlight(start, end)
+            highlight(page, start, end)
 
 
 def test_comparison_reports_layout_changes_and_rejects_changed_numbers() -> None:

@@ -1,0 +1,92 @@
+"""Bounded PDFium adapter. It loads native code, so only an isolated parser child may parse."""
+
+from importlib import import_module
+from importlib.metadata import PackageNotFoundError, version
+from typing import BinaryIO
+
+from investment_research.infrastructure.parsing.pdfium_text import extract_page
+from investment_research.modules.processing.contracts import (
+    ParsedDocument,
+    ParsedPage,
+    ParserLimits,
+    ParserMediaType,
+)
+from investment_research.modules.processing.domain import ConfigurationVersion
+from investment_research.modules.processing.ports import (
+    DocumentParserError,
+    ParserLimitExceededError,
+)
+
+PDFIUM_LIBRARY_VERSION = "5.16.1"
+PDFIUM_PARSER_VERSION = f"pypdfium2-{PDFIUM_LIBRARY_VERSION}-layout-v3"
+_UNENCRYPTED = -1
+
+
+def pdfium_installed() -> bool:
+    """Check package metadata only. Never load native code in a long-lived process."""
+
+    try:
+        return version("pypdfium2") == PDFIUM_LIBRARY_VERSION
+    except PackageNotFoundError:
+        return False
+
+
+class PdfiumDocumentParser:
+    """Extract page text with PDFium while enforcing application-owned limits."""
+
+    @property
+    def parser_version(self) -> ConfigurationVersion:
+        """Identify the library build and the text rules."""
+
+        return PDFIUM_PARSER_VERSION
+
+    def parse(
+        self,
+        content: BinaryIO,
+        *,
+        limits: ParserLimits,
+        media_type: ParserMediaType = "application/pdf",
+    ) -> ParsedDocument:
+        """Parse a caller-owned PDF stream without closing it."""
+
+        if media_type != "application/pdf":
+            raise DocumentParserError("PDFium accepts only PDF originals")
+        if not pdfium_installed():
+            raise RuntimeError("the required pypdfium2 version is not installed")
+        library = import_module("pypdfium2")
+        raw = import_module("pypdfium2.raw")
+
+        pages: list[ParsedPage] = []
+        remaining = limits.max_extracted_characters
+        try:
+            with library.PdfDocument(content.read()) as pdf:
+                if raw.FPDF_GetSecurityHandlerRevision(pdf) != _UNENCRYPTED:
+                    raise DocumentParserError("encrypted PDFs are not supported")
+                if len(pdf) == 0:
+                    raise DocumentParserError("PDF contains no pages")
+                if len(pdf) > limits.max_pages:
+                    raise ParserLimitExceededError("PDF exceeds the configured page limit")
+                for index in range(len(pdf)):
+                    page = pdf[index]
+                    try:
+                        text = page.get_textpage()
+                        try:
+                            # Check before copying the text out of native memory.
+                            if text.count_chars() > remaining:
+                                raise ParserLimitExceededError(
+                                    "PDF exceeds the configured extracted-character limit"
+                                )
+                            value = extract_page(raw, page, text).text
+                        finally:
+                            text.close()
+                    finally:
+                        page.close()
+                    remaining -= len(value)
+                    if remaining < 0:
+                        raise ParserLimitExceededError(
+                            "PDF exceeds the configured extracted-character limit"
+                        )
+                    pages.append(ParsedPage(page_number=index + 1, text=value))
+        except library.PdfiumError as error:
+            raise DocumentParserError("PDF could not be parsed safely") from error
+        return ParsedDocument(pages=tuple(pages))

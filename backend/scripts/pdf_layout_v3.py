@@ -5,18 +5,16 @@ import json
 import re
 import sys
 from hashlib import sha256
-from itertools import chain
 
-from investment_research.infrastructure.parsing.media import BLANK_LINE_PATTERN
+from investment_research.infrastructure.parsing.media import block_ranges
 from scripts.pdf_diagnostics import read
 from scripts.pdf_layout_trial import OUTPUT, Capture, validate_pages
 from scripts.pdf_parser_audit import CAPTURE, RECORDS
 from scripts.pdf_text_probe import Result
 
-# Eight blocks of this size fill the 24,000 character context without exceeding it.
-BLOCK_CHARACTERS = 3000
+__all__ = ["block_ranges", "refine", "restore_paragraphs"]
+
 _SPACE = re.compile(r"\s+")
-_SENTENCE_BREAK = re.compile(r"[.!?][\"\u201d)]?\s*\n")
 
 
 def _gaps(text: str) -> dict[int, str]:
@@ -44,47 +42,6 @@ def restore_paragraphs(raised: str, layout: str) -> str:
             space = "\n"
         pieces.append(space)
     return "".join([*pieces, layout[cursor:]])
-
-
-def _cut(text: str, start: int, limit: int) -> int:
-    """Prefer a sentence end, then a line, then a word in the second half of the window."""
-    window = text[start : start + limit]
-    ends = [m.end() for m in _SENTENCE_BREAK.finditer(window)]
-    for end in (max(ends, default=0), window.rfind("\n") + 1, window.rfind(" ") + 1):
-        if end > limit // 2:
-            return start + end
-    return start + limit
-
-
-def block_ranges(text: str, limit: int = BLOCK_CHARACTERS) -> list[tuple[int, int]]:
-    """Join neighboring paragraphs of one page. Every range is an exact slice of the page."""
-    if limit < 2:
-        raise ValueError("block limit too small")
-    parts: list[tuple[int, int]] = []
-    # The M1 splitter would first cut at 4,000 characters, biasing later boundaries.
-    # NUL conversion preserves the page offsets used for these slices.
-    text = text.replace("\x00", " ")
-    cursor = 0
-    for separator in chain(BLANK_LINE_PATTERN.finditer(text), (None,)):
-        paragraph = text[cursor : separator.start() if separator else len(text)]
-        start = cursor + len(paragraph) - len(paragraph.lstrip())
-        end = cursor + len(paragraph.rstrip())
-        if separator:
-            cursor = separator.end()
-        if start >= end:
-            continue
-        while end - start > limit:
-            stop = _cut(text, start, limit)
-            parts.append((start, start + len(text[start:stop].rstrip())))
-            start = end - len(text[stop:end].lstrip())
-        parts.append((start, end))
-    ranges: list[tuple[int, int]] = []
-    for start, end in parts:
-        if ranges and end - ranges[-1][0] <= limit:
-            ranges[-1] = ranges[-1][0], end
-        else:
-            ranges.append((start, end))
-    return ranges
 
 
 def refine(raised: Result, layout: Result) -> Result:

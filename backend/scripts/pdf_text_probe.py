@@ -1,6 +1,5 @@
 """One bounded PDF per offline benchmark container. Emit pages to a private pipe only."""
 
-import ctypes
 import json
 import signal
 import subprocess
@@ -17,6 +16,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from investment_research.infrastructure.parsing.pdfium_text import raised_digits
 from investment_research.infrastructure.parsing.pypdf import PypdfDocumentParser
 from investment_research.modules.processing.contracts import (
     ParsedDocument,
@@ -64,30 +64,6 @@ class Result(BaseModel):
         ):
             raise ValueError("invalid page output")
         return self
-
-
-def raised_digits(raw: Any, text: Any, original: str) -> list[int] | None:
-    """Find B.2.2 digit boundaries. Return None if native and string indices differ."""
-    if text.count_chars() != len(original):
-        return None
-    positions: list[int] = []
-    for i in range(1, len(original)):
-        if not (original[i - 1].isdecimal() and original[i].isdecimal()):
-            continue
-        if any(raw.FPDFText_GetUnicode(text, j) != ord(original[j]) for j in (i - 1, i)):
-            return None
-        old_size = raw.FPDFText_GetFontSize(text, i - 1)
-        if not 0 < raw.FPDFText_GetFontSize(text, i) < old_size:
-            continue
-        x, y, px, py = (ctypes.c_double() for _ in range(4))
-        if (
-            raw.FPDFText_GetCharOrigin(text, i, ctypes.byref(x), ctypes.byref(y))
-            and raw.FPDFText_GetCharOrigin(text, i - 1, ctypes.byref(px), ctypes.byref(py))
-            and x.value > px.value
-            and 0 < y.value - py.value < old_size
-        ):
-            positions.append(i)
-    return positions
 
 
 def corrected_page(

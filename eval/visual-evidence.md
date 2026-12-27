@@ -867,7 +867,7 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_tr
 
 **Status.** Gate 1 is reviewed. Gates 3 and 4 are met with 5.15.2 and again with 5.16.1,
 the candidate for production. The laboratory part of gate 2 is met with both. Gate 5
-is prepared. Gates 6 and 7 and the service
+is prepared but deferred. Gates 6 and 7 and the service
 part of gate 2 need the production adapter.
 
 ### Dependency and security review, 2026-12-27
@@ -880,7 +880,7 @@ part of gate 2 need the production adapter.
 | Candidate | 5.16.1 of 2026-12-26. Version 5.16.0 already moved to PDFium 8216. |
 | Fix in the build | Confirmed. The fix reached the main branch on 2026-12-01 as [2a42d28d](https://pdfium.googlesource.com/pdfium/+/2a42d28da20eafbe9d80f36a5eef12446d2e4630). The 16-bit check is present in the [source of branch 8216](https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8216/core/fxge/cfx_face.cpp). |
 | Origin | PyPI lists a signed attestation from the `main.yaml` release workflow of the upstream repository. No known advisory, yanked file or report of a compromised release on 2026-12-27. |
-| Release age | The seven-day policy allows 5.16.1 from 2027-01-02. The owner approved an earlier exception for the test image. It pins the hashes of two Linux wheels. Production keeps the normal waiting period. |
+| Release age | The seven-day policy allows 5.16.1 from 2027-01-02. The owner approved an earlier exception for the test image. It pins the hashes of two Linux wheels. For production the owner reduced the waiting period for this version to three days, until 2026-12-29 at 15:17 UTC. |
 | Untrusted input | The [maintainers](https://pypdfium2.readthedocs.io/en/stable/changelog.html) advise against it without a sandbox. Keep the isolated parser and the memory limit per child. |
 | Updates | Follow PDFium fixes in Chrome releases. Rerun gates 2 to 4 for every new build. |
 
@@ -986,13 +986,28 @@ and the native v3 extractor on the 176 reference and 416 control questions. Stri
 marker matching as in B.2.2o is the primary measure. The offline preview plans
 7,838 inputs and at most USD 0.158 below a USD 0.17 cap.
 
-The 3-point margin needs a decision before the run. With the B.2.2o result of eight
-gained and eleven lost questions, the interval for the 176 questions alone is
--6.60 to 3.23 points. That set is too small to pass at this margin even without a
-real loss. If it must pass alone, the gate would probably fail. The report shows
-both sets and their combination. Choosing the combination now is a decision made
-after seeing earlier results. Many control questions were written from the pypdf
-text, which may favor pypdf under strict matching.
+The owner deferred this run on 2026-12-27 and keeps the control questions for later.
+The script applies a proposed rule that is not approved yet. The lower bound of the
+95% interval must be above -3 points for all 592 questions together under strict
+matching. The proposal was made after seeing earlier results on both sets.
+
+The 176 questions alone are too few for this margin. A new paid run on them would add
+little, because the native extractor keeps the v3 words on all but two pages. With the B.2.2o result of eight gained and
+eleven lost, their interval is -6.60 to 3.23 points.
+
+The combined set is also limited. This simulation shows how often the gate would
+pass, depending on how many questions change between the parsers. B.2.2o had 11%.
+
+| Questions that change | No real difference | PDFium 1 point better | PDFium 3 points worse |
+| ---: | ---: | ---: | ---: |
+| 6% | 85% | 98% | 3% |
+| 11% | 61% | 85% | 3% |
+| 15% | 48% | 73% | 3% |
+| 20% | 38% | 59% | 2% |
+
+A failed gate therefore does not prove that PDFium is worse. It means that a loss of
+3 points or more was not ruled out. Many control questions were written from the
+pypdf text, which may favor pypdf under strict matching.
 
 ### Reproduction
 
@@ -1006,6 +1021,10 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_tr
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_review
 ```
+
+The extraction code now lives in the
+[parser package](../backend/src/investment_research/infrastructure/parsing/pdfium_text.py),
+and the checks import it. The production parser stays inactive.
 
 The archive review reads the originals from the local app and needs separate
 approval. The retrieval command without a flag only prints the cost preview.

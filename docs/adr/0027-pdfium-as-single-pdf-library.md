@@ -1,0 +1,125 @@
+# ADR-0027 — PDFium as the single production PDF library
+
+**Status:** Proposed. On 2026-12-27 the owner approved an inactive integration and
+the dependency pypdfium2 5.16.1. Activation, paid runs and archive migration still
+need separate approval. pypdf remains active.
+
+## Context
+
+Production extracts native PDF text with pypdf 7.4.2. P3.1B also needs page
+rendering and character positions for OCR, chart evidence and visual citations.
+pypdf does not render pages and its adapter returns no positions. Adding PDFium
+only for those tasks would leave two production libraries reading the same
+document, with a mapping between two text streams.
+
+The [B.2 evaluation](../../eval/visual-evidence.md) compared both on 124 archived
+PDFs. PDFium with layout v3 and 3,000-character blocks retained complete evidence
+for 141 of 176 questions in hybrid retrieval. Current pypdf retained 144. PDFium
+gained eight and lost eleven. This shows neither superiority nor equivalence.
+A single-pass extractor has since reproduced the v3 words on all 1,995 pages.
+
+## Decision drivers
+
+- one text stream that shares coordinates with rendering, OCR and tables;
+- exact amounts, signs, units and footnote separation;
+- unchanged historical citations under [ADR-0009](./0009-stable-source-anchors.md);
+- containment of untrusted PDFs under [ADR-0006](./0006-credential-free-parser-runtime.md);
+- fewer production dependencies and parser rules to maintain.
+
+## Options considered
+
+1. **PDFium through pypdfium2 for text, positions and rendering.** Proposed. One
+   library covers the planned native PDF work. It adds native C++ code.
+2. **pypdf for text and PDFium for rendering and positions.** Fallback. It keeps
+   the proven text path but needs a verified mapping between both streams.
+3. **pypdf only.** Rejected because it cannot render pages.
+4. **PyMuPDF.** Not selected because of its AGPL or commercial license.
+5. **Poppler.** Not selected as the runtime. It remains a comparison tool.
+
+## Decision
+
+Make PDFium the target for all production PDF reading, subject to every gate.
+Keep pypdf active until then. Afterwards pypdf remains a development dependency
+for synthetic test PDFs. OCR, table interpretation and storage of positions as
+evidence need their own decisions.
+
+- **Boundary.** Keep the `DocumentParser` port and the isolated parser container.
+  Load PDFium only in the per-document child process and serialize its calls.
+- **Extractor.** Build text, spacing, hyphens and raised digits in one pass. Map
+  each output character to its native character and box, or mark it as inserted.
+  Preserve unresolved U+FFFE and never guess a character from vocabulary.
+- **Versions.** Assign new parser and parser configuration versions. The parser cuts
+  the blocks, and the chunker still maps each block to one chunk. PDFium and the
+  3,000-character blocks were tested together, so one profile fixes both. Never
+  relabel an existing run.
+- **History.** Do not rewrite stored blocks, evidence spans or offsets.
+  Reprocessing the immutable original creates a new run.
+
+## Acceptance gates
+
+Gates 1 to 4 except the service part of gate 2 have results in the
+[evaluation](../../eval/visual-evidence.md#b22r-remaining-gates-before-a-parser-switch).
+The inactive integration may precede the other gates, because gates 2, 6 and 7 need
+it. Every gate must pass before activation.
+
+1. **Dependency and security.** Pin pypdfium2 and its PDFium build. Review
+   licenses, advisories, supported platforms and the update process.
+2. **Failure behavior.** Damaged, encrypted, empty and oversized PDFs fail safely.
+   A native crash, hang or memory exhaustion affects only its child process and
+   ends in a safe terminal state after bounded retries. Measure the largest
+   archived PDFs within the current parser limits.
+3. **Extractor fidelity.** The single-pass extractor reproduces the layout v3 text
+   on all 1,995 pages or explains each difference. Position checks cover rotated
+   and cropped pages.
+4. **Numbers.** All financial controls pass. Review numeric differences from pypdf
+   against the rendered page. Accept no new confirmed error in a value, sign,
+   unit or footnote. Known pypdf errors do not offset new ones.
+5. **Retrieval.** Fix the extractor before one approved hybrid run on the 176
+   questions and the 416 control questions, against current pypdf. The lower bound
+   of the two-sided 95% interval for the paired difference in complete questions
+   must be above −3 percentage points. Report both sets separately. The owner
+   deferred the control questions on 2026-12-27. The margin, the deciding set and
+   the date of the run are open owner decisions. Fix them before the run.
+6. **Answers.** An approved, bounded sample through the production reranking and
+   evidence checks shows no new unsupported numeric claim.
+7. **Citations.** Existing answers open the same stored passage and page after
+   activation, reprocessing and rollback.
+
+Failure of gate 1 or 2 stops production use of PDFium. Failure of gate 3, 4, 5, 6
+or 7 selects option 2 for text unless a general fix passes the same gates. Do not
+add rules for individual documents or questions.
+
+## Rollout
+
+Before activation, add the pinned dependency and test the real service. The owner
+reduced the release age for pypdfium2 5.16.1 from seven to three days, so the
+earliest date is 2026-12-29 at 15:17 UTC. This exception covers no other version.
+Also stop the catalog from marking pasted text as outdated when only the PDF
+profile changes.
+
+Each activation step needs explicit approval:
+
+1. Drain pending parse runs, because a run cannot continue under another parser.
+2. Activate the new profile for new PDFs. Keep the previous image for rollback.
+3. Reprocess existing PDFs in bounded batches under a separate budget. Promote
+   each document only when its new index is complete. Keep the period with mixed
+   block sizes short, since mixed retrieval was not evaluated.
+4. Move pypdf to the development dependencies after the rollback period.
+
+## Consequences
+
+Text, positions and page images share one source, which simplifies highlighting,
+OCR placement and table geometry. The project takes on native code, platform
+builds and its own spacing rules. Security updates to PDFium become a recurring
+task. Larger blocks more than halve the vector count but did not reduce median
+context length. Retrieval may lose some single-passage questions.
+
+Three archived PDFs lose ligatures such as "fi" in both libraries. This decision
+does not fix them.
+
+## Reconsideration triggers
+
+Reconsider if pypdfium2 or its PDFium builds stop receiving timely security
+updates, if isolation cannot contain native failures, if private or public uploads
+change the threat model, or if a document pipeline such as Docling replaces native
+extraction after its own evaluation.
