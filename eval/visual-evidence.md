@@ -1036,6 +1036,31 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_revie
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_gate "$layout_digest"
 ```
 
+## Page view check
+
+[ADR-0028](../docs/adr/0028-pdf-page-citation-view.md) proposes marked citations on a
+page image. This check runs the production renderer in the test image. It covers a
+chart value, repeated and partial values, a footnote, a scan, a rotated page and a
+cropped page. It writes a local HTML page for review.
+
+**Status.** The run with pypdfium2 5.16.1 on 2026-12-27 met all nine expectations.
+Five passages were located, one was ambiguous and three were not found, as intended.
+A visual review confirmed the marks, including on the rotated page. Text pages took
+10 to 77 KiB as PNG and the scan 875 KiB.
+
+The archive sample took one longer numeric passage from each of 25 evenly spaced PDFs.
+It located 21, and a visual review confirmed every mark. The other four are slides on
+which pypdf and PDFium read the page number or footer in a different order. All of
+their characters are on the page, but not in one run. They stayed unmarked, as
+intended. The largest image took 624 KiB. No request failed.
+
+```sh
+docker build --target archive -t investment-research-pdf-comparison:b2-pdfium-5161 -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_view_trial
+```
+
+`--archive` samples stored passages from the local app and needs separate approval.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

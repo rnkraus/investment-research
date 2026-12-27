@@ -11,6 +11,8 @@ from investment_research.infrastructure.parsing.http_protocol import (
     MAX_PARSER_REQUEST_METADATA_BYTES,
     PARSER_HEALTH_PATH,
     PARSER_HTTP_PATH,
+    PARSER_PAGE_VIEW_CONTENT_TYPE,
+    PARSER_PAGE_VIEW_PATH,
     PARSER_REQUEST_CONTENT_TYPE,
     PARSER_REQUEST_METADATA_HEADER,
     PARSER_RESPONSE_CONTENT_TYPE,
@@ -24,6 +26,7 @@ from investment_research.infrastructure.parsing.isolation import (
     ParserExecutionTimeoutError,
 )
 from investment_research.infrastructure.parsing.media import parser_for_profile
+from investment_research.infrastructure.parsing.pdfium import pdfium_installed
 from investment_research.infrastructure.parsing.pypdf import PypdfDocumentParser
 from investment_research.modules.processing.contracts import (
     PDF_PARSER_CONFIG_VERSION_V1,
@@ -38,6 +41,10 @@ from investment_research.modules.processing.contracts import (
     ParserResponseV2,
     parser_response_byte_limit,
     parser_response_v2_byte_limit,
+)
+from investment_research.modules.processing.page_view import (
+    MAX_PAGE_VIEW_RESPONSE_BYTES,
+    PageViewRequest,
 )
 from investment_research.modules.processing.ports import (
     DocumentParser,
@@ -117,6 +124,18 @@ def _parse_metadata_v2(request: Request) -> ParserRequestV2 | None:
         return None
     try:
         return ParserRequestV2.model_validate_json(encoded_metadata)
+    except ValueError:
+        return None
+
+
+def _page_view_metadata(request: Request) -> PageViewRequest | None:
+    """Validate one bounded ASCII page request header without reading the body."""
+
+    headers = request.headers.getlist(PARSER_REQUEST_METADATA_HEADER)
+    if len(headers) != 1 or len(headers[0]) > MAX_PARSER_REQUEST_METADATA_BYTES:
+        return None
+    try:
+        return PageViewRequest.model_validate_json(headers[0].encode("ascii"))
     except ValueError:
         return None
 
@@ -349,6 +368,44 @@ def create_parser_app(
             status_code=200,
             media_type=PARSER_RESPONSE_CONTENT_TYPE,
         )
+
+    @application.post(PARSER_PAGE_VIEW_PATH, include_in_schema=False)
+    async def view_page(request: Request) -> Response:
+        """Render one page and locate one passage in a terminable child."""
+
+        if request.headers.getlist("content-type") != [PARSER_PAGE_VIEW_CONTENT_TYPE]:
+            return _failure_v2("invalid_request", status_code=415)
+        metadata = _page_view_metadata(request)
+        if (
+            metadata is None
+            or not pdfium_installed()
+            or metadata.original_bytes > active_settings.max_request_bytes
+            or metadata.max_pdf_pages > active_settings.max_pdf_pages
+        ):
+            return _failure_v2("invalid_request", status_code=400)
+        size = metadata.passage_bytes + metadata.original_bytes
+        if _declared_request_size(request) != size:
+            return _failure_v2("invalid_request", status_code=400)
+        body = await _read_request_body(request, maximum_bytes=size)
+        if body is None or len(body) != size:
+            return _failure_v2("invalid_request", status_code=400)
+
+        try:
+            view = await run_in_threadpool(isolated.view, body, metadata)
+        except ParserExecutionTimeoutError:
+            return _failure_v2("timeout", status_code=504)
+        except ParserCapacityError:
+            return _failure_v2("internal_error", status_code=503)
+        except ParserLimitExceededError:
+            return _failure_v2("limit_exceeded", status_code=422)
+        except DocumentParserError:
+            return _failure_v2("parse_failed", status_code=422)
+        except Exception:
+            return _failure_v2("internal_error", status_code=500)
+        content = view.model_dump_json()
+        if len(content) > MAX_PAGE_VIEW_RESPONSE_BYTES:
+            return _failure_v2("response_too_large", status_code=500)
+        return Response(content, media_type=PARSER_RESPONSE_CONTENT_TYPE)
 
     return application
 

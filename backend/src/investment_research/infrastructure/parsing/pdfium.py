@@ -1,10 +1,12 @@
 """Bounded PDFium adapter. It loads native code, so only an isolated parser child may parse."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
-from typing import BinaryIO
+from typing import Any, BinaryIO
 
-from investment_research.infrastructure.parsing.pdfium_text import extract_page
+from investment_research.infrastructure.parsing.pdfium_text import PageText, extract_page
 from investment_research.modules.processing.contracts import (
     ParsedDocument,
     ParsedPage,
@@ -31,6 +33,39 @@ def pdfium_installed() -> bool:
         return False
 
 
+@contextmanager
+def open_pdf(data: bytes, *, max_pages: int) -> Iterator[tuple[Any, Any]]:
+    """Yield the raw API and one checked document. Map library errors to safe failures."""
+
+    if not pdfium_installed():
+        raise RuntimeError("the required pypdfium2 version is not installed")
+    library = import_module("pypdfium2")
+    raw = import_module("pypdfium2.raw")
+    try:
+        with library.PdfDocument(data) as pdf:
+            if raw.FPDF_GetSecurityHandlerRevision(pdf) != _UNENCRYPTED:
+                raise DocumentParserError("encrypted PDFs are not supported")
+            if len(pdf) == 0:
+                raise DocumentParserError("PDF contains no pages")
+            if len(pdf) > max_pages:
+                raise ParserLimitExceededError("PDF exceeds the configured page limit")
+            yield raw, pdf
+    except library.PdfiumError as error:
+        raise DocumentParserError("PDF could not be parsed safely") from error
+
+
+def read_page(raw: Any, page: Any, *, max_characters: int) -> PageText:
+    """Read one page. Check the size before copying the text out of native memory."""
+
+    text = page.get_textpage()
+    try:
+        if text.count_chars() > max_characters:
+            raise ParserLimitExceededError("PDF exceeds the configured extracted-character limit")
+        return extract_page(raw, page, text)
+    finally:
+        text.close()
+
+
 class PdfiumDocumentParser:
     """Extract page text with PDFium while enforcing application-owned limits."""
 
@@ -51,42 +86,20 @@ class PdfiumDocumentParser:
 
         if media_type != "application/pdf":
             raise DocumentParserError("PDFium accepts only PDF originals")
-        if not pdfium_installed():
-            raise RuntimeError("the required pypdfium2 version is not installed")
-        library = import_module("pypdfium2")
-        raw = import_module("pypdfium2.raw")
 
         pages: list[ParsedPage] = []
         remaining = limits.max_extracted_characters
-        try:
-            with library.PdfDocument(content.read()) as pdf:
-                if raw.FPDF_GetSecurityHandlerRevision(pdf) != _UNENCRYPTED:
-                    raise DocumentParserError("encrypted PDFs are not supported")
-                if len(pdf) == 0:
-                    raise DocumentParserError("PDF contains no pages")
-                if len(pdf) > limits.max_pages:
-                    raise ParserLimitExceededError("PDF exceeds the configured page limit")
-                for index in range(len(pdf)):
-                    page = pdf[index]
-                    try:
-                        text = page.get_textpage()
-                        try:
-                            # Check before copying the text out of native memory.
-                            if text.count_chars() > remaining:
-                                raise ParserLimitExceededError(
-                                    "PDF exceeds the configured extracted-character limit"
-                                )
-                            value = extract_page(raw, page, text).text
-                        finally:
-                            text.close()
-                    finally:
-                        page.close()
-                    remaining -= len(value)
-                    if remaining < 0:
-                        raise ParserLimitExceededError(
-                            "PDF exceeds the configured extracted-character limit"
-                        )
-                    pages.append(ParsedPage(page_number=index + 1, text=value))
-        except library.PdfiumError as error:
-            raise DocumentParserError("PDF could not be parsed safely") from error
+        with open_pdf(content.read(), max_pages=limits.max_pages) as (raw, pdf):
+            for index in range(len(pdf)):
+                page = pdf[index]
+                try:
+                    value = read_page(raw, page, max_characters=remaining).text
+                finally:
+                    page.close()
+                remaining -= len(value)
+                if remaining < 0:
+                    raise ParserLimitExceededError(
+                        "PDF exceeds the configured extracted-character limit"
+                    )
+                pages.append(ParsedPage(page_number=index + 1, text=value))
         return ParsedDocument(pages=tuple(pages))

@@ -12,6 +12,7 @@ only receive bounded bytes and non-secret parsing metadata.
 | `pypdf.py`            | Preserves the historical bounded PDF page extractor used by protocol v1 and the M1 PDF path.           |
 | `pdfium.py`           | Bounded PDFium adapter for the inactive ADR-0027 profile. Loads native code only inside a child.        |
 | `pdfium_text.py`      | PDFium spacing, hyphen, raised-digit and footnote rules. Also used by the offline acceptance checks.    |
+| `pdfium_page.py`      | Renders one page and marks an unambiguous passage. Inactive under ADR-0028.                             |
 | `media.py`            | Decodes canonical UTF-8 text and divides PDF pages or pasted text into exact bounded source blocks.     |
 | `isolation.py`        | Runs each v2 parse in a terminable spawn child with bounded concurrency and a hard deadline.             |
 | `http_protocol.py`    | Defines separate v1/v2 private paths, allowed media types, the metadata header, and its size limit.      |
@@ -60,6 +61,14 @@ On Linux a PDFium child may use at most 256 MiB of data memory. Two children and
 parent then fit into the 640 MiB container. A native abort ends only the child. The
 worker receives a transport error and applies its bounded retries. See
 [ADR-0027](../../../../../docs/adr/0027-pdfium-as-single-pdf-library.md) for the open gates.
+
+## Inactive page view
+
+`POST /internal/v1/page-view` returns one PNG and the regions of a cited passage. The
+passage must occur exactly once and be fully visible. Otherwise the page has no mark.
+The child uses the same slots, deadline and memory limit as PDFium parsing. Only
+`HttpDocumentParser.view_page` calls it, and no product path uses that method yet. See
+[ADR-0028](../../../../../docs/adr/0028-pdf-page-citation-view.md).
 
 ## Safe failures
 

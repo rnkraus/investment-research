@@ -11,6 +11,8 @@ from pydantic import ValidationError
 from investment_research.infrastructure.parsing.http_protocol import (
     MAX_PARSER_REQUEST_METADATA_BYTES,
     PARSER_HTTP_PATH,
+    PARSER_PAGE_VIEW_CONTENT_TYPE,
+    PARSER_PAGE_VIEW_PATH,
     PARSER_REQUEST_CONTENT_TYPE,
     PARSER_REQUEST_METADATA_HEADER,
     PARSER_RESPONSE_CONTENT_TYPE,
@@ -33,6 +35,11 @@ from investment_research.modules.processing.contracts import (
     parser_response_v2_byte_limit,
 )
 from investment_research.modules.processing.domain import ConfigurationVersion
+from investment_research.modules.processing.page_view import (
+    MAX_PAGE_VIEW_RESPONSE_BYTES,
+    PageView,
+    PageViewRequest,
+)
 from investment_research.modules.processing.ports import (
     DocumentParserError,
     ParsedDocumentResult,
@@ -223,6 +230,56 @@ class HttpDocumentParser:
             connection.close()
 
         raise AssertionError("parser failure handling returned unexpectedly")
+
+    def view_page(
+        self, content: BinaryIO, *, passage: str, page_number: int, max_pages: int
+    ) -> PageView:
+        """Return one validated page image, marked only where the passage is unambiguous."""
+
+        original = self._read_request_body(content)
+        encoded = passage.encode("utf-8")
+        try:
+            request = PageViewRequest(
+                page_number=page_number,
+                max_pdf_pages=max_pages,
+                passage_bytes=len(encoded),
+                original_bytes=len(original),
+            )
+        except ValidationError:
+            raise ParserProtocolError("page request exceeds its protocol limits") from None
+        endpoint = urlsplit(self.endpoint_url)
+        if endpoint.hostname is None:
+            raise ParserProtocolError("parser endpoint has no host")
+        connection = HTTPConnection(
+            endpoint.hostname, endpoint.port or 80, timeout=self.timeout_seconds
+        )
+        try:
+            connection.request(
+                "POST",
+                PARSER_PAGE_VIEW_PATH,
+                body=encoded + original,
+                headers={
+                    "Accept": PARSER_RESPONSE_CONTENT_TYPE,
+                    "Content-Type": PARSER_PAGE_VIEW_CONTENT_TYPE,
+                    PARSER_REQUEST_METADATA_HEADER: request.model_dump_json(),
+                },
+            )
+            with connection.getresponse() as response:
+                body = self._read_response_body(response, MAX_PAGE_VIEW_RESPONSE_BYTES)
+                self._require_json_content_type(response)
+                if response.status != 200:
+                    self._raise_parser_failure(body, v2=True)
+        except (HTTPException, OSError) as error:
+            raise ParserTransportError("isolated parser transport failed") from error
+        finally:
+            connection.close()
+        try:
+            view = PageView.model_validate_json(body)
+        except ValidationError:
+            raise ParserProtocolError("parser response is invalid") from None
+        if view.page_number != page_number:
+            raise ParserProtocolError("parser response does not match the requested page")
+        return view
 
     def _read_request_body(self, content: BinaryIO) -> bytes:
         """Read at most one configured request plus a single overflow byte."""

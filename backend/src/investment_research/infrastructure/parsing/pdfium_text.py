@@ -316,3 +316,80 @@ def extract_page(raw: Any, page: Any, text: Any) -> PageText:
     if moved:
         counts["marker"] += moved
     return PageText(output, origins, regions, len(raised or ()), int(raised is None), counts)
+
+
+def highlight(page: PageText, start: int, end: int) -> list[Region]:
+    """Return one region per displayed line for an exact range of the page text."""
+    if not 0 <= start < end <= len(page.text):
+        raise ValueError("invalid text range")
+    lines: list[Region] = []
+    broken = False
+    for char, origin in zip(page.text[start:end], page.origins[start:end], strict=True):
+        box = page.regions.get(origin) if origin is not None else None
+        if box is None or char.isspace():
+            broken = broken or char == "\n"
+            continue
+        if lines and (_same_line(lines[-1], box) or (not broken and _same_column(lines[-1], box))):
+            last = lines[-1]
+            lines[-1] = Region(
+                min(last.left, box.left),
+                min(last.top, box.top),
+                max(last.right, box.right),
+                max(last.bottom, box.bottom),
+            )
+        else:
+            lines.append(box)
+        broken = False
+    return lines
+
+
+def _same_line(line: Region, box: Region) -> bool:
+    shared = min(line.bottom, box.bottom) - max(line.top, box.top)
+    smaller = min(line.bottom - line.top, box.bottom - box.top)
+    # A step back to the left starts a new line even when boxes overlap vertically.
+    return shared >= 0.5 * smaller and box.left >= line.left
+
+
+def _same_column(line: Region, box: Region) -> bool:
+    """Continue sideways text, which runs up or down the displayed page."""
+    shared = min(line.right, box.right) - max(line.left, box.left)
+    narrow, wide = sorted((line.right - line.left, box.right - box.left))
+    gap = max(line.top, box.top) - min(line.bottom, box.bottom)
+    # A line wider than one character runs across the page. The next line is separate.
+    return shared >= 0.5 * narrow and wide <= 1.5 * narrow and gap <= 1.5 * (box.bottom - box.top)
+
+
+def _visible(text: str) -> tuple[str, list[int]]:
+    """Drop whitespace and keep the position of each remaining character."""
+    # Stored text replaces NUL with a space. U+FFFE and U+00AD mark a displayed hyphen.
+    positions = [i for i, char in enumerate(text) if not char.isspace() and char != "\x00"]
+    return "".join("-" if text[i] in "\ufffe\xad" else text[i] for i in positions), positions
+
+
+def passage_ranges(text: str, passage: str) -> list[tuple[int, int]]:
+    """Find the same visible characters, also in text that another parser spaced differently.
+
+    A match must start and end at whitespace or the page edge. Otherwise "500" would match
+    inside "1,500" or "(500)". Overlapping matches count separately.
+    """
+    wanted, _ = _visible(passage)
+    if not wanted:
+        raise ValueError("empty passage")
+    haystack, positions = _visible(text)
+    found = []
+    at = haystack.find(wanted)
+    while at >= 0:
+        start, end = positions[at], positions[at + len(wanted) - 1] + 1
+        before, after = text[start - 1 : start], text[end : end + 1]
+        if all(not edge or edge.isspace() or edge == "\x00" for edge in (before, after)):
+            found.append((start, end))
+        at = haystack.find(wanted, at + 1)
+    return found
+
+
+def fully_placed(page: PageText, start: int, end: int) -> bool:
+    """Report whether every source character of the range has a visible position."""
+    return all(
+        char.isspace() or (origin is not None and origin in page.regions)
+        for char, origin in zip(page.text[start:end], page.origins[start:end], strict=True)
+    )

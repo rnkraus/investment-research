@@ -237,6 +237,15 @@ if __name__ == "__main__":
 
         prove(MAX_BYTES)
         sys.exit(0)
+    if sys.argv[1:] == ["view"]:
+        from investment_research.infrastructure.parsing.pdfium_page import view_page
+        from investment_research.modules.processing.page_view import PageViewRequest
+
+        setrlimit(RLIMIT_DATA, (CHILD_MIB * 1024**2, CHILD_MIB * 1024**2))
+        page_request = PageViewRequest.model_validate_json(sys.stdin.buffer.readline(1_024))
+        page_body = sys.stdin.buffer.read(MAX_BYTES + page_request.passage_bytes + 1)
+        sys.stdout.write(view_page(page_body, page_request).model_dump_json())
+        sys.exit(0)
     name = sys.argv[1]
     if name.startswith("contain-"):
         # The child enforces MAX_BYTES. Leave room for the control and an oversized case.

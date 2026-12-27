@@ -16,9 +16,12 @@
 !backend/scripts/pdf_page_proof.py
 !backend/scripts/pdf_financial_fixtures.py
 !backend/src/investment_research/infrastructure/parsing/pypdf.py
+!backend/src/investment_research/infrastructure/parsing/pdfium.py
+!backend/src/investment_research/infrastructure/parsing/pdfium_page.py
 !backend/src/investment_research/infrastructure/parsing/pdfium_text.py
 !backend/src/investment_research/modules/identity/domain.py
 !backend/src/investment_research/modules/documents/domain.py
 !backend/src/investment_research/modules/processing/contracts.py
 !backend/src/investment_research/modules/processing/domain.py
+!backend/src/investment_research/modules/processing/page_view.py
 !backend/src/investment_research/modules/processing/ports.py

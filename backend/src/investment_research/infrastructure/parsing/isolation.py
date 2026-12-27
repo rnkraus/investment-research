@@ -22,6 +22,11 @@ from investment_research.modules.processing.contracts import (
     ParserRequestV2,
     ParserResponseV2,
 )
+from investment_research.modules.processing.page_view import (
+    MAX_PAGE_VIEW_RESPONSE_BYTES,
+    PageView,
+    PageViewRequest,
+)
 from investment_research.modules.processing.ports import (
     DocumentParserError,
     ParserLimitExceededError,
@@ -93,14 +98,35 @@ class IsolatedParseRunner:
         except ValueError, RecursionError:
             raise ParserProtocolError("invalid extraction") from None
 
+    def view(self, body: bytes, request: PageViewRequest) -> PageView:
+        """Render one page in a child. The body is the passage followed by the original."""
+
+        payload = self._run(body, request, _view_in_child)
+        if payload[:1] != SUCCESS_PREFIX:
+            _decode_child_result(payload)
+            raise ParserProtocolError("unexpected child response")
+        try:
+            view = PageView.model_validate_json(payload[1:])
+        except ValidationError:
+            raise ParserProtocolError("isolated parser child returned invalid output") from None
+        if view.page_number != request.page_number:
+            raise ParserProtocolError("unbound page view")
+        return view
+
     def _run(
         self,
         body: bytes,
-        request: ParserRequestV2 | HtmlAdmission | ExtractRequest,
+        request: ParserRequestV2 | HtmlAdmission | ExtractRequest | PageViewRequest,
         target: ParseChildTarget,
     ) -> bytes:
         html = isinstance(request, (HtmlAdmission, ExtractRequest))
-        maximum = request.response_limit + 1 if isinstance(request, ExtractRequest) else 4097
+        maximum: int | None = None
+        if isinstance(request, ExtractRequest):
+            maximum = request.response_limit + 1
+        elif isinstance(request, HtmlAdmission):
+            maximum = 4097
+        elif isinstance(request, PageViewRequest):
+            maximum = MAX_PAGE_VIEW_RESPONSE_BYTES + 1
         if not self._capacity.acquire(blocking=False):
             raise ParserCapacityError("isolated parser capacity is exhausted")
 
@@ -122,11 +148,7 @@ class IsolatedParseRunner:
                 raise ParserExecutionTimeoutError("isolated parser deadline exceeded")
 
             try:
-                payload = (
-                    receive_connection.recv_bytes(maximum)
-                    if html
-                    else receive_connection.recv_bytes()
-                )
+                payload = receive_connection.recv_bytes(maximum)
             except (EOFError, OSError) as error:
                 raise ParserTransportError("isolated parser exited without a result") from error
             process.join(timeout=max(0.0, deadline - monotonic()))
@@ -154,6 +176,24 @@ def _extract_in_child(connection: Connection, body: bytes, serialized_request: s
         connection.send_bytes(SUCCESS_PREFIX + raw)
     except Exception:
         _send_failure(connection, "parse_failed")
+    finally:
+        connection.close()
+
+
+def _view_in_child(connection: Connection, body: bytes, serialized_request: str) -> None:
+    try:
+        from .pdfium_page import view_page
+
+        request = PageViewRequest.model_validate_json(serialized_request)
+        _limit_native_memory()
+        view = view_page(body, request)
+        connection.send_bytes(SUCCESS_PREFIX + view.model_dump_json().encode("ascii"))
+    except ParserLimitExceededError:
+        _send_failure(connection, "limit_exceeded")
+    except DocumentParserError:
+        _send_failure(connection, "parse_failed")
+    except Exception:
+        _send_failure(connection, "internal_error")
     finally:
         connection.close()
 

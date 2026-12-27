@@ -1,0 +1,134 @@
+# ADR-0028 — Marked PDF citations on a page image
+
+**Status:** Proposed on 2026-12-27. The isolated renderer exists but nothing calls it.
+The delivery path, viewer and activation need owner approval.
+
+## Context
+
+A PDF citation opens the original at the cited page and shows the exact text beside it.
+The reader must find the passage on the page. Text sources already show a mark.
+[ADR-0027](./0027-pdfium-as-single-pdf-library.md) proposes PDFium, which can render a
+page and return character positions.
+
+Stored PDF evidence has a page number and exact text but no coordinates. Existing spans
+came from pypdf, whose spacing differs from PDFium.
+[ADR-0006](./0006-credential-free-parser-runtime.md) allows only the worker to call the
+parser, so the API cannot request an image directly.
+
+## Decision drivers
+
+- never mark a wrong or partial passage;
+- unchanged stored evidence and historical citations;
+- no new route from the API to untrusted native parsing;
+- immediate denial after deletion and no lasting copy of page images;
+- the original PDF stays available when an image is missing.
+
+## Matching rule
+
+The parser compares visible characters and ignores whitespace. A match must begin and
+end at whitespace or the page edge. "500" therefore does not match inside "1,500" or
+"(500)". The parser returns regions only if the passage occurs exactly once and every
+character has a visible position. Otherwise it returns the page without a mark and
+reports `NOT_FOUND` or `AMBIGUOUS`.
+
+An offline check used the saved pypdf blocks and PDFium text of 124 PDFs. It covers all
+possible citation units, not only those cited in answers.
+
+| Rule | Found once | Repeated | Not found |
+|---|---:|---:|---:|
+| Same words, any whitespace | 25,493 (78.7%) | 2,205 (6.8%) | 4,680 (14.5%) |
+| Same visible characters | 28,849 (89.1%) | 2,426 (7.5%) | 1,103 (3.4%) |
+| Same visible characters, free edges | 29,204 (90.2%) | 2,008 (6.2%) | 1,166 (3.6%) |
+
+Most repeated units have fewer than 30 characters. Text next to the passage resolved
+about 3 percentage points more under the second rule. It is not used, to keep the
+request small and the rule simple.
+
+In the archive sample, all four misses were pypdf passages that include a slide footer
+or page number in another reading order. Passages stored from PDFium text would not
+have this difference.
+
+A mark shows where the stored words appear. It is not evidence and does not validate
+a claim.
+
+## Delivery options
+
+1. **Worker renders on demand, with a short-lived copy in Redis.** Proposed. The API
+   authorizes the span and queues an ID-only job. The worker authorizes it again, reads
+   the original, calls the parser and stores the result with an expiry. It needs no
+   migration and leaves no permanent copy.
+2. **Worker renders on demand, with a derived object in S3.** It survives a restart and
+   has no tight size limit. It needs a manifest, retention and extra steps in
+   [permanent deletion](./0019-permanent-local-document-deletion.md).
+3. **Render every page during ingestion.** Rejected. Most of the images would never
+   be opened, and existing documents would need reprocessing.
+4. **Render in the browser with pdf.js.** Rejected for now. It adds a second PDF engine
+   and a frontend dependency. The worker would still have to deliver the positions.
+5. **Connect the API to the parser.** Rejected because it contradicts ADR-0006.
+
+## Proposed decision
+
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant A as API
+    participant R as Redis
+    participant W as Worker
+    participant P as Isolated parser
+    B->>A: Open citation
+    A-->>B: Original PDF and exact text, as today
+    B->>A: Request page view
+    A->>A: Authorize span
+    A->>R: Queue IDs only
+    W->>W: Authorize again, read original
+    W->>P: Passage, page and PDF bytes
+    P-->>W: PNG and regions
+    W->>R: Store with expiry
+    B->>A: Poll
+    A->>A: Authorize span again
+    A-->>B: Image and regions, or keep the PDF
+```
+
+- Show the existing PDF view at once. Replace it only when a valid image arrives. Keep
+  a control that opens the original PDF.
+- Bind the stored result to workspace, version, span and renderer profile. Check
+  authorization on every read. Historical answers use their own authorized route under
+  [ADR-0020](./0020-retained-answer-historical-source-access.md).
+- Redis holds 128 MB, never evicts and also carries the job queue. Limit the size, count
+  and lifetime of stored views before activation. A view above the limit is dropped
+  and the PDF stays. The proposed limits are 2 MiB per stored view and eight views, so
+  at most 16 MiB. The largest image in the check took 875 KiB, or 1.2 MiB as base64.
+- Purged sources are denied at once. A stored copy may remain until it expires. The
+  expiry must be at most ten minutes. Redis persistence is off.
+- Draw marks as separate elements above the unchanged image.
+- Keep the feature off by default. It also requires pypdfium2 in the parser image.
+
+## Implemented so far
+
+`POST /internal/v1/page-view` on the private parser accepts one passage and one
+original. It renders in a separate child with the existing time, concurrency and
+256 MiB limits. The longest side is at most 1,600 pixels. The worker client validates
+size, page, regions and the PNG header. The service rejects the request while
+pypdfium2 5.16.1 is missing.
+
+## Gates before activation
+
+1. The [page view check](../../backend/scripts/pdf_page_view_trial.py) passes with the
+   real library on synthetic PDFs and a reviewed archive sample. Both passed
+   on 2026-12-27.
+2. The real parser service handles concurrent requests within its memory limit.
+3. Tests cover stale, deleted and foreign-workspace spans, expiry and a full store.
+4. A browser test opens a citation and verifies the marked passage.
+
+## Consequences
+
+Readers can check a claim at a glance. About one in ten possible citation units stays
+unmarked. Rendering shares parser capacity and the queue with ingestion, so an image
+may arrive late or not at all. A screen reader still needs the exact text beside the
+image.
+
+## Reconsideration triggers
+
+Reconsider option 2 if page images become evidence for OCR or charts, because evidence
+needs a durable copy with provenance. Reconsider the matching rule if evidence spans
+later store PDFium positions.
