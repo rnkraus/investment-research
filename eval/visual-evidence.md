@@ -563,6 +563,70 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_parser_hybrid --layout "$layout_digest" --replay
 ```
 
+## B.2.2n PDFium text with larger blocks
+
+**Decision.** Carry layout v3 into one approved hybrid comparison. Keep
+pypdf in production until then. The offline check found no meaningful
+retrieval difference between the parsers at the same block size.
+Larger blocks improved both.
+
+The [v3 trial](../backend/scripts/pdf_layout_v3.py) derives its text from
+the saved v1 and v2 captures. It keeps the v2 space and hyphen repairs and
+drops the paragraph breaks that v2 added. It then joins neighboring
+paragraphs on one page up to 3,000 characters and splits longer ones at a
+sentence, line or word boundary. Eight such blocks fit the 24,000 character
+context. Every block remains an exact slice of its page. All 1,995 pages
+kept the v1 sequence of numeric tokens.
+
+### Offline retrieval check
+
+These figures come from a Python replica of the Weighted OR ranking, without
+PostgreSQL, embeddings or RRF. Its top 20 overlapped the recorded PostgreSQL
+lists by 98% on the 170 questions without fallback. The six fallback
+questions also use Weighted OR here. Compare columns with each other and
+not with the PostgreSQL results above.
+
+Matching ignores spaces and punctuation because the reference markers were
+taken from pypdf text. The control set has 416 answerable questions from a
+separate local catalog. It covers the same archive, so it tests new
+questions and not unseen documents. The 3,000 character limit follows from
+the context budget. Several sizes were inspected on both sets.
+
+| Metric | pypdf, current blocks | pypdf, 3,000 | PDFium v3, 3,000 |
+| --- | ---: | ---: | ---: |
+| Search chunks including pasted texts | 5,265 | 2,537 | 2,500 |
+| 176 questions: targets at 10 (of 231) | 172 | 188 | 187 |
+| 176 questions: complete in context | 125 | 132 | 131 |
+| Control: targets at 10 (of 672) | 396 | 421 | 425 |
+| Control: complete in context (of 416) | 198 | 230 | 229 |
+
+On the control set v3 completed 49 more questions than current pypdf and
+lost 18 (two-sided sign test p < 0.001). Against pypdf with equal blocks
+it gained 7 and lost 8. On the 176 questions neither difference was
+significant. The v2 paragraph rule completed only 140 control questions.
+
+### Remaining text issues
+
+- Most of the remaining exact mismatches trace to pypdf spacing inside the
+  reference, such as a space within a word. `1A39.1` is still a table order
+  problem for P3.1C.
+- Three PDFs lose ligatures in both parsers. At least 137 words are
+  affected, mainly "fiscal" and "financial". pypdf returns NUL, which the
+  app stores as a space, and PDFium returns U+FFFE. Thirty archived blocks
+  contain "scal" in place of "fiscal". Do not replace U+FFFE with a hyphen
+  globally. A repair needs glyph evidence and a separate decision.
+
+Embeddings, reranking, answers and production activation are untested.
+New blocks need a new chunking version, re-embedding and historical
+citation replay.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_layout_v3 "$layout_digest"
+```
+
+This command validates pages and blocks only. The retrieval replica reads
+private text and stays in the Git-ignored `local-docs/pdf-b22n/`.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.
