@@ -10,6 +10,17 @@ RUN uv pip install --python /opt/render/bin/python --only-binary :all: \
         --exclude-newer 2026-12-19 --exclude-newer-package pypdf=2026-12-20 \
         pypdf==7.4.2 pydantic==2.13.5 pdfplumber==0.11.11
 
+# Approved exception to the seven-day release age for this test image only. It contains
+# the fix for CVE-2026-153142. The hashes admit only the reviewed Linux wheels.
+FROM text-tools AS pdfium-tools
+RUN printf '%s\n' 'pypdfium2==5.16.1 \' \
+        '--hash=sha256:79cdfe0c2eb9c51748742f644530493199f7e3714a4eff906e895ac2b7c447cc \' \
+        '--hash=sha256:d0267f03985910f8e43e7b59047a8e89a26c64d842c7f30e3328f560edcb2f98' \
+        > /tmp/pdfium.txt && \
+    uv pip install --python /opt/render/bin/python --only-binary :all: --no-deps --require-hashes \
+        --exclude-newer 2026-12-19 --exclude-newer-package pypdfium2=2026-12-27T00:00:00Z \
+        -r /tmp/pdfium.txt
+
 FROM python:3.14.7-slim-trixie@sha256:cad9a2c871761c413caa6fdd6441c783451e740a48aaeba60ae62a8b53525ef6 AS base
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
@@ -27,8 +38,12 @@ COPY backend/src/investment_research/modules/processing/*.py investment_research
 COPY backend/scripts/compare_pdf_text.py backend/scripts/compare_pdf_renderers.py backend/scripts/pdf_financial_fixtures.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.compare_pdf_text"]
 
-# Build offline on top of the local B.2.2 comparison image.
+# Build on the local B.2.2 comparison image and replace its PDFium build.
 FROM investment-research-pdf-comparison:b2-text AS archive
+USER 0:0
+RUN rm -rf /opt/render
+COPY --from=pdfium-tools /opt/render /opt/render
+USER 65532:65532
 COPY backend/src/investment_research/infrastructure/parsing/pypdf.py investment_research/infrastructure/parsing/
 COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.pdf_text_probe"]

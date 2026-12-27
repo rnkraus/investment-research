@@ -91,7 +91,7 @@ def build(records: list[review.Record], native: dict[UUID, Result]) -> tuple[Arm
             continue
         outputs = record.outputs["pypdf"], native[record.archived[0].document_version_id]
         for arm, name, parsed in zip(arms, ARMS, outputs, strict=True):
-            arm.extend(candidates(parsers.rebuild(source, parsed, name), False))
+            arm.extend(candidates(parsers.rebuild(source, parsed, name, "5.16.1"), False))
     return arms
 
 
@@ -169,11 +169,14 @@ class Recording(ranks.Frozen):
 
 
 def summary(data: Trial) -> dict[str, Any]:
+    strict = paired(data.strict)
     return {
+        # Proposed rule, not approved yet: strict matching on all questions together.
+        "gate_passed": strict["combined"]["above_margin"],
         "usage": data.usage,
         "fallback_queries": len(data.fallback),
         "margin_points": MARGIN,
-        "primary_strict": paired(data.strict),
+        "primary_strict": strict,
         "secondary_loose": paired(data.loose),
     }
 

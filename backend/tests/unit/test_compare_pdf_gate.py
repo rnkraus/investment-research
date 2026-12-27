@@ -91,6 +91,7 @@ def test_mocked_run_is_paired_replayable_and_gated(
     assert calls == ["api", "worker"]
     assert result["primary_strict"]["reference"]["complete"] == [1, 0]
     assert result["primary_strict"]["combined"]["above_margin"] is False
+    assert result["gate_passed"] is False
     assert result["secondary_loose"]["reference"]["complete"] == [1, 1]
     assert result == gate.replay(DIGESTS[0])
     assert "Capacity" not in gate.OUTPUT.read_text()

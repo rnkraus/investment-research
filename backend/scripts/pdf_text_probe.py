@@ -119,7 +119,7 @@ def extract(data: bytes, engine: str) -> Result:
     separators = unaligned = 0
     if engine == "pypdf" and version("pypdf") == "7.4.2":
         doc = PypdfDocumentParser().parse(BytesIO(data), limits=LIMITS)
-    elif engine in ("pdfium", "layout", "v3") and version("pypdfium2") == "5.15.2":
+    elif engine in ("pdfium", "layout", "v3") and version("pypdfium2") == "5.16.1":
         raw = import_module("pypdfium2.raw")
         pages = []
         remaining = LIMITS.max_extracted_characters

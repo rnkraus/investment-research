@@ -17,7 +17,7 @@ from scripts import compare_pdf_parsers as trial
 from scripts.pdf_failure_fixtures import CASES, TEXT, VALID, Case
 from scripts.pdf_text_probe import CHILD_MIB, FAILURES
 
-IMAGE = "investment-research-pdf-comparison:b2-failures"
+IMAGE = "investment-research-pdf-comparison:b2-pdfium-5161"
 ENGINES = ("pypdf", "v3")
 HANDLED = frozenset(FAILURES.values())
 type Report = dict[str, Any]

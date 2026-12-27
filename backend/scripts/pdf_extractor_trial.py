@@ -26,8 +26,8 @@ from scripts.pdf_financial_fixtures import CASES, financial_pdf
 from scripts.pdf_hybrid_replay import Frozen
 from scripts.pdf_text_probe import Result
 
-IMAGE = "investment-research-pdf-comparison:b2-extractor"
-OUTPUT = review.ROOT / "layout-v3-native.json"
+IMAGE = "investment-research-pdf-comparison:b2-pdfium-5161"
+OUTPUT = review.ROOT / "layout-v3-native-5161.json"
 FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "p3_1b"
 
 _ROW = "BT /F 12 Tf 40 700 Td (Loan repayment) Tj 360 0 Td "
@@ -51,7 +51,7 @@ MARKERS = {
 
 class Capture(Frozen):
     layout: str = Field(pattern=r"^[a-f0-9]{64}$")
-    profile: Literal["pdfium-layout-v3"]
+    profile: Literal["pdfium-5.16.1-layout-v3"]
     results: dict[UUID, Result]
 
 
@@ -197,7 +197,7 @@ def capture(layout: str) -> str:
             except Exception:
                 print(f"Stopped on PDF {len(results) + 1}", file=sys.stderr)
                 raise
-    data = Capture(layout=layout, profile="pdfium-layout-v3", results=results)
+    data = Capture(layout=layout, profile="pdfium-5.16.1-layout-v3", results=results)
     payload = data.model_dump_json().encode()
     publish(OUTPUT, payload)
     return sha256(payload).hexdigest()

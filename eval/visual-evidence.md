@@ -865,8 +865,9 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_tr
 
 ## B.2.2r Remaining gates before a parser switch
 
-**Status.** Gate 1 is reviewed. Gates 3 and 4 are met for the tested build 5.15.2
-and must be repeated with the build chosen for production. Gate 5 is prepared. Gates 6 and 7 and the service
+**Status.** Gate 1 is reviewed. Gates 3 and 4 are met with 5.15.2 and again with 5.16.1,
+the candidate for production. The laboratory part of gate 2 is met with both. Gate 5
+is prepared. Gates 6 and 7 and the service
 part of gate 2 need the production adapter.
 
 ### Dependency and security review, 2026-12-27
@@ -876,8 +877,10 @@ part of gate 2 need the production adapter.
 | License | pypdfium2 is Apache-2.0 or BSD-3-Clause. PDFium is BSD-style with other bundled licenses. Ship the license files from the wheel. |
 | Tested build | 5.15.2 of 2026-11-09 uses PDFium 8149. |
 | Known gap | [CVE-2026-153142](https://cveinfo.dev/cve/CVE-2026-153142) is a buffer overflow rated High. Its [fix](https://pdfium.googlesource.com/pdfium/+/0e1e2a6f7b72d979f6771d922c61c3c52323632a) of 2026-12-03 limits glyph outlines during rendering. Build 8149 predates it. |
-| Candidate | 5.16.1 of 2026-12-26. Version 5.16.0 already moved to PDFium 8216. By date this includes the fix. The commit was not looked up in that branch. |
-| Release age | The seven-day policy allows 5.16.1 from 2027-01-02. |
+| Candidate | 5.16.1 of 2026-12-26. Version 5.16.0 already moved to PDFium 8216. |
+| Fix in the build | Confirmed. The fix reached the main branch on 2026-12-01 as [2a42d28d](https://pdfium.googlesource.com/pdfium/+/2a42d28da20eafbe9d80f36a5eef12446d2e4630). The 16-bit check is present in the [source of branch 8216](https://pdfium.googlesource.com/pdfium/+/refs/heads/chromium/8216/core/fxge/cfx_face.cpp). |
+| Origin | PyPI lists a signed attestation from the `main.yaml` release workflow of the upstream repository. No known advisory, yanked file or report of a compromised release on 2026-12-27. |
+| Release age | The seven-day policy allows 5.16.1 from 2027-01-02. The owner approved an earlier exception for the test image. It pins the hashes of two Linux wheels. Production keeps the normal waiting period. |
 | Untrusted input | The [maintainers](https://pypdfium2.readthedocs.io/en/stable/changelog.html) advise against it without a sandbox. Keep the isolated parser and the memory limit per child. |
 | Updates | Follow PDFium fixes in Chrome releases. Rerun gates 2 to 4 for every new build. |
 
@@ -957,6 +960,25 @@ not change. The synthetic rerun placed both words correctly.
 
 The archive has no rotated page, so rotation is covered by the synthetic check only.
 
+### Repeat with pypdfium2 5.16.1
+
+All checks were repeated with the candidate build on 2026-12-27.
+
+| Check | 5.15.2 | 5.16.1 |
+| --- | ---: | ---: |
+| Damaged and hostile PDFs as expected | 23 of 23 | 23 of 23 |
+| Archived PDFs read | 124 | 124 |
+| Maximum peak memory | 107.9 MiB | 107.6 MiB |
+| Median / maximum CPU including startup | 659.95 / 900.10 ms | 660.05 / 909.10 ms |
+| Synthetic positions and financial controls missed | 0 | 0 |
+| Archived numeric words checked | 47,093 | 47,099 |
+| Archived numeric words misplaced | 0 | 0 |
+
+The extracted text and change counts are identical for all 124 PDFs. All 86 review
+images are byte-identical, so the image review above also applies to 5.16.1. The six
+additional position checks come from the marker rule on two pages. It was added after
+the position run with 5.15.2.
+
 ### Retrieval run
 
 The [comparison](../backend/scripts/compare_pdf_gate.py) runs current pypdf blocks
@@ -974,12 +996,14 @@ text, which may favor pypdf under strict matching.
 
 ### Reproduction
 
-These commands use synthetic PDFs.
+Results in earlier sections and the 5.15.2 column above used 5.15.2. Check out commit `dd02c32f` to
+repeat them. The current scripts accept only 5.16.1 and write to new local files.
+The build downloads the pinned wheel. These commands use synthetic PDFs.
 
 ```sh
-docker build --network=none --target archive -t investment-research-pdf-comparison:b2-extractor -f eval/pdf-renderers/Dockerfile .
+docker build --target archive -t investment-research-pdf-comparison:b2-pdfium-5161 -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_trial
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial
-docker build --network=none --target archive -t investment-research-pdf-comparison:b2-pages -f eval/pdf-renderers/Dockerfile .
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_review
 ```
 
@@ -987,6 +1011,8 @@ The archive review reads the originals from the local app and needs separate
 approval. The retrieval command without a flag only prints the cost preview.
 
 ```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_failure_trial --archive
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_extractor_trial "$layout_digest" --capture
 uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_review "$layout_digest"
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_gate "$layout_digest"
 ```

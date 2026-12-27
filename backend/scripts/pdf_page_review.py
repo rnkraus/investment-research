@@ -22,8 +22,8 @@ from scripts.pdf_failure_fixtures import CASES
 from scripts.pdf_parser_audit import Record
 from scripts.pdf_text_probe import Result
 
-IMAGE = "investment-research-pdf-comparison:b2-pages"
-FOLDER = Path(__file__).resolve().parents[2] / "local-docs" / "pdf-b22-pages"
+IMAGE = "investment-research-pdf-comparison:b2-pdfium-5161"
+FOLDER = Path(__file__).resolve().parents[2] / "local-docs" / "pdf-b22-pages-5161"
 VALUE = re.compile(r"\d+(?:[.,]\d+)*")
 _DASHES = str.maketrans(dict.fromkeys("\u2010\u2011\u2012\u2013\u2014\u2212\ufffe\x00\xad", "-"))
 type Form = tuple[str, str, str]

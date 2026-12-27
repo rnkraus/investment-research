@@ -165,7 +165,9 @@ def inputs() -> tuple[list[corpus.Document], list[corpus.Question], dict[UUID, t
     return docs, questions, files
 
 
-def rebuild(doc: corpus.Document, result: Result, engine: str = "pypdf") -> corpus.Document:
+def rebuild(
+    doc: corpus.Document, result: Result, engine: str = "pypdf", pdfium: str = "5.15.2"
+) -> corpus.Document:
     first = doc.blocks[0]
     profile = M1_PROCESSING_PROFILE
     if engine == "pdfium":
@@ -178,7 +180,7 @@ def rebuild(doc: corpus.Document, result: Result, engine: str = "pypdf") -> corp
             chunker_version="pdf-page-3000-v1",
             parser_version=profile.parser_version
             if engine == "pypdf-3000"
-            else "pypdfium2-5.15.2-layout-v3",
+            else f"pypdfium2-{pdfium}-layout-v3",
         )
     elif engine != "pypdf":
         raise ValueError("unrecognized parser")
