@@ -37,6 +37,7 @@ import {
   type DocumentListFilters,
   type ResearchModelOptions,
   type ResearchStreamEvent,
+  type EvidencePageViewResult,
   type EvidenceSpanResult,
   type OriginalSource,
   type CaptureDocumentInput,
@@ -60,6 +61,7 @@ import {
   isSourceAttributionCursor,
   isSourceAttributionPage,
   isDocumentCatalogPage,
+  isEvidencePageViewResult,
   isEvidenceSpanResult,
 } from "./response-guards.ts";
 import {
@@ -96,9 +98,11 @@ export type {
   DocumentListCursor,
   DocumentListFilters,
   DocumentSourceAttribution,
+  EvidencePageViewResult,
   EvidenceSpanResult,
   LexicalSearchStrategy,
   OriginalSource,
+  PdfPageImage,
   PastedTextDocumentInput,
   ProcessingRunResult,
   QuestionSpellingEdit,
@@ -806,6 +810,26 @@ export function createApiClient(
         `/api/v1/evidence-spans/${encodeURIComponent(evidenceSpanId)}`,
         isEvidenceSpanResult,
         { signal },
+      );
+    },
+
+    /** Queue or read a marked page. Repeat the call while the state is PENDING. */
+    requestPageView(
+      evidenceSpanId: string,
+      signal?: AbortSignal,
+    ): Promise<EvidencePageViewResult> {
+      if (!isUuid(evidenceSpanId)) {
+        return Promise.reject(
+          new ApiProtocolError("The citation identifier is invalid."),
+        );
+      }
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/evidence-spans/${encodeURIComponent(evidenceSpanId)}/page-view`,
+        (value): value is EvidencePageViewResult =>
+          isEvidencePageViewResult(value) &&
+          value.evidence_span_id === evidenceSpanId,
+        { method: "POST", mode: "same-origin", cache: "no-store", signal },
       );
     },
 

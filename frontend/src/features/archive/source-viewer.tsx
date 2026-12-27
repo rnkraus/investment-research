@@ -14,6 +14,7 @@ import { formatSourceAttribution } from "./source-attribution";
 import { readSecSource, type VerifiedSecSource } from "./sec-source";
 import { SecSourceView } from "./sec-source-view";
 import { archiveCopy } from "./copy";
+import { PdfSource } from "./pdf-source";
 import { type VerifiedTextAnchor, verifyTextAnchor } from "./source-anchor";
 
 interface SourceViewerProps {
@@ -214,10 +215,12 @@ export function SourceViewer({
                   </blockquote>
                 </article>
               )}
-              <iframe
-                className={`w-full rounded-xl border border-line-strong bg-surface ${embedded ? "h-[55vh]" : "h-[72vh]"}`}
-                src={state.viewerUrl}
-                title={`${archiveCopy.source.pdfHeading}, ${archiveCopy.source.pageLabel} ${state.page}`}
+              <PdfSource
+                embedded={embedded}
+                evidenceSpanId={evidenceSpanId}
+                exactText={state.exactText}
+                page={state.page}
+                viewerUrl={state.viewerUrl}
               />
             </div>
           ) : null}

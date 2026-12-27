@@ -106,6 +106,9 @@ export type ResearchPromptExport =
   components["schemas"]["ResearchPromptExport"];
 export type RetrievalUsage = components["schemas"]["RetrievalUsage"];
 export type EvidenceSpanResult = components["schemas"]["EvidenceSpanResult"];
+export type EvidencePageViewResult =
+  components["schemas"]["EvidencePageViewResult"];
+export type PdfPageImage = components["schemas"]["PdfPageImage"];
 export type ApiErrorCode = components["schemas"]["ErrorCode"];
 
 export type OriginalSource =

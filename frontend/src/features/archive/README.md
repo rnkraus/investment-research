@@ -46,6 +46,8 @@ PostgreSQL, or parse document content.
 | `retrieval-context.tsx`         | Displays ordered selected passages separately from validated answer citations.         |
 | `source-anchor.ts`              | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
 | `source-viewer.tsx`             | Resolves and renders an authorized immutable PDF or pasted-text source.                |
+| `pdf-source.tsx`                | Shows the original PDF and the optional marked page.                                   |
+| `page-view.ts`                  | Waits a bounded time for a marked page.                                                |
 | `original-viewer.tsx`           | Opens a complete authorized original without claiming citation validation.             |
 
 ## Workspace presentation

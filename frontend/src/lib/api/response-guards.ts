@@ -17,6 +17,7 @@ import {
   type ResearchModel,
   type ResearchModelOptions,
   type QuestionSpellingSuggestion,
+  type EvidencePageViewResult,
   type EvidenceSpanResult,
   type ApiErrorCode,
 } from "./contracts.ts";
@@ -549,6 +550,48 @@ export function isEvidenceSpanResult(
   value: unknown,
 ): value is EvidenceSpanResult {
   return validSpan(value) && isEvidenceLocator(value.locator);
+}
+
+export function isEvidencePageViewResult(
+  value: unknown,
+): value is EvidencePageViewResult {
+  if (!isRecord(value) || !isUuid(value.evidence_span_id)) return false;
+  if (value.state === "READY") return isPdfPageImage(value.image);
+  return (
+    (value.state === "PENDING" || value.state === "UNAVAILABLE") &&
+    value.image == null
+  );
+}
+
+function isPdfPageImage(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    [value.page, value.width, value.height].every(
+      (size) => Number.isSafeInteger(size) && Number(size) >= 1,
+    ) &&
+    Array.isArray(value.regions) &&
+    value.regions.every(isPageRegion) &&
+    (value.passage === "LOCATED"
+      ? value.regions.length > 0
+      : (value.passage === "NOT_FOUND" || value.passage === "AMBIGUOUS") &&
+        value.regions.length === 0) &&
+    typeof value.png_base64 === "string" &&
+    // The PNG signature in base64
+    value.png_base64.startsWith("iVBORw0KGgo") &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value.png_base64)
+  );
+}
+
+function isPageRegion(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { left, top, right, bottom } = value;
+  return (
+    [left, top, right, bottom].every(
+      (edge) => typeof edge === "number" && edge >= 0 && edge <= 1,
+    ) &&
+    Number(left) < Number(right) &&
+    Number(top) < Number(bottom)
+  );
 }
 
 export function isSecCitation(value: unknown): value is EvidenceSpanResult {

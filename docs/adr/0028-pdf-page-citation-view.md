@@ -1,8 +1,8 @@
 # ADR-0028 — Marked PDF citations on a page image
 
 **Status:** Proposed on 2026-12-27. The owner approved building the delivery path through
-the worker and Redis on the same day. It is off by default. The viewer is not built.
-Activation needs separate approval.
+the worker and Redis on the same day. It is off by default. The source viewer
+shows the result if the API delivers one. Activation needs separate approval.
 
 ## Context
 
@@ -90,8 +90,9 @@ sequenceDiagram
     A-->>B: Image and regions, or keep the PDF
 ```
 
-- Show the existing PDF view at once. Replace it only when a valid image arrives. Keep
-  a control that opens the original PDF.
+- Show the existing PDF view at once. Replace it only when a valid image with a mark
+  arrives, and not while the reader works in the PDF. Keep a control that switches
+  between both. A page without a mark keeps the PDF, which can be searched and zoomed.
 - Bind the stored result to workspace, version, span and renderer profile. Check
   authorization on every read. Historical answers use their own authorized route under
   [ADR-0020](./0020-retained-answer-historical-source-access.md).
@@ -138,6 +139,9 @@ limits queued jobs to eight. Queued jobs expire after 120 seconds and are not re
 The worker checks eligibility again after rendering, before it stores the image.
 Expiry is the only cleanup.
 
+The source page and the preview beside an answer use the same component. It asks every
+1.5 seconds, at most 40 times. Any error keeps the PDF.
+
 ## Gates before activation
 
 1. The [page view check](../../backend/scripts/pdf_page_view_trial.py) passes with the
@@ -147,7 +151,9 @@ Expiry is the only cleanup.
 3. Unit tests cover stale, deleted and foreign-workspace spans and a full store. The
    [store check](../../backend/scripts/page_view_store_check.py) covers replacement and
    expiry times on a real Redis. It has not run yet.
-4. A browser test opens a citation and verifies the marked passage.
+4. The [browser test](../../frontend/e2e/pdf-page-view.spec.ts) verifies the marked
+   passage with a mocked API. It passed on 2026-12-27. A run with the real renderer
+   is open.
 
 ## Consequences
 
