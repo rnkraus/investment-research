@@ -428,6 +428,34 @@ EvidenceSourceLocator = Annotated[
 ]
 
 
+class PdfPageRegion(StrictContract):
+    """Fractions of the displayed page from its top left."""
+
+    left: float = Field(ge=0, le=1)
+    top: float = Field(ge=0, le=1)
+    right: float = Field(ge=0, le=1)
+    bottom: float = Field(ge=0, le=1)
+
+
+class PdfPageImage(StrictContract):
+    """One page image. Regions exist only if the passage was found exactly once."""
+
+    page: int = Field(ge=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    passage: Literal["LOCATED", "NOT_FOUND", "AMBIGUOUS"]
+    regions: tuple[PdfPageRegion, ...]
+    png_base64: str
+
+
+class EvidencePageViewResult(StrictContract):
+    """Optional reading aid. Keep the original PDF unless the state is READY."""
+
+    evidence_span_id: UUID
+    state: Literal["READY", "PENDING", "UNAVAILABLE"]
+    image: PdfPageImage | None = None
+
+
 class EvidenceSpanResult(StrictContract):
     """Exact source location returned for an authorized citation."""
 

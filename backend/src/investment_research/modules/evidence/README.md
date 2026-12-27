@@ -11,6 +11,7 @@ This module owns exact source spans, statement-to-source relationships, and immu
 | `domain.py`      | Defines exact spans, relationships, validation rules, hashes, and invariants.      |
 | `ports.py`       | Defines canonical source, citation-read, statement-support, and persistence ports. |
 | `support_context.py` | Builds bounded, source-separated original attribution context for M1.5 support checks. |
+| `page_view.py` | Authorizes, queues and renders disposable marked PDF pages. Off by default, never evidence. |
 | `persistence.py` | Maps three PostgreSQL tables and implements workspace-scoped repository behavior.  |
 
 ## Evidence chain

@@ -1061,6 +1061,14 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_view_
 
 `--archive` samples stored passages from the local app and needs separate approval.
 
+The store check needs an empty, disposable Redis. It has not run yet.
+
+```sh
+docker run --rm -d --name page-view-redis -p 127.0.0.1:6390:6379 redis:8.2.9-alpine3.22 redis-server --save "" --maxmemory 128mb --maxmemory-policy noeviction
+uv run --no-cache --directory backend --no-sync python -m scripts.page_view_store_check --port 6390
+docker stop page-view-redis
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

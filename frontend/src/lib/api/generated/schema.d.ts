@@ -404,6 +404,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/evidence-spans/{evidence_span_id}/page-view": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Request Page View
+         * @description Return a marked page image or queue it. Repeat the call while the state is PENDING.
+         */
+        readonly post: operations["request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview": {
         readonly parameters: {
             readonly query?: never;
@@ -1653,6 +1673,23 @@ export interface components {
             readonly structure_block_id: string;
         };
         /**
+         * EvidencePageViewResult
+         * @description Optional reading aid. Keep the original PDF unless the state is READY.
+         */
+        readonly EvidencePageViewResult: {
+            /**
+             * Evidence Span Id
+             * Format: uuid
+             */
+            readonly evidence_span_id: string;
+            readonly image?: components["schemas"]["PdfPageImage"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "READY" | "PENDING" | "UNAVAILABLE";
+        };
+        /**
          * EvidencePdfPageLocator
          * @description Physical one-based page inside an immutable PDF original.
          */
@@ -1992,6 +2029,41 @@ export interface components {
             readonly single_pass_micro_usd: number;
             /** With Retries Micro Usd */
             readonly with_retries_micro_usd: number;
+        };
+        /**
+         * PdfPageImage
+         * @description One page image. Regions exist only if the passage was found exactly once.
+         */
+        readonly PdfPageImage: {
+            /** Height */
+            readonly height: number;
+            /** Page */
+            readonly page: number;
+            /**
+             * Passage
+             * @enum {string}
+             */
+            readonly passage: "LOCATED" | "NOT_FOUND" | "AMBIGUOUS";
+            /** Png Base64 */
+            readonly png_base64: string;
+            /** Regions */
+            readonly regions: readonly components["schemas"]["PdfPageRegion"][];
+            /** Width */
+            readonly width: number;
+        };
+        /**
+         * PdfPageRegion
+         * @description Fractions of the displayed page from its top left.
+         */
+        readonly PdfPageRegion: {
+            /** Bottom */
+            readonly bottom: number;
+            /** Left */
+            readonly left: number;
+            /** Right */
+            readonly right: number;
+            /** Top */
+            readonly top: number;
         };
         /** PdfSelection */
         readonly PdfSelection: {
@@ -4360,6 +4432,55 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["EvidenceSpanResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly evidence_span_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EvidencePageViewResult"];
                 };
             };
             /** @description Not Found */

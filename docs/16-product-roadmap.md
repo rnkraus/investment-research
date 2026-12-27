@@ -378,7 +378,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   production PDF library with acceptance gates. An inactive integration is approved.
   pypdf stays active until every gate passes.
 - [ADR-0028](adr/0028-pdf-page-citation-view.md) proposes marked PDF citations on a
-  page image. The isolated renderer is inactive. Delivery and viewer are not built.
+  page image. The renderer and the delivery through worker and Redis are off by
+  default. The viewer is not built.
 - B.2.3–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

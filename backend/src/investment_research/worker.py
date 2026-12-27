@@ -6,6 +6,7 @@ from celery.signals import worker_process_shutdown  # type: ignore[import-untype
 from investment_research.bootstrap import SecWorkerOptions, WorkerContainer, build_worker_container
 from investment_research.infrastructure.queue.celery import create_celery_app
 from investment_research.infrastructure.queue.deletion_tasks import register_document_purge_tasks
+from investment_research.infrastructure.queue.page_view_tasks import register_page_view_task
 from investment_research.infrastructure.queue.repair_tasks import register_outbox_repair_task
 from investment_research.infrastructure.queue.sec_tasks import register_sec_filing_task
 from investment_research.infrastructure.queue.tasks import register_processing_tasks
@@ -16,6 +17,7 @@ from investment_research.modules.documents.deletion_contracts import (
     DocumentPurgeJobV1,
 )
 from investment_research.modules.documents.domain import DocumentCategory
+from investment_research.modules.evidence.page_view import PageViewJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingRun
@@ -48,6 +50,12 @@ class WorkerProcessingJobExecutor:
         if executor is None:
             raise RuntimeError("SEC filing execution disabled")
         executor.execute(context, job)
+
+    def execute_page_view(self, job: PageViewJobV1) -> None:
+        service = self._get_container().render_page_view_service
+        if service is None:
+            raise RuntimeError("PDF page views are disabled")
+        service.execute(job)
 
     def execute_repair(self) -> None:
         """Run one explicitly delivered repair tick with this child's trusted identity."""
@@ -109,6 +117,8 @@ def create_worker_application(
     register_processing_tasks(application, executor)
     register_document_purge_tasks(application, executor)
     register_outbox_repair_task(application, executor)
+    if settings.pdf_page_view:
+        register_page_view_task(application, executor)
     return application, executor
 
 

@@ -1,7 +1,8 @@
 # ADR-0028 — Marked PDF citations on a page image
 
-**Status:** Proposed on 2026-12-27. The isolated renderer exists but nothing calls it.
-The delivery path, viewer and activation need owner approval.
+**Status:** Proposed on 2026-12-27. The owner approved building the delivery path through
+the worker and Redis on the same day. It is off by default. The viewer is not built.
+Activation needs separate approval.
 
 ## Context
 
@@ -94,10 +95,12 @@ sequenceDiagram
 - Bind the stored result to workspace, version, span and renderer profile. Check
   authorization on every read. Historical answers use their own authorized route under
   [ADR-0020](./0020-retained-answer-historical-source-access.md).
-- Redis holds 128 MB, never evicts and also carries the job queue. Limit the size, count
-  and lifetime of stored views before activation. A view above the limit is dropped
-  and the PDF stays. The proposed limits are 2 MiB per stored view and eight views, so
+- Redis holds 128 MB, never evicts and also carries the job queue. The size, count
+  and lifetime of stored views are limited. A view above the limit is dropped
+  and the PDF stays. The limits are 2 MiB per stored view and eight views, so
   at most 16 MiB. The largest image in the check took 875 KiB, or 1.2 MiB as base64.
+- A job carries the canonical span ID. References to private answers stay in the API,
+  so the worker checks workspace, lifecycle and version but not the answer link.
 - Purged sources are denied at once. A stored copy may remain until it expires. The
   expiry must be at most ten minutes. Redis persistence is off.
 - Draw marks as separate elements above the unchanged image.
@@ -111,20 +114,47 @@ original. It renders in a separate child with the existing time, concurrency and
 size, page, regions and the PNG header. The service rejects the request while
 pypdfium2 5.16.1 is missing.
 
+`INVESTMENT_RESEARCH_PDF_PAGE_VIEW` enables delivery in the API and worker. The default
+is `false`. The API then reports `UNAVAILABLE` and the worker registers no task.
+
+`POST /api/v1/evidence-spans/{id}/page-view` authorizes the citation, queues a job if
+needed and returns the state. The client repeats the same call while it is `PENDING`.
+
+| State | Meaning |
+|---|---|
+| `READY` | The response contains the image and any regions. |
+| `PENDING` | A job is queued or running. |
+| `UNAVAILABLE` | Disabled, unsupported, failed or no free slot. Keep the PDF. |
+
+| Stored slot | Lifetime |
+|---|---:|
+| Waiting for the worker | 120 s |
+| Rendering | 60 s |
+| Ready | 600 s |
+| Failed | 30 s |
+
+A new request may replace the oldest finished slot but never a waiting one. This also
+limits queued jobs to eight. Queued jobs expire after 120 seconds and are not retried.
+The worker checks eligibility again after rendering, before it stores the image.
+Expiry is the only cleanup.
+
 ## Gates before activation
 
 1. The [page view check](../../backend/scripts/pdf_page_view_trial.py) passes with the
    real library on synthetic PDFs and a reviewed archive sample. Both passed
    on 2026-12-27.
 2. The real parser service handles concurrent requests within its memory limit.
-3. Tests cover stale, deleted and foreign-workspace spans, expiry and a full store.
+3. Unit tests cover stale, deleted and foreign-workspace spans and a full store. The
+   [store check](../../backend/scripts/page_view_store_check.py) covers replacement and
+   expiry times on a real Redis. It has not run yet.
 4. A browser test opens a citation and verifies the marked passage.
 
 ## Consequences
 
 Readers can check a claim at a glance. About one in ten possible citation units stays
 unmarked. Rendering shares parser capacity and the queue with ingestion, so an image
-may arrive late or not at all. A screen reader still needs the exact text beside the
+may arrive late or not at all. The worker runs one task at a time, so a view waits
+behind a running import. A separate queue would be the next step if this matters. A screen reader still needs the exact text beside the
 image.
 
 ## Reconsideration triggers

@@ -570,6 +570,9 @@ def load_api_settings(
             file_values,
             "false",
         ),
+        "pdf_page_view": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
+        ),
     }
     return ApiSettings.model_validate(values)
 
@@ -633,6 +636,9 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
         "acceptance_dense_index_path": _configuration_value(
             "INVESTMENT_RESEARCH_M1_ACCEPTANCE_DENSE_INDEX_PATH",
             file_values,
+        ),
+        "pdf_page_view": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
         ),
     }
     return WorkerSettings.model_validate(values)

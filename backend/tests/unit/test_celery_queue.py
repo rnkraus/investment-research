@@ -18,6 +18,7 @@ from investment_research.infrastructure.queue.celery import (
     PROCESS_DOCUMENT_TASK_NAME,
     PROCESSING_QUEUE_NAME,
     PURGE_DOCUMENT_TASK_NAME,
+    RENDER_PAGE_VIEW_TASK_NAME,
     REPAIR_OUTBOX_TASK_NAME,
     SEC_FILING_TASK_NAME,
     CeleryBrokerReadinessProbe,
@@ -86,6 +87,7 @@ def test_celery_app_is_json_only_broker_configuration() -> None:
         PROCESS_DOCUMENT_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         PURGE_DOCUMENT_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         REPAIR_OUTBOX_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
+        RENDER_PAGE_VIEW_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         SEC_FILING_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
     }
 

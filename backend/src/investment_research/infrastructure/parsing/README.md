@@ -67,7 +67,8 @@ worker receives a transport error and applies its bounded retries. See
 `POST /internal/v1/page-view` returns one PNG and the regions of a cited passage. The
 passage must occur exactly once and be fully visible. Otherwise the page has no mark.
 The child uses the same slots, deadline and memory limit as PDFium parsing. Only
-`HttpDocumentParser.view_page` calls it, and no product path uses that method yet. See
+`HttpDocumentParser.view_page` calls it, from an optional worker task that is off by
+default. See
 [ADR-0028](../../../../../docs/adr/0028-pdf-page-citation-view.md).
 
 ## Safe failures

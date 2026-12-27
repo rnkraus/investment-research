@@ -582,6 +582,7 @@ class ApiSettings(ObjectStorageSettings):
     acceptance_dense_index_path: Path | None = None
     local_model_failure_output: bool = False
     langsmith_api_key: SecretStr | None = None
+    pdf_page_view: bool = False
 
     @field_validator("langsmith_api_key")
     @classmethod
@@ -738,6 +739,7 @@ class WorkerSettings(ObjectStorageSettings):
     )
     indexing_providers: DenseProviderSettings | None = None
     acceptance_dense_index_path: Path | None = None
+    pdf_page_view: bool = False
 
     @model_validator(mode="after")
     def restrict_regression_processing_profile(self) -> WorkerSettings:

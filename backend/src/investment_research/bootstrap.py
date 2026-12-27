@@ -118,10 +118,15 @@ from investment_research.infrastructure.operations.opentelemetry import (
     OpenTelemetryOperationTracer,
     create_operation_tracer,
 )
+from investment_research.infrastructure.page_view_store import (
+    RedisPageViewStore,
+    open_page_view_redis,
+)
 from investment_research.infrastructure.parsing.client import HttpDocumentParser
 from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
     CeleryDocumentPurgeDispatcher,
+    CeleryPageViewDispatcher,
     create_celery_app,
 )
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
@@ -171,6 +176,10 @@ from investment_research.modules.documents.listing import ListDocumentsService
 from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
+from investment_research.modules.evidence.page_view import (
+    RenderPageViewService,
+    RequestPageViewService,
+)
 from investment_research.modules.identity.application import (
     FixedLocalIdentityContextProvider,
     IdentityContextProvider,
@@ -399,6 +408,7 @@ class ApiContainer:
     answer_research_request_service: AnswerResearchRequestService
     research_usage_service: ReadResearchUsageService | None
     resolve_evidence_span_service: ResolveEvidenceSpanService
+    request_page_view_service: RequestPageViewService
     manage_conversations_service: ManageConversationsService
     read_conversation_history_service: ReadConversationHistoryService
     company_mention_reader: CompanyMentionReader
@@ -441,6 +451,7 @@ class WorkerContainer:
 
     sec_executor: ExecuteSecFilingService | None = None
     sec_delivery: SecDeliverySignal | None = None
+    render_page_view_service: RenderPageViewService | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -863,6 +874,16 @@ def _assemble_api_container(
                 )
             ),
         )
+    resolve_evidence_span_service = ResolveEvidenceSpanService(
+        create_evidence_read_unit_of_work_factory(database.session_factory)
+    )
+    request_page_view_service = RequestPageViewService(resolve_evidence_span_service)
+    if settings.pdf_page_view:
+        request_page_view_service = RequestPageViewService(
+            resolve_evidence_span_service,
+            RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
+            CeleryPageViewDispatcher(queue_application),
+        )
     return ApiContainer(
         sec=sec_services,
         _resources=resources,
@@ -968,9 +989,8 @@ def _assemble_api_container(
             if answers.by_model is not None
             else None
         ),
-        resolve_evidence_span_service=ResolveEvidenceSpanService(
-            create_evidence_read_unit_of_work_factory(database.session_factory)
-        ),
+        resolve_evidence_span_service=resolve_evidence_span_service,
+        request_page_view_service=request_page_view_service,
         manage_conversations_service=ManageConversationsService(
             create_conversation_unit_of_work_factory(database.session_factory)
         ),
@@ -1186,7 +1206,22 @@ def build_worker_container(
                 sec.category,
                 allow_html=html_parser is not None,
             )
+        render_page_view_service = None
+        if settings.pdf_page_view:
+            if not isinstance(active_parser, HttpDocumentParser):
+                raise ValueError("PDF page views require the isolated parser")
+            render_page_view_service = RenderPageViewService(
+                identity_context_provider=identity_context_provider,
+                unit_of_work_factory=create_evidence_read_unit_of_work_factory(
+                    database.session_factory
+                ),
+                originals=open_original_service,
+                renderer=active_parser,
+                store=RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
+                max_pages=settings.max_pdf_pages,
+            )
         return WorkerContainer(
+            render_page_view_service=render_page_view_service,
             sec_executor=sec_executor,
             sec_delivery=sec_delivery,
             _resources=resources,

@@ -1,17 +1,21 @@
 """Unit tests for the authorized evidence-span HTTP boundary."""
 
+from base64 import b64decode
 from collections.abc import Iterator
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import cast
+from unittest.mock import Mock
 from uuid import UUID
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.api.dependencies import (
+    get_request_page_view_service,
     get_resolve_evidence_span_service,
     get_workspace_context,
 )
@@ -26,8 +30,14 @@ from investment_research.modules.evidence.contracts import (
     ResolvedEvidenceSpan,
 )
 from investment_research.modules.evidence.domain import EvidenceSpan
+from investment_research.modules.evidence.page_view import (
+    PageViewResult,
+    PageViewState,
+    RequestPageViewService,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.settings import ApiSettings
+from tests.unit.test_page_view_service import make_view
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -254,3 +264,78 @@ def test_evidence_route_hides_invalid_identifier_before_service_call(
     assert response.json()["error"]["code"] == "INVALID_REQUEST"
     assert "not-a-uuid" not in response.text
     assert service.calls == []
+
+
+@pytest.fixture
+def page_views(evidence_client: tuple[TestClient, FakeResolveEvidenceSpanService]) -> Mock:
+    """Replace the page view service of the same application."""
+
+    service = Mock(spec=["request"])
+    application = cast(FastAPI, evidence_client[0].app)
+    application.dependency_overrides[get_request_page_view_service] = lambda: cast(
+        RequestPageViewService, service
+    )
+    return service
+
+
+def test_page_view_route_returns_standard_base64_for_a_ready_view(
+    evidence_client: tuple[TestClient, FakeResolveEvidenceSpanService], page_views: Mock
+) -> None:
+    client, _ = evidence_client
+    page_views.request.return_value = PageViewResult(PageViewState.READY, make_view())
+
+    response = client.post(f"/api/v1/evidence-spans/{SPAN_ID}/page-view")
+
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "private, no-store"
+    body = response.json()
+    encoded = body["image"].pop("png_base64")
+    assert b64decode(encoded, validate=True) == make_view().image_png
+    assert set("+/") & set(encoded)
+    assert body == {
+        "evidence_span_id": str(SPAN_ID),
+        "state": "READY",
+        "image": {
+            "page": 2,
+            "width": 100,
+            "height": 200,
+            "passage": "LOCATED",
+            "regions": [{"left": 0.1, "top": 0.2, "right": 0.5, "bottom": 0.25}],
+        },
+    }
+    page_views.request.assert_called_once_with(make_context(), SPAN_ID)
+
+
+@pytest.mark.parametrize("state", [PageViewState.PENDING, PageViewState.UNAVAILABLE])
+def test_page_view_route_reports_a_missing_image(
+    evidence_client: tuple[TestClient, FakeResolveEvidenceSpanService],
+    page_views: Mock,
+    state: PageViewState,
+) -> None:
+    page_views.request.return_value = PageViewResult(state)
+    response = evidence_client[0].post(f"/api/v1/evidence-spans/{SPAN_ID}/page-view")
+    assert response.status_code == 200
+    assert response.json() == {
+        "evidence_span_id": str(SPAN_ID),
+        "state": state.value,
+        "image": None,
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "expected_status"),
+    [
+        pytest.param(EvidenceSpanUnavailableError(), 404, id="unavailable"),
+        pytest.param(SQLAlchemyError("private database detail"), 500, id="database"),
+    ],
+)
+def test_page_view_route_hides_failure_details(
+    evidence_client: tuple[TestClient, FakeResolveEvidenceSpanService],
+    page_views: Mock,
+    error: Exception,
+    expected_status: int,
+) -> None:
+    page_views.request.side_effect = error
+    response = evidence_client[0].post(f"/api/v1/evidence-spans/{SPAN_ID}/page-view")
+    assert response.status_code == expected_status
+    assert "private database detail" not in response.text

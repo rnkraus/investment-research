@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock, create_autospec
@@ -763,8 +764,6 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
     )
     settings = make_m1_api_settings(tmp_path / "objects", citable_units=True)
     if sec_mode:
-        from contextlib import nullcontext
-
         from investment_research.settings import SecClientSettings, SecRuntimeSettings
         from tests.unit.test_sec_http import CONTACT
 
@@ -1559,8 +1558,6 @@ def test_provider_answer_services_require_an_operation_executor(tmp_path: Path) 
 def test_sec_worker_composition_is_explicit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from contextlib import nullcontext
-
     from investment_research.modules.documents.domain import DocumentCategory
     from investment_research.settings import SecClientSettings
     from tests.unit.test_sec_http import CONTACT
@@ -1584,3 +1581,36 @@ def test_sec_worker_composition_is_explicit(
         )
     finally:
         container.close()
+
+
+def test_page_views_are_wired_only_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_grpc_index: Mock
+) -> None:
+    redis = Mock()
+    opened = Mock(side_effect=lambda _: nullcontext(redis))
+    monkeypatch.setattr(bootstrap_module, "open_page_view_redis", opened)
+    api_settings = make_api_settings(tmp_path / "objects")
+    worker_settings = make_worker_settings(tmp_path / "objects").model_copy(
+        update={"redis_url": api_settings.redis_url}
+    )
+
+    for enabled in (False, True):
+        change = {"pdf_page_view": enabled}
+        api = build_api_container(api_settings.model_copy(update=change))
+        try:
+            requests = api.request_page_view_service
+            # Private references live in this one instance.
+            assert requests.spans is api.resolve_evidence_span_service
+            assert (requests.store is not None) is enabled
+            assert (requests.dispatcher is not None) is enabled
+        finally:
+            api.close()
+        worker = build_worker_container(worker_settings.model_copy(update=change))
+        try:
+            rendering = worker.render_page_view_service
+            assert (rendering is not None) is enabled
+            if rendering is not None:
+                assert rendering.max_pages == worker_settings.max_pdf_pages
+        finally:
+            worker.close()
+        assert opened.call_count == (2 if enabled else 0)

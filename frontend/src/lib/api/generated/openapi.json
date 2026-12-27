@@ -2338,6 +2338,42 @@
         "title": "EvidenceHtmlBlockLocator",
         "type": "object"
       },
+      "EvidencePageViewResult": {
+        "additionalProperties": false,
+        "description": "Optional reading aid. Keep the original PDF unless the state is READY.",
+        "properties": {
+          "evidence_span_id": {
+            "format": "uuid",
+            "title": "Evidence Span Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PdfPageImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "READY",
+              "PENDING",
+              "UNAVAILABLE"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_span_id",
+          "state"
+        ],
+        "title": "EvidencePageViewResult",
+        "type": "object"
+      },
       "EvidencePdfPageLocator": {
         "additionalProperties": false,
         "description": "Physical one-based page inside an immutable PDF original.",
@@ -3221,6 +3257,95 @@
           "remaining_micro_usd"
         ],
         "title": "PdfLayoutPreview",
+        "type": "object"
+      },
+      "PdfPageImage": {
+        "additionalProperties": false,
+        "description": "One page image. Regions exist only if the passage was found exactly once.",
+        "properties": {
+          "height": {
+            "minimum": 1.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "passage": {
+            "enum": [
+              "LOCATED",
+              "NOT_FOUND",
+              "AMBIGUOUS"
+            ],
+            "title": "Passage",
+            "type": "string"
+          },
+          "png_base64": {
+            "title": "Png Base64",
+            "type": "string"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/PdfPageRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "width": {
+            "minimum": 1.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "width",
+          "height",
+          "passage",
+          "regions",
+          "png_base64"
+        ],
+        "title": "PdfPageImage",
+        "type": "object"
+      },
+      "PdfPageRegion": {
+        "additionalProperties": false,
+        "description": "Fractions of the displayed page from its top left.",
+        "properties": {
+          "bottom": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Bottom",
+            "type": "number"
+          },
+          "left": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Left",
+            "type": "number"
+          },
+          "right": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Right",
+            "type": "number"
+          },
+          "top": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Top",
+            "type": "number"
+          }
+        },
+        "required": [
+          "left",
+          "top",
+          "right",
+          "bottom"
+        ],
+        "title": "PdfPageRegion",
         "type": "object"
       },
       "PdfSelection": {
@@ -7884,6 +8009,70 @@
           }
         },
         "summary": "Resolve Evidence Span",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/evidence-spans/{evidence_span_id}/page-view": {
+      "post": {
+        "description": "Return a marked page image or queue it. Repeat the call while the state is PENDING.",
+        "operationId": "request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Evidence Span Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidencePageViewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Request Page View",
         "tags": [
           "evidence"
         ]
