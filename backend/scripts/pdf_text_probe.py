@@ -237,6 +237,11 @@ if __name__ == "__main__":
 
         prove(MAX_BYTES)
         sys.exit(0)
+    if sys.argv[1:] == ["images"]:
+        from scripts.pdf_image_probe import survey
+
+        survey(MAX_BYTES, LIMITS.max_pages)
+        sys.exit(0)
     if sys.argv[1:] == ["view"]:
         from investment_research.infrastructure.parsing.pdfium_page import view_page
         from investment_research.modules.processing.page_view import PageViewRequest

@@ -380,7 +380,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - [ADR-0028](adr/0028-pdf-page-citation-view.md) proposes marked PDF citations on a
   page image. The renderer and the delivery through worker and Redis are off by
   default. The source viewer shows a marked page if the API delivers one.
-- B.2.3–B.5 Evaluate remaining local tools. Define shared
+- B.2.3 [Started OCR for images in earnings presentations](../eval/visual-evidence.md#b23-ocr-for-images-in-earnings-presentations).
+  A survey counts affected pages before any tool is compared or added.
+- B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed
   assets, controlled downloads and byte/count limits. Skip logos and duplicates.

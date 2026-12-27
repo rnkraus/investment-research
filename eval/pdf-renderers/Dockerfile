@@ -48,7 +48,7 @@ COPY backend/src/investment_research/infrastructure/parsing/pypdf.py backend/src
 COPY backend/src/investment_research/modules/identity/domain.py investment_research/modules/identity/
 COPY backend/src/investment_research/modules/documents/domain.py investment_research/modules/documents/
 COPY backend/src/investment_research/modules/processing/*.py investment_research/modules/processing/
-COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py scripts/
+COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py backend/scripts/pdf_image_probe.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.pdf_text_probe"]
 
 FROM base AS render

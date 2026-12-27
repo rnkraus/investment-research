@@ -150,7 +150,7 @@ The source page and the preview beside an answer use the same component. It asks
 2. The real parser service handles concurrent requests within its memory limit.
 3. Unit tests cover stale, deleted and foreign-workspace spans and a full store. The
    [store check](../../backend/scripts/page_view_store_check.py) covers replacement and
-   expiry times on a real Redis. It has not run yet.
+   expiry times on a real Redis. It passed on 2026-12-27.
 4. The [browser test](../../frontend/e2e/pdf-page-view.spec.ts) verifies the marked
    passage with a mocked API. It passed on 2026-12-27. A run with the real renderer
    is open.

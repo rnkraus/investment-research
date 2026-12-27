@@ -14,6 +14,7 @@
 !backend/scripts/pdfium_layout.py
 !backend/scripts/pdfium_extractor.py
 !backend/scripts/pdf_page_proof.py
+!backend/scripts/pdf_image_probe.py
 !backend/scripts/pdf_financial_fixtures.py
 !backend/src/investment_research/infrastructure/parsing/pypdf.py
 !backend/src/investment_research/infrastructure/parsing/pdfium.py

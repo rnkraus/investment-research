@@ -1061,13 +1061,89 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_page_view_
 
 `--archive` samples stored passages from the local app and needs separate approval.
 
-The store check needs an empty, disposable Redis. It has not run yet.
+The store check needs an empty, disposable Redis. It passed on 2026-12-27.
 
 ```sh
 docker run --rm -d --name page-view-redis -p 127.0.0.1:6390:6379 redis:8.2.9-alpine3.22 redis-server --save "" --maxmemory 128mb --maxmemory-policy noeviction
 uv run --no-cache --directory backend --no-sync python -m scripts.page_view_store_check --port 6390
 docker stop page-view-redis
 ```
+
+## B.2.3 OCR for images in earnings presentations
+
+**Status.** Started on 2026-12-27. The archive survey and page review are complete. The
+tool comparison has not been built. No OCR tool is installed or chosen.
+
+### Survey
+
+Before comparing tools, count how many presentation pages have images without readable
+text. A PDF with mostly landscape pages counts as a presentation.
+
+| Page kind | Rule |
+| --- | --- |
+| `only_image` | Unread images cover at least 5% and the page has fewer than five words. |
+| `image_beside_text` | Unread images cover at least 5% and the page has other text. |
+| `text_as_shapes` | Fewer than five words and at least 200 drawings, such as outlined letters. |
+| `readable` | Everything else. |
+
+An image is unread if fewer than five words lie on it. Images on three or more pages of
+one PDF are treated as logos or backgrounds. A photograph counts like a chart, so the
+numbers are an upper limit. A review of up to 30 evenly spread pages shows how many
+images hold values that matter and are not already written beside them.
+
+```sh
+docker build --target archive -t investment-research-pdf-comparison:b2-pdfium-5161 -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_survey --archive
+```
+
+The archive run reads originals from the local app and needs separate approval. It
+prints counts only. The sampled pages stay in the ignored `local-docs/` folder.
+
+### Survey result
+
+The owner ran the archive survey on 2026-12-27. It reported no problems.
+
+| PDFs | Pages | `only_image` | `image_beside_text` | `text_as_shapes` | PDFs with such pages |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 29 presentations | 772 | 32 | 139 | 3 | 27 |
+| 95 other PDFs | 1,223 | 2 | 12 | 0 | 12 |
+
+So 174 presentation pages (22.5%) have content without readable text. Claude looked at
+the 30 sampled pages. No second person has checked this review.
+
+| Content of the sampled page | Pages |
+| --- | ---: |
+| Chart with values only in the image | 5 |
+| Table with values only in the image | 2 |
+| Photos, logos, title slides, backgrounds or values also present as text | 23 |
+
+Seven of 30 pages (23%) would gain values. Applied to all 174 pages, this suggests about
+41 pages, or roughly 5% of all slides. The sample is small: the 95% interval is about 21
+to 71 pages. The seven pages come from only three companies.
+
+OCR is therefore useful for selected pages, not for every image. Some chart values also
+need the legend color to be assigned to a series. OCR alone cannot do that.
+
+### Candidates
+
+Checked on 2026-12-27. Nothing here is approved as a dependency.
+
+| Candidate | For | Against |
+| --- | --- | --- |
+| [RapidOCR](https://github.com/RapidAI/RapidOCR) 3.10.1 with [ONNX Runtime](https://pypi.org/project/onnxruntime/1.32.0/) 1.32.0 | Apache-2.0 and MIT. Default models are [packed into the wheel](https://rapidai.github.io/RapidOCRDocs/main/model_list/). Python 3.14 wheels exist for Linux. | Several new packages, including OpenCV. Memory within the 640 MiB parser container is unknown. |
+| [Tesseract](https://github.com/tesseract-ocr/tesseract/releases) 5.5.6 | One small native program and a known baseline. | Debian trixie has 5.5.0 with [14 open CVEs](https://security-tracker.debian.org/tracker/source-package/tesseract), so it needs an own build. |
+| Hosted vision model | May also interpret charts. | Costs money, sends pages out and can invent values. Not part of this step. |
+
+### Comparison
+
+1. Run both local tools on identical images of the B.1 reference set, offline in the
+   test image. Score values, signs, units and boxes by the rules above. A missing minus
+   sign or decimal point counts as a wrong value, not as a partial match.
+2. Repeat on reviewed images from the archive sample.
+3. Record time and peak memory with the limits of the parser container.
+4. Choose a tool only if it adds correct values without adding wrong ones. Then write an
+   ADR on dependencies, isolation, labels and the evidence contract (B.10).
 
 ## Separate real-document checks
 
