@@ -12,6 +12,7 @@ from investment_research.modules.operations.application import (
     trace_operation,
 )
 from investment_research.modules.operations.ports import OperationSpan, OperationTracer
+from investment_research.modules.processing.pdf_table_pairs import has_table_row
 from investment_research.modules.research.company_priority import CompanyPriorityReader
 from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.search.application import (
@@ -81,6 +82,7 @@ from investment_research.modules.search.report_source_context import (
     requested_report_source,
 )
 from investment_research.modules.search.selection import ranked_m1_candidates, select_m1_context
+from investment_research.modules.search.table_headings import add_table_headings
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_ANCHOR_LIMIT,
     TEXT_NEIGHBOR_CONTEXT_LIMIT,
@@ -108,6 +110,7 @@ class ResearchContextSelector:
     expand_page_context: bool
     tracer: OperationTracer | None
     focus_target: int = 5
+    table_headings: bool = False
 
     def select(
         self,
@@ -178,6 +181,35 @@ class ResearchContextSelector:
                 policy, selected_candidates, original, chunk_limit, profile.context_character_limit
             )
         return ContextSelection(selected_candidates, fused_ranks, selector_version, chunk_limit)
+
+    def add_table_headings(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        *,
+        chunk_limit: int,
+        character_limit: int,
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Complete the final selection, after any reranking that could drop a bare heading."""
+
+        tables = tuple(
+            item.chunk_id
+            for item in selected
+            if item.source_locator_kind is SourceLocatorKind.PDF_PAGE and has_table_row(item.text)
+        )
+        if not tables:
+            return selected
+        return add_table_headings(
+            selected,
+            reader.earlier_pdf_chunks(context, query, index, tables),
+            chunk_limit=chunk_limit,
+            character_limit=character_limit,
+            # Focus documents have reserved slots, so a heading may only use free space.
+            may_replace=not query.filters.focus_versions,
+        )
 
     @staticmethod
     def _fit_expansion(

@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
+from investment_research.modules.processing.table_positions import Link
 from scripts.pdf_docling_tables import is_period, read_page
-from scripts.pdf_table_trial import Link
 
 Cells = list[dict[str, Any]]
 NOW, BEFORE = "June 30, 2026", "June 30, 2025"

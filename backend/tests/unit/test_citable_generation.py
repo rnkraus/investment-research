@@ -12,6 +12,7 @@ import pytest
 from investment_research.modules.evidence.contracts import CanonicalEvidenceSource
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
+from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
 from investment_research.modules.research.citable_generation import (
     CitableGenerationInputBuilder,
     CitableSourceUnitOfWork,
@@ -95,6 +96,21 @@ def test_catalog_is_detached_and_preserves_selected_canonical_text() -> None:
     assert request.sources[0].text == make_retrieval_result().sources[0].text
     assert request.catalog.units
     assert request.catalog.sources[0].block == scope.block
+
+
+def test_catalog_keeps_the_table_pair_of_the_canonical_source() -> None:
+    scope = make_scope()
+    assert scope.canonical is not None
+    pair = PdfTablePair(
+        heading_block_id=uuid4(), label_start=0, label_end=9, rows_end=5, lines_between=""
+    )
+    scope.canonical = scope.canonical.model_copy(update={"table_pair": pair})
+
+    request = CitableGenerationInputBuilder(scope.open).build(
+        make_context(), make_retrieval_result()
+    )
+
+    assert request.catalog.sources[0].table_pair == pair
 
 
 @pytest.mark.parametrize("category", ["earnings_brief", "transcript"])

@@ -9,6 +9,8 @@
 | `main.py`            | Creates FastAPI, installs transport safeguards and error handlers, attaches the container, and registers routes. |
 | `worker.py`          | Creates the Celery worker application and executes validated processing jobs with process-owned resources.       |
 | `parser_app.py`      | Hosts the credential-free PDF parser on the private parser network.                                              |
+| `ocr_app.py`         | Hosts the credential-free OCR service for page images. Not part of a container yet.                              |
+| `request_image_text.py` | Local command that counts or requests the image text of PDFs already in the archive.                          |
 | `bootstrap.py`       | Separate API and worker composition roots that select concrete implementations for application-owned contracts.  |
 | `answer_composition.py` | Builds validated answer services for fixtures and provider model pairs using API-owned resources. |
 | `settings.py`        | Loads least-privilege process configuration and preserves the existing settings import path.                     |

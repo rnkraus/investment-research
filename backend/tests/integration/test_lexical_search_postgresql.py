@@ -171,6 +171,90 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
     assert excluded == ()
 
 
+def test_earlier_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
+    integration_database_engine: Engine,
+) -> None:
+    def searchable(source: ResearchSource) -> ResearchSource:
+        """Spread five chunks over the pages 1, 2, 3, 3 and 4."""
+        blocks = tuple(
+            source.blocks[0].model_copy(
+                update={"id": uuid4(), "ordinal": ordinal, "page_number": page}
+            )
+            for ordinal, page in enumerate((1, 2, 3, 3, 4))
+        )
+        return replace(
+            source,
+            processing_run=source.processing_run.model_copy(
+                update={
+                    "state": ProcessingState.SEARCHABLE,
+                    "embedding_config_version": M1_PROCESSING_PROFILE.embedding_config_version,
+                    "dense_index_config_version": M1_PROCESSING_PROFILE.dense_index_config_version,
+                }
+            ),
+            blocks=blocks,
+            chunks=tuple(
+                source.chunks[0].model_copy(
+                    update={
+                        "id": uuid4(),
+                        "ordinal": block.ordinal,
+                        "structure_block_id": block.id,
+                    }
+                )
+                for block in blocks
+            ),
+        )
+
+    source = searchable(make_research_source(label="Earlier PDF chunks"))
+    foreign = searchable(make_research_source(label="Foreign earlier PDF chunks"))
+    persist_research_source(integration_database_engine, source)
+    persist_research_source(integration_database_engine, foreign)
+    query = make_query(source, "What were net other items?")
+    index = DenseQualificationRequest(
+        provider_hits=(),
+        filters=query.filters,
+        lexical_config_version=query.lexical_config_version,
+        embedding_config_version=source.processing_run.embedding_config_version,
+        dense_index_config_version=source.processing_run.dense_index_config_version,
+    )
+    ids = [chunk.id for chunk in source.chunks]
+    anchors = (ids[0], ids[3], ids[4], foreign.chunks[4].id)
+    outside_scope = RetrievalFilters(document_ids=(uuid4(),))
+    session_factory = create_session_factory(integration_database_engine)
+    with session_factory() as session:
+        reader = PostgresLexicalSearch(session)
+        found = reader.earlier_pdf_chunks(source.context, query, index, anchors)
+        assert reader.earlier_pdf_chunks(source.context, query, index, ()) == ()
+        assert (
+            reader.earlier_pdf_chunks(
+                source.context,
+                query.model_copy(update={"filters": outside_scope}),
+                index.model_copy(update={"filters": outside_scope}),
+                anchors,
+            )
+            == ()
+        )
+        assert reader.earlier_pdf_chunks(foreign.context, query, index, ids) == ()
+
+    assert {(item.anchor_id, item.distance, item.hit.chunk_id) for item in found} == {
+        (ids[3], 1, ids[2]),
+        (ids[3], 2, ids[1]),
+        (ids[3], 3, ids[0]),
+        # Page 1 is more than two pages before page 4.
+        (ids[4], 1, ids[3]),
+        (ids[4], 2, ids[2]),
+        (ids[4], 3, ids[1]),
+    }
+    assert {item.hit.page_number for item in found} == {1, 2, 3}
+
+    with transactional_session(session_factory) as session:
+        document = session.get(DocumentRow, source.document.id)
+        assert document is not None
+        document.lifecycle_state = DocumentLifecycleState.PURGE_PENDING
+    with session_factory() as session:
+        reader = PostgresLexicalSearch(session)
+        assert reader.earlier_pdf_chunks(source.context, query, index, anchors) == ()
+
+
 def test_quarter_followup_reads_only_eligible_report_titles_and_passages(
     integration_database_engine: Engine,
 ) -> None:

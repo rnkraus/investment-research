@@ -217,8 +217,8 @@ def test_failures_are_typed_and_the_next_document_still_works(
 def test_only_pdfium_children_get_the_native_memory_limit(
     library: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limited = []
-    monkeypatch.setattr(isolation, "_limit_native_memory", lambda: limited.append(True))
+    limited: list[int] = []
+    monkeypatch.setattr(isolation, "_limit_native_memory", limited.append)
 
     class Pipe:
         def send_bytes(self, data: bytes) -> None:

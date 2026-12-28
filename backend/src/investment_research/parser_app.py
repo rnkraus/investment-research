@@ -11,7 +11,8 @@ from investment_research.infrastructure.parsing.http_protocol import (
     MAX_PARSER_REQUEST_METADATA_BYTES,
     PARSER_HEALTH_PATH,
     PARSER_HTTP_PATH,
-    PARSER_PAGE_VIEW_CONTENT_TYPE,
+    PARSER_IMAGE_SURVEY_PATH,
+    PARSER_PAGE_IMAGE_PATH,
     PARSER_PAGE_VIEW_PATH,
     PARSER_REQUEST_CONTENT_TYPE,
     PARSER_REQUEST_METADATA_HEADER,
@@ -19,6 +20,12 @@ from investment_research.infrastructure.parsing.http_protocol import (
     PARSER_V2_HTTP_PATH,
     PARSER_V2_REQUEST_CONTENT_TYPES,
     PARSER_V3_HTTP_PATH,
+)
+from investment_research.infrastructure.parsing.http_service import (
+    answer_in_child,
+    declared_request_size,
+    failure_response,
+    read_request_body,
 )
 from investment_research.infrastructure.parsing.isolation import (
     IsolatedParseRunner,
@@ -42,6 +49,12 @@ from investment_research.modules.processing.contracts import (
     parser_response_byte_limit,
     parser_response_v2_byte_limit,
 )
+from investment_research.modules.processing.page_images import (
+    MAX_PAGE_IMAGE_RESPONSE_BYTES,
+    MAX_SURVEY_RESPONSE_BYTES,
+    ImageSurveyRequest,
+    PageImageRequest,
+)
 from investment_research.modules.processing.page_view import (
     MAX_PAGE_VIEW_RESPONSE_BYTES,
     PageViewRequest,
@@ -55,8 +68,6 @@ from investment_research.modules.processing.ports import (
 from investment_research.modules.sec.html_extraction import ExtractRequest
 from investment_research.modules.sec.html_transfer import HtmlAdmission
 from investment_research.settings import ParserSettings, get_parser_settings
-
-READ_CHUNK_BYTES = 64 * 1024
 
 
 class V2ParseRunner(Protocol):
@@ -84,12 +95,6 @@ def _failure(code: ParserFailureCode, *, status_code: int) -> Response:
     """Return one safe failure category without input or implementation details."""
 
     return _json_response(ParserFailureV1(code=code), status_code=status_code)
-
-
-def _failure_v2(code: ParserFailureCode, *, status_code: int) -> Response:
-    """Return one safe v2 failure category without input or implementation details."""
-
-    return _json_response(ParserFailureV2(code=code), status_code=status_code)
 
 
 def _parse_metadata(request: Request) -> ParserRequestV1 | None:
@@ -126,42 +131,6 @@ def _parse_metadata_v2(request: Request) -> ParserRequestV2 | None:
         return ParserRequestV2.model_validate_json(encoded_metadata)
     except ValueError:
         return None
-
-
-def _page_view_metadata(request: Request) -> PageViewRequest | None:
-    """Validate one bounded ASCII page request header without reading the body."""
-
-    headers = request.headers.getlist(PARSER_REQUEST_METADATA_HEADER)
-    if len(headers) != 1 or len(headers[0]) > MAX_PARSER_REQUEST_METADATA_BYTES:
-        return None
-    try:
-        return PageViewRequest.model_validate_json(headers[0].encode("ascii"))
-    except ValueError:
-        return None
-
-
-def _declared_request_size(request: Request) -> int | None:
-    """Parse one non-negative Content-Length or report invalid input as negative."""
-
-    raw_length = request.headers.get("Content-Length")
-    if raw_length is None:
-        return None
-    try:
-        length = int(raw_length)
-    except ValueError:
-        return -1
-    return length if length >= 0 else -1
-
-
-async def _read_request_body(request: Request, *, maximum_bytes: int) -> bytes | None:
-    """Read at most one configured body plus the first observed overflow chunk."""
-
-    body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
-        if len(body) > maximum_bytes:
-            return None
-    return bytes(body)
 
 
 def create_parser_app(
@@ -208,13 +177,13 @@ def create_parser_app(
         ):
             return _failure("invalid_request", status_code=400)
 
-        declared_size = _declared_request_size(request)
+        declared_size = declared_request_size(request)
         if declared_size is not None and declared_size < 0:
             return _failure("invalid_request", status_code=400)
         if declared_size is not None and declared_size > active_settings.max_request_bytes:
             return _failure("request_too_large", status_code=413)
 
-        body = await _read_request_body(
+        body = await read_request_body(
             request,
             maximum_bytes=active_settings.max_request_bytes,
         )
@@ -261,7 +230,7 @@ def create_parser_app(
             request.headers.getlist("content-type") != ["text/html"]
             or "content-encoding" in request.headers
         ):
-            return _failure_v2("invalid_request", status_code=415)
+            return failure_response("invalid_request", status_code=415)
         try:
             [header] = request.headers.getlist(PARSER_REQUEST_METADATA_HEADER)
             if len(header) > MAX_PARSER_REQUEST_METADATA_BYTES:
@@ -273,7 +242,7 @@ def create_parser_app(
             except ValueError:
                 metadata = ExtractRequest.decode(raw)
         except ValueError, RecursionError:
-            return _failure_v2("invalid_request", status_code=400)
+            return failure_response("invalid_request", status_code=400)
         size = (
             metadata.transfer_size
             if isinstance(metadata, HtmlAdmission)
@@ -285,10 +254,10 @@ def create_parser_app(
             or not size <= metadata.limit <= active_settings.max_request_bytes
             or metadata.character_limit > active_settings.max_extracted_characters
         ):
-            return _failure_v2("invalid_request", status_code=400)
-        body = await _read_request_body(request, maximum_bytes=size)
+            return failure_response("invalid_request", status_code=400)
+        body = await read_request_body(request, maximum_bytes=size)
         if body is None or len(body) != size:
-            return _failure_v2("invalid_request", status_code=400)
+            return failure_response("invalid_request", status_code=400)
         try:
             if isinstance(metadata, ExtractRequest):
                 result_html = await run_in_threadpool(isolated.extract, body, metadata)
@@ -297,9 +266,9 @@ def create_parser_app(
                 )
             result = await run_in_threadpool(isolated.admit, body, metadata)
         except ParserTransportError, ParserCapacityError, ParserExecutionTimeoutError:
-            return _failure_v2("internal_error", status_code=503)
+            return failure_response("internal_error", status_code=503)
         except DocumentParserError:
-            return _failure_v2("parse_failed", status_code=422)
+            return failure_response("parse_failed", status_code=422)
         return Response(result.model_dump_json(), media_type=PARSER_RESPONSE_CONTENT_TYPE)
 
     @application.post(PARSER_V2_HTTP_PATH, include_in_schema=False)
@@ -308,11 +277,11 @@ def create_parser_app(
 
         content_type = request.headers.get("Content-Type", "").partition(";")[0].strip().lower()
         if content_type not in PARSER_V2_REQUEST_CONTENT_TYPES:
-            return _failure_v2("invalid_request", status_code=415)
+            return failure_response("invalid_request", status_code=415)
 
         metadata = _parse_metadata_v2(request)
         if metadata is None or metadata.media_type != content_type:
-            return _failure_v2("invalid_request", status_code=400)
+            return failure_response("invalid_request", status_code=400)
         if (
             parser_for_profile(metadata.parser_version, metadata.parser_config_version) is None
             or metadata.max_input_bytes > active_settings.max_request_bytes
@@ -322,39 +291,39 @@ def create_parser_app(
                 and metadata.max_pdf_pages > active_settings.max_pdf_pages
             )
         ):
-            return _failure_v2("invalid_request", status_code=400)
+            return failure_response("invalid_request", status_code=400)
 
-        declared_size = _declared_request_size(request)
+        declared_size = declared_request_size(request)
         if declared_size is not None and declared_size < 0:
-            return _failure_v2("invalid_request", status_code=400)
+            return failure_response("invalid_request", status_code=400)
         maximum_input_bytes = min(
             metadata.max_input_bytes,
             active_settings.max_request_bytes,
         )
         if declared_size is not None and declared_size > maximum_input_bytes:
-            return _failure_v2("request_too_large", status_code=413)
+            return failure_response("request_too_large", status_code=413)
 
-        body = await _read_request_body(request, maximum_bytes=maximum_input_bytes)
+        body = await read_request_body(request, maximum_bytes=maximum_input_bytes)
         if body is None:
-            return _failure_v2("request_too_large", status_code=413)
+            return failure_response("request_too_large", status_code=413)
 
         try:
             document = await run_in_threadpool(active_v2_runner.parse, body, metadata)
         except ParserExecutionTimeoutError:
-            return _failure_v2("timeout", status_code=504)
+            return failure_response("timeout", status_code=504)
         except ParserCapacityError:
-            return _failure_v2("internal_error", status_code=503)
+            return failure_response("internal_error", status_code=503)
         except ParserLimitExceededError:
-            return _failure_v2("limit_exceeded", status_code=422)
+            return failure_response("limit_exceeded", status_code=422)
         except DocumentParserError:
-            return _failure_v2("parse_failed", status_code=422)
+            return failure_response("parse_failed", status_code=422)
         except ParserTransportError:
-            return _failure_v2("internal_error", status_code=500)
+            return failure_response("internal_error", status_code=500)
         except Exception:
-            return _failure_v2("internal_error", status_code=500)
+            return failure_response("internal_error", status_code=500)
 
         if not _v2_document_within_request(document, metadata):
-            return _failure_v2("response_too_large", status_code=500)
+            return failure_response("response_too_large", status_code=500)
         response = ParserResponseV2(
             parser_version=metadata.parser_version,
             parser_config_version=metadata.parser_config_version,
@@ -362,50 +331,52 @@ def create_parser_app(
         )
         response_body = response.model_dump_json().encode("utf-8")
         if len(response_body) > parser_response_v2_byte_limit(metadata):
-            return _failure_v2("response_too_large", status_code=500)
+            return failure_response("response_too_large", status_code=500)
         return Response(
             content=response_body,
             status_code=200,
             media_type=PARSER_RESPONSE_CONTENT_TYPE,
         )
 
-    @application.post(PARSER_PAGE_VIEW_PATH, include_in_schema=False)
-    async def view_page(request: Request) -> Response:
-        """Render one page and locate one passage in a terminable child."""
+    def page_body_size(metadata: PageViewRequest | ImageSurveyRequest | PageImageRequest) -> int:
+        """Return the exact body size of an acceptable request, or zero."""
 
-        if request.headers.getlist("content-type") != [PARSER_PAGE_VIEW_CONTENT_TYPE]:
-            return _failure_v2("invalid_request", status_code=415)
-        metadata = _page_view_metadata(request)
         if (
-            metadata is None
-            or not pdfium_installed()
+            not pdfium_installed()
             or metadata.original_bytes > active_settings.max_request_bytes
             or metadata.max_pdf_pages > active_settings.max_pdf_pages
         ):
-            return _failure_v2("invalid_request", status_code=400)
-        size = metadata.passage_bytes + metadata.original_bytes
-        if _declared_request_size(request) != size:
-            return _failure_v2("invalid_request", status_code=400)
-        body = await _read_request_body(request, maximum_bytes=size)
-        if body is None or len(body) != size:
-            return _failure_v2("invalid_request", status_code=400)
+            return 0
+        passage = metadata.passage_bytes if isinstance(metadata, PageViewRequest) else 0
+        return metadata.original_bytes + passage
 
-        try:
-            view = await run_in_threadpool(isolated.view, body, metadata)
-        except ParserExecutionTimeoutError:
-            return _failure_v2("timeout", status_code=504)
-        except ParserCapacityError:
-            return _failure_v2("internal_error", status_code=503)
-        except ParserLimitExceededError:
-            return _failure_v2("limit_exceeded", status_code=422)
-        except DocumentParserError:
-            return _failure_v2("parse_failed", status_code=422)
-        except Exception:
-            return _failure_v2("internal_error", status_code=500)
-        content = view.model_dump_json()
-        if len(content) > MAX_PAGE_VIEW_RESPONSE_BYTES:
-            return _failure_v2("response_too_large", status_code=500)
-        return Response(content, media_type=PARSER_RESPONSE_CONTENT_TYPE)
+    @application.post(PARSER_PAGE_VIEW_PATH, include_in_schema=False)
+    async def view_page(request: Request) -> Response:
+        """Render one page and locate one passage."""
+
+        return await answer_in_child(
+            request, PageViewRequest, page_body_size, isolated.view, MAX_PAGE_VIEW_RESPONSE_BYTES
+        )
+
+    @application.post(PARSER_IMAGE_SURVEY_PATH, include_in_schema=False)
+    async def survey_images(request: Request) -> Response:
+        """Find the images of one PDF that hold no readable text."""
+
+        return await answer_in_child(
+            request, ImageSurveyRequest, page_body_size, isolated.survey, MAX_SURVEY_RESPONSE_BYTES
+        )
+
+    @application.post(PARSER_PAGE_IMAGE_PATH, include_in_schema=False)
+    async def render_page(request: Request) -> Response:
+        """Render one page for the OCR service."""
+
+        return await answer_in_child(
+            request,
+            PageImageRequest,
+            page_body_size,
+            isolated.render,
+            MAX_PAGE_IMAGE_RESPONSE_BYTES,
+        )
 
     return application
 

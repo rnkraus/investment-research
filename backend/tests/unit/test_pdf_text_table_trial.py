@@ -7,10 +7,15 @@ from typing import Any
 
 import pytest
 
+from investment_research.modules.processing.table_positions import (
+    Link,
+    Tail,
+    read_page_tables,
+    read_tables,
+)
 from scripts import compare_pdf_parsers, pdf_cell_probe
 from scripts import pdf_text_table_trial as trial
-from scripts.pdf_table_rule import Tail, read_page_tables, read_tables
-from scripts.pdf_table_trial import Link, Placed
+from scripts.pdf_table_trial import Placed
 
 # Positions in the tests are text heights. One character is half as wide as it is high.
 SIZE = 100

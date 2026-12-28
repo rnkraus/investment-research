@@ -9,11 +9,11 @@ from typing import Any
 
 import pytest
 
+from investment_research.modules.processing.table_positions import Link
 from scripts import pdf_docling_probe as probe
 from scripts import pdf_docling_trial as trial
 from scripts import pdf_text_table_trial as text_trial
 from scripts.pdf_docling_tables import Reading
-from scripts.pdf_table_trial import Link
 
 
 def cell(text: str, row: int, column: int, **changes: Any) -> dict[str, Any]:

@@ -17,6 +17,8 @@ This module owns reproducible retrieval records and ranked candidates from eligi
 | `fusion_contracts.py` | Defines versioned RRF contributions, fusion ranks, and context limits. |
 | `fusion.py` | Calculates opt-in M1.5 RRF and bounded context without provider or database calls. |
 | `reranking_contracts.py` | Freezes BGE input bounds, RRF-plus-rerank policy, correlation, and context invariants. |
+| `image_text.py` | Finds pages by the text in their images. Apart from answers, and no route offers it yet. |
+| `table_headings.py` | Adds the chunk with the column labels of a selected PDF table. Off by default. |
 | `reranking.py` | Prepares deduplicated RRF inputs and applies a complete reranking response without external calls. |
 
 ## Ownership and relationships

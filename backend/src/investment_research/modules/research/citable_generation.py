@@ -136,6 +136,7 @@ class CitableGenerationInputBuilder:
                             html_tail=tail,
                             transcript_contexts=canonical.candidate_turns(),
                             table_unit_header=canonical.table_unit_header,
+                            table_pair=canonical.table_pair,
                             report_title=report_title,
                             text_source_author=canonical.text_source_author,
                         )

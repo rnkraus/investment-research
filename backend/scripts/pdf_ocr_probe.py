@@ -13,6 +13,8 @@ from resource import RUSAGE_CHILDREN, getrusage
 from time import perf_counter
 from typing import Any, NamedTuple
 
+from investment_research.infrastructure.parsing.rapidocr import read_image
+from investment_research.modules.processing.image_text import OcrRequest
 from scripts.pdf_image_probe import inspect, unread
 
 
@@ -24,52 +26,10 @@ class Line(NamedTuple):
     top: float
     right: float
     bottom: float
-    # The tool's own confidence from 0 to 1.
-    confidence: float
+    # The tool's own confidence from 0 to 1. The adapter of RapidOCR does not report it.
+    confidence: float | None
     # Outlines of the separate signs in pixels, only for lines with a digit.
     shapes: Sequence[Sequence[int]] = ()
-
-
-def has_raised_sign(text: str, shapes: Sequence[Sequence[int]]) -> bool:
-    """Find a small sign above the baseline of the signs before it.
-
-    Shapes are (left, top, right, bottom) in pixels.
-    """
-    for shape in shapes:
-        left, top, right, bottom = shape
-        height, slack = bottom - top, 0.3 * (right - left)
-        others = [s for s in shapes if s is not shape and s[3] - s[1] >= 0.7 * height]
-        # Parts of a percent sign or of a broken digit lie above each other.
-        if any(min(right, s[2]) - max(left, s[0]) > slack for s in shapes if s is not shape):
-            continue
-        before = sorted((s for s in others if s[2] <= left + slack), key=lambda s: s[2])[-2:]
-        # A bracket is taller than the digits after it.
-        if not before or (len(before) == 1 and text.startswith(("(", "["))):
-            continue
-        if all(
-            0.4 * (s[3] - s[1]) <= height < 0.8 * (s[3] - s[1])
-            and bottom < s[3] - 0.2 * (s[3] - s[1])
-            and top <= s[1] + 0.25 * (s[3] - s[1])
-            for s in before
-        ):
-            return True
-    return False
-
-
-def shapes(gray: Any, line: Line) -> list[tuple[int, int, int, int]]:
-    """Return the separate signs of one line."""
-    cv2: Any = import_module("cv2")
-    height, width = gray.shape
-    crop = gray[
-        max(0, int(line.top * height)) : int(line.bottom * height) + 1,
-        max(0, int(line.left * width)) : int(line.right * width) + 1,
-    ]
-    _, ink = cv2.threshold(crop, 0, 255, cv2.THRESH_BINARY_INV + cv2.THRESH_OTSU)
-    # Light text on a dark background.
-    if ink.mean() > 127:
-        ink = 255 - ink
-    _, _, stats, _ = cv2.connectedComponentsWithStats(ink)
-    return [(int(x), int(y), int(x + w), int(y + h)) for x, y, w, h, _ in stats[1:]]
 
 
 def tesseract_lines(table: str, width: int, height: int) -> list[Line]:
@@ -96,27 +56,20 @@ def tesseract(image: bytes, width: int, height: int) -> list[Line]:
 
 
 def rapidocr(image: bytes, width: int, height: int) -> list[Line]:
-    engine = import_module("rapidocr").RapidOCR(
-        params={
-            "Global.log_level": "critical",
-            "EngineConfig.onnxruntime.intra_op_num_threads": 1,
-            "EngineConfig.onnxruntime.inter_op_num_threads": 1,
-        }
-    )
-    result = engine(image)
-    if result.boxes is None or result.txts is None or result.scores is None:
-        return []
-    cv2: Any = import_module("cv2")
-    pixels = import_module("numpy").frombuffer(image, dtype="uint8")
-    gray = cv2.imdecode(pixels, cv2.IMREAD_GRAYSCALE)
-    lines = []
-    for box, text, confidence in zip(result.boxes, result.txts, result.scores, strict=True):
-        xs, ys = [float(p[0]) / width for p in box], [float(p[1]) / height for p in box]
-        line = Line(text, min(xs), min(ys), max(xs), max(ys), float(confidence))
-        if any(sign.isdigit() for sign in text):
-            line = line._replace(shapes=shapes(gray, line))
-        lines.append(line)
-    return lines
+    """Use the adapter of the application, so that the trial tests it."""
+    page = read_image(image, OcrRequest(width=width, height=height, image_bytes=len(image)))
+    return [
+        Line(
+            line.text,
+            line.box.left,
+            line.box.top,
+            line.box.right,
+            line.box.bottom,
+            None,
+            line.signs,
+        )
+        for line in page.lines
+    ]
 
 
 ENGINES = {"rapidocr": rapidocr, "tesseract": tesseract}

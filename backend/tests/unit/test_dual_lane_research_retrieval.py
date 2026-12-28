@@ -109,6 +109,7 @@ from investment_research.modules.search.reranking_contracts import (
     BGE_RERANK_MODEL,
     RrfRerankingProfile,
 )
+from investment_research.modules.search.table_headings import EarlierPdfChunk
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_SELECTOR_VERSION,
     TextNeighbor,
@@ -153,6 +154,7 @@ class RecordingUnitOfWork:
         self.retrieval = cast(RetrievalRepository, self.retrieval_mock)
         self.lexical_search_mock.search.return_value = lexical_hits
         self.lexical_search_mock.pdf_neighbors.return_value = ()
+        self.lexical_search_mock.earlier_pdf_chunks.return_value = ()
         self.dense_qualifier_mock.qualify.return_value = dense_hits
         self.events = events if events is not None else []
         self.enter_count = 0
@@ -354,6 +356,7 @@ def make_service(
     provider_operation_executor: Mock | None = None,
     selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile | None = None,
     report_scope: bool = False,
+    table_headings: bool = False,
     lexical_limit: int = 10,
     dense_limit: int = 10,
     reranking: AccountedRerankingService | None = None,
@@ -403,6 +406,7 @@ def make_service(
         clock=clock_values.__next__,
         identifier_factory=identifier_values.__next__,
         report_scope=report_scope,
+        table_headings=table_headings,
         expand_text_neighbors=expand_text_neighbors,
         expand_page_context=expand_page_context,
         company_priority=company_priority,
@@ -2127,6 +2131,87 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
     if report_scope:
         expected_version += ":pdf-report-v1"
     assert result.retrieval_run.selector_config_version == expected_version
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("rerank", [False, True])
+def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool) -> None:
+    first = make_lexical_hit()
+    row = first.model_copy(
+        update={"chunk_id": UUID(int=850), "page_number": 9, "text": "Net other items (12) 35"}
+    )
+    heading = first.model_copy(
+        update={
+            "chunk_id": UUID(int=851),
+            "structure_block_id": UUID(int=852),
+            "page_number": 8,
+            "text": "Three Months Ended June 30,\n2031 2030\nGross sales 910 820",
+        }
+    )
+    uow = RecordingUnitOfWork(lexical_hits=(first, row))
+    uow.lexical_search_mock.earlier_pdf_chunks.return_value = (
+        EarlierPdfChunk(row.chunk_id, 1, heading),
+    )
+    embedding, dense = make_provider_mocks()
+    provider = Mock(
+        return_value=ListwiseRanking((2, 1), ProviderUsage(input_units=10, output_units=3))
+    )
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        table_headings=enabled,
+        luna_reranker=AccountedLunaReranker(
+            provider,
+            make_provider_operation_executor(),
+            "gpt-6-luna",
+            ProviderCostPolicy(100_000, 500_000),
+        ),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(question="What were net other items?", rerank_with_luna=rerank),
+    )
+
+    version = LUNA_RERANK_SELECTOR_VERSION if rerank else PAGE_SELECTOR_VERSION
+    found = [item.chunk_id for item in result.sources]
+    read = uow.lexical_search_mock.earlier_pdf_chunks
+    if not enabled:
+        read.assert_not_called()
+        assert result.retrieval_run.selector_config_version == version
+        assert found == (
+            [row.chunk_id, first.chunk_id] if rerank else [first.chunk_id, row.chunk_id]
+        )
+        return
+    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v1"
+    # Only the chunk with a table row is looked up, after the reranking.
+    read.assert_called_once()
+    assert read.call_args.args[3] == (row.chunk_id,)
+    # The heading displaces the lower-ranked passage, never a better one.
+    assert found == ([heading.chunk_id, row.chunk_id] if rerank else [first.chunk_id, row.chunk_id])
+    if rerank:
+        assert provider.call_args.args[1:] == (2, 2)
+        added = next(item for item in result.candidates if item.chunk_id == heading.chunk_id)
+        assert added.origin is RetrievalOrigin.STRUCTURED
+        assert added.fused_rank is None
+
+
+def test_table_headings_need_page_selection() -> None:
+    uow = RecordingUnitOfWork()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        table_headings=True,
+    )
+
+    assert not service._context_selector.table_headings
 
 
 def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranker() -> None:

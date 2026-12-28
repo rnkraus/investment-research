@@ -13,6 +13,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
+from investment_research.modules.processing.table_positions import Link, numbers
 from scripts import compare_pdf_parsers
 from scripts import pdf_text_table_trial as text_trial
 from scripts.pdf_docling_tables import (
@@ -24,8 +25,8 @@ from scripts.pdf_docling_tables import (
     tables_on,
     without_note,
 )
-from scripts.pdf_ocr_trial import LOCAL, numbers
-from scripts.pdf_table_trial import Link, closest, links
+from scripts.pdf_ocr_trial import LOCAL
+from scripts.pdf_table_trial import closest, links
 
 IMAGE = "docling-local:2.159.1"
 MODELS = "/opt/app-root/src/.cache/docling/models"

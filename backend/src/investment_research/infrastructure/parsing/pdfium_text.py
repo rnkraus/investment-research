@@ -270,8 +270,15 @@ def _region(raw: Any, page: Any, text: Any, index: int) -> Region | None:
     rect = raw.FS_RECTF()
     if not raw.FPDFText_GetLooseCharBox(text, index, ctypes.byref(rect)):
         return None
+    return displayed_region(raw, page, rect.left, rect.top, rect.right, rect.bottom)
+
+
+def displayed_region(
+    raw: Any, page: Any, left: float, top: float, right: float, bottom: float
+) -> Region | None:
+    """Convert a box in page points to the displayed page. Return None outside of it."""
     corners = []
-    for x, y in ((rect.left, rect.top), (rect.right, rect.bottom)):
+    for x, y in ((left, top), (right, bottom)):
         device_x, device_y = ctypes.c_int(), ctypes.c_int()
         if not raw.FPDF_PageToDevice(
             page, 0, 0, _GRID, _GRID, 0, x, y, ctypes.byref(device_x), ctypes.byref(device_y)
@@ -282,7 +289,7 @@ def _region(raw: Any, page: Any, text: Any, index: int) -> Region | None:
     box = Region(
         max(0.0, min(x1, x2)), max(0.0, min(y1, y2)), min(1.0, max(x1, x2)), min(1.0, max(y1, y2))
     )
-    # Text outside the visible page has no area left after clipping.
+    # A box outside the visible page has no area left after clipping.
     return box if box.left < box.right and box.top < box.bottom else None
 
 

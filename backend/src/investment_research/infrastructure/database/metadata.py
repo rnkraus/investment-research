@@ -9,6 +9,9 @@ from investment_research.modules.documents import persistence as _documents_pers
 from investment_research.modules.evidence import persistence as _evidence_persistence
 from investment_research.modules.identity import persistence as _identity_persistence
 from investment_research.modules.operations import persistence as _operations_persistence
+from investment_research.modules.processing import (
+    image_text_persistence as _image_text_persistence,
+)
 from investment_research.modules.processing import persistence as _processing_persistence
 from investment_research.modules.research import (
     conversation_persistence as _conversation_persistence,
@@ -22,6 +25,7 @@ MAPPING_MODULES = (
     _companies_persistence,
     _documents_persistence,
     _processing_persistence,
+    _image_text_persistence,
     _delivery_persistence,
     _search_persistence,
     _sec_persistence,

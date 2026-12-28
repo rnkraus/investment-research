@@ -59,3 +59,32 @@ def test_module_does_not_import_another_modules_persistence() -> None:
                 violations.append(f"{relative_path} imports {imported}")
 
     assert violations == []
+
+
+def test_answers_cannot_reach_text_read_from_images() -> None:
+    """OCR text may help to find a page. It must never become context or evidence (ADR-0029)."""
+    package = MODULES_ROOT.parent
+    answer_code = [
+        package / "answer_composition.py",
+        package / "infrastructure/search/postgresql.py",
+        package / "infrastructure/search/sec_lexical.py",
+        *(
+            path
+            for folder in (
+                "modules/research",
+                "modules/evidence",
+                "infrastructure/evidence",
+                "infrastructure/generation",
+            )
+            for path in (package / folder).rglob("*.py")
+        ),
+    ]
+    violations = [
+        f"{path.relative_to(package)} imports {imported}"
+        for path in answer_code
+        for imported in imported_modules(path)
+        if ".image_text" in imported or ".image_reading" in imported
+    ]
+
+    assert len(answer_code) > 30
+    assert violations == []

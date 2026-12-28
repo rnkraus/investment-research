@@ -169,6 +169,11 @@ Require rows and their period labels to belong to the same table, PDF and page. 
 ambiguous chart values and keep reported and adjusted figures distinct. Cite both endpoints
 of a change. Label requested calculations as calculated.
 
+With the inactive option `table_headings`, a source can carry `continued_table`. It names the units
+with the column labels on an earlier page and the last row they apply to. Only then does the
+prompt allow labels from that page, and every statement must cite the row and all label units.
+The configuration and prompt versions get the suffix `-table-pairs-v1` while the option is on.
+
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use
 document attribution with the supplied archive title. The document is the grammatical subject.

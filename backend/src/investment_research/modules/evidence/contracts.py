@@ -25,6 +25,10 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_TEXT_LIMIT,
+    PdfTablePair,
+)
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.citable_unit_contracts import CitableUnitError
@@ -322,6 +326,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     document_attribution_context: OriginalSupportContext | None = None
     transcript_contexts: tuple[TranscriptSourceContext, ...] = ()
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    table_pair: PdfTablePair | None = Field(default=None, repr=False)
     document_id: UUID
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
@@ -479,6 +484,15 @@ class ValidatedEvidenceReference(ImmutableEvidenceContract):
         return self
 
 
+class ContinuedTableContext(ImmutableEvidenceContract):
+    """Tell the evidence check which cited passage holds the column labels of a cited row."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    label_structure_block_id: UUID
+    lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
+
+
 class ContextualStatementEvidence(ImmutableEvidenceContract):
     """Pair a citation with context under an explicitly versioned original-source policy."""
 
@@ -489,6 +503,9 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     attribution_context: OriginalSupportContext
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    continued_table: ContinuedTableContext | None = Field(
+        default=None, repr=False, exclude_if=lambda context: context is None
+    )
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -522,6 +539,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
         ):
             raise ValueError("table unit context requires a cited PDF page")
+        if self.continued_table is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+        ):
+            raise ValueError("continued table context requires a cited PDF page")
         if self.text_source_author is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or reference.source_locator_kind is not SourceLocatorKind.TEXT_PASSAGE
@@ -563,6 +585,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 len(item.reference.exact_text)
                 + len(item.attribution_context.support_text)
                 + len(item.table_unit_header or "")
+                + len(item.continued_table.lines_between if item.continued_table else "")
                 + (
                     item.transcript_context.context_character_count
                     if item.transcript_context is not None
@@ -584,6 +607,17 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
         )
         if len(keys) != len(set(keys)):
             raise ValueError("contextual support evidence must have distinct original ranges")
+        cited = {
+            (item.reference.document_version_id, item.reference.structure_block_id)
+            for item in self.evidence
+        }
+        if any(
+            item.continued_table is not None
+            and (item.reference.document_version_id, item.continued_table.label_structure_block_id)
+            not in cited
+            for item in self.evidence
+        ):
+            raise ValueError("a continued table requires its column labels among the citations")
         return self
 
 

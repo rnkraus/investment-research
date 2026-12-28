@@ -23,8 +23,17 @@ from pypdf.errors import PyPdfError
 from investment_research.infrastructure.parsing.media import _source_ranges, block_ranges
 from investment_research.infrastructure.parsing.pypdf import _financial_page_text
 from investment_research.infrastructure.search.postgresql import CONTEXT_WEIGHT
-from investment_research.modules.documents.domain import DocumentCategory
-from investment_research.modules.processing.search_context import build_search_contexts
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_CHUNK_LIMIT,
+    TABLE_PAIR_PAGES,
+    match_table,
+)
+from investment_research.modules.processing.search_context import (
+    build_search_contexts,
+    find_headings,
+    is_table_row,
+)
 from investment_research.modules.research.report_scope import (
     LOCAL_LIMIT,
     Issuer,
@@ -32,6 +41,13 @@ from investment_research.modules.research.report_scope import (
     resolve,
     supplement,
 )
+from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    LexicalSearchHit,
+    SelectedRetrievalCandidate,
+)
+from investment_research.modules.search.domain import RetrievalOrigin
+from investment_research.modules.search.table_headings import EarlierPdfChunk, add_table_headings
 from scripts.evaluation_profiles import REPOSITORY_ROOT
 from scripts.pdf_docling_tables import without_note
 from scripts.pdf_docling_trial import save
@@ -254,21 +270,21 @@ def chunk_contexts(chunks: Sequence[Chunk], variant: str) -> list[str]:
     return contexts if variant != "title" else [each.split("\n")[0] for each in contexts]
 
 
-def found_at(
+def search(
     chunks: Sequence[Chunk],
     texts: Index,
     added: Index,
     share_of_added: float,
     questions: Sequence[Question],
-) -> dict[int, list[bool]]:
-    """Return for each depth which questions have all their parts among the hits."""
+) -> list[list[int]]:
+    """Return the numbers of the hits for each question."""
     by_file: dict[str, set[int]] = defaultdict(set)
     for number, chunk in enumerate(chunks):
         by_file[chunk.file].add(number)
     everything = set(range(len(chunks)))
     known = reports(by_file)
     titles = [report for _, report in known.values()]
-    result: dict[int, list[bool]] = {depth: [] for depth in DEPTHS}
+    result = []
     words = question_words([question.text for question in questions])
     for question, terms in zip(questions, words, strict=True):
         hits = ranked(texts, added, share_of_added, terms, everything, max(DEPTHS))
@@ -277,12 +293,115 @@ def found_at(
             scope = by_file[known[version][0]]
             local = ranked(texts, added, share_of_added, terms, scope, LOCAL_LIMIT)
             hits = supplement(hits, local)
-        for depth in DEPTHS:
-            shown = [chunks[number] for number in hits[:depth]]
-            result[depth].append(
-                all(any(part(chunk) for chunk in shown) for part in question.parts)
-            )
+        result.append(list(hits))
     return result
+
+
+def complete(chunks: Sequence[Chunk], hits: Iterable[int], question: Question) -> bool:
+    return all(any(part(chunks[number]) for number in hits) for part in question.parts)
+
+
+def candidate(chunks: Sequence[Chunk], number: int, rank: int = 1) -> SelectedRetrievalCandidate:
+    """Describe a chunk like the application. Its number is its ID."""
+    version = uuid5(NAMESPACE_URL, chunks[number].file)
+    return SelectedRetrievalCandidate(
+        chunk_id=UUID(int=number),
+        document_id=version,
+        document_version_id=version,
+        structure_block_id=UUID(int=number),
+        source_locator_kind=SourceLocatorKind.PDF_PAGE,
+        page_number=chunks[number].page,
+        text=chunks[number].text,
+        raw_score=1.0,
+        origin=RetrievalOrigin.LEXICAL,
+        rank=rank,
+        selection_rank=rank,
+    )
+
+
+def chunks_before(chunks: Sequence[Chunk], number: int) -> list[int]:
+    """Return the chunks that the application reads to find the heading, nearest first."""
+    row = chunks[number]
+    found = []
+    for earlier in range(number - 1, max(-1, number - TABLE_PAIR_CHUNK_LIMIT - 1), -1):
+        if chunks[earlier].file != row.file or row.page - chunks[earlier].page > TABLE_PAIR_PAGES:
+            break
+        found.append(earlier)
+    return found
+
+
+def with_headings(chunks: Sequence[Chunk], hits: Sequence[int]) -> list[int]:
+    """Apply step 2 of ADR-0030 to the hits that the answer model would get."""
+    earlier = [
+        EarlierPdfChunk(
+            UUID(int=number),
+            distance,
+            LexicalSearchHit(
+                **candidate(chunks, each).model_dump(exclude={"origin", "rank", "selection_rank"})
+            ),
+        )
+        for number in hits
+        for distance, each in enumerate(chunks_before(chunks, number), 1)
+    ]
+    selected = add_table_headings(
+        tuple(candidate(chunks, number, rank) for rank, number in enumerate(hits, 1)),
+        earlier,
+        chunk_limit=DEPTHS[0],
+        character_limit=M1_CONTEXT_CHARACTER_LIMIT,
+        may_replace=True,
+    )
+    return [item.chunk_id.int for item in selected]
+
+
+def heading_of(chunks: Sequence[Chunk], number: int) -> int | None:
+    """Return the earlier chunk with the labels for the first rows of a chunk."""
+    before = chunks_before(chunks, number)[::-1]
+    match = match_table(
+        [(chunks[each].page, chunks[each].text) for each in before],
+        chunks[number].page,
+        chunks[number].text,
+    )
+    return None if match is None else before[match.position]
+
+
+def has_heading(chunks: Sequence[Chunk], number: int, hits: Sequence[int]) -> bool:
+    """Accept a heading above the first row of the chunk or the chunk that the pair rule names."""
+    lines = [" ".join(line.split()) for line in chunks[number].text.splitlines() if line.strip()]
+    rows = [is_table_row(line) for line in lines]
+    if any(index < rows.index(True) for index, _ in find_headings(lines, rows)):
+        return True
+    return heading_of(chunks, number) in hits
+
+
+def print_headings(
+    chunks: Sequence[Chunk], questions: Sequence[Question], found: Sequence[Sequence[int]]
+) -> None:
+    """Count complete questions, and table questions whose row comes with a heading."""
+    groups = list(dict.fromkeys(question.group for question in questions))
+    pairs = sum(heading_of(chunks, number) is not None for number in range(len(chunks)))
+    print(f"  chunks whose rows continue an earlier table: {pairs}", flush=True)
+    before = [hits[: DEPTHS[0]] for hits in found]
+    after = [with_headings(chunks, hits) for hits in before]
+    for name, shown in (("without added headings", before), ("with added headings", after)):
+        counts = []
+        for group in groups:
+            own = [
+                (question, hits)
+                for question, hits in zip(questions, shown, strict=True)
+                if question.group == group
+            ]
+            text = f"{group} {sum(complete(chunks, hits, each) for each, hits in own)}"
+            if group.startswith("table"):
+                paired = sum(
+                    any(
+                        each.parts[0](chunks[number]) and has_heading(chunks, number, hits)
+                        for number in hits
+                    )
+                    for each, hits in own
+                )
+                text += f", with heading {paired}"
+            counts.append(f"{text} of {len(own)}")
+        print(f"  {name}, first {DEPTHS[0]}: {' | '.join(counts)}", flush=True)
 
 
 def share(questions: Sequence[Question], found: Sequence[bool], group: str) -> float:
@@ -311,9 +430,17 @@ def main() -> None:
         print(f"\n{rule}: {len(chunks)} chunks", flush=True)
         texts = stems(chunk.text for chunk in chunks)
         before: list[bool] = []
+        found: list[list[int]] = []
         for name, words, share_of_added in VARIANTS:
             added = stems(chunk_contexts(chunks, words))
-            result = found_at(chunks, texts, added, share_of_added, questions)
+            found = search(chunks, texts, added, share_of_added, questions)
+            result = {
+                depth: [
+                    complete(chunks, hits[:depth], question)
+                    for question, hits in zip(questions, found, strict=True)
+                ]
+                for depth in DEPTHS
+            }
             counts = [
                 f"{group} "
                 + " / ".join(f"{share(questions, result[d], group):.0%}" for d in DEPTHS)
@@ -328,6 +455,8 @@ def main() -> None:
             gained = sum(new and not old for new, old in zip(now, before, strict=True))
             lost = sum(old and not new for new, old in zip(now, before, strict=True))
             print(f"  {name}: {' | '.join(counts)} (+{gained} -{lost})", flush=True)
+        # The last variant is the one that ADR-0030 proposes.
+        print_headings(chunks, questions, found)
 
 
 if __name__ == "__main__":

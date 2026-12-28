@@ -81,6 +81,16 @@ def report_selector_version(base: str) -> str:
     return f"{base}:pdf-report-v1"
 
 
+def table_heading_selector_version(base: str) -> str:
+    return f"{base}:pdf-table-heading-v1"
+
+
+def selector_variants(base: str) -> frozenset[str]:
+    """Return a selector with each combination of its optional steps."""
+    versions = (base, table_heading_selector_version(base))
+    return frozenset((*versions, *map(report_selector_version, versions)))
+
+
 class LexicalSearchHit(ImmutableSearchContract):
     """One eligible canonical chunk selected by lexical ranking."""
 

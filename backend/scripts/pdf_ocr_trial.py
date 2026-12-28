@@ -8,17 +8,17 @@ only. The recognized text stays in the ignored local-docs folder.
 
 import argparse
 import json
-import re
 import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
 from typing import Any, NamedTuple
 
+from investment_research.modules.processing.image_text import Line, check_lines, holds_center
+from investment_research.modules.processing.table_positions import numbers
 from scripts import compare_pdf_parsers as trial
 from scripts.pdf_extractor_trial import FIXTURES
 from scripts.pdf_image_survey import SAMPLES
-from scripts.pdf_ocr_probe import has_raised_sign
 
 IMAGE = "investment-research-pdf-comparison:b2-ocr"
 # Tool and longest image side in pixels. A second size shows which numbers are unstable.
@@ -27,13 +27,7 @@ RUNS = {
     "rapidocr-1500": ("rapidocr", 1_500),
     "tesseract": ("tesseract", 2_000),
 }
-# Numbers closer than this share of the line height may be parts of one number.
-MAX_SPLIT_GAP = 0.1
 LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
-_NUMBER = re.compile(
-    r"(?P<open>\()?(?P<minus>(?<!\w)[-\u2010-\u2015\u2212])?[$\u20ac]?"
-    r"(?P<digits>\d+(?:[.,]\d+)*)(?:\s?(?P<percent>%))?(?P<close>\))?"
-)
 
 
 class Page(NamedTuple):
@@ -46,50 +40,14 @@ class Page(NamedTuple):
     complete: bool
 
 
-def numbers(texts: list[str]) -> Counter[str]:
-    """Keep sign, separators and percent, also after a space. Brackets mean a negative value."""
-    found: Counter[str] = Counter()
-    for text in texts:
-        for match in _NUMBER.finditer(text):
-            negative = match["minus"] or (match["open"] and match["close"])
-            found["-" * bool(negative) + match["digits"] + (match["percent"] or "")] += 1
-    return found
-
-
 def inside(line: list[Any], regions: list[list[float]]) -> bool:
-    left, top, right, bottom = line[1:5]
-    x, y = (left + right) / 2, (top + bottom) / 2
-    return any(r[0] <= x <= r[2] and r[1] <= y <= r[3] for r in regions)
-
-
-def is_split(line: list[Any], lines: list[list[Any]], aspect: float) -> bool:
-    """Tell whether a number almost touches another one, like "$41" and "5B" for "$41.5B"."""
-    for other in lines:
-        if other is line:
-            continue
-        before, after = sorted((line, other), key=lambda each: each[1])
-        if not re.search(r"\d[.,]?\s*$", before[0]) or not re.match(r"\s*[.,]?\d", after[0]):
-            continue
-        height = min(before[4] - before[2], after[4] - after[2])
-        shared = min(before[4], after[4]) - max(before[2], after[2])
-        # Boxes are fractions of the page width and height.
-        gap = (after[1] - before[3]) * aspect
-        if shared >= 0.6 * height and gap < MAX_SPLIT_GAP * height:
-            return True
-    return False
+    return any(holds_center(region, line[1:5]) for region in regions)
 
 
 def agreed(first: list[list[Any]], second: list[list[Any]], aspect: float) -> Counter[str]:
-    """Keep whole numbers read alike at the same place in both sizes, without raised signs."""
-    first = [line for line in first if not is_split(line, first, aspect)]
-    second = [line for line in second if not is_split(line, second, aspect)]
-    kept: Counter[str] = Counter()
-    for line in first:
-        same = [o for o in second if inside(line, [o[1:5]]) or inside(o, [line[1:5]])]
-        # A footnote mark may be joined to the number before it.
-        if not any(has_raised_sign(each[0], each[6]) for each in (line, *same)):
-            kept += numbers([line[0]]) & numbers([o[0] for o in same])
-    return kept
+    """Count the numbers that pass the rules of the application."""
+    large, small = ([Line._make([*line[:5], line[6]]) for line in each] for each in (first, second))
+    return Counter(number for line in check_lines(large, small, aspect) for number in line.accepted)
 
 
 def read(image: str, page: Page, engine: str, longest_side: int) -> dict[str, Any]:

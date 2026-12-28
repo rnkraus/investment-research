@@ -13,10 +13,16 @@ from investment_research.modules.evidence.contracts import (
     CanonicalEvidenceSource,
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
+    ContinuedTableContext,
     OriginalSupportContext,
     ValidatedEvidenceReference,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_TEXT_LIMIT,
+    has_table_row,
+    lines_before_quote,
+)
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
 
 _PARAGRAPH_SEPARATOR = re.compile(r"\n[ \t]*\n")
@@ -137,9 +143,53 @@ def build_document_contextual_support_input(
                     if source.table_unit_header and has_table_number_rows(reference.exact_text)
                     else None
                 ),
+                continued_table=_continued_table(reference, source, references, sources),
             )
         )
     return ContextualStatementSupportInput(statement=statement, evidence=tuple(evidence))
+
+
+def _continued_table(
+    row: ValidatedEvidenceReference,
+    source: CanonicalEvidenceSource,
+    references: Sequence[ValidatedEvidenceReference],
+    sources: Mapping[UUID, CanonicalEvidenceSource | None],
+) -> ContinuedTableContext | None:
+    """Mark a cited row only if the same statement also cites all of its column labels."""
+
+    pair = source.table_pair
+    if (
+        pair is None
+        or source.html_binding is not None
+        or row.start_character >= pair.rows_end
+        or not has_table_row(row.exact_text)
+    ):
+        return None
+    labels = [each for each in references if each.structure_block_id == pair.heading_block_id]
+    heading = sources.get(labels[0].retrieval_candidate_id) if labels else None
+    if (
+        heading is None
+        or heading.html_binding is not None
+        or heading.processing_run_id != source.processing_run_id
+        or heading.document_version_id != source.document_version_id
+        or not 0 <= pair.label_start < pair.label_end <= len(heading.structure_block_text)
+    ):
+        return None
+    # The quotes leave out only the space between them.
+    end = pair.label_start
+    for label in sorted(labels, key=lambda each: each.start_character):
+        if heading.structure_block_text[end : max(end, label.start_character)].strip():
+            break
+        end = max(end, label.end_character)
+    if heading.structure_block_text[end : max(end, pair.label_end)].strip():
+        return None
+    above = lines_before_quote(source.structure_block_text, row.start_character)
+    lines = "\n".join(filter(None, (pair.lines_between, above)))
+    if len(lines) > TABLE_PAIR_TEXT_LIMIT:
+        return None
+    return ContinuedTableContext(
+        label_structure_block_id=pair.heading_block_id, lines_between=lines
+    )
 
 
 def original_attribution_prefix_range(

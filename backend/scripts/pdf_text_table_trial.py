@@ -14,10 +14,17 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
+from investment_research.modules.processing.table_positions import (
+    Link,
+    Tail,
+    numbers,
+    read_page_tables,
+    read_tables,
+    value,
+)
 from scripts import compare_pdf_parsers as trial
-from scripts.pdf_ocr_trial import LOCAL, numbers
-from scripts.pdf_table_rule import Tail, read_page_tables, read_tables
-from scripts.pdf_table_trial import Link, Placed, closest, key, links, place, value
+from scripts.pdf_ocr_trial import LOCAL
+from scripts.pdf_table_trial import Placed, closest, key, links, place
 
 IMAGE = "investment-research-pdf-comparison:b2-cells"
 ORIGINALS = LOCAL / "company documents"

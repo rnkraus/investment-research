@@ -14,7 +14,34 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `indexing.py`    | Orchestrates canonical claims, retries, and completion around derived dense indexing.            |
 | `ports.py`       | Defines parser, verified-original-provider, repository, and processing unit-of-work contracts.   |
 | `search_context.py` | Adds the report title and missing table headings as search words. No active profile uses it. |
+| `pdf_table_pairs.py` | Links PDF table rows to their column labels in an earlier chunk, or refuses if in doubt. Off by default. |
+| `page_images.py` | Defines the contracts for finding and rendering images without readable text. Off by default. |
+| `image_reading.py` | Lists the pages with unread images and reads one page in both sizes. |
+| `image_text_runs.py` | Defines the run, its retries and the job that does one step per message. Off by default. |
+| `image_text_persistence.py` | Maps the runs and pages of image text. Answers must not import it. |
+| `image_text.py` | Accepts numbers only if both sizes agree. Shows every other number as a gap. |
+| `table_positions.py` | Links a number to row label and column heading by position. |
 | `persistence.py` | Maps four PostgreSQL tables, generated lexical vectors, indexes, and scoped repository behavior. |
+
+## Text in PDF images
+
+`DocumentImageReader` asks the parser for pages with unread images. It then gets each page at
+2,000 and 1,500 pixels and has both images read by the OCR service. The result is derived text.
+It is not a source block, a chunk or evidence.
+
+- A number counts only if both sizes read it alike at the same place. A raised sign in the line
+  or an almost touching number rejects it. It then appears as `[?]`.
+- A table value is linked only if its row label and column heading have no gap.
+- `ReadImageTextService` does one step per message: list the pages, or read one page. The stored
+  run says what comes next, so a lost message or a stopped worker loses nothing.
+- An unreadable page does not stop the others. If a service does not answer, the step is tried
+  three times. Two such pages in a row stop the run.
+- At most 60 pages are read. Failed and skipped pages stay visible in the table.
+
+The worker registers the job only with `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT`, which is off by
+default. PDFs that were in the archive before need the command
+`python -m investment_research.request_image_text`. See
+[ADR-0029](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md).
 
 ## PDF cost preview (P3.1A.10)
 

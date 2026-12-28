@@ -269,6 +269,12 @@ if __name__ == "__main__":
         page_body = sys.stdin.buffer.read(MAX_BYTES + page_request.passage_bytes + 1)
         sys.stdout.write(view_page(page_body, page_request).model_dump_json())
         sys.exit(0)
+    if sys.argv[1:] in (["survey"], ["render"], ["read"]):
+        from scripts.pdf_image_text_probe import answer
+
+        signal.alarm(40)
+        answer(sys.argv[1], MAX_BYTES)
+        sys.exit(0)
     name = sys.argv[1]
     if name.startswith("contain-"):
         # The child enforces MAX_BYTES. Leave room for the control and an oversized case.

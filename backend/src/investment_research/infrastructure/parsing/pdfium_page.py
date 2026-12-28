@@ -43,7 +43,7 @@ def view_page(body: bytes, request: PageViewRequest) -> PageView:
         page = pdf[request.page_number - 1]
         try:
             text = read_page(raw, page, max_characters=MAX_PAGE_CHARACTERS)
-            width, height, image = _render(raw, page)
+            width, height, image = render_page(raw, page, PAGE_VIEW_PIXELS)
         finally:
             page.close()
 
@@ -67,7 +67,7 @@ def _regions(text: PageText, start: int, end: int) -> tuple[PageRegion, ...]:
     return tuple(PageRegion(**box._asdict()) for box in highlight(text, start, end))
 
 
-def _render(raw: Any, page: Any) -> tuple[int, int, bytes]:
+def render_page(raw: Any, page: Any, longest_side: int) -> tuple[int, int, bytes]:
     """Scale the displayed page to a fixed pixel limit, whatever size the PDF declares."""
 
     longest = max(page.get_size())
@@ -75,7 +75,7 @@ def _render(raw: Any, page: Any) -> tuple[int, int, bytes]:
         raise DocumentParserError("PDF page has no usable size")
     # PDFium rounds each side up. Half a pixel keeps the longest side within the limit.
     bitmap = page.render(
-        scale=(PAGE_VIEW_PIXELS - 0.5) / longest,
+        scale=(longest_side - 0.5) / longest,
         may_draw_forms=False,
         force_bitmap_format=raw.FPDFBitmap_BGR,
         rev_byteorder=True,

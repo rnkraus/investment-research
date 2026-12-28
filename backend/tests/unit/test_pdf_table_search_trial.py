@@ -57,9 +57,12 @@ def test_a_question_counts_only_if_every_part_is_found() -> None:
     ]
     texts = trial.stems(chunk.text for chunk in chunks)
 
-    result = trial.found_at(chunks, texts, {}, 0.0, questions)
+    found = trial.search(chunks, texts, {}, 0.0, questions)
 
-    assert result == {8: [True, False], 20: [True, False]}
+    assert [
+        trial.complete(chunks, hits, question)
+        for question, hits in zip(questions, found, strict=True)
+    ] == [True, False]
     assert not trial.contains("Brisk", trial.row_text("Gross sales 910 820"))(chunks[0])
 
 
@@ -70,7 +73,37 @@ def test_hits_of_the_named_report_are_supplemented_as_in_the_application() -> No
     wanted = trial.Question("reviewed", "a", question, (trial.shows(FILE, [1], "orderswere"),))
     texts = trial.stems(chunk.text for chunk in chunks)
 
-    assert trial.found_at(chunks, texts, {}, 0.0, [wanted])[8] == [True]
+    (hits,) = trial.search(chunks, texts, {}, 0.0, [wanted])
+    assert trial.complete(chunks, hits[:8], wanted)
+
+
+def test_an_added_heading_completes_a_row_like_in_the_application(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    chunks = [
+        trial.Chunk(FILE, 1, TABLE.replace("2031\n", "2031 and June 30, 2030\n")),
+        trial.Chunk(FILE, 2, "Net other items 12 35"),
+        trial.Chunk(FILE, 2, "Net other items 12 35\nAs of June 30, 2031\nCash 41 39"),
+        trial.Chunk(OTHER, 2, "Net other items 12 35"),
+    ]
+
+    assert trial.chunks_before(chunks, 2) == [1, 0]
+    assert trial.chunks_before(chunks, 3) == []
+    assert trial.with_headings(chunks, [1, 3]) == [0, 1, 3]
+    assert trial.with_headings(chunks, [3]) == [3]
+    assert not trial.has_heading(chunks, 1, [1, 3])
+    assert trial.has_heading(chunks, 1, [0, 1, 3])
+    # The heading below the row belongs to the next table.
+    assert not trial.has_heading(chunks, 2, [2])
+    assert trial.has_heading(chunks, 0, [0])
+
+    row = trial.contains("Halden", trial.row_text("Net other items 12 35"))
+    question = trial.Question("table, continued heading", "a", "", (row,))
+    trial.print_headings(chunks, [question], [[1, 3]])
+    pairs, without, added = capsys.readouterr().out.splitlines()
+    assert pairs.endswith("earlier table: 2")
+    assert without.endswith("table, continued heading 1, with heading 0 of 1")
+    assert added.endswith("table, continued heading 1, with heading 1 of 1")
 
 
 def test_pages_with_many_questions_do_not_dominate() -> None:

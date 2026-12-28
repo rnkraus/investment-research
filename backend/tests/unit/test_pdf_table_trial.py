@@ -7,9 +7,10 @@ from typing import Any
 
 import pytest
 
+from investment_research.modules.processing.table_positions import Link, value
 from scripts import compare_pdf_parsers, pdf_table_probe
 from scripts import pdf_table_trial as trial
-from scripts.pdf_table_trial import Link, Placed
+from scripts.pdf_table_trial import Placed
 
 TABLE = {
     "columns": ["Three Months Ended May 1, 2026", "Three Months Ended May 1, 2025"],
@@ -101,12 +102,12 @@ def test_labels_forgive_letters_but_not_digits() -> None:
 
 
 def test_value_needs_one_number_without_words() -> None:
-    assert [trial.value(text) for text in ("$ 1,234", "15.0 %", "(7.0)")] == [
+    assert [value(text) for text in ("$ 1,234", "15.0 %", "(7.0)")] == [
         "1,234",
         "15.0%",
         "-7.0",
     ]
-    assert [trial.value(text) for text in ("1 2", "Q4 FY26", "\u2014")] == [None] * 3
+    assert [value(text) for text in ("1 2", "Q4 FY26", "\u2014")] == [None] * 3
 
 
 def test_a_failed_page_is_reported_and_the_summary_has_no_content(

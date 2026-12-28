@@ -105,6 +105,8 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "sec_company_groups",
         "pdf_batch_members",
         "document_embedding_cache",
+        "image_text_runs",
+        "image_text_pages",
     }
     command.downgrade(config, PREVIOUS)
     assert set(inspect(engine).get_table_names()) == before

@@ -10,6 +10,7 @@ query must read physical data owned by several business modules.
 | `__init__.py`            | Identifies the search-adapter package without exporting a concrete implementation.      |
 | `deterministic.py`       | Returns explicitly configured fixed embeddings for credential-free correctness tests.   |
 | `deterministic_index.py` | Shares a content-free SQLite vector index across isolated acceptance-test processes.     |
+| `image_text.py`          | Searches the text of PDF images. Research retrieval must not import it.                 |
 | `openai.py`              | Creates bounded, correlated embeddings through one retry-free OpenAI SDK call.          |
 | `pinecone.py`            | Writes, verifies, and queries bounded vectors through retry-free Pinecone gRPC clients. |
 | `pinecone_reranking.py`  | Implements the opt-in M1.5 inference boundary; runtime wiring and adoption remain pending. |
@@ -75,6 +76,10 @@ following ordinals using the existing workspace, chunk set, and ordinal index. P
 materializes the resulting anchor and neighbor IDs before the canonical eligibility joins.
 The neighbor must be on the anchor's physical page and pass the same searchability, version,
 configuration, and scope checks as other context candidates.
+
+The lookup of earlier PDF chunks works the same way. For each anchor it returns up to 96
+preceding ordinals from the anchor's page and the two pages before. The caller refuses a
+result with gaps, because a missing chunk could hold another table heading.
 
 ## OpenAI embedding adapter
 

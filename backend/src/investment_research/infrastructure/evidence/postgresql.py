@@ -35,6 +35,13 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_CHUNK_LIMIT,
+    TABLE_PAIR_PAGES,
+    PdfTablePair,
+    has_table_row,
+    match_table,
+)
 from investment_research.modules.processing.pdf_table_units import (
     PDF_TABLE_PAGE_BLOCK_LIMIT,
     has_table_number_rows,
@@ -183,9 +190,11 @@ class PostgresCanonicalEvidenceSourceReader:
         include_document_attribution: bool = False,
         include_transcript_context: bool = False,
         include_pdf_table_units: bool = False,
+        include_table_pairs: bool = False,
         include_sec_html: bool = False,
     ) -> None:
         self._session = session
+        self._include_table_pairs = include_table_pairs
         self._include_sec_html = include_sec_html
         self._bindings: dict[tuple[UUID, UUID], dict[UUID, BoundCandidate]] = {}
         self._include_document_attribution = include_document_attribution
@@ -222,6 +231,44 @@ class PostgresCanonicalEvidenceSourceReader:
             ).all()
             self._table_unit_headers[key] = pdf_page_table_unit_header(texts)
         return self._table_unit_headers[key]
+
+    def _pdf_table_pair(self, block: StructureBlockRow) -> PdfTablePair | None:
+        """Find the column labels from the original blocks, not from the selected sources."""
+        page = block.page_number
+        if (
+            block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            or page is None
+            or not has_table_row(block.text)
+        ):
+            return None
+        earlier = (
+            self._session.execute(
+                select(StructureBlockRow.id, StructureBlockRow.page_number, StructureBlockRow.text)
+                .where(
+                    StructureBlockRow.workspace_id == block.workspace_id,
+                    StructureBlockRow.document_version_id == block.document_version_id,
+                    StructureBlockRow.processing_run_id == block.processing_run_id,
+                    StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                    StructureBlockRow.page_number.between(page - TABLE_PAIR_PAGES, page),
+                    StructureBlockRow.ordinal.between(
+                        block.ordinal - TABLE_PAIR_CHUNK_LIMIT, block.ordinal - 1
+                    ),
+                )
+                .order_by(StructureBlockRow.ordinal)
+            )
+            .tuples()
+            .all()
+        )
+        match = match_table([(number or 0, text) for _, number, text in earlier], page, block.text)
+        if match is None:
+            return None
+        return PdfTablePair(
+            heading_block_id=earlier[match.position][0],
+            label_start=match.label_start,
+            label_end=match.label_end,
+            rows_end=match.rows_end,
+            lines_between=match.lines_between,
+        )
 
     def _transcript_context(
         self, block: StructureBlockRow | StructureBlock
@@ -534,6 +581,11 @@ class PostgresCanonicalEvidenceSourceReader:
             processing_run_id=processing_run.id,
             table_unit_header=(
                 self._pdf_table_unit_header(table_block) if self._include_pdf_table_units else None
+            ),
+            table_pair=(
+                self._pdf_table_pair(structure_block)
+                if self._include_table_pairs and binding is None
+                else None
             ),
             transcript_contexts=(
                 self._transcript_context(structure_block)

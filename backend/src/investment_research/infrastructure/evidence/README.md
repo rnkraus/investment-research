@@ -127,6 +127,12 @@ chart labels. For a single `from $X million ... to $Y million` pair with matchin
 thousand, million, billion and trillion. This hint comes from the claim. The checker must
 separately establish both values, periods, metric and units from the cited passages.
 
+With the inactive option `table_headings`, a quote can carry `continued_table`. It names the cited
+block with the column labels on an earlier page and lists the text lines in between. Only then
+does the checker get rules that allow labels from another page. It must reject the claim if the
+columns do not fit or another table starts in between. The unit rule does not change. The
+validation and accounting versions get the suffix `-table-pairs-v1` while the option is on.
+
 For recognized observation-date questions, the API also supplies the original bounded question.
 Document-support prompt v2 rejects a merely related historical value as an answer to another
 observation date. The question is untrusted data and supplies no evidence. Other explicitly

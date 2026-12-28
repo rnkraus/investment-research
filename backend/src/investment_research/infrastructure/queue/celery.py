@@ -14,6 +14,7 @@ from investment_research.modules.documents.deletion_contracts import DocumentPur
 from investment_research.modules.documents.deletion_ports import DocumentPurgeDispatchError
 from investment_research.modules.evidence.page_view import PageViewDispatchError, PageViewJobV1
 from investment_research.modules.processing.contracts import ProcessingJobV1
+from investment_research.modules.processing.image_text_runs import ImageTextJobV1
 from investment_research.modules.processing.ports import ProcessingDispatchError
 from investment_research.settings import QueueSettings
 
@@ -24,6 +25,7 @@ PURGE_DOCUMENT_TASK_NAME: Final = "investment_research.documents.purge_document.
 SEC_FILING_TASK_NAME: Final = "investment_research.sec.import_filing.v1"
 REPAIR_OUTBOX_TASK_NAME: Final = "investment_research.delivery.repair_outbox.v1"
 RENDER_PAGE_VIEW_TASK_NAME: Final = "investment_research.evidence.render_page_view.v1"
+READ_IMAGE_TEXT_TASK_NAME: Final = "investment_research.processing.read_image_text.v1"
 PAGE_VIEW_JOB_EXPIRY_SECONDS: Final = 120
 BROKER_VISIBILITY_TIMEOUT_SECONDS: Final = 420
 BROKER_READINESS_TIMEOUT_SECONDS: Final = 2
@@ -71,6 +73,7 @@ def create_celery_app(settings: QueueSettings) -> Celery:
             SEC_FILING_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
             REPAIR_OUTBOX_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
             RENDER_PAGE_VIEW_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
+            READ_IMAGE_TEXT_TASK_NAME: {"queue": PROCESSING_QUEUE_NAME},
         },
         task_serializer="json",
         task_store_errors_even_if_ignored=False,
@@ -171,3 +174,23 @@ class CeleryPageViewDispatcher:
             )
         except CeleryError, KombuError, RedisError, OSError:
             raise PageViewDispatchError("page view publication failed") from None
+
+
+@dataclass(frozen=True, slots=True)
+class CeleryImageTextDispatcher:
+    """Publish run identities only. The stored run survives a lost message."""
+
+    application: Celery
+
+    def dispatch(self, job: ImageTextJobV1) -> None:
+        try:
+            self.application.send_task(
+                READ_IMAGE_TEXT_TASK_NAME,
+                kwargs={"payload": job.model_dump(mode="json")},
+                task_id=job.idempotency_key,
+                queue=PROCESSING_QUEUE_NAME,
+                serializer="json",
+                ignore_result=True,
+            )
+        except CeleryError, KombuError, RedisError, OSError:
+            raise ProcessingDispatchError("image text job publication failed") from None

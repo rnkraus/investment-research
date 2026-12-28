@@ -12,8 +12,8 @@ from collections.abc import Sequence
 from statistics import median
 from typing import Any, NamedTuple
 
-from scripts.pdf_ocr_trial import numbers
-from scripts.pdf_table_trial import Link, Placed, key, links, value
+from investment_research.modules.processing.table_positions import Link, numbers, value
+from scripts.pdf_table_trial import Placed, key, links
 from scripts.pdf_text_table_trial import with_label_column
 
 # Share of the page width.

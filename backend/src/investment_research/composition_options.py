@@ -18,6 +18,8 @@ class ApiCompositionOptions:
     page_expansion: bool = True
     company_priority: bool = True
     report_scope: bool = False
+    # ADR-0030, steps 2 and 3. Requires citable units and page expansion.
+    table_headings: bool = False
     admit_provider_attempt: Callable[[ProviderOperationAttempt], None] | None = None
     wrap_dense_retriever: Callable[[DenseRetriever], DenseRetriever] | None = None
     observe_provider_completion: (

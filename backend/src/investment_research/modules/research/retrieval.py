@@ -69,6 +69,7 @@ from investment_research.modules.search.contracts import (
     QualifiedDenseHit,
     SelectedRetrievalCandidate,
     report_selector_version,
+    table_heading_selector_version,
 )
 from investment_research.modules.search.domain import (
     LEXICAL_ORDER_SELECTOR_CONFIG_VERSION,
@@ -270,6 +271,7 @@ class RetrieveResearchService:
         expand_text_neighbors: bool = False,
         expand_page_context: bool = False,
         report_scope: bool = False,
+        table_headings: bool = False,
         focus_target: int = 5,
         tracer: OperationTracer | None = None,
         clock: Clock = lambda: datetime.now(UTC),
@@ -291,17 +293,18 @@ class RetrieveResearchService:
         self._search_profile = search_profile
         self._m1_query_retrieval = m1_query_retrieval
         self._query_planner = query_planner
-        self._report_scope = (
-            report_scope
-            and expand_page_context
+        page_selection = (
+            expand_page_context
             and m1_query_retrieval is not None
             and isinstance(m1_query_retrieval.selection_profile, RrfSelectionProfile)
         )
+        self._report_scope = report_scope and page_selection
         self._context_selector = ResearchContextSelector(
             focus_target=FocusPolicy((), focus_target).target,
             company_priority=company_priority,
             expand_text_neighbors=expand_text_neighbors,
             expand_page_context=expand_page_context,
+            table_headings=table_headings and page_selection,
             tracer=tracer,
         )
         self._luna_reranker = luna_reranker
@@ -1088,6 +1091,17 @@ class RetrieveResearchService:
                 if pointwise_cutoff is not None
                 else LUNA_RERANK_SELECTOR_VERSION
             )
+        if self._context_selector.table_headings:
+            selected_candidates = self._context_selector.add_table_headings(
+                context,
+                lanes.query,
+                lanes.qualification_request,
+                reader,
+                selected_candidates,
+                chunk_limit=chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+            )
+            selector_version = table_heading_selector_version(selector_version)
         selected_candidates, structured_hits = self._number_structured(selected_candidates)
         return _DualLaneSelection(
             candidates=selected_candidates,

@@ -44,11 +44,11 @@ USER 0:0
 RUN rm -rf /opt/render
 COPY --from=pdfium-tools /opt/render /opt/render
 USER 65532:65532
-COPY backend/src/investment_research/infrastructure/parsing/pypdf.py backend/src/investment_research/infrastructure/parsing/pdfium.py backend/src/investment_research/infrastructure/parsing/pdfium_page.py backend/src/investment_research/infrastructure/parsing/pdfium_text.py investment_research/infrastructure/parsing/
+COPY backend/src/investment_research/infrastructure/parsing/pypdf.py backend/src/investment_research/infrastructure/parsing/pdfium.py backend/src/investment_research/infrastructure/parsing/pdfium_page.py backend/src/investment_research/infrastructure/parsing/pdfium_text.py backend/src/investment_research/infrastructure/parsing/pdfium_images.py backend/src/investment_research/infrastructure/parsing/rapidocr.py investment_research/infrastructure/parsing/
 COPY backend/src/investment_research/modules/identity/domain.py investment_research/modules/identity/
 COPY backend/src/investment_research/modules/documents/domain.py investment_research/modules/documents/
 COPY backend/src/investment_research/modules/processing/*.py investment_research/modules/processing/
-COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py backend/scripts/pdf_image_probe.py scripts/
+COPY backend/scripts/pdf_text_probe.py backend/scripts/pdf_number_proof.py backend/scripts/pdfium_layout.py backend/scripts/pdfium_extractor.py backend/scripts/pdf_page_proof.py backend/scripts/pdf_image_probe.py backend/scripts/pdf_image_text_probe.py scripts/
 ENTRYPOINT ["/opt/render/bin/python", "-B", "-m", "scripts.pdf_text_probe"]
 
 # Local OCR candidates of B.2.3. Test image only, not approved for the application.
@@ -67,6 +67,15 @@ USER 65532:65532
 # Fail the build if a tool cannot start or its models would need a download.
 RUN --network=none tesseract --version && \
     /opt/render/bin/python -B -c "from rapidocr import RapidOCR; RapidOCR()"
+
+# Production path for text in images. It has both native tools, but not Tesseract.
+FROM archive AS image-text
+USER 0:0
+RUN rm -rf /opt/render
+COPY --from=ocr-tools /opt/render /opt/render
+USER 65532:65532
+# Fail the build if the adapters cannot be imported or a model would need a download.
+RUN --network=none /opt/render/bin/python -B -c "import scripts.pdf_image_text_probe; from rapidocr import RapidOCR; RapidOCR()"
 
 # Text table comparison of B.2.3. Test image only. PyMuPDF is a benchmark, not a candidate.
 FROM archive AS cells

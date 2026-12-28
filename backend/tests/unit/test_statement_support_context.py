@@ -23,6 +23,7 @@ from investment_research.modules.evidence.contracts import (
     CanonicalEvidenceSource,
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
+    ContinuedTableContext,
     OriginalSupportContext,
     OriginalSupportRange,
     StatementSupportInput,
@@ -35,6 +36,10 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_TEXT_LIMIT,
+    PdfTablePair,
+)
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.search.domain import (
     RetrievalFilters,
@@ -291,6 +296,187 @@ def test_document_context_supplies_scale_only_to_a_pdf_table_quote(quote: str) -
     (evidence,) = contextual.evidence
     assert evidence.reference is reference
     assert evidence.table_unit_header == (None if quote == QUOTE else "(in thousands)")
+
+
+TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"
+TABLE_HEADING = f"Statements of Operations\n{TABLE_LABELS}\nGross sales 910 820"
+TABLE_ROW = "Net other items (12) 35"
+TABLE_ROWS = f"Page 5\nOther income:\n{TABLE_ROW}\nShares outstanding\nClass A 41 39"
+
+type TablePair = tuple[
+    tuple[ValidatedEvidenceReference, ...], dict[UUID, CanonicalEvidenceSource | None]
+]
+
+
+def make_table_pair(
+    *,
+    labels: tuple[str, ...] = (TABLE_LABELS,),
+    row: str = TABLE_ROW,
+    lines_between: str = "Halden Works Inc.",
+    heading_changes: dict[str, object] | None = None,
+) -> TablePair:
+    """Cite a row and labels that the application marked as a pair on two pages."""
+
+    kind = SourceLocatorKind.PDF_PAGE
+    source, _ = make_document_source_and_reference(kind=kind, quote=TABLE_ROWS)
+    heading, _ = make_document_source_and_reference(index=2, kind=kind, quote=TABLE_HEADING)
+    same_document = {
+        name: getattr(source, name)
+        for name in (
+            "document_id",
+            "document_version_id",
+            "document_current_version_id",
+            "processing_run_id",
+            "document_attribution_context",
+        )
+    }
+    heading = heading.model_copy(update=same_document | {"page_number": 1})
+    start = TABLE_HEADING.index(TABLE_LABELS)
+    source = source.model_copy(
+        update={
+            "table_pair": PdfTablePair(
+                heading_block_id=heading.structure_block_id,
+                label_start=start,
+                # The range of the application also ends with the line break before the row.
+                label_end=start + len(TABLE_LABELS) + 1,
+                rows_end=TABLE_ROWS.index("Class A"),
+                lines_between=lines_between,
+            )
+        }
+    )
+    references = [make_source_and_reference(TABLE_ROWS, kind=kind, quote=row)[1]]
+    for quote in labels:
+        _, reference = make_source_and_reference(TABLE_HEADING, index=2, kind=kind, quote=quote)
+        references.append(
+            reference.model_copy(
+                update={
+                    "document_id": heading.document_id,
+                    "document_version_id": heading.document_version_id,
+                    "page_number": 1,
+                }
+            )
+        )
+    if heading_changes:
+        heading = heading.model_copy(update=heading_changes)
+    return tuple(references), {each.retrieval_candidate_id: each for each in (source, heading)}
+
+
+def prepare_table_pair(pair: TablePair) -> ContextualStatementSupportInput | None:
+    references, sources = pair
+    return build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement="Net other items were a loss of 12 in the quarter ended June 30, 2031.",
+        references=references,
+        sources=sources,
+    )
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        (TABLE_LABELS,),
+        (TABLE_HEADING,),
+        ("2031 2030", "Three Months Ended June 30,"),
+        ("Three Months Ended", "June 30,\n2031", "2030"),
+    ],
+)
+def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple[str, ...]) -> None:
+    pair = make_table_pair(labels=labels)
+    request = prepare_table_pair(pair)
+
+    assert request is not None
+    row, *cited = request.evidence
+    assert row.continued_table == ContinuedTableContext(
+        label_structure_block_id=cited[0].reference.structure_block_id,
+        lines_between="Halden Works Inc.\nPage 5\nOther income:",
+    )
+    assert tuple(item.reference for item in request.evidence) == pair[0]
+    assert all(item.continued_table is None for item in cited)
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [
+        pytest.param(make_table_pair(labels=()), id="labels-not-cited"),
+        pytest.param(make_table_pair(labels=("2031 2030",)), id="period-not-cited"),
+        pytest.param(
+            make_table_pair(labels=("Three Months Ended June 30,",)), id="years-not-cited"
+        ),
+        pytest.param(make_table_pair(labels=("Three Months", "2031 2030")), id="gap-in-labels"),
+        pytest.param(make_table_pair(labels=("Gross sales 910 820",)), id="other-text-cited"),
+        pytest.param(make_table_pair(row="Class A 41 39"), id="row-of-a-following-table"),
+        pytest.param(make_table_pair(row="Other income:"), id="no-row"),
+        pytest.param(
+            make_table_pair(lines_between="x" * (TABLE_PAIR_TEXT_LIMIT - 10)), id="long-text"
+        ),
+    ],
+)
+def test_a_row_stays_unmarked_without_all_of_its_labels(pair: TablePair) -> None:
+    request = prepare_table_pair(pair)
+
+    assert request is not None
+    assert all(item.continued_table is None for item in request.evidence)
+
+
+def test_labels_from_another_processing_run_do_not_mark_a_row() -> None:
+    references, sources = make_table_pair()
+    heading = sources[references[1].retrieval_candidate_id]
+    assert heading is not None and heading.document_attribution_context is not None
+    attribution = heading.document_attribution_context.model_copy(
+        update={"processing_run_id": UUID(int=777)}
+    )
+    request = prepare_table_pair(
+        make_table_pair(
+            heading_changes={
+                "processing_run_id": UUID(int=777),
+                "document_attribution_context": attribution,
+            }
+        )
+    )
+
+    assert request is not None
+    assert all(item.continued_table is None for item in request.evidence)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"document_lifecycle_state": DocumentLifecycleState.PURGE_PENDING},
+        {"document_current_version_id": UUID(int=888)},
+        {"workspace_id": UUID(int=999)},
+    ],
+)
+def test_a_stale_deleted_or_foreign_heading_rejects_the_whole_statement(
+    changes: dict[str, object],
+) -> None:
+    assert prepare_table_pair(make_table_pair(heading_changes=changes)) is None
+
+
+def test_a_mark_requires_its_labels_among_the_citations_of_the_same_version() -> None:
+    request = prepare_table_pair(make_table_pair())
+    assert request is not None
+    row, labels = request.evidence
+
+    with pytest.raises(ValidationError, match="column labels among the citations"):
+        ContextualStatementSupportInput(statement=STATEMENT, evidence=(row,))
+    other = labels.reference.model_copy(update={"structure_block_id": UUID(int=555)})
+    with pytest.raises(ValidationError, match="column labels among the citations"):
+        ContextualStatementSupportInput(
+            statement=STATEMENT, evidence=(row, labels.model_copy(update={"reference": other}))
+        )
+    text = prepare_document(*make_document_source_and_reference())
+    assert text is not None
+    with pytest.raises(ValidationError, match="continued table context requires a cited PDF page"):
+        ContextualStatementEvidence.model_validate(
+            text.evidence[0].model_dump() | {"continued_table": row.continued_table}
+        )
+
+
+def test_an_unmarked_quote_keeps_its_recorded_shape() -> None:
+    request = prepare_document(*make_document_source_and_reference())
+    assert request is not None
+    assert "continued_table" not in request.model_dump(mode="json")["evidence"][0]
 
 
 def test_document_context_does_not_attribute_a_quote_crossing_transcript_turns() -> None:

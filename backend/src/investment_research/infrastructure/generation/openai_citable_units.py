@@ -1,9 +1,10 @@
 """Standalone M1.5 ID-selection profile; runtime composition still retains M1."""
 
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Annotated, ClassVar, Literal
+from typing import Annotated, ClassVar, Literal, NamedTuple
 from uuid import UUID
 
 from openai import OpenAI
@@ -18,8 +19,10 @@ from investment_research.infrastructure.generation.openai import (
     OpenAIAnswerGenerator,
     OpenAIAnswerProviderContractError,
 )
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
+    CitableSourceUnit,
     CitableUnitCatalog,
     CitableUnitError,
     CitableUnitLimitDetails,
@@ -69,6 +72,15 @@ Prefer prose stating metric, period, basis and figures together. For table rows 
 labels from the same table, pdf and page. Never mix GAAP and non-GAAP or adjusted figures.
 Withhold ambiguous chart values. Cite both endpoints for changes. Only compute differences
 if asked and label them calculated.
+"""
+
+# Added only if the application marked a pair. The profile names it whenever pairs are possible.
+_TABLE_PAIR_INSTRUCTIONS = """\
+When a source has continued_table, its rows up to last_row_unit continue a table of an earlier
+source in the same pdf. The units from first_label_unit to last_label_unit hold the column labels.
+This is the only exception to the same-page rule. Use a label only if the number and order of the
+labels fit the row. Cite the row and all of these label units in every statement that uses one.
+Otherwise withhold the value. The labels supply no unit or scale for the row.
 """
 
 _CITABLE_ANSWER_INSTRUCTIONS = """\
@@ -251,17 +263,52 @@ def citable_answer_profile(
     model: ResearchModel,
     *,
     statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
+    table_pairs: bool = False,
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
     configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v28"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
+    suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""
     return AnswerGenerationProfile(
         generator_version=M1_5_CITABLE_ANSWER_GENERATOR_VERSION,
-        generation_config_version=configuration_version,
-        prompt_version=M1_5_CITABLE_ANSWER_PROMPT_VERSION,
+        generation_config_version=configuration_version + suffix,
+        prompt_version=M1_5_CITABLE_ANSWER_PROMPT_VERSION + suffix,
     )
+
+
+class _ContinuedTable(NamedTuple):
+    first_label_unit: str
+    last_label_unit: str
+    last_row_unit: str
+
+
+def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable]:
+    """Address the labels and rows of each pair whose passages both reached the model."""
+
+    alias_by_id = {identifier: alias for alias, identifier in _source_unit_aliases(catalog).items()}
+    by_block: dict[UUID, list[CitableSourceUnit]] = defaultdict(list)
+    for unit in catalog.units:
+        by_block[unit.key.structure_block_id].append(unit)
+    tables: dict[UUID, _ContinuedTable] = {}
+    for item in catalog.sources:
+        if (pair := item.table_pair) is None:
+            continue
+        labels = [
+            unit
+            for unit in by_block[pair.heading_block_id]
+            if unit.key.start_character < pair.label_end
+            and unit.key.end_character > pair.label_start
+        ]
+        rows = [
+            unit for unit in by_block[item.block.id] if unit.key.start_character < pair.rows_end
+        ]
+        if labels and rows:
+            tables[item.source.retrieval_candidate_id] = _ContinuedTable(
+                *(alias_by_id[unit.source_unit_id] for unit in (labels[0], labels[-1], rows[-1]))
+            )
+    return tables
 
 
 def _require_citable_input(generation_input: AnswerGenerationInput) -> CitableAnswerGenerationInput:
@@ -294,6 +341,10 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         instructions += self._history_instructions(generation_input)
         if any(source.page_number is not None for source in generation_input.sources):
             instructions += _PDF_INSTRUCTIONS
+        if isinstance(generation_input, CitableAnswerGenerationInput) and _continued_tables(
+            generation_input.catalog
+        ):
+            instructions += _TABLE_PAIR_INSTRUCTIONS
         if isinstance(generation_input, CitableAnswerGenerationInput) and any(
             item.transcript_contexts for item in generation_input.catalog.sources
         ):
@@ -346,6 +397,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         }
         sources: list[dict[str, object]] = []
         pdf_aliases: dict[UUID, str] = {}
+        tables = _continued_tables(scoped.catalog)
         for item in scoped.catalog.sources:
             units: list[dict[str, str]] = []
             located_units: list[tuple[str, int, int]] = []
@@ -380,6 +432,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                 source["text_source_author"] = item.text_source_author
             if item.table_unit_header is not None:
                 source["table_unit_header"] = item.table_unit_header
+            if (table := tables.get(item.source.retrieval_candidate_id)) is not None:
+                source["continued_table"] = table._asdict()
             turns = []
             for turn in item.transcript_contexts:
                 handles = [

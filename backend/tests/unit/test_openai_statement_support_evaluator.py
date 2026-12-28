@@ -46,8 +46,10 @@ from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LI
 from tests.unit.test_statement_support_context import (
     make_document_source_and_reference,
     make_source_and_reference,
+    make_table_pair,
     prepare,
     prepare_document,
+    prepare_table_pair,
 )
 
 STATEMENT = "A transformer shortage constrained new customer deployments."
@@ -277,6 +279,61 @@ def test_table_scale_is_serialized_with_its_unchanged_quote() -> None:
     (evidence,) = cast(list[dict[str, object]], payload["evidence"])
     assert evidence["exact_text"] == quote
     assert evidence["table_unit_header"] == "(in thousands)"
+
+
+@pytest.mark.parametrize("batched", [False, True])
+@pytest.mark.parametrize("cited", [False, True])
+def test_table_pair_rules_are_sent_only_for_a_marked_and_fully_cited_pair(
+    batched: bool, cited: bool
+) -> None:
+    request = prepare_table_pair(make_table_pair() if cited else make_table_pair(labels=()))
+    plain = prepare_document(*make_document_source_and_reference())
+    assert request is not None and plain is not None
+    reason = "The labels belong to another table."
+    response = (
+        openai_module._BatchSupportResponse(
+            judgments=tuple(
+                openai_module._BatchSupportDecision(
+                    statement_ordinal=ordinal, supported=False, reason=reason
+                )
+                for ordinal in (0, 1)
+            )
+        )
+        if batched
+        else openai_module._ExplainedSupportDecision(supported=False, reason=reason)
+    )
+    client = RecordingOpenAIClient(
+        responses=RecordingResponsesResource(
+            response=StubParsedResponse(model=ResearchModel.LUNA_6.value, output_parsed=response)
+        )
+    )
+    evaluator = OpenAIStatementSupportEvaluator(
+        client=cast(OpenAI, client),
+        model=ResearchModel.LUNA_6.value,
+        include_attribution_context=True,
+        include_document_attribution_context=True,
+        include_decision_reason=True,
+    )
+    if batched:
+        evaluator.evaluate_contextual_batch({0: plain, 1: request})
+    else:
+        evaluator.evaluate_contextual(request)
+
+    (call,) = client.responses.calls
+    payload = json.loads(cast(str, call["input"]))
+    row, *labels = (payload["statements"][1] if batched else payload)["evidence"]
+    instructions = cast(str, call["instructions"])
+    assert (openai_module._TABLE_PAIR_SUPPORT_CRITERIA in instructions) is cited
+    if cited:
+        assert row["continued_table"] == {
+            "label_structure_block_id": labels[0]["structure_block_id"],
+            "lines_between": "Halden Works Inc.\nPage 5\nOther income:",
+        }
+        assert "continued_table" not in labels[0]
+    else:
+        assert "continued_table" not in row
+        # Without a pair the recorded instructions stay byte for byte the same.
+        assert instructions.startswith(openai_module._document_attribution_instructions(True))
 
 
 def contextual_input() -> ContextualStatementSupportInput:

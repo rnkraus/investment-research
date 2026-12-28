@@ -15,8 +15,9 @@ from statistics import median
 from typing import Any, NamedTuple
 from unicodedata import normalize
 
+from investment_research.modules.processing.table_positions import Link, numbers, rows_of, value
 from scripts import compare_pdf_parsers as trial
-from scripts.pdf_ocr_trial import LOCAL, inside, numbers
+from scripts.pdf_ocr_trial import LOCAL, inside
 
 IMAGES = {
     "img2table": "investment-research-pdf-comparison:b2-img2table",
@@ -42,24 +43,10 @@ class Placed(NamedTuple):
     last_column: int
 
 
-class Link(NamedTuple):
-    value: str
-    row: str
-    column: str
-
-
 def key(text: str) -> str:
     """Compare labels without spaces, punctuation and case. A delta names a column."""
     text = normalize("NFKC", text).lower().replace("\u2206", "\u03b4")
     return re.sub(r"[^a-z0-9%\u03b4]", "", text)
-
-
-def value(text: str) -> str | None:
-    """Return the number of a cell that holds one number and nothing else."""
-    found = list(numbers([text]).elements())
-    if len(found) == 1 and not re.search(r"[^\W\d_]", text):
-        return found[0]
-    return None
 
 
 def place(tables: list[list[list[Any]]], lines: list[list[Any]]) -> list[list[Placed]]:
@@ -81,19 +68,6 @@ def place(tables: list[list[list[Any]]], lines: list[list[Any]]) -> list[list[Pl
             ]
         )
     return grids
-
-
-def rows_of(lines: list[list[Any]]) -> list[list[list[Any]]]:
-    """Group lines whose centers lie at about the same height."""
-    rows: list[list[list[Any]]] = []
-    limit = 0.5 * median([line[4] - line[2] for line in lines]) if lines else 0
-    for line in sorted(lines, key=lambda each: each[2] + each[4]):
-        middle = (line[2] + line[4]) / 2
-        if rows and middle - (rows[-1][0][2] + rows[-1][0][4]) / 2 < limit:
-            rows[-1].append(line)
-        else:
-            rows.append([line])
-    return rows
 
 
 def reading_order(lines: list[list[Any]]) -> list[list[Any]]:

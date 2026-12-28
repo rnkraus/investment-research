@@ -243,14 +243,14 @@ def test_a_hanging_page_ends_at_the_deadline(library: None) -> None:
 def test_child_limits_native_memory_and_rejects_a_wrong_size(
     library: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    limited = []
+    limited: list[int] = []
     sent: list[bytes] = []
-    monkeypatch.setattr(isolation, "_limit_native_memory", lambda: limited.append(True))
+    monkeypatch.setattr(isolation, "_limit_native_memory", limited.append)
     pipe = SimpleNamespace(send_bytes=sent.append, close=lambda: None)
     metadata = request(b"text", b"text").model_dump_json()
     isolation._view_in_child(pipe, b"texttext", metadata)  # type: ignore[arg-type]
     isolation._view_in_child(pipe, b"text", metadata)  # type: ignore[arg-type]
-    assert limited == [True, True]
+    assert limited == [isolation.NATIVE_CHILD_BYTES] * 2
     assert [message[:1] for message in sent] == [b"S", b"F"]
 
 

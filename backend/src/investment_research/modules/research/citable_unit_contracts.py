@@ -15,6 +15,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_chunking import MEMBERS
+from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
@@ -114,6 +115,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     html_tail: tuple[StructureBlock, ...] = Field(default=(), max_length=MEMBERS - 1, repr=False)
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    table_pair: PdfTablePair | None = Field(default=None, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
@@ -149,6 +151,13 @@ class CitableUnitSource(ImmutableCitableUnitContract):
             or (
                 self.table_unit_header is not None
                 and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            )
+            or (
+                self.table_pair is not None
+                and (
+                    self.html_tail
+                    or self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+                )
             )
         ):
             raise ValueError("selected source does not match its complete canonical block")

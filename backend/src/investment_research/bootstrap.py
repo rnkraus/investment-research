@@ -48,6 +48,7 @@ from investment_research.infrastructure.database.document_source_attribution imp
 from investment_research.infrastructure.database.embedding_cache import (
     PostgresDocumentEmbeddingCache,
 )
+from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.metadata import get_model_metadata
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
@@ -123,9 +124,14 @@ from investment_research.infrastructure.page_view_store import (
     open_page_view_redis,
 )
 from investment_research.infrastructure.parsing.client import HttpDocumentParser
+from investment_research.infrastructure.parsing.ocr_client import (
+    OCR_REQUEST_TIMEOUT_SECONDS,
+    HttpImageReader,
+)
 from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
     CeleryDocumentPurgeDispatcher,
+    CeleryImageTextDispatcher,
     CeleryPageViewDispatcher,
     create_celery_app,
 )
@@ -202,6 +208,8 @@ from investment_research.modules.processing.application import (
     ProcessingProfile,
 )
 from investment_research.modules.processing.contracts import ParserLimits
+from investment_research.modules.processing.image_reading import DocumentImageReader
+from investment_research.modules.processing.image_text_runs import ReadImageTextService
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.ports import DocumentParser, ProcessingDispatcher
 from investment_research.modules.processing.retry import ProcessingRecoveryService
@@ -452,6 +460,7 @@ class WorkerContainer:
     sec_executor: ExecuteSecFilingService | None = None
     sec_delivery: SecDeliverySignal | None = None
     render_page_view_service: RenderPageViewService | None = None
+    read_image_text_service: ReadImageTextService | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -800,6 +809,7 @@ def _assemble_api_container(
     m1_query_retrieval = providers.m1_query_retrieval
     generators = providers.generators
     evaluators = providers.evaluators
+    table_headings = citable_units_enabled and options.page_expansion and options.table_headings
     query_planner = None
     luna_reranker = None
     follow_up_rewriter = None
@@ -833,6 +843,7 @@ def _assemble_api_container(
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
         expand_page_context=citable_units_enabled and options.page_expansion,
         report_scope=options.report_scope,
+        table_headings=table_headings,
         tracer=operation_tracer,
     )
     answers = build_answer_services(
@@ -844,6 +855,7 @@ def _assemble_api_container(
         generators=generators,
         evaluators=evaluators,
         citable_units_enabled=citable_units_enabled,
+        table_pairs=table_headings,
     )
     open_original_service = OpenOriginalService(
         object_storage=object_storage.adapter,
@@ -1220,8 +1232,28 @@ def build_worker_container(
                 store=RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
                 max_pages=settings.max_pdf_pages,
             )
+        read_image_text_service = None
+        if settings.pdf_image_text:
+            if not isinstance(active_parser, HttpDocumentParser) or not settings.ocr_endpoint_url:
+                raise ValueError("PDF image text requires the isolated parser and OCR service")
+            image_text_queue = create_celery_app(settings)
+            resources.callback(image_text_queue.close)
+            read_image_text_service = ReadImageTextService(
+                identity_context_provider=identity_context_provider,
+                store=PostgresImageTextStore(database.session_factory),
+                originals=open_original_service,
+                reader=DocumentImageReader(
+                    source=active_parser,
+                    reader=HttpImageReader(
+                        settings.ocr_endpoint_url, timeout_seconds=OCR_REQUEST_TIMEOUT_SECONDS
+                    ),
+                    max_pdf_pages=settings.max_pdf_pages,
+                ),
+                dispatcher=CeleryImageTextDispatcher(image_text_queue),
+            )
         return WorkerContainer(
             render_page_view_service=render_page_view_service,
+            read_image_text_service=read_image_text_service,
             sec_executor=sec_executor,
             sec_delivery=sec_delivery,
             _resources=resources,

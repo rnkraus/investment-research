@@ -6,11 +6,13 @@ from time import monotonic
 from typing import BinaryIO
 from urllib.parse import urlsplit
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from investment_research.infrastructure.parsing.http_protocol import (
     MAX_PARSER_REQUEST_METADATA_BYTES,
     PARSER_HTTP_PATH,
+    PARSER_IMAGE_SURVEY_PATH,
+    PARSER_PAGE_IMAGE_PATH,
     PARSER_PAGE_VIEW_CONTENT_TYPE,
     PARSER_PAGE_VIEW_PATH,
     PARSER_REQUEST_CONTENT_TYPE,
@@ -35,6 +37,15 @@ from investment_research.modules.processing.contracts import (
     parser_response_v2_byte_limit,
 )
 from investment_research.modules.processing.domain import ConfigurationVersion
+from investment_research.modules.processing.page_images import (
+    MAX_PAGE_IMAGE_RESPONSE_BYTES,
+    MAX_SURVEY_RESPONSE_BYTES,
+    ImageSurvey,
+    ImageSurveyRequest,
+    PageImage,
+    PageImageRequest,
+    PageImageSide,
+)
 from investment_research.modules.processing.page_view import (
     MAX_PAGE_VIEW_RESPONSE_BYTES,
     PageView,
@@ -66,17 +77,7 @@ class HttpDocumentParser:
     def __post_init__(self) -> None:
         """Reject unsafe direct construction outside validated settings."""
 
-        endpoint = urlsplit(self.endpoint_url)
-        if (
-            endpoint.scheme != "http"
-            or endpoint.hostname is None
-            or endpoint.username is not None
-            or endpoint.password is not None
-            or endpoint.path not in {"", "/"}
-            or endpoint.query
-            or endpoint.fragment
-        ):
-            raise ValueError("parser endpoint must be one credential-free HTTP origin")
+        require_private_origin(self.endpoint_url)
         if self.timeout_seconds < 1:
             raise ValueError("parser timeout must be positive")
         if self.max_request_bytes < 1:
@@ -247,39 +248,60 @@ class HttpDocumentParser:
             )
         except ValidationError:
             raise ParserProtocolError("page request exceeds its protocol limits") from None
-        endpoint = urlsplit(self.endpoint_url)
-        if endpoint.hostname is None:
-            raise ParserProtocolError("parser endpoint has no host")
-        connection = HTTPConnection(
-            endpoint.hostname, endpoint.port or 80, timeout=self.timeout_seconds
+        view = self._ask_pdfium(
+            PARSER_PAGE_VIEW_PATH,
+            encoded + original,
+            request,
+            PageView,
+            MAX_PAGE_VIEW_RESPONSE_BYTES,
         )
-        try:
-            connection.request(
-                "POST",
-                PARSER_PAGE_VIEW_PATH,
-                body=encoded + original,
-                headers={
-                    "Accept": PARSER_RESPONSE_CONTENT_TYPE,
-                    "Content-Type": PARSER_PAGE_VIEW_CONTENT_TYPE,
-                    PARSER_REQUEST_METADATA_HEADER: request.model_dump_json(),
-                },
-            )
-            with connection.getresponse() as response:
-                body = self._read_response_body(response, MAX_PAGE_VIEW_RESPONSE_BYTES)
-                self._require_json_content_type(response)
-                if response.status != 200:
-                    self._raise_parser_failure(body, v2=True)
-        except (HTTPException, OSError) as error:
-            raise ParserTransportError("isolated parser transport failed") from error
-        finally:
-            connection.close()
-        try:
-            view = PageView.model_validate_json(body)
-        except ValidationError:
-            raise ParserProtocolError("parser response is invalid") from None
         if view.page_number != page_number:
             raise ParserProtocolError("parser response does not match the requested page")
         return view
+
+    def survey_images(self, content: BinaryIO, *, max_pages: int) -> ImageSurvey:
+        """Return the pages with images that hold no readable text."""
+
+        original = self._read_request_body(content)
+        try:
+            request = ImageSurveyRequest(max_pdf_pages=max_pages, original_bytes=len(original))
+        except ValidationError:
+            raise ParserProtocolError("image request exceeds its protocol limits") from None
+        survey = self._ask_pdfium(
+            PARSER_IMAGE_SURVEY_PATH, original, request, ImageSurvey, MAX_SURVEY_RESPONSE_BYTES
+        )
+        if survey.page_count > max_pages:
+            raise ParserProtocolError("parser response exceeds the requested document limits")
+        return survey
+
+    def render_page(
+        self, content: BinaryIO, *, page_number: int, longest_side: PageImageSide, max_pages: int
+    ) -> PageImage:
+        """Return one page as an image for the OCR service."""
+
+        original = self._read_request_body(content)
+        try:
+            request = PageImageRequest(
+                page_number=page_number,
+                longest_side=longest_side,
+                max_pdf_pages=max_pages,
+                original_bytes=len(original),
+            )
+        except ValidationError:
+            raise ParserProtocolError("image request exceeds its protocol limits") from None
+        image = self._ask_pdfium(
+            PARSER_PAGE_IMAGE_PATH, original, request, PageImage, MAX_PAGE_IMAGE_RESPONSE_BYTES
+        )
+        if (image.page_number, image.longest_side) != (page_number, longest_side):
+            raise ParserProtocolError("parser response does not match the requested page")
+        return image
+
+    def _ask_pdfium[T: BaseModel](
+        self, path: str, body: bytes, request: BaseModel, result: type[T], maximum_bytes: int
+    ) -> T:
+        return ask_service(
+            self.endpoint_url, self.timeout_seconds, path, body, request, result, maximum_bytes
+        )
 
     def _read_request_body(self, content: BinaryIO) -> bytes:
         """Read at most one configured request plus a single overflow byte."""
@@ -404,3 +426,60 @@ class HttpDocumentParser:
         if failure.code == "timeout":
             raise ParserTransportError("isolated parser exceeded its deadline")
         raise ParserProtocolError("isolated parser rejected the request")
+
+
+def require_private_origin(endpoint_url: str) -> None:
+    """Accept only one plain HTTP origin on a private network."""
+
+    endpoint = urlsplit(endpoint_url)
+    if (
+        endpoint.scheme != "http"
+        or endpoint.hostname is None
+        or endpoint.username is not None
+        or endpoint.password is not None
+        or endpoint.path not in {"", "/"}
+        or endpoint.query
+        or endpoint.fragment
+    ):
+        raise ValueError("parser endpoint must be one credential-free HTTP origin")
+
+
+def ask_service[T: BaseModel](
+    endpoint_url: str,
+    timeout_seconds: int,
+    path: str,
+    body: bytes,
+    request: BaseModel,
+    result: type[T],
+    maximum_bytes: int,
+) -> T:
+    """Send one binary request and validate the schema of the complete response."""
+
+    endpoint = urlsplit(endpoint_url)
+    if endpoint.hostname is None:
+        raise ParserProtocolError("parser endpoint has no host")
+    connection = HTTPConnection(endpoint.hostname, endpoint.port or 80, timeout=timeout_seconds)
+    try:
+        connection.request(
+            "POST",
+            path,
+            body=body,
+            headers={
+                "Accept": PARSER_RESPONSE_CONTENT_TYPE,
+                "Content-Type": PARSER_PAGE_VIEW_CONTENT_TYPE,
+                PARSER_REQUEST_METADATA_HEADER: request.model_dump_json(),
+            },
+        )
+        with connection.getresponse() as response:
+            answer = HttpDocumentParser._read_response_body(response, maximum_bytes)
+            HttpDocumentParser._require_json_content_type(response)
+            if response.status != 200:
+                HttpDocumentParser._raise_parser_failure(answer, v2=True)
+    except (HTTPException, OSError) as error:
+        raise ParserTransportError("isolated parser transport failed") from error
+    finally:
+        connection.close()
+    try:
+        return result.model_validate_json(answer)
+    except ValidationError:
+        raise ParserProtocolError("parser response is invalid") from None

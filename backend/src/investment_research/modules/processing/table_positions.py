@@ -1,16 +1,18 @@
 """Link the numbers of a page to row label and column heading by their positions.
 
 The rule needs words with boxes and, if available, the drawn horizontal lines. It has no
-company or document knowledge. A number without a safe label is counted and not linked.
+company or document knowledge. A number without a safe label is counted and not linked. It was
+measured in eval/visual-evidence.md. The offline checks import this module, so they test the
+production code.
 """
 
 import re
+from collections import Counter
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from itertools import pairwise
 from statistics import median
 from typing import Any, NamedTuple
-
-from scripts.pdf_table_trial import Link, rows_of, value
 
 # All distances are multiples of the median text height.
 WORD_GAP = 0.6
@@ -34,11 +36,55 @@ MAX_MARGIN_ROWS = 2
 SHARED = 0.5
 TOUCHED = 0.3
 
+NUMBER = re.compile(
+    r"(?P<open>\()?(?P<minus>(?<!\w)[-\u2010-\u2015\u2212])?[$\u20ac]?"
+    r"(?P<digits>\d+(?:[.,]\d+)*)(?:\s?(?P<percent>%))?(?P<close>\))?"
+)
 _AMOUNT = re.compile(r"[$\u20ac]?\(?[$\u20ac]?[-+\u2212]?[$\u20ac]?\d[\d.,]*\)?%?\)?")
 _YEAR = re.compile(r"(?:19|20)\d\d")
 # The rest of a date whose month stands on the line above.
 _DAY = re.compile(r"\d{1,2},(?:\s*(?:19|20)\d\d)?")
 _ADDRESS = re.compile(r"https?://|www\.")
+
+# Text followed by its left, top, right and bottom edge as fractions of the page.
+type Boxed = Sequence[Any]
+
+
+class Link(NamedTuple):
+    value: str
+    row: str
+    column: str
+
+
+def number_of(match: re.Match[str]) -> str:
+    """Keep sign, separators and percent, also after a space. Brackets mean a negative value."""
+    negative = match["minus"] or (match["open"] and match["close"])
+    return "-" * bool(negative) + match["digits"] + (match["percent"] or "")
+
+
+def numbers(texts: Iterable[str]) -> Counter[str]:
+    return Counter(number_of(match) for text in texts for match in NUMBER.finditer(text))
+
+
+def value(text: str) -> str | None:
+    """Return the number of a cell that holds one number and nothing else."""
+    found = list(numbers([text]).elements())
+    if len(found) == 1 and not re.search(r"[^\W\d_]", text):
+        return found[0]
+    return None
+
+
+def rows_of[T: Boxed](lines: Sequence[T]) -> list[list[T]]:
+    """Group lines whose centers lie at about the same height."""
+    rows: list[list[T]] = []
+    limit = 0.5 * median([line[4] - line[2] for line in lines]) if lines else 0
+    for line in sorted(lines, key=lambda each: each[2] + each[4]):
+        middle = (line[2] + line[4]) / 2
+        if rows and middle - (rows[-1][0][2] + rows[-1][0][4]) / 2 < limit:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return rows
 
 
 class Piece(NamedTuple):
@@ -112,7 +158,7 @@ def pieces_of(words: list[Piece]) -> list[Piece]:
     return [piece for piece in found if re.search(r"\w", piece.text)]
 
 
-def scaled(boxes: list[list[Any]], aspect: float, height: float) -> list[list[Any]]:
+def scaled(boxes: Iterable[Boxed], aspect: float, height: float) -> list[list[Any]]:
     """Convert page fractions, so that both directions use the text height as unit."""
     return [
         [
@@ -377,10 +423,24 @@ class Tail(NamedTuple):
     headings: list[str]
 
 
+class PlacedLink(NamedTuple):
+    """A linked number with its edges as fractions of the page."""
+
+    link: Link
+    left: float
+    top: float
+    right: float
+    bottom: float
+
+
 class PageTables(NamedTuple):
-    links: list[Link]
+    placed: list[PlacedLink]
     unclear: int
     tail: Tail | None
+
+    @property
+    def links(self) -> list[Link]:
+        return [each.link for each in self.placed]
 
 
 def margin_rows(rows: list[Row], start: float) -> int:
@@ -420,8 +480,8 @@ def continued(
 
 
 def read_page_tables(
-    words: list[list[Any]],
-    lines: list[list[float]],
+    words: Sequence[Boxed],
+    lines: Sequence[Sequence[float]],
     aspect: float,
     *,
     joined: bool = False,
@@ -438,13 +498,18 @@ def read_page_tables(
     units = [Piece(*word) for word in scaled(words, aspect, height)]
     drawn = whole_lines([Piece("", *line) for line in scaled(lines, aspect, height)])
     rows = []
-    for group in rows_of([list(unit) for unit in units]):
-        found = sorted((Piece(*each) for each in group), key=lambda piece: piece.left)
-        kept = [part for p in found for part in separate(p)] if joined else pieces_of(found)
+    for group in rows_of(units):
+        found = sorted(group, key=lambda piece: piece.left)
+        if joined:
+            # OCR may read a separate "$" as "S".
+            kept = [part for p in found if p.text.strip() != "S" for part in separate(p)]
+        else:
+            kept = pieces_of(found)
         if kept:
             rows.append(Row(kept))
-    links: list[Link] = []
+    placed: list[PlacedLink] = []
     unclear = 0
+    across_page = height / aspect
     tail = None
     for order, table in enumerate(tables := tables_of(rows)):
         first, last = table[0], table[-1]
@@ -474,7 +539,7 @@ def read_page_tables(
         if areas[0][0] < start:
             edge = max(edge, areas[0][0] - OUTSIDE)
         headings = headings_of(rows, first, areas, edge, drawn)
-        across = [[side * height / aspect for side in area] for area in areas]
+        across = [[side * across_page for side in area] for area in areas]
         if order == 0 and not any(headings):
             headings = continued(before, rows, table, across) or headings
         for number in table:
@@ -485,18 +550,30 @@ def read_page_tables(
                 if label is None or amount is None or not re.search(r"[^\W\d_]", label):
                     unclear += 1
                 else:
-                    links.append(Link(amount, label, headings[column]))
+                    placed.append(
+                        PlacedLink(
+                            Link(amount, label, headings[column]),
+                            piece.left * across_page,
+                            piece.top * height,
+                            piece.right * across_page,
+                            piece.bottom * height,
+                        )
+                    )
         if (
             order == len(tables) - 1
             and all(headings)
             and margin_rows(rows[last + 1 :], start) <= MAX_MARGIN_ROWS
         ):
             tail = Tail(across, headings)
-    return PageTables(links, unclear, tail)
+    return PageTables(placed, unclear, tail)
 
 
 def read_tables(
-    words: list[list[Any]], lines: list[list[float]], aspect: float, *, joined: bool = False
+    words: Sequence[Boxed],
+    lines: Sequence[Sequence[float]],
+    aspect: float,
+    *,
+    joined: bool = False,
 ) -> tuple[list[Link], int]:
     """Read one page without its previous page."""
     result = read_page_tables(words, lines, aspect, joined=joined)

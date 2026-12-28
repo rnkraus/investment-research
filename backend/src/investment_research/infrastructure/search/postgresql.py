@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
-from typing import cast
+from typing import Any, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -49,6 +49,10 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_CHUNK_LIMIT,
+    TABLE_PAIR_PAGES,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -92,6 +96,7 @@ from investment_research.modules.search.quarter_context import (
     QuarterReport,
 )
 from investment_research.modules.search.report_source_context import requested_citation_report
+from investment_research.modules.search.table_headings import EarlierPdfChunk
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_RADIUS, TextNeighbor
 
 type LexicalStatement = Select[
@@ -120,6 +125,31 @@ def _weighted_or_query_scope(
         yield
         # Rolling back the read-only savepoint restores the caller's prior planner setting.
         scope.rollback()
+
+
+def term_query(term: str) -> ColumnElement[str]:
+    """Let PostgreSQL quote one already stemmed word as a query."""
+    return func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY)
+
+
+def within_filters[Statement: Select[Any]](
+    statement: Statement, filters: RetrievalFilters
+) -> Statement:
+    """Limit documents and versions of a statement to the explicit filters of a search."""
+    statement = statement.where(*publication_date_predicates(filters))
+    if filters.document_ids:
+        statement = statement.where(DocumentRow.id.in_(filters.document_ids))
+    if filters.has_attribution:
+        statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
+    statement = statement.where(*document_selection_predicates(filters))
+    if filters.available_at_cutoff is not None:
+        statement = statement.where(
+            DocumentVersionRow.available_at.is_not(None),
+            DocumentVersionRow.available_at <= filters.available_at_cutoff,
+        )
+    if filters.captured_at_cutoff is not None:
+        statement = statement.where(DocumentVersionRow.captured_at <= filters.captured_at_cutoff)
+    return statement
 
 
 class PostgresLexicalSearch:
@@ -323,10 +353,7 @@ class PostgresLexicalSearch:
         if not 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT or len(set(terms)) != len(terms):
             raise ValueError("weighted OR requires bounded distinct lexemes")
 
-        # PostgreSQL serializes each already stemmed lexeme as one quoted tsquery operand.
-        operands = tuple(
-            func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY) for term in terms
-        )
+        operands = tuple(term_query(term) for term in terms)
         term_predicates = tuple(ChunkRow.search_vector.bool_op("@@")(term) for term in operands)
         context_predicates = tuple(ChunkRow.context_vector.bool_op("@@")(term) for term in operands)
         eligible = cls._eligible_chunks(context, query)
@@ -449,26 +476,9 @@ class PostgresLexicalSearch:
                     (ProcessingState.LEXICAL_READY, ProcessingState.SEARCHABLE)
                 ),
                 ProcessingRunRow.lexical_config_version == query.lexical_config_version,
-                *publication_date_predicates(query.filters),
             )
         )
-
-        if query.filters.document_ids:
-            statement = statement.where(DocumentRow.id.in_(query.filters.document_ids))
-        if query.filters.has_attribution:
-            statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
-        statement = statement.where(*document_selection_predicates(query.filters))
-        if query.filters.available_at_cutoff is not None:
-            statement = statement.where(
-                DocumentVersionRow.available_at.is_not(None),
-                DocumentVersionRow.available_at <= query.filters.available_at_cutoff,
-            )
-        if query.filters.captured_at_cutoff is not None:
-            statement = statement.where(
-                DocumentVersionRow.captured_at <= query.filters.captured_at_cutoff,
-            )
-
-        return statement
+        return within_filters(statement, query.filters)
 
     @staticmethod
     def _searchable_chunks(
@@ -595,6 +605,79 @@ class PostgresLexicalSearch:
                 anchor_id, _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0)
             )
             for chunk_id, document_id, version, block, kind, page, body, anchor_id in (
+                self._session.execute(statement).tuples()
+            )
+        )
+
+    def earlier_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> tuple[EarlierPdfChunk, ...]:
+        """Read the preceding chunks of the same chunk set from up to two pages before."""
+        if not anchors:
+            return ()
+        anchor = aliased(ChunkRow)
+        anchor_block = aliased(StructureBlockRow)
+        # Bound the lookup by anchor and ordinal before joining the eligibility tables.
+        earlier_keys = (
+            select(
+                anchor.id.label("anchor_id"),
+                (anchor.ordinal - ChunkRow.ordinal).label("distance"),
+                ChunkRow.id.label("chunk_id"),
+                anchor_block.page_number.label("page_number"),
+            )
+            .select_from(anchor)
+            .join(
+                anchor_block,
+                and_(
+                    anchor_block.workspace_id == anchor.workspace_id,
+                    anchor_block.id == anchor.structure_block_id,
+                    anchor_block.document_version_id == anchor.document_version_id,
+                    anchor_block.processing_run_id == anchor.processing_run_id,
+                    anchor_block.text == anchor.text,
+                ),
+            )
+            .join(
+                ChunkRow,
+                and_(
+                    ChunkRow.workspace_id == anchor.workspace_id,
+                    ChunkRow.chunk_set_id == anchor.chunk_set_id,
+                    ChunkRow.ordinal.between(
+                        anchor.ordinal - TABLE_PAIR_CHUNK_LIMIT, anchor.ordinal - 1
+                    ),
+                    ChunkRow.document_version_id == anchor.document_version_id,
+                    ChunkRow.processing_run_id == anchor.processing_run_id,
+                ),
+            )
+            .where(
+                anchor.workspace_id == context.workspace_id,
+                anchor.id.in_(anchors),
+                anchor_block.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+            )
+            .cte("earlier_pdf_chunk_keys")
+            .prefix_with("MATERIALIZED")
+        )
+        statement = (
+            self._searchable_chunks(context, query, index)
+            .join_from(ChunkRow, earlier_keys, ChunkRow.id == earlier_keys.c.chunk_id)
+            .where(
+                StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                StructureBlockRow.page_number.between(
+                    earlier_keys.c.page_number - TABLE_PAIR_PAGES, earlier_keys.c.page_number
+                ),
+            )
+            .add_columns(earlier_keys.c.anchor_id, earlier_keys.c.distance)
+        )
+        return tuple(
+            EarlierPdfChunk(
+                anchor_id,
+                distance,
+                _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0),
+            )
+            for chunk_id, document_id, version, block, kind, page, body, anchor_id, distance in (
                 self._session.execute(statement).tuples()
             )
         )

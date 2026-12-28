@@ -206,6 +206,59 @@ def test_document_context_reads_bounded_cover_only_from_the_candidate_processing
     assert result.structure_block_text == quote_block.text
 
 
+def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
+    integration_database_engine: Engine,
+) -> None:
+    source = make_research_source(label="Continued table")
+    labels = "Three Months Ended June 30,\n2031 2030\n"
+    texts = (f"Statements of Operations\n{labels}Gross sales 910 820", "Net other items (12) 35")
+    blocks = tuple(
+        block.model_copy(update={"text": text, "end_character": len(text)})
+        for block, text in zip(source.blocks, texts, strict=True)
+    )
+    source = replace(
+        source,
+        blocks=blocks,
+        chunks=tuple(
+            chunk.model_copy(update={"text": text})
+            for chunk, text in zip(source.chunks, texts, strict=True)
+        ),
+    )
+    retrieval = make_retrieval_result(source)
+    persist_research_source(integration_database_engine, source)
+    persist_retrieval_result(integration_database_engine, source, retrieval)
+    target = (source.context, retrieval.run.id, retrieval.candidates[1].id)
+    # Another processing output of the same version must never supply the labels.
+    decoy_run = source.processing_run.model_copy(update={"id": uuid4()})
+    decoy_text = texts[0].replace("June 30", "September 30")
+    decoy_block = blocks[1].model_copy(
+        update={
+            "id": uuid4(),
+            "processing_run_id": decoy_run.id,
+            "ordinal": 0,
+            "text": decoy_text,
+            "end_character": len(decoy_text),
+        }
+    )
+    session_factory = create_session_factory(integration_database_engine)
+    with session_factory.begin() as session:
+        SqlAlchemyProcessingRepository(session).add_run(source.context, decoy_run)
+        session.flush()
+        session.add(StructureBlockRow(**decoy_block.model_dump()))
+    with session_factory() as session:
+        plain = PostgresCanonicalEvidenceSourceReader(session).get_source(*target)
+        reader = PostgresCanonicalEvidenceSourceReader(session, include_table_pairs=True)
+        heading = reader.get_source(source.context, retrieval.run.id, retrieval.candidates[0].id)
+        row = reader.get_source(*target)
+
+    assert plain is not None and plain.table_pair is None
+    assert heading is not None and heading.table_pair is None
+    assert row is not None and row.table_pair is not None
+    assert row.table_pair.heading_block_id == blocks[0].id
+    assert texts[0][row.table_pair.label_start : row.table_pair.label_end] == labels
+    assert row.table_pair.rows_end == len(texts[1])
+
+
 @pytest.mark.parametrize("document_attribution", [False, True])
 def test_reader_hides_wrong_run_unknown_and_cross_workspace_candidates(
     integration_database_engine: Engine,

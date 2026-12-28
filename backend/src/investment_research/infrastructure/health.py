@@ -8,7 +8,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.infrastructure.logging import application_logger
 
-REQUIRED_DATABASE_REVISIONS = frozenset({"0045_chunk_search_context"})
+REQUIRED_DATABASE_REVISIONS = frozenset({"0046_image_text"})
 
 _logger = application_logger("health")
 

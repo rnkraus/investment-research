@@ -12,6 +12,7 @@ import pytest
 from celery import Celery  # type: ignore[import-untyped]
 from fastapi.testclient import TestClient
 from pinecone.grpc import GrpcIndex
+from pydantic import SecretStr
 from sqlalchemy import Engine
 
 from investment_research import answer_composition
@@ -28,6 +29,7 @@ from investment_research.infrastructure.database.outbox_unit_of_work import (
 )
 from investment_research.infrastructure.database.unit_of_work import (
     create_answer_validation_unit_of_work_factory,
+    create_citable_source_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
 from investment_research.infrastructure.evidence.openai import (
@@ -802,6 +804,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         factory.assert_called_once_with(
             container.session_factory,
             include_document_attribution=True,
+            include_table_pairs=False,
             include_sec_html=sec_mode == "local_html_chat",
         )
         services = container.answer_research_request_service.model_services
@@ -867,6 +870,76 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         fakes.dense_retriever,
     ):
         provider.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("options", "enabled"),
+    [
+        (ApiCompositionOptions(), False),
+        (ApiCompositionOptions(table_headings=True), True),
+        (ApiCompositionOptions(table_headings=True, page_expansion=False), False),
+    ],
+)
+def test_table_headings_switch_selection_marks_and_versions_together(
+    options: ApiCompositionOptions,
+    enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    answers = Mock(wraps=create_answer_validation_unit_of_work_factory)
+    sources = Mock(wraps=create_citable_source_unit_of_work_factory)
+    monkeypatch.setattr(
+        answer_composition, "create_answer_validation_unit_of_work_factory", answers
+    )
+    monkeypatch.setattr(answer_composition, "create_citable_source_unit_of_work_factory", sources)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=True), options=options
+    )
+    try:
+        selector = container.retrieve_research_service._context_selector
+        assert selector.table_headings is enabled
+        assert answers.call_args.kwargs["include_table_pairs"] is enabled
+        assert sources.call_args.kwargs["include_table_pairs"] is enabled
+        services = container.answer_research_request_service.model_services
+        assert services is not None
+        for service in services.values():
+            assert service._statement_support_accounting is not None
+            versions = (
+                service._generation_profile.generation_config_version,
+                service._generation_profile.prompt_version,
+                service._validation_profile.validation_config_version,
+                service._statement_support_accounting.configuration_version,
+            )
+            assert {version.endswith("-table-pairs-v1") for version in versions} == {enabled}
+    finally:
+        container.close()
+
+
+def test_table_headings_stay_off_without_citable_units(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=False)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=False),
+        options=ApiCompositionOptions(table_headings=True),
+    )
+    try:
+        assert not container.retrieve_research_service._context_selector.table_headings
+    finally:
+        container.close()
+    with pytest.raises(ValueError, match="citable source units"):
+        answer_composition.build_answer_services(
+            settings=Mock(),
+            session_factory=Mock(),
+            company_reader=Mock(),
+            operation_tracer=Mock(),
+            provider_operation_executor=Mock(),
+            generators={},
+            evaluators={},
+            citable_units_enabled=False,
+            table_pairs=True,
+        )
 
 
 @pytest.mark.parametrize("citable_units", [False, True])
@@ -1614,3 +1687,23 @@ def test_page_views_are_wired_only_when_enabled(
         finally:
             worker.close()
         assert opened.call_count == (2 if enabled else 0)
+
+
+def test_image_text_is_wired_only_when_enabled(tmp_path: Path, worker_grpc_index: Mock) -> None:
+    base = make_worker_settings(tmp_path / "objects").model_copy(
+        update={"redis_url": SecretStr(LOCAL_REDIS_URL)}
+    )
+    for enabled in (False, True):
+        worker = build_worker_container(
+            base.model_copy(
+                update={"pdf_image_text": enabled, "ocr_endpoint_url": "http://127.0.0.1:8200"}
+            )
+        )
+        try:
+            service = worker.read_image_text_service
+            assert (service is not None) is enabled
+            if service is not None:
+                assert service.originals is worker.open_original_service
+                assert service.reader.max_pdf_pages == base.max_pdf_pages
+        finally:
+            worker.close()

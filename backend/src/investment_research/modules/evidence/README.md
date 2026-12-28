@@ -173,6 +173,15 @@ accepted decision to canonical statements, exact spans, supporting relationships
 validation records in one unit of work. Insufficient and rejected outcomes persist their terminal
 answer and validation findings without creating usable statements or citations.
 
+## Tables that continue from an earlier page
+
+With the inactive option `table_headings`, the canonical source reader looks for the column labels
+of a PDF row in the original blocks of the same processing run. It stores their position as a
+`PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
+the complete labels. It then names the block with the labels and adds the text lines in
+between, up to 1,500 characters. The pair is a mark for the check and never evidence. See step 3 of
+[ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md).
+
 ## Citation resolution
 
 ```mermaid

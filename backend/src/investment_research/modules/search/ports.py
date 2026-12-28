@@ -24,6 +24,7 @@ from investment_research.modules.search.contracts import (
 from investment_research.modules.search.domain import FocusVersion, RetrievalCandidate, RetrievalRun
 from investment_research.modules.search.page_context import PdfNeighbor
 from investment_research.modules.search.quarter_context import QuarterPassage, QuarterReport
+from investment_research.modules.search.table_headings import EarlierPdfChunk
 from investment_research.modules.search.text_neighbors import TextNeighbor
 
 
@@ -88,6 +89,15 @@ class LexicalSearch(Protocol):
         anchors: Sequence[UUID],
     ) -> Sequence[PdfNeighbor]:
         """Read immediate eligible neighbors on the same physical PDF page."""
+
+    def earlier_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> Sequence[EarlierPdfChunk]:
+        """Read the eligible chunks before each anchor that could hold its table heading."""
 
     def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
