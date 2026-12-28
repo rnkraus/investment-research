@@ -343,6 +343,8 @@ evidence span.
 - Store a versioned PostgreSQL `tsvector`, index it with GIN, and rank candidates with `ts_rank_cd` as the low-operations lexical baseline.
 - Local source-ID research with RRF uses Weighted OR by default. It admits partial matches
   and scores distinct terms by their inverse document frequency in the eligible chunk scope.
+  A term that stands only in the added search words of a chunk counts half. No active
+  profile adds such words yet. See [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md).
   In provider-backed **Ask the archive**, users can select Simple OR for partial matches
   scored with PostgreSQL cover density, or Websearch for PostgreSQL web-style query syntax.
   Both OR modes preserve explicit full-text syntax through Websearch. Weighted OR also falls

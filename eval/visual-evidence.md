@@ -1997,8 +1997,8 @@ page before. It needs separate approval.
 
 ##### Answer test with and without the pages before
 
-Prepared on 2026-12-28, **not run**. No model was called. The question is whether Luna assigns a
-number to the right period from plain text, and whether the pages before close the gap.
+Rules and goals were set on 2026-12-28 before any model call. The question is whether Luna
+assigns a number to the right period from plain text, and whether the pages before close the gap.
 
 `pdf_table_answer_trial.py` uses the answer adapter, prompt, source units and model
 (`gpt-6-luna`) of the application. It gives the page text directly, so retrieval cannot
@@ -2079,6 +2079,110 @@ Frozen before the run (SHA-256, first twelve digits):
 | --- | --- |
 | `pdf_table_answer_trial.py` | `61b4a4506e51` |
 | `questions.json` | `a7d5320d2daf` |
+
+##### Answer test result
+
+The owner ran the test once on 2026-12-28 with the frozen files, whose checksums still match.
+All 60 calls succeeded, with 218,187 input and 10,870 output tokens for 0.027 USD. **All three
+goals are met.**
+
+| Group | `page`, as today | `earlier`, with up to two pages before |
+| --- | --- | --- |
+| Heading on an earlier page | 3 right, 12 withheld | 15 right |
+| Heading on the page itself | 10 right | 10 right |
+| Rows with empty cells | 4 right, 1 wrong | 5 right |
+| All | 17 right, 12 withheld, 1 wrong | 30 right |
+
+All 60 answers were read afterwards. The automatic count is correct.
+
+- **No wrong period in any answer.** Luna reads the columns from plain text, also with empty
+  cells. Without the heading it says so and withholds the value.
+- **The wrong answer** took the right quarter but the wrong row on SK hynix: basic shares
+  outstanding (696) instead of basic earnings per share (21,852). Both rows are called "Basic" in
+  the text, and pypdf puts their group names behind them. The pages before say nothing about
+  either, so the right answer in `earlier` may be chance.
+- **Three right answers without the heading** are not safe. Sandisk and Lumentum mention both
+  dates in another line of the page. For NVIDIA, Luna left the period out of its answer.
+- **Distance:** the heading is one page back in 13 of the 15 tables, and two pages back in 2
+  (Broadcom, Lumentum).
+- **Citations:** 11 of the 15 right answers cite the page with the heading, 4 do not.
+
+0 wrong answers of 30 still allow a true error rate of about 12% (95% interval).
+
+**What the test does not show.** Two points were checked afterwards in the code and with the
+page texts, without a model:
+
+1. The evidence check has the rule "require the same table, document version and page for each
+   row and its column labels" (`infrastructure/evidence/openai.py`). By this rule it has to
+   reject answers whose heading stands on an earlier page. More context alone would therefore
+   not reach the user. The answer prompt has a similar rule.
+2. The test gives whole pages, but the application gives chunks. The table shows where the date
+   of the heading stands for the 1,140 possible values with a heading on their own page:
+
+   | Chunk rule, applied to the pypdf text | Same chunk as the row | Other chunk above | Not found |
+   | --- | ---: | ---: | ---: |
+   | Today: split at blank lines | 881 (77%) | 238 (21%) | 21 |
+   | PDFium profile: joined up to 3,000 characters | 1,115 (98%) | 4 | 21 |
+
+   With the PDFium profile, 51 of the 56 pages are a single chunk, today 22.
+
+By the rule set in advance, the heading of the page before is proposed as part of the context,
+with an ADR. Recommended order:
+
+1. Activate PDFium first. Its larger chunks already close most of the gap within a page.
+2. Decide in the ADR how the page before is added, and how the answer prompt and the evidence
+   check accept a table that continues over consecutive pages. The check must still reject a
+   heading of another table.
+3. Test the complete path with new questions, including wrong headings that must be rejected.
+
+A tool such as Docling is not needed for these text tables.
+
+##### Finding table rows
+
+The answer test starts with the right page. This check asks whether keyword search finds the
+row at all. The [search trial](../backend/scripts/pdf_table_search_trial.py) repeats Weighted OR
+and the supplement for a named report on 115 local PDFs with 1,887 pages. It needs no model and
+costs nothing:
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_table_search_trial
+```
+
+- **Table questions:** 1,419 values of the hand-read tables, for example "What was Dell's
+  <row label> for the three months ended July 31, 2026?". They name the company and not
+  the report. A hit must hold the complete row. Each page counts once.
+- **Reviewed questions:** the 282 answerable questions of earlier evaluations whose sources are
+  local and whose passages are in the text. They ask about prose and figures in free wording.
+  All passages of a question must be found.
+
+Each cell shows the share found among the first 8 and the first 20 hits. The answer model gets
+at most 8 chunks. The last column compares the first 8 hits with the text alone.
+
+| Blocks and searched words | Heading on the page (46 pages) | Heading on an earlier page (16 pages) | Reviewed (282) | Gained, lost |
+| --- | ---: | ---: | ---: | ---: |
+| Today: text | 59% / 66% | 29% / 45% | 69% / 79% | |
+| Today: title and heading, half weight | 70% / 78% | 42% / 61% | 74% / 86% | 18, 5 |
+| 3,000 characters: text | 87% / 92% | 80% / 86% | 74% / 87% | |
+| 3,000 characters: title and heading, full weight | 95% / 96% | 85% / 95% | 78% / 88% | 25, 15 |
+| 3,000 characters: title, half weight | 95% / 95% | 79% / 86% | 80% / 90% | 22, 5 |
+| **3,000 characters: title and heading, half weight** | **95% / 95%** | **84% / 88%** | **80% / 90%** | **22, 5** |
+
+- **The block size matters most.** It alone moves tables from 59% to 87% and from 29% to 80%.
+- **The title helps next**, and also for other questions. It tells reports of the same company
+  apart.
+- **Half weight** keeps the gain among the first 8 hits and loses 5 instead of 15 reviewed
+  questions. Among the first 20, full weight finds more continued tables (95% instead of 88%).
+  The weights 0.25, 0.5 and 1 were tried on these questions, so new questions must confirm it.
+- **The heading** helps only tables that continue from an earlier page, and only by a few points
+  on 16 pages. An earlier draft added the last heading to every chunk, also to prose. It found
+  fewer reviewed questions and was dropped.
+
+**Limits.** The table questions use the exact row labels, so free wording may do worse. SQLite
+stems words much like PostgreSQL, but not identically. Vector search and reranking are missing.
+The 3,000-character blocks were applied to pypdf text, because the PDFium package is not
+yet a dependency of the application. The rows were read by Claude, and no person has checked them.
+
+[ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md) proposes the last variant.
 
 ## Separate real-document checks
 

@@ -174,7 +174,7 @@ retains these filters for follow-ups and evidence checks.
 | `ProcessingStage` | Independently retryable step within a run | Stage type, attempt, state, input/output references |
 | `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional geometry |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |
-| `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal |
+| `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal, optional [added search words](adr/0030-finding-and-citing-pdf-tables.md) that are never source text or evidence |
 | `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
 | [Document embedding cache](adr/0026-document-embedding-cache.md) | Optional rebuildable vector owned by one document version | Workspace, version, input and profile digest, checked vector payload |
