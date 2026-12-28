@@ -39,6 +39,13 @@ def test_numbers_keep_sign_separator_and_percent() -> None:
     }
 
 
+def test_a_space_before_percent_does_not_change_the_number() -> None:
+    texts = ["15.0 %", "0.1\u00a0%", "(2.5 %)", "7.5 8.8 %", "% 3"]
+    assert trial.numbers(texts) == {"15.0%": 1, "0.1%": 1, "-2.5%": 1, "7.5": 1, "8.8%": 1, "3": 1}
+    assert trial.numbers(["15.0 %"]) == trial.numbers(["15.0%"])
+    assert trial.numbers(["15.0 %"]) != trial.numbers(["15.0"])
+
+
 def test_a_lost_sign_or_point_is_missing_and_wrong() -> None:
     result = trial.score(page("(67,227) 8.4"), answer(("67,227", 0.1), ("84", 0.2)))
     assert (result["numbers"], result["found"]) == (2, 0)

@@ -32,7 +32,7 @@ MAX_SPLIT_GAP = 0.1
 LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
 _NUMBER = re.compile(
     r"(?P<open>\()?(?P<minus>(?<!\w)[-\u2010-\u2015\u2212])?[$\u20ac]?"
-    r"(?P<digits>\d+(?:[.,]\d+)*)(?P<percent>%)?(?P<close>\))?"
+    r"(?P<digits>\d+(?:[.,]\d+)*)(?:\s?(?P<percent>%))?(?P<close>\))?"
 )
 
 
@@ -47,7 +47,7 @@ class Page(NamedTuple):
 
 
 def numbers(texts: list[str]) -> Counter[str]:
-    """Keep sign, separators and percent. Accounting brackets mean a negative value."""
+    """Keep sign, separators and percent, also after a space. Brackets mean a negative value."""
     found: Counter[str] = Counter()
     for text in texts:
         for match in _NUMBER.finditer(text):
