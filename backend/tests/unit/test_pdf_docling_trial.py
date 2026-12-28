@@ -12,6 +12,7 @@ import pytest
 from scripts import pdf_docling_probe as probe
 from scripts import pdf_docling_trial as trial
 from scripts import pdf_text_table_trial as text_trial
+from scripts.pdf_docling_tables import Reading
 from scripts.pdf_table_trial import Link
 
 
@@ -53,9 +54,11 @@ PAGE: dict[str, Any] = {"file": "a.pdf", "page": 4, "tables": [REFERENCE]}
 
 
 def answer(cells: list[dict[str, Any]], number: int = 4) -> dict[str, Any]:
-    table = {"data": {"table_cells": cells}, "prov": [{"page_no": number}]}
+    box = {"l": 0, "t": 0, "r": 600, "b": 800, "coord_origin": "TOPLEFT"}
+    table = {"data": {"table_cells": cells}, "prov": [{"page_no": number, "bbox": box}]}
+    size = {"size": {"width": 600, "height": 800}}
     return {
-        "document": {"tables": [table]},
+        "document": {"pages": {str(number): size}, "tables": [table]},
         "html": {},
         "seconds": {"load": 2.0, "convert": 1.5},
         "peak_mib": 900,
@@ -112,12 +115,58 @@ def test_a_failed_page_is_not_stored_and_the_next_start_tries_it_again(
         return answer(TABLE)
 
     monkeypatch.setattr(trial, "convert", convert)
-    answers, failed = trial.collect("image", store, pages)
+    monkeypatch.setattr(trial, "ready_image", lambda: "image")
+    answers, failed = trial.collect(store, pages)
     assert (list(answers), failed) == (["a.pdf page 2"], ["a.pdf page 1: CalledProcessError 1"])
     assert store.stat().st_mode & 0o777 == 0o600
-    answers, failed = trial.collect("image", store, pages)
+    answers, failed = trial.collect(store, pages)
     assert (len(answers), failed, asked) == (2, [], [1, 2, 1])
     assert json.loads(store.read_bytes()) == answers
+    # With all answers stored, scoring must work without Docker.
+    monkeypatch.setattr(trial, "ready_image", lambda: pytest.fail("Docker is not needed"))
+    assert trial.collect(store, pages) == (answers, [])
+
+
+def test_checked_numbers_are_counted_by_whether_the_doubt_was_justified() -> None:
+    now, before = REFERENCE["columns"]
+    tables = [REFERENCE | {"rows": [*REFERENCE["rows"], ["", "30", ""]]}]
+    readings = [
+        Reading(Link("10", "Revenue", before), ""),
+        Reading(Link("20", "Revenue", before), ""),
+        Reading(Link("-3", "Costs", now), "no heading"),
+        Reading(Link("30", "", ""), "no clear label"),
+    ]
+    result = trial.score_checked(tables, readings)
+    assert {name: result[name] for name in trial.CHECKED} == {
+        "values": 4,
+        "unlabeled": 1,
+        "safe_right": 1,
+        "safe_wrong": 1,
+        "doubtful_right": 1,
+        "doubtful_wrong": 1,
+        # Only 4 is missing. 10 was found, but in the wrong column.
+        "missing": 1,
+    }
+    assert result["undetected"] == [Link("10", "Revenue", before)]
+    shown = trial.summary_checked({"a": result, "b": result})
+    assert (shown["safe_wrong"], shown["pages_with_doubt"]) == (2, 2)
+    assert shown["problems"]["no heading"] == {"right": 2, "wrong": 0, "pages": 2}
+    assert "Revenue" not in json.dumps(shown)
+
+
+def test_words_of_earlier_pages_get_their_page_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    def page(word: str) -> dict[str, Any]:
+        return {"words": [[word, 0, 0, 1, 1]]}
+
+    monkeypatch.setattr(text_trial, "read_sample", lambda sample, pages: [page("now")])
+    earlier = [[page("two before"), page("one before")]]
+    monkeypatch.setattr(text_trial, "read_earlier", lambda sample, pages: earlier)
+    found = trial.words_of("new", [PAGE])[0]
+    assert {n: words[0][0] for n, words in found.items()} == {
+        2: "two before",
+        3: "one before",
+        4: "now",
+    }
 
 
 def test_docling_runs_without_network_and_gets_the_pages_before(

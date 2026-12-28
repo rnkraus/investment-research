@@ -9,13 +9,23 @@ import json
 import subprocess
 import sys
 from collections import Counter
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 from scripts import compare_pdf_parsers
 from scripts import pdf_text_table_trial as text_trial
+from scripts.pdf_docling_tables import (
+    Reading,
+    marked_rows,
+    placed,
+    read_page,
+    split_grid,
+    tables_on,
+    without_note,
+)
 from scripts.pdf_ocr_trial import LOCAL, numbers
-from scripts.pdf_table_trial import Link, Placed, links
+from scripts.pdf_table_trial import Link, closest, links
 
 IMAGE = "docling-local:2.159.1"
 MODELS = "/opt/app-root/src/.cache/docling/models"
@@ -24,6 +34,15 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "fixtures" / "p3_1b" / "quarterl
 # The probe stops itself earlier, because a killed client would leave the container running.
 TIMEOUT = 600
 MAX_OUTPUT = 64 * 1024**2
+CHECKED = (
+    "values",
+    "unlabeled",
+    "safe_right",
+    "safe_wrong",
+    "doubtful_right",
+    "doubtful_wrong",
+    "missing",
+)
 
 
 def name_of(page: dict[str, Any]) -> str:
@@ -93,6 +112,17 @@ def self_check(image: str) -> None:
         raise ValueError("the synthetic page has no text")
 
 
+@cache
+def ready_image() -> str:
+    """Find the image and try it once. Stored answers need neither the image nor Docker."""
+    try:
+        image = compare_pdf_parsers.image_id(IMAGE)
+    except subprocess.CalledProcessError:
+        sys.exit(f"Image {IMAGE} not found. Is Docker running? See eval/visual-evidence.md.")
+    self_check(image)
+    return image
+
+
 def convert(image: str, page: dict[str, Any]) -> dict[str, Any]:
     """Convert the page and those before it, where a continued table has its heading."""
     first = max(1, page["page"] - text_trial.EARLIER_PAGES)
@@ -100,13 +130,12 @@ def convert(image: str, page: dict[str, Any]) -> dict[str, Any]:
     return contained(image, data, first, page["page"])
 
 
-def collect(
-    image: str, store: Path, pages: list[dict[str, Any]]
-) -> tuple[dict[str, Any], list[str]]:
+def collect(store: Path, pages: list[dict[str, Any]]) -> tuple[dict[str, Any], list[str]]:
     """Keep each answer at once. Another start only converts the pages without one."""
     answers = json.loads(store.read_bytes()) if store.exists() else {}
     failed = []
     missing = [page for page in pages if name_of(page) not in answers]
+    image = ready_image() if missing else ""
     for number, page in enumerate(missing, 1):
         name = name_of(page)
         try:
@@ -120,55 +149,12 @@ def collect(
     return answers, failed
 
 
-def tables_on(document: dict[str, Any], number: int) -> list[list[dict[str, Any]]]:
-    return [
-        table["data"]["table_cells"]
-        for table in document["tables"]
-        if any(place["page_no"] == number for place in table["prov"])
-    ]
-
-
-def placed(cell: dict[str, Any]) -> Placed:
-    """Docling excludes the last row and column of a cell, the shared grid includes them."""
-    return Placed(
-        cell["text"],
-        cell["start_row_offset_idx"],
-        cell["end_row_offset_idx"] - 1,
-        cell["start_col_offset_idx"],
-        cell["end_col_offset_idx"] - 1,
-    )
-
-
-def with_own_headings(cells: list[dict[str, Any]]) -> list[Placed]:
-    """Take only the rows as headings that Docling marked as such."""
-    marked = {
-        row
-        for cell in cells
-        if cell["column_header"]
-        for row in range(cell["start_row_offset_idx"], cell["end_row_offset_idx"])
-    }
-    grid = [placed(cell) for cell in cells]
-    body = text_trial.with_label_column([cell for cell in grid if cell.first_row not in marked])
-    labeled = {
-        row
-        for cell in body
-        if cell.first_column == 0
-        for row in range(cell.first_row, cell.last_row + 1)
-    }
-    # Text in the first column would turn a heading row into a row with a label.
-    headings = [
-        cell._replace(first_column=max(1, cell.first_column))
-        for cell in grid
-        if cell.first_row in marked and cell.last_column > 0
-    ]
-    return headings + [cell for cell in body if cell.first_row in labeled]
-
-
 def read_own_headings(tables: list[list[dict[str, Any]]]) -> tuple[list[Link], int]:
     found: list[Link] = []
     unclear = 0
     for cells in tables:
-        linked, incomplete = links(with_own_headings(cells), strict=False)
+        headings, body = split_grid(cells, marked_rows(cells))
+        linked, incomplete = links(headings + body, strict=False)
         found += linked
         unclear += incomplete
     return found, unclear
@@ -182,7 +168,9 @@ def evaluate(pages: list[dict[str, Any]], answers: dict[str, Any]) -> dict[str, 
         if name not in answers:
             continue
         answer = answers[name]
-        tables = tables_on(answer["document"], page["page"])
+        tables = [
+            table["data"]["table_cells"] for table in tables_on(answer["document"], page["page"])
+        ]
         in_cells = numbers([cell["text"] for cells in tables for cell in cells])
         known = Counter(each.value for each in text_trial.expected(page["tables"]) if each.row)
         extra = {"in_cells": (known & in_cells).total(), "seconds": answer["seconds"]["convert"]}
@@ -197,6 +185,98 @@ def evaluate(pages: list[dict[str, Any]], answers: dict[str, Any]) -> dict[str, 
     return result
 
 
+def words_of(sample: str, pages: list[dict[str, Any]]) -> list[dict[int, Any]]:
+    """Return the words of each page and of those before it, as PDFium reads them."""
+    found = []
+    now, earlier = text_trial.read_sample(sample, pages), text_trial.read_earlier(sample, pages)
+    for page, answer, previous in zip(pages, now, earlier, strict=True):
+        numbers_before = [each["page"] for each in text_trial.pages_before(page)]
+        words = {n: each["words"] for n, each in zip(numbers_before, previous, strict=True)}
+        found.append(words | {page["page"]: answer["words"]})
+    return found
+
+
+def score_checked(tables: list[dict[str, Any]], readings: list[Reading]) -> dict[str, Any]:
+    """Count whether the checks separate right and wrong numbers.
+
+    A number without a clear label is always wrong here, because nothing says what it means.
+    """
+    numbers_on_page = text_trial.expected(tables)
+    truth = [each for each in numbers_on_page if each.row]
+    rows = {each.row for each in truth}
+    columns = {name for each in truth for name in each.columns if name}
+    counts = dict.fromkeys(CHECKED, 0) | {
+        "values": len(truth),
+        "unlabeled": len(numbers_on_page) - len(truth),
+    }
+    problems: dict[str, dict[str, int]] = {}
+    undetected, wrong = [], Counter[str]()
+    # The same number may stand twice on a page, so the safe reading has the first choice.
+    for reading in sorted(readings, key=lambda each: bool(each.problem)):
+        link = reading.link
+        row = text_trial.recognized(link.row, rows)
+        column = closest(link.column, columns, text_trial.MIN_LIKENESS) if link.column else ""
+        match = next(
+            (each for each in truth if each[:2] == (link.value, row) and column in each.columns),
+            None,
+        )
+        outcome = "right" if match else "wrong"
+        counts[f"{'doubtful' if reading.problem else 'safe'}_{outcome}"] += 1
+        if reading.problem:
+            problems.setdefault(reading.problem, {"right": 0, "wrong": 0})[outcome] += 1
+        if match:
+            truth.remove(match)
+        else:
+            wrong[link.value] += 1
+            undetected += [link] * (not reading.problem)
+    counts["missing"] = (Counter(each.value for each in truth) - wrong).total()
+    return counts | {"problems": problems, "undetected": undetected}
+
+
+def evaluate_checked(
+    pages: list[dict[str, Any]],
+    answers: dict[str, Any],
+    words: list[dict[int, Any]],
+    known: dict[str, list[Any]],
+) -> dict[str, Any]:
+    """Score the corrected reading, where a continued table takes its earlier heading."""
+    result = {}
+    for page, found in zip(pages, words, strict=True):
+        name = name_of(page)
+        if name not in answers:
+            continue
+        tables = [
+            table
+            | {
+                "columns": [
+                    [without_note(each) for each in ([names] if isinstance(names, str) else names)]
+                    for names in table["columns"]
+                ]
+            }
+            for table in text_trial.with_headings(page, known)
+        ]
+        readings = read_page(answers[name]["document"], page["page"], found)
+        result[name] = score_checked(tables, readings)
+    return result
+
+
+def summary_checked(result: dict[str, Any]) -> dict[str, Any]:
+    """Count without repeating document content."""
+    shown: dict[str, Any] = {name: sum(row[name] for row in result.values()) for name in CHECKED}
+    reasons = sorted({reason for row in result.values() for reason in row["problems"]})
+    shown["pages_with_doubt"] = sum(bool(row["problems"]) for row in result.values())
+    shown["problems"] = {
+        reason: {
+            "right": sum(each["right"] for each in found),
+            "wrong": sum(each["wrong"] for each in found),
+            "pages": len(found),
+        }
+        for reason in reasons
+        if (found := [r["problems"][reason] for r in result.values() if reason in r["problems"]])
+    }
+    return shown
+
+
 def summary(result: dict[str, dict[str, Any]]) -> dict[str, Any]:
     """Count without repeating document content."""
     shown = {}
@@ -207,20 +287,18 @@ def summary(result: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
 
 def main() -> None:
-    try:
-        image = compare_pdf_parsers.image_id(IMAGE)
-    except subprocess.CalledProcessError:
-        sys.exit(f"Image {IMAGE} not found. Is Docker running? See eval/visual-evidence.md.")
-    self_check(image)
     shown: dict[str, Any] = {}
     failed: list[str] = []
     used: list[dict[str, Any]] = []
+    known = json.loads((LOCAL / text_trial.HEADINGS).read_bytes())["columns"]
     for sample, reference in text_trial.FILES.items():
         pages = json.loads((LOCAL / reference).read_bytes())["pages"]
-        answers, errors = collect(image, LOCAL / f"pdf-docling-{sample}.json", pages)
+        answers, errors = collect(LOCAL / f"pdf-docling-{sample}.json", pages)
         result = evaluate(pages, answers)
-        save(LOCAL / f"pdf-docling-result-{sample}.json", result)
+        checked = evaluate_checked(pages, answers, words_of(sample, pages), known)
+        save(LOCAL / f"pdf-docling-result-{sample}.json", result | {"checked": checked})
         shown[sample] = {"pages": len(pages)} | summary(result)
+        shown[sample]["checked"] = summary_checked(checked)
         failed += errors
         used += answers.values()
     cost = {

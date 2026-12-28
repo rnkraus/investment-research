@@ -1819,6 +1819,64 @@ headings names another year. This was adjusted on these pages, so it needs a tes
 Docling reads headings on the page clearly better than the position rule and rows about
 equally well. It goes on to the comparison with the answer model.
 
+##### Docling with correction and check
+
+Decision of the owner on 2026-12-28: Docling reads all tables locally. A paid model may only
+read pages where that fails, and only from public documents. This replaces the plan above to
+give the model every page as an image. It needs a check that notices when Docling is wrong.
+
+`backend/scripts/pdf_docling_tables.py` reads Docling's stored cells in two steps:
+
+1. **Correction:** A marked row with a label and an amount counts as data. A table without
+   headings takes those of the table directly before it, on the same page or the page before,
+   if the number of columns and their right edges match.
+2. **Check:** Each number is safe or gets one reason for doubt. The module never repairs a
+   number, label or heading, and it reports numbers that it cannot place.
+
+| Checked | A number is doubtful if |
+| --- | --- |
+| Heading | it is missing, is not a complete period or change, or stands above two columns |
+| Label | it is missing, has unreadable letters or words that are not in PDFium's text of the page |
+| Place | the label, row, heading or column of another number is closer on the page |
+| Table | a cell holds several numbers, or a number in PDFium's text of the table is missing |
+
+Result on the 37 known pages, from the stored answers and without a new Docling run:
+
+| | Before | With correction and check |
+| --- | ---: | ---: |
+| Right row and heading, counted as safe | 2,337 of 2,957 (79%) | 2,724 of 2,957 (92%) |
+| Wrong, but not noticed | 572 | **0** |
+| Doubtful, to be withheld | not known | 233 (8%), of which 80 are right |
+
+The 37 totals that have no label in the document are also reported as doubtful. That is right,
+because nothing on the page says what they mean. The 233 values come from five pages:
+
+- **Broadcom Q2, 149, the whole page:** Docling joined columns and headings.
+- **Amazon Q2, 48 of 96:** the damaged headings described above.
+- **Dell Q2, 26 of 78:** Two columns are both called "Change", and eight rows lost their label.
+- **Lumentum, 10 on two pages:** The font does not name the letters "fi".
+
+To test the check itself, errors were put into the stored cells, six per page and kind: two
+numbers or two headings exchanged, a number removed, a digit changed, the headings removed.
+None of the 1,235 attempts led to a wrong number that counts as safe. A first version had
+missed 47 exchanged numbers, so the comparison with the column edges was added. The attempts
+are not part of the script. Synthetic tests in CI cover each kind of error.
+
+Limits:
+
+- Correction and check were developed on these pages, so the result is optimistic.
+- A table that Docling does not detect at all goes unnoticed. This did not happen here.
+- The accepted forms of headings are English and cover periods and changes only. Tables by
+  segment or region will be doubtful, even if Docling reads them correctly.
+
+The command above also prints this result. With all answers stored, it needs no Docker.
+
+Proposed goals for a test on unused pages, to be confirmed before the run:
+
+- At most 0.5% of the numbers that count as safe are wrong.
+- At least 85% of the values are safe.
+- At most 20% of the pages have doubtful values other than totals without a label.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

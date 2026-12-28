@@ -241,6 +241,17 @@ def pages_before(page: dict[str, Any]) -> list[dict[str, Any]]:
     return [{"file": page["file"], "page": number} for number in range(first, page["page"])]
 
 
+def read_sample(sample: str, pages: list[dict[str, Any]]) -> Any:
+    return stored(f"pdf-text-table-pages-{sample}.json", lambda: collect(pages))
+
+
+def read_earlier(sample: str, pages: list[dict[str, Any]]) -> Any:
+    return stored(
+        f"pdf-text-table-earlier-{sample}.json",
+        lambda: [collect(pages_before(page)) for page in pages],
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sample", choices=FILES)
@@ -248,14 +259,10 @@ def main() -> None:
     options = parser.parse_args()
     sample = options.sample
     pages = json.loads((LOCAL / FILES[sample]).read_bytes())["pages"]
-    answers = stored(f"pdf-text-table-pages-{sample}.json", lambda: collect(pages))
+    answers = read_sample(sample, pages)
     if options.earlier:
         known = json.loads((LOCAL / HEADINGS).read_bytes())["columns"]
-        earlier = stored(
-            f"pdf-text-table-earlier-{sample}.json",
-            lambda: [collect(pages_before(page)) for page in pages],
-        )
-        result = follow(pages, answers, earlier, known)
+        result = follow(pages, answers, read_earlier(sample, pages), known)
     else:
         result = evaluate(pages, answers)
     details = LOCAL / f"pdf-text-table-result-{sample}{'-earlier' * options.earlier}.json"
