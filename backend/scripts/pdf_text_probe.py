@@ -248,6 +248,18 @@ if __name__ == "__main__":
         signal.alarm(40)
         recognize(MAX_BYTES)
         sys.exit(0)
+    if sys.argv[1:] == ["table"]:
+        from scripts.pdf_table_probe import find_tables
+
+        signal.alarm(40)
+        find_tables(MAX_BYTES)
+        sys.exit(0)
+    if sys.argv[1:] == ["cells"]:
+        from scripts.pdf_cell_probe import find_cells
+
+        signal.alarm(40)
+        find_cells(MAX_BYTES)
+        sys.exit(0)
     if sys.argv[1:] == ["view"]:
         from investment_research.infrastructure.parsing.pdfium_page import view_page
         from investment_research.modules.processing.page_view import PageViewRequest

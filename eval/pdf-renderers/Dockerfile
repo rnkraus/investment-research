@@ -68,6 +68,54 @@ USER 65532:65532
 RUN --network=none tesseract --version && \
     /opt/render/bin/python -B -c "from rapidocr import RapidOCR; RapidOCR()"
 
+# Text table comparison of B.2.3. Test image only. PyMuPDF is a benchmark, not a candidate.
+FROM archive AS cells
+USER 0:0
+COPY backend/scripts/pdf_ocr_probe.py backend/scripts/pdf_cell_probe.py scripts/
+USER 65532:65532
+RUN --network=none /opt/render/bin/python -B -m scripts.pdf_cell_probe
+
+# Table structure candidates of B.2.3. Test images only, not approved for the application.
+# The tools need different OpenCV builds, which overwrite each other in one environment.
+# The overrides replace them with builds that need no display libraries.
+FROM pdfium-tools AS img2table-tools
+RUN echo "opencv-contrib-python; python_version < '3'" > /tmp/overrides.txt && \
+    uv pip install --python /opt/render/bin/python --only-binary :all: \
+        --overrides /tmp/overrides.txt \
+        --exclude-newer 2026-12-19 --exclude-newer-package pypdfium2=2026-12-27T00:00:00Z \
+        img2table==2.0.0 opencv-contrib-python-headless
+
+# RapidTable imports tqdm without declaring it.
+FROM pdfium-tools AS rapidtable-tools
+RUN echo "opencv-python; python_version < '3'" > /tmp/overrides.txt && \
+    uv pip install --python /opt/render/bin/python --only-binary :all: \
+        --overrides /tmp/overrides.txt \
+        --exclude-newer 2026-12-19 --exclude-newer-package pypdfium2=2026-12-27T00:00:00Z \
+        rapid-table==3.0.2 onnxruntime==1.32.0 'omegaconf>=2.4' opencv-python-headless tqdm
+
+FROM archive AS img2table
+USER 0:0
+RUN rm -rf /opt/render
+COPY --from=img2table-tools /opt/render /opt/render
+COPY backend/scripts/pdf_ocr_probe.py backend/scripts/pdf_table_probe.py scripts/
+USER 65532:65532
+RUN --network=none /opt/render/bin/python -B -m scripts.pdf_table_probe
+
+FROM archive AS rapidtable
+USER 0:0
+RUN rm -rf /opt/render
+COPY --from=rapidtable-tools /opt/render /opt/render
+# The import creates the first folder, which the later user must not do. ADD would give a
+# new second folder the file mode, and that user could not open it.
+RUN mkdir -p /opt/render/lib/python3.14/site-packages/rapid_table/models /opt/models
+# The wheel contains no model. The checksum is the one published in default_models.yaml.
+ADD --chmod=644 --checksum=sha256:d57a942af6a2f57d6a4a0372573c696a2379bf5857c45e2ac69993f3b334514b \
+    https://www.modelscope.cn/models/RapidAI/RapidTable/resolve/v2.0.0/slanet-plus.onnx \
+    /opt/models/slanet-plus.onnx
+COPY backend/scripts/pdf_ocr_probe.py backend/scripts/pdf_table_probe.py scripts/
+USER 65532:65532
+RUN --network=none /opt/render/bin/python -B -m scripts.pdf_table_probe
+
 FROM base AS render
 COPY --from=tools /opt/render /opt/render
 COPY backend/scripts/compare_pdf_renderers.py ./render.py

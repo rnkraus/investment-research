@@ -1072,8 +1072,9 @@ docker stop page-view-redis
 ## B.2.3 OCR for images in earnings presentations
 
 **Status.** Started on 2026-12-27. The archive survey and page review are complete. The
-tool comparison favors RapidOCR. A test on new pages still let one wrong financial value
-pass, so no OCR tool is approved or part of the app.
+tool comparison favors RapidOCR. The last test on new pages accepted no misread number, but
+small percentages remain a risk. [ADR-0029](../docs/adr/0029-ocr-for-images-in-pdfs.md)
+proposes the next steps. No OCR tool is approved or part of the app.
 
 ### Survey
 
@@ -1326,8 +1327,267 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_ocr_trial 
 
 The image must be rebuilt because the OCR script now also reports the page shape.
 
-After that, write an ADR on dependencies, isolation, labels and the evidence contract
-(B.10).
+The owner created the sample and rebuilt the image on 2026-12-27. Claude looked at all 30
+pages and recorded 266 reference numbers before any OCR run on them. All table sums agree
+exactly. No second person has checked the values. The SHA-256 of the local reference file
+starts with `e4ee1fe3d911`.
+
+- Six of the 30 pages hold values only in the image: four tables, one chart page and one page
+  with two large figures. Over all three samples, this is 18 of 90 pages (20%), or about 35
+  of the 174 pages. The 95% interval is about 23 to 51 pages.
+- These six pages hold 242 of the 266 numbers. One table comes from a company whose tables
+  were not tested before.
+- The two large figures use the same print as `$41.5B`. They test the new rule directly.
+- Fourteen pages have no reference number. Any accepted number there counts as wrong.
+- Some percent signs are printed after a space. The reference joins them to the number. A
+  lost percent sign counts as wrong.
+- Five labels lie almost on an image edge and were left out: three power figures on PDF 56
+  page 10 and two percentages on PDF 61 page 9. Two other percentages just inside the edge
+  on PDF 61 page 9 are included. Differences there are counted first and then reported
+  separately.
+
+#### Result of the third sample
+
+The owner ran the test once on 2026-12-27. No page failed. The reference file and the OCR
+scripts were unchanged since the values were recorded.
+
+| Run | Found | Wrong | Wrong without the labels left out in advance |
+| --- | ---: | ---: | ---: |
+| Fixed rules, as scored at the time of the run | 223 of 266 | 35 | 32 |
+| Fixed rules, spaced percent signs joined | 255 of 266 | 3 | 0 |
+| 2,000 pixels without rules, joined | 259 of 266 | 9 | 6 |
+| 1,500 pixels without rules, joined | 260 of 266 | 11 | 8 |
+
+**The result as first scored does not pass.** The cause is a mistake in the test setup. OCR
+keeps the printed space in `15.0 %`, but the scoring dropped a percent sign after a space. The
+reference had the signs joined, so 32 correctly read percentages counted as wrong and as
+missing. The scoring now accepts the space. The joined rows were recomputed from the stored
+text with the corrected script, without another OCR run. The acceptance rules are unchanged. The
+results of the first two samples and the synthetic pages do not change.
+
+- The three remaining numbers are the power figures on PDF 56 page 10. They were left out in
+  advance because they lie on the image edge. OCR read all three correctly.
+- No invented number passed on the pages without numbers. Each size alone invented some.
+- Small percentages are the weak point. One size read `21.4 %` as `24%`, `19.3 %` as `193%`
+  and `10.9 %` as `19%`. For `21.4 %` both sizes made the mistake `24%`, but in different
+  rows. In the same row, the rules would have accepted it.
+- Both large figures were read whole. The split rule therefore had no real split to catch.
+  It rejected two correct table values.
+- The other nine missing numbers are five small percentages, three page numbers and one
+  chapter number.
+- The slowest page took 7.1 seconds for both sizes. The largest process reached 699 MiB.
+
+With no wrong number among 255 accepted ones, the true error rate can still be about 1%.
+Numbers on one page are not independent, so it may be higher. A number read from an image
+therefore needs a visible label and the original page next to it.
+
+[ADR-0029](../docs/adr/0029-ocr-for-images-in-pdfs.md) proposes dependencies, isolation,
+labels and the evidence contract (B.10).
+
+### Table structure
+
+RapidOCR reads text and positions but not rows or columns. This comparison tests how well
+each method links a number to its row label and column heading. Checked on 2026-12-28:
+
+| Candidate | Method | License | Note |
+| --- | --- | --- | --- |
+| [img2table](https://pypi.org/project/img2table/2.0.0/) 2.0.0 | Image processing without a model | MIT | Set to find tables without lines. |
+| [RapidTable](https://pypi.org/project/rapid-table/3.0.2/) 3.0.2 with SLANet-plus | Small neural network | Apache-2.0 | The model is not in the wheel. The build downloads it from ModelScope and checks its hash. Its license is not reviewed. |
+| Position rule | Same height is a row, close centers are a column | own code | Baseline without a new package. |
+
+Docling is left out for now because it needs PyTorch.
+
+- The set has all eight pages with image tables from the three samples: 356 values. Seven
+  pages come from one company. Claude recorded row and column of each value on 2026-12-28,
+  before any table tool ran. The numbers equal the earlier OCR references. No second person
+  has checked them. The SHA-256 of the local file starts with `d858407a29d7`.
+- All methods get the same stored OCR text at 2,000 pixels. The tools return only cells, and
+  the same code then reads labels and headings.
+- *Misplaced* is a number linked to the wrong or an incomplete label or heading. *Misread*
+  is a number that OCR read wrongly. *Incomplete* numbers have no usable label or heading
+  and would be withheld.
+- Section headings are not checked. "Stock-based compensation" can appear several times in
+  one table, so its row label alone does not tell which one is meant.
+
+The position rule needs no container and already ran on the stored text:
+
+| Method | Correct | Misplaced | Misread | Missing |
+| --- | ---: | ---: | ---: | ---: |
+| Position rule | 333 of 356 | 4 | 3 | 16 |
+
+- The rule was adjusted on these pages, so this result is optimistic.
+- The four misplaced numbers have a label that wraps onto a second line. The rule keeps only
+  the second line.
+- The 16 missing numbers were already joined or damaged by OCR, for example three amounts
+  in one text line. No method can recover them from this text, so at most 337 values can
+  be correct.
+
+A table tool is worth its packages only if it misplaces fewer numbers and links at least as
+many correctly. If the results are close, prefer the position rule. New pages, especially
+from other companies, must confirm any choice.
+
+```sh
+docker build --target img2table -t investment-research-pdf-comparison:b2-img2table -f eval/pdf-renderers/Dockerfile .
+docker build --target rapidtable -t investment-research-pdf-comparison:b2-rapidtable -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_table_trial
+```
+
+The run reads originals from the local app and needs separate approval. The console shows
+counts only. Details stay in the ignored `local-docs/` folder.
+
+#### Table structure result
+
+The owner ran the comparison once on 2026-12-28. No page failed. The reference file and the
+scripts were unchanged since the position rule was measured.
+
+| Method | Correct | Misplaced | Misread | Incomplete | Correct row label only |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Position rule | 333 of 356 | 4 | 3 | 0 | 333 |
+| img2table | 34 of 356 | 90 | 2 | 178 | 274 |
+| RapidTable | 95 of 356 | 112 | 2 | 59 | 232 |
+
+The last column was added after the run. It ignores column headings, because the shared
+reading of headings may put a tool at a disadvantage. The order stays the same at the top.
+
+- img2table usually starts its table below the headings, so its numbers have no period. On
+  the Lumentum page it also left out the label column, and on two pages it left out rows.
+  Where it found the whole table, rows and columns were right. It also kept wrapped labels
+  together, which the position rule does not.
+- RapidTable shifted or merged rows on several pages. This links a number to the row next to
+  it, which is hard to notice.
+- Both tools were fast and small: at most 0.5 seconds per page and 260 MiB.
+- The tools ran once with fixed settings, while the position rule had been adjusted on the
+  same pages. Other settings may improve the tools. The gap is still large.
+
+By the rule set in advance, neither tool is worth its packages. Continue with the position
+rule. Next, keep wrapped labels together, reject a label that may be incomplete and split
+amounts that OCR joined. Then fix the rule and test it on new pages, with as many companies
+as possible.
+
+#### Tables with native text
+
+Images are only one part. Most tables in the archive have native text, which needs no OCR.
+This comparison tests how well the row and column of such numbers can be read. Prepared on
+2026-12-28.
+
+| Method | Settings | Role |
+| --- | --- | --- |
+| Position rule | PDFium words and drawn horizontal lines | Own code without a new package |
+| pdfplumber 0.11.11 | Line search and text search | Candidate, MIT |
+| PyMuPDF 2.3 | Line search and text search | Benchmark only, because the AGPL does not fit the application |
+
+- Take the latest earnings release of each company, or the presentation where no release
+  is available as PDF. Use the middle page of all pages with at least eight rows that have
+  a label and two numbers. TSMC has no such page. The Bloom Energy Q3 release has no
+  readable text at all, only page images.
+- Every third company in alphabetical order is for development: AMD, Alphabet, CoreWeave,
+  Marvell, Microsoft and Sandisk, 508 values. The other twelve companies are the test: 935
+  values.
+- Claude read the reference from the page images before any method ran. All numbers occur
+  in the page text. No second person has checked the rows and columns. The local files
+  start with SHA-256 `ba4d62e9c01e` (development) and `d02bff23fc10` (test).
+- Claude saw the test pages before writing the rule. The test is therefore not fully
+  independent, although no method was run or adjusted on it.
+- All methods get the same words. A table that continues from the previous page has no
+  heading. A method is right if it reports none, and wrong if it takes other text as one.
+
+*Misplaced* is a number with a wrong label or heading. *Unexpected* is a linked number that
+the reference does not contain. *No heading* and *unclear* numbers would be withheld. The
+row label is also counted alone, because the shared reading of headings may put a tool at a
+disadvantage.
+
+The position rule is new. It keeps wrapped labels together, withholds a label that may be
+incomplete and splits joined OCR amounts at a currency sign. On the eight image pages above
+it links 342 of 356 values correctly and misplaces none, compared with 333 and 4 before. It
+was adjusted on these pages, so this result is optimistic.
+
+Order and decision, fixed before the first run:
+
+1. Run the development pages and adjust the position rule on them only.
+2. Freeze the rule, then run the test pages once.
+3. Stay with PDFium and the position rule unless pdfplumber misplaces clearly fewer values
+   and links at least as many correctly. Consider Docling only if all methods make many
+   mistakes.
+
+```sh
+docker build --target cells -t investment-research-pdf-comparison:b2-cells -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_text_table_trial dev
+```
+
+The run reads local originals in a container without network access and needs no app. The
+console shows counts only. Page content stays in the ignored `local-docs/` folder.
+
+##### Development result
+
+The owner ran the six development pages once on 2026-12-28. No method failed. The stored
+answers were then scored again after two changes, without another run:
+
+- The position rule had all 508 row labels right but 89 wrong headings. It took a title as
+  part of the heading, or missed a date that is not above the amounts. It now uses the drawn
+  lines to find the width of a column and lets one date cover its whole group.
+- The scoring treated the tools unfairly. It rejected split labels and grids whose label
+  does not start in the first column. It now joins everything left of the numbers.
+
+| Method | Correct at the run | Correct now | Misplaced now | Correct row label only |
+| --- | ---: | ---: | ---: | ---: |
+| Position rule | 419 of 508 | 508 | 0 | 508 |
+| pdfplumber, lines | 37 | 138 | 0 | 148 |
+| pdfplumber, text | 14 | 54 | 180 | 430 |
+| PyMuPDF, lines | 150 | 345 | 15 | 358 |
+| PyMuPDF, text | 29 | 100 | 187 | 438 |
+
+- The position rule was adjusted on these pages, so 508 of 508 says little about new ones.
+- pdfplumber finds tables only where the file draws a grid. It read CoreWeave completely and
+  found no numbers with a label on four of the six pages.
+- The position rule needs 0.03 seconds per page, PyMuPDF up to 5.2. The peak of all methods
+  together was 426 MiB.
+
+The rule and the scoring are now frozen for the test. The SHA-256 values start with
+`c3163ba55bce` (`pdf_table_rule.py`), `305fc3b4fd05` (`pdf_text_table_trial.py`) and
+`b267a8858604` (`pdf_table_trial.py`).
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_text_table_trial test
+```
+
+##### Test result
+
+The owner ran the twelve test pages once on 2026-12-28, with the frozen files. No method
+failed. The 903 values exclude 32 numbers in rows without a label. No method should link
+those, and the position rule withheld all of them.
+
+| Method | Correct | Misplaced | No heading | Correct row label only |
+| --- | ---: | ---: | ---: | ---: |
+| Position rule | 842 of 903 (93%) | 28 | 0 | 868 |
+| PyMuPDF, lines | 405 | 202 | 145 | 694 |
+| PyMuPDF, text | 347 | 428 | 58 | 762 |
+| pdfplumber, text | 277 | 486 | 112 | 793 |
+| pdfplumber, lines | 83 | 80 | 205 | 336 |
+
+The position rule read nine of twelve pages completely. Its 61 other values have three causes:
+
+- **SpaceX, 26 misplaced:** The heading lost "Three Months Ended" and kept only the date.
+  The file draws the line below this heading in parts with small gaps, so the rule used it
+  for the middle column only. This is the serious case, because the nine-month columns have
+  the same dates. Five more values were withheld, because the first label of the table wraps
+  and its first line was not taken into account.
+- **Meta, 28 withheld:** The rule took the page number for a table column. It then rejected
+  long wrapped labels.
+- **Lumentum, 2 counted as misplaced:** The place is right. The file's text lost the letters
+  "fi" in "deficit", and the comparison fixed in advance does not forgive this.
+
+Limits of this result:
+
+- For 281 of the 903 values, the table continues from the previous page and has no heading.
+  *Correct* then means the right label and no invented heading. The period is still unknown.
+  Of the 622 values with a heading on the page, 563 are correct (91%).
+- pdfplumber and PyMuPDF ran with two fixed settings each. Other settings may do better.
+- One page per company does not cover all layouts. Section headings are not checked.
+
+By the rule set in advance, PDFium with the position rule stays, and no table package is
+needed. The rule is not ready for the application. Correct the three causes, read the
+heading of a continued table from the previous page, and confirm both on pages that no one
+has used yet. The twelve test pages can then only serve as regression checks.
 
 ## Separate real-document checks
 
