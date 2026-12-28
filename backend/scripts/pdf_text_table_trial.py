@@ -25,6 +25,7 @@ FILES = {
     "dev": "pdf-text-table-reference-dev.json",
     "test": "pdf-text-table-reference.json",
     "new": "pdf-text-table-reference-new.json",
+    "unseen": "pdf-text-table-reference-unseen.json",
 }
 # Native text has no recognition errors, but fonts may lose single letters.
 MIN_LIKENESS = 0.95

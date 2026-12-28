@@ -214,7 +214,8 @@ def score_checked(tables: list[dict[str, Any]], readings: list[Reading]) -> dict
     # The same number may stand twice on a page, so the safe reading has the first choice.
     for reading in sorted(readings, key=lambda each: bool(each.problem)):
         link = reading.link
-        row = text_trial.recognized(link.row, rows)
+        # The mark of a footnote is not part of a label, so a tool may leave it out.
+        row = text_trial.recognized(without_note(link.row), rows)
         column = closest(link.column, columns, text_trial.MIN_LIKENESS) if link.column else ""
         match = next(
             (each for each in truth if each[:2] == (link.value, row) and column in each.columns),
@@ -251,7 +252,8 @@ def evaluate_checked(
                 "columns": [
                     [without_note(each) for each in ([names] if isinstance(names, str) else names)]
                     for names in table["columns"]
-                ]
+                ],
+                "rows": [[without_note(label), *values] for label, *values in table["rows"]],
             }
             for table in text_trial.with_headings(page, known)
         ]
@@ -265,6 +267,10 @@ def summary_checked(result: dict[str, Any]) -> dict[str, Any]:
     shown: dict[str, Any] = {name: sum(row[name] for row in result.values()) for name in CHECKED}
     reasons = sorted({reason for row in result.values() for reason in row["problems"]})
     shown["pages_with_doubt"] = sum(bool(row["problems"]) for row in result.values())
+    # Totals without a label are doubtful as well, but nobody can read them any better.
+    shown["pages_to_read_again"] = sum(
+        row["values"] > row["safe_right"] + row["safe_wrong"] for row in result.values()
+    )
     shown["problems"] = {
         reason: {
             "right": sum(each["right"] for each in found),

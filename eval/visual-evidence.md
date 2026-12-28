@@ -1871,11 +1871,69 @@ Limits:
 
 The command above also prints this result. With all answers stored, it needs no Docker.
 
-Proposed goals for a test on unused pages, to be confirmed before the run:
+##### Docling test on unused pages
 
-- At most 0.5% of the numbers that count as safe are wrong.
-- At least 85% of the values are safe.
-- At most 20% of the pages have doubtful values other than totals without a label.
+Prepared on 2026-12-28. Correction and check were committed in `0dd348b8` before Claude chose
+or saw any of these pages, and have not changed since.
+
+- Take the oldest results document of each company that no test has used. CoreWeave, Dell and
+  SpaceX have none, and pypdf cannot open the encrypted one of Vertiv. For these four, use the
+  latest document without its known pages and the two pages before each.
+- List all pages with at least eight rows that have a label and two numbers. Take the page two
+  thirds into this list. Earlier tests took the middle and one third, so other kinds of tables
+  come up. Skip a page if it shares at least half of its row labels with a known page of that
+  company. This moved Microsoft, SK hynix and Supermicro to another page.
+- TSMC has no such page. This leaves 19 pages with 1,428 values, all with a label. For 320
+  values, the heading is on one of the two pages before.
+- Claude read the reference from the page images. All numbers occur in the page text, and each
+  of the 401 rows has them in the same order. No second person has checked it.
+
+The companies are the same as before. The result applies to this archive, not to others.
+
+Goals, agreed before the pages were chosen:
+
+- At most 0.5% of the numbers that count as safe are wrong (`safe_wrong`).
+- At least 85% of the values are safe and right (`safe_right`), which is 1,214.
+- At most 20% of the pages, which is three, have doubtful values other than totals without a
+  label (`pages_to_read_again`).
+
+Known before the run, and deliberately not repaired:
+
+- **Micron, 52 values:** "Six Months Ended" stands above the row labels, and only the date
+  above the numbers. The module ignores the first part, so the numbers would count as safe
+  with an incomplete heading. The reference counts that as wrong, because a reader could take
+  six months for a quarter. The first goal is then missed.
+- **CoreWeave and Dell:** One table on each page has half of its heading on the page before.
+  The check should report "same heading twice".
+
+Decision, also fixed before the run:
+
+- If all goals are met, write the ADR for Docling in its own container.
+- If a goal is missed, record the result first. A repair counts as confirmed without another
+  test only if it changes no reading on the other pages and these meet the goals on their own.
+  Any other repair needs new pages.
+- Run once. Do not change module, reference or scoring before the result is recorded.
+
+| File | SHA-256 starts with |
+| --- | --- |
+| `pdf_docling_tables.py` | `070bfe4932e0` |
+| `pdf_docling_probe.py` | `0c69688750df` |
+| `pdf_docling_trial.py` | `00c0fad7ded1` |
+| `pdf_text_table_trial.py` | `344d7b515c88` |
+| `pdf_table_trial.py` | `b267a8858604` |
+| Reference, local | `e7901d456859` |
+| Headings of the pages before, local | `bd90c4d7d364` |
+
+The scoring changed in two points before the run. A footnote mark such as "(1)" no longer
+makes a label wrong, and pages with other doubts than totals without a label are counted. The
+result on the 37 known pages stays the same, and perfect readings score 1,428 of 1,428.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_docling_trial
+```
+
+The command converts 57 pages with Docling and reads their text with the existing PDFium
+image, both without network access. The known pages are only scored again.
 
 ## Separate real-document checks
 

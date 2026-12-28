@@ -150,8 +150,30 @@ def test_checked_numbers_are_counted_by_whether_the_doubt_was_justified() -> Non
     assert result["undetected"] == [Link("10", "Revenue", before)]
     shown = trial.summary_checked({"a": result, "b": result})
     assert (shown["safe_wrong"], shown["pages_with_doubt"]) == (2, 2)
+    assert shown["pages_to_read_again"] == 2
     assert shown["problems"]["no heading"] == {"right": 2, "wrong": 0, "pages": 2}
     assert "Revenue" not in json.dumps(shown)
+
+
+def test_a_total_without_label_does_not_call_for_another_reading() -> None:
+    tables = [{"columns": ["2026"], "rows": [["Revenue", "10"], ["", "30"]]}]
+    readings = [
+        Reading(Link("10", "Revenue", "2026"), ""),
+        Reading(Link("30", "", ""), "no clear label"),
+    ]
+    shown = trial.summary_checked({"a": trial.score_checked(tables, readings)})
+    assert (shown["pages_with_doubt"], shown["pages_to_read_again"]) == (1, 0)
+
+
+@pytest.mark.parametrize("label", ["Costs", "Costs(1)", "Costs (1)"])
+def test_the_mark_of_a_footnote_does_not_make_a_label_wrong(
+    monkeypatch: pytest.MonkeyPatch, label: str
+) -> None:
+    reading = Reading(Link("3", label, "2026"), "")
+    monkeypatch.setattr(trial, "read_page", lambda document, page, words: [reading])
+    page = PAGE | {"tables": [{"columns": ["2026"], "rows": [["Costs (1)", "3"]]}]}
+    result = trial.evaluate_checked([page], {"a.pdf page 4": answer([])}, [{}], {})
+    assert result["a.pdf page 4"]["safe_right"] == 1
 
 
 def test_words_of_earlier_pages_get_their_page_number(monkeypatch: pytest.MonkeyPatch) -> None:
