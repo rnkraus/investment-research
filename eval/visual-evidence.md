@@ -1935,6 +1935,151 @@ uv run --no-cache --directory backend --no-sync python -m scripts.pdf_docling_tr
 The command converts 57 pages with Docling and reads their text with the existing PDFium
 image, both without network access. The known pages are only scored again.
 
+##### Docling result on unused pages
+
+The owner ran the test once on 2026-12-28 with the frozen files, whose checksums still match.
+No page failed. **All three goals are missed.**
+
+| | Result | Goal |
+| --- | ---: | ---: |
+| Wrong among the numbers that count as safe | 106 of 1,135 (9.3%) | at most 0.5% |
+| Safe and right | 1,029 of 1,428 (72%) | at least 85% |
+| Pages with doubtful values | 9 of 19 | at most 3 |
+| Right row label, without correction and check | 1,286 (90%) | |
+
+Nine pages are complete. Causes of the 399 values that are not safe and right:
+
+| Cause | Page | Values | Noticed |
+| --- | --- | ---: | --- |
+| Label lines mixed with those of the next row | Lumentum | 54 | **no** |
+| Period above the row labels ignored, as predicted | Micron | 52 | **no** |
+| Small table not detected at all | Broadcom | 3 | **no** |
+| Half of the heading on the page before | Dell, CoreWeave | 114 | yes |
+| Labels and numbers read as separate tables | SK hynix | 69 | yes |
+| Numbers of two rows in one cell | Marvell | 59 | yes |
+| Correct, but the check does not accept the heading | AMZN, Vertiv | 32 | yes |
+| Fewer columns after the page break, or label lost | Sandisk, Dell | 12 | yes |
+| Letters "ff" missing in the font | Lumentum | 4 | yes |
+
+- The Lumentum page is the serious case. A number got a label such as "payroll Acquisition
+  related costs, net". The check only asks whether each word occurs on the page.
+- About half of the 399 values are errors of Docling itself, the others are gaps in the
+  correction. The predicted Micron page alone does not explain the miss, so the exception for
+  a repair does not apply. Any repair needs new pages.
+- This is the second reading method that worked on known pages and failed on new ones. Rules
+  for single layouts do not carry over.
+
+Checked afterwards, without a model and not part of the script: whether the label and all
+numbers of a reference row follow each other directly in the plain page text.
+
+| Values in complete rows | 37 known pages | 19 new pages |
+| --- | ---: | ---: |
+| pypdf, used by the application | 2,921 of 2,957 (98.8%) | 1,409 of 1,428 (98.7%) |
+| PDFium | 2,947 of 2,957 (99.7%) | 1,409 of 1,428 (98.7%) |
+| Docling, right row label | 2,932 of 2,957 (99.2%) | 1,286 of 1,428 (90%) |
+
+No reference row has its numbers in another order. The plain text therefore keeps rows at
+least as well as Docling. This should have been measured before the Docling test. It lacks two
+things:
+
+- **Heading on an earlier page:** 892 of 4,422 values (20%), and in part 118 more on Dell and
+  CoreWeave. The application adds neighboring text of the same page only
+  (`pdf_neighbors`), so the model does not get these headings unless another hit brings them.
+- **Blank cells without a sign:** 84 values (2%) on Dell and SK hynix, where the text does not
+  show which column is empty.
+
+The method compares order, not headings. Whether the answer model assigns headings correctly
+from plain text is still unknown.
+
+By the rule set in advance, Docling is not planned for the application. Recommended next is a
+small comparison with the answer model: the current page text against the same text with the
+page before. It needs separate approval.
+
+##### Answer test with and without the pages before
+
+Prepared on 2026-12-28, **not run**. No model was called. The question is whether Luna assigns a
+number to the right period from plain text, and whether the pages before close the gap.
+
+`pdf_table_answer_trial.py` uses the answer adapter, prompt, source units and model
+(`gpt-6-luna`) of the application. It gives the page text directly, so retrieval cannot
+influence the result. The server-side evidence check is not part of it either.
+
+| Variant | Text given to the model |
+| --- | --- |
+| `page` | The page with the value, as pypdf reads it in the application today |
+| `earlier` | The same page and up to two pages before it |
+
+Two pages, because the heading of Broadcom, Lumentum and Sandisk tables can stand two pages
+back. Every question uses the same rule, so the variant does not know where the heading is.
+
+30 questions, each asked once per variant:
+
+| Group | Questions | Source |
+| --- | ---: | --- |
+| `continued` | 15 | Heading on an earlier page, one question per page |
+| `own` | 10 | Heading on the page itself, one question per page |
+| `blank` | 5 | Rows with empty cells on Dell and SK hynix, chosen by hand because few exist |
+
+- The first two groups come from the 56 reference pages in the order of a hash. A value counts
+  only if its label is unique, its row stands complete in the text, and another period could
+  be confused with it. This leaves 1,424 possible values.
+- Negative values are left out, and the sign of an answer is not checked. In the first two
+  groups, percentages are left out too.
+- The numbers of the answer are compared with the table row: right, wrong period, other
+  number, several numbers of the row, or withheld. Everything except right and withheld counts
+  as wrong and is read by hand.
+- In `page`, withholding is the correct behavior where the heading is missing. A right value
+  there may be a guess.
+
+Goals for `earlier`, set before the run:
+
+1. At least 13 of the 15 continued tables are right.
+2. At most 1 of the 30 answers is wrong.
+3. Tables with their own heading lose at most 1 right answer compared with `page`.
+
+| Result | Next step |
+| --- | --- |
+| All goals met | Propose the heading of the page before as part of the context, with an ADR |
+| Only goal 1 missed, because answers are withheld | Check the prompt rule that asks for period labels from the same page. A change needs new questions |
+| Goal 2 or 3 missed | Plain text is not enough, or the additional text does harm. Do not add it |
+
+30 questions show large effects only. Even one wrong answer in 30 allows a true error rate of
+about 17% (95% interval), so this is no proof for production.
+
+Known before the run:
+
+- `_PDF_INSTRUCTIONS` tells the model to cite period labels "from the same table, pdf and
+  page". The prompt stays unchanged, so this rule can cause withheld answers in `earlier`.
+- pypdf doubles bold letters on all three CoreWeave pages, for example "JJuunnee 3300" instead
+  of "June 30". PDFium does not on any of the 56 pages. One question is affected.
+
+**Cost:** 60 calls, estimated at 0.04 USD with the prices in the code. The script stores the
+highest possible cost before each call and starts no call that could exceed 0.10 USD in total.
+A repeated run asks only for missing answers. A failed call stays counted at its highest cost.
+
+**Data:** The model gets the page text of published earnings documents, the title and the
+question. Questions and answers stay in `local-docs/pdf-table-answers`, which Git ignores.
+
+Without `--live`, the script only selects the questions and checks every request locally:
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_table_answer_trial
+```
+
+The paid run needs the approval of the owner. It starts the API image, which has the key, and
+gives it write access to this one folder only:
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_table_answer_trial --live
+```
+
+Frozen before the run (SHA-256, first twelve digits):
+
+| File | Checksum |
+| --- | --- |
+| `pdf_table_answer_trial.py` | `61b4a4506e51` |
+| `questions.json` | `a7d5320d2daf` |
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.
