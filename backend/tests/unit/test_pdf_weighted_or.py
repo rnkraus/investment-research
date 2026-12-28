@@ -22,6 +22,10 @@ def test_production_sql_and_search_fallbacks() -> None:
     assert fallback == ["1A02", "1A01", "1A01"]
     assert "scoped_lexeme_frequencies" in statements[0]
     assert "array_to_tsvector" in statements[0]
+    # Words of the added context count half and never change how rare a word is.
+    assert statements[0].count("chunks.context_vector @@") == 2
+    assert statements[0].count(".context_0 THEN 0.5 *") == 1
+    assert "FILTER (WHERE scoped_lexeme_matches.context" not in statements[0]
     assert all("websearch_to_tsquery" in sql and "ts_rank_cd" in sql for sql in statements[1:])
     assert all("LIMIT 10" in sql and "chunks.id ASC" in sql for sql in statements)
     assert "revenue OR capacity" not in statements[1]

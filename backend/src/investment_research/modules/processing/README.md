@@ -13,6 +13,7 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `domain.py`      | Defines processing lifecycle snapshots, source blocks, chunk sets, chunks, and their invariants. |
 | `indexing.py`    | Orchestrates canonical claims, retries, and completion around derived dense indexing.            |
 | `ports.py`       | Defines parser, verified-original-provider, repository, and processing unit-of-work contracts.   |
+| `search_context.py` | Adds the report title and missing table headings as search words. No active profile uses it. |
 | `persistence.py` | Maps four PostgreSQL tables, generated lexical vectors, indexes, and scoped repository behavior. |
 
 ## PDF cost preview (P3.1A.10)

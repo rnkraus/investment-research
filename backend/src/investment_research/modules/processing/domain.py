@@ -27,6 +27,8 @@ ConfigurationVersion = Annotated[
     ),
 ]
 ProcessingText = Annotated[str, StringConstraints(min_length=1)]
+SEARCH_CONTEXT_LIMIT = 800
+SearchContext = Annotated[str, StringConstraints(min_length=1, max_length=SEARCH_CONTEXT_LIMIT)]
 SafeErrorSummary = Annotated[
     str,
     StringConstraints(strip_whitespace=True, min_length=1, max_length=500),
@@ -524,6 +526,8 @@ class Chunk(ImmutableProcessingModel):
     structure_block_id: UUID
     ordinal: int = Field(ge=0)
     text: ProcessingText
+    # Added words help to find the chunk. They are never source text or evidence.
+    search_context: SearchContext | None = None
     token_count: int = Field(gt=0)
     created_at: AwareDatetime
 

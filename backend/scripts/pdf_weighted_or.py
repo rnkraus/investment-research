@@ -105,7 +105,8 @@ def temporary_layout_sql(chunks: list[BoundCandidate]) -> str:
 SET LOCAL search_path = pg_temp, pg_catalog;
 SET LOCAL statement_timeout = '60s';
 SET LOCAL join_collapse_limit = 1;
-CREATE TEMP TABLE chunks (id integer PRIMARY KEY, encoded text, search_vector tsvector)
+CREATE TEMP TABLE chunks (id integer PRIMARY KEY, encoded text, search_vector tsvector,
+    context_vector tsvector NOT NULL DEFAULT '')
 ON COMMIT DROP;
 COPY pg_temp.chunks(id,encoded) FROM STDIN;
 {payload}

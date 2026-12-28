@@ -13,8 +13,8 @@ def test_pdf_preview_terms_use_scope_rarity_and_stable_order(
 ) -> None:
     with integration_database_engine.connect() as db:
         db.exec_driver_sql(
-            "CREATE TEMP TABLE chunks (id integer PRIMARY KEY, search_vector tsvector) "
-            "ON COMMIT DROP"
+            "CREATE TEMP TABLE chunks (id integer PRIMARY KEY, search_vector tsvector, "
+            "context_vector tsvector NOT NULL DEFAULT '') ON COMMIT DROP"
         )
         db.exec_driver_sql(
             "INSERT INTO pg_temp.chunks VALUES "

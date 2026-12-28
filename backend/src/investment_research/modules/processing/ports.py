@@ -61,6 +61,8 @@ class ProcessingOriginal:
 
     content: BinaryIO
     media_type: ParserMediaType
+    # Title of the immutable document version, for profiles that make it searchable.
+    title: str | None = None
 
 
 class DocumentParser(Protocol):

@@ -37,6 +37,7 @@ from investment_research.modules.processing.contracts import ProcessingStatusQue
 from investment_research.modules.processing.domain import (
     M0_DISABLED_DENSE_INDEX_CONFIG_VERSION,
     M0_DISABLED_EMBEDDING_CONFIG_VERSION,
+    SEARCH_CONTEXT_LIMIT,
     Chunk,
     ChunkSet,
     ProcessingRelationshipError,
@@ -402,6 +403,9 @@ class ChunkRow(Base):
     """Persisted retrieval chunk with a generated English search vector."""
 
     __tablename__ = "chunks"
+    # Migration tests fill older schemas through this mapping. Without added words, an insert
+    # must not name the columns of revision 0045.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     __table_args__ = (
         UniqueConstraint(
             "workspace_id",
@@ -442,6 +446,10 @@ class ChunkRow(Base):
         CheckConstraint("ordinal >= 0", name="non_negative_ordinal"),
         CheckConstraint("text ~ '[^[:space:]]'", name="non_empty_text"),
         CheckConstraint("token_count > 0", name="positive_token_count"),
+        CheckConstraint(
+            f"char_length(search_context) BETWEEN 1 AND {SEARCH_CONTEXT_LIMIT}",
+            name="search_context_length",
+        ),
         Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
     )
 
@@ -459,11 +467,19 @@ class ChunkRow(Base):
         Computed("to_tsvector('english'::regconfig, text)", persisted=True),
         nullable=False,
     )
+    search_context: Mapped[str | None] = mapped_column(Text, server_default=FetchedValue())
+    context_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english'::regconfig, COALESCE(search_context, ''::text))", persisted=True
+        ),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     @classmethod
     def from_domain(cls, chunk: Chunk) -> Self:
-        """Translate an immutable chunk into a row without writing its generated vector."""
+        """Translate an immutable chunk into a row without writing its generated vectors."""
 
         return cls(**chunk.model_dump())
 
@@ -479,6 +495,7 @@ class ChunkRow(Base):
             structure_block_id=self.structure_block_id,
             ordinal=self.ordinal,
             text=self.text,
+            search_context=self.search_context,
             token_count=self.token_count,
             created_at=self.created_at,
         )

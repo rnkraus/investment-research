@@ -148,6 +148,9 @@ class DocumentRepository(Protocol):
     ) -> OriginalArtifact | None:
         """Return original metadata only for an eligible current document version."""
 
+    def get_current_title(self, context: WorkspaceContext, version_id: UUID) -> str | None:
+        """Return the immutable title of an active current version in scope."""
+
     def get_original_artifact_by_version_id(
         self,
         context: WorkspaceContext,

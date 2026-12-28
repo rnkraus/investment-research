@@ -53,6 +53,7 @@ from investment_research.modules.sec.html_extraction import (
 )
 
 from .preview_layout import PREVIEW_CHUNKER
+from .search_context import build_search_contexts
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
@@ -94,6 +95,8 @@ M0_0_PROCESSING_PROFILE = ProcessingProfile(
 )
 
 M1_SOURCE_BLOCK_CONFIG_V2 = "m1-source-block-config-v2"
+# The same chunks as v2. PDF chunks also carry search words that are not part of their text.
+M1_SOURCE_BLOCK_CONFIG_V3 = "m1-source-block-config-v3-search-context"
 
 M1_PROCESSING_PROFILE = ProcessingProfile(
     parser_version="pypdf-7.4.2",
@@ -113,6 +116,11 @@ PDFIUM_PROCESSING_PROFILE = replace(
     M1_PROCESSING_PROFILE,
     parser_version="pypdfium2-5.16.1-layout-v3",
     parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
+)
+
+# Inactive until the ADR-0030 gates pass. No setting selects this profile.
+PDF_SEARCH_CONTEXT_PROFILE = replace(
+    PDFIUM_PROCESSING_PROFILE, chunking_config_version=M1_SOURCE_BLOCK_CONFIG_V3
 )
 
 
@@ -245,6 +253,7 @@ def build_lexical_output(
     parsed_document: ParsedDocumentResult,
     created_at: datetime,
     id_factory: Callable[[], UUID] = uuid4,
+    title: str | None = None,
 ) -> LexicalOutput:
     """Map v1 pages or exact v2 blocks to one deterministic lexical representation."""
 
@@ -300,7 +309,8 @@ def build_lexical_output(
             )
             for block in parsed_document.blocks
         )
-    normalize_pdf_text = run.chunking_config_version == M1_SOURCE_BLOCK_CONFIG_V2
+    with_context = run.chunking_config_version == M1_SOURCE_BLOCK_CONFIG_V3
+    normalize_pdf_text = with_context or run.chunking_config_version == M1_SOURCE_BLOCK_CONFIG_V2
     for (
         source_locator_kind,
         page_number,
@@ -351,6 +361,15 @@ def build_lexical_output(
 
     if not blocks:
         raise NoExtractableTextError("parsed document contains no extractable text")
+    # Pasted text was not part of the evaluation and stays without added words.
+    if with_context and blocks[0].source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if title is None:
+            raise ValueError("this chunking configuration requires the document title")
+        contexts = build_search_contexts(title, [(b.page_number or 0, b.text) for b in blocks])
+        chunks = [
+            chunk.model_copy(update={"search_context": added or None})
+            for chunk, added in zip(chunks, contexts, strict=True)
+        ]
     return LexicalOutput(
         blocks=tuple(blocks),
         chunk_set=chunk_set,
@@ -448,6 +467,7 @@ class ProcessDocumentService:
                 parsed_document=parsed_document,
                 created_at=completed_at,
                 id_factory=self._identifier_factory,
+                title=original.title,
             )
             ready_run = (
                 parsing_run.mark_lexical_ready_for_indexing(lease_id=lease_id)

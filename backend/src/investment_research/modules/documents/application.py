@@ -174,6 +174,7 @@ class OpenOriginalService:
                 context,
                 document_version_id,
             )
+            title = unit_of_work.documents.get_current_title(context, document_version_id)
         if original is None or not isinstance(original.media_type, OriginalMediaType):
             raise OriginalUnavailableError("original is unavailable")
 
@@ -192,6 +193,7 @@ class OpenOriginalService:
                 media_type="application/pdf"
                 if original.media_type is OriginalMediaType.PDF
                 else "text/plain",
+                title=title,
             )
         finally:
             download.close()

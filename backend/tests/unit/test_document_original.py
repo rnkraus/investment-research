@@ -127,9 +127,11 @@ def test_open_for_processing_yields_verified_version_stream_and_closes_it(
     unit_of_work = RecordingReadUnitOfWork()
     original = make_original()
     service: ProcessingOriginalProvider = make_service(tmp_path, unit_of_work, original)
+    unit_of_work.document_mock.get_current_title.return_value = "Halden release"
 
     with service.open_for_processing(make_context(), VERSION_ID) as processing_original:
         assert processing_original.media_type == "application/pdf"
+        assert processing_original.title == "Halden release"
         assert processing_original.content.read() == PDF_CONTENT
         assert processing_original.content.closed is False
 

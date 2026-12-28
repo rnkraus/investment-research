@@ -2,8 +2,10 @@
 
 from dataclasses import replace
 from datetime import timedelta
-from uuid import uuid4
+from math import log
+from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import Engine, event, select, text
 
 from investment_research.infrastructure.database.session import (
@@ -293,6 +295,35 @@ def test_research_lexical_strategies_respect_scope_and_weight_rare_terms(
     assert hits[0].raw_score > 2 * hits[1].raw_score
     assert {hit.chunk_id for hit in plain_hits} == {chunk.id for chunk in rare.chunks}
     assert websearch_hits == ()
+
+
+def test_added_words_count_half_and_never_reach_the_text(
+    integration_database_engine: Engine,
+) -> None:
+    source = with_chunk_texts(
+        make_research_source(label="Weighted OR context"),
+        ("Zentral orders 910 820", "Margins improved."),
+    )
+    # The first chunk has one word in its text and one in the added words.
+    first = source.chunks[0].model_copy(update={"search_context": "Quillfeather zentral"})
+    with_context = replace(source, chunks=(first, *source.chunks[1:]))
+    persist_research_source(integration_database_engine, with_context)
+    scope = RetrievalFilters(document_ids=(source.document.id,))
+
+    def scores(question: str) -> dict[UUID, float]:
+        query = make_query(source, question, filters=scope)
+        with create_session_factory(integration_database_engine)() as session:
+            hits = PostgresLexicalSearch(session, strategy="weighted_or").search(
+                source.context, query
+            )
+        assert all("Quillfeather" not in hit.text for hit in hits)
+        return {hit.chunk_id: hit.raw_score for hit in hits}
+
+    # One of two chunks holds "zentral", none holds "quillfeather" in its text.
+    rare, absent = log(1 + 1.5 / 1.5), log(1 + 2.5 / 0.5)
+    assert scores("zentral") == {first.id: pytest.approx(rare)}
+    assert scores("quillfeather") == {first.id: pytest.approx(absent / 2)}
+    assert scores("quillfeather zentral") == {first.id: pytest.approx(rare + absent / 2)}
 
 
 def test_or_strategies_preserve_explicit_phrase_and_exclusion(

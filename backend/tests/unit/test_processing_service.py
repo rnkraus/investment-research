@@ -14,6 +14,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    M1_SOURCE_BLOCK_CONFIG_V3,
     ProcessDocumentService,
     ProcessingParserVersionError,
     ProcessingProfile,
@@ -193,7 +194,8 @@ class RecordingUnitOfWorkFactory:
 class RecordingOriginalProvider:
     """Provide deterministic bytes and record the requested document version."""
 
-    def __init__(self) -> None:
+    def __init__(self, title: str | None = None) -> None:
+        self.title = title
         self.calls: list[tuple[WorkspaceContext, UUID]] = []
 
     @contextmanager
@@ -204,7 +206,9 @@ class RecordingOriginalProvider:
     ) -> Iterator[ProcessingOriginal]:
         self.calls.append((context, document_version_id))
         with BytesIO(b"synthetic PDF bytes") as content:
-            yield ProcessingOriginal(content=content, media_type="application/pdf")
+            yield ProcessingOriginal(
+                content=content, media_type="application/pdf", title=self.title
+            )
 
 
 class RecordingParser:
@@ -348,6 +352,26 @@ def test_m1_process_hands_lease_to_dense_indexing_without_completing_run() -> No
     assert unit_of_work_factory.transaction_count == 2
     assert original_provider.calls == [(context, DOCUMENT_VERSION_ID)]
     assert parser.calls == [(PARSER_LIMITS, "application/pdf")]
+
+
+def test_search_context_profile_gets_the_title_of_the_original() -> None:
+    run = make_m1_run().model_copy(update={"chunking_config_version": M1_SOURCE_BLOCK_CONFIG_V3})
+    repository = InMemoryProcessingRepository(run)
+    parser = RecordingParser(
+        parsed_document=ParsedDocument(pages=(ParsedPage(page_number=1, text="Revenue rose."),)),
+        parser_version=run.parser_version,
+    )
+    service, _ = make_service(
+        repository,
+        parser,
+        RecordingOriginalProvider("Halden-Q2-Release"),
+        profile=M1_PROCESSING_PROFILE,
+    )
+
+    service.process(make_context(), run.id)
+
+    ((_, _, (chunk,)),) = repository.lexical_outputs
+    assert (chunk.text, chunk.search_context) == ("Revenue rose.", "Halden Q2 Release")
 
 
 def test_preexisting_m1_dense_stage_does_not_grant_lease_ownership() -> None:

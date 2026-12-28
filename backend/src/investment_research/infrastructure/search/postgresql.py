@@ -99,6 +99,8 @@ type LexicalStatement = Select[
 ]
 TICKER_ADAPTER = TypeAdapter(CompanyTicker)
 WEIGHTED_OR_TERM_LIMIT = 16
+# A word that stands only in the added search context counts half. See ADR-0030.
+CONTEXT_WEIGHT = 0.5
 _EXPLICIT_WEBSEARCH_SYNTAX = re.compile(r'"|(?:^|\s)-|\bor\b')
 _QUARTER_TITLE_PATTERN = r"\m(q[1-4]|[1-4]q[0-9]*|(first|second|third|fourth)[ -]quarter)\M"
 _ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
@@ -322,12 +324,11 @@ class PostgresLexicalSearch:
             raise ValueError("weighted OR requires bounded distinct lexemes")
 
         # PostgreSQL serializes each already stemmed lexeme as one quoted tsquery operand.
-        term_predicates = tuple(
-            ChunkRow.search_vector.bool_op("@@")(
-                func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY)
-            )
-            for term in terms
+        operands = tuple(
+            func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY) for term in terms
         )
+        term_predicates = tuple(ChunkRow.search_vector.bool_op("@@")(term) for term in operands)
+        context_predicates = tuple(ChunkRow.context_vector.bool_op("@@")(term) for term in operands)
         eligible = cls._eligible_chunks(context, query)
         limit = query.candidate_limit
         if report_version is not None:
@@ -341,11 +342,13 @@ class PostgresLexicalSearch:
             eligible.with_only_columns(
                 ChunkRow.id.label("chunk_id"),
                 *(predicate.label(f"term_{i}") for i, predicate in enumerate(term_predicates)),
+                *(added.label(f"context_{i}") for i, added in enumerate(context_predicates)),
             )
             .cte("scoped_lexeme_matches")
             .prefix_with("MATERIALIZED")
         )
         matches = tuple(scoped_matches.c[f"term_{i}"] for i in range(len(terms)))
+        context_matches = tuple(scoped_matches.c[f"context_{i}"] for i in range(len(terms)))
         frequencies = (
             select(
                 func.count().label("total"),
@@ -355,20 +358,16 @@ class PostgresLexicalSearch:
             .cte("scoped_lexeme_frequencies")
         )
         score: ColumnElement[float] = literal(0.0)
-        for i, match in enumerate(matches):
+        for i, (match, in_context) in enumerate(zip(matches, context_matches, strict=True)):
+            # Only the text decides how rare a word is. A title repeats its words in every chunk.
             frequency = frequencies.c[f"df_{i}"]
-            score = score + case(
-                (
-                    match,
-                    func.ln(1.0 + (frequencies.c.total - frequency + 0.5) / (frequency + 0.5)),
-                ),
-                else_=0.0,
-            )
+            rarity = func.ln(1.0 + (frequencies.c.total - frequency + 0.5) / (frequency + 0.5))
+            score = score + case((match, rarity), (in_context, CONTEXT_WEIGHT * rarity), else_=0.0)
         raw_score = score.label("raw_score")
         ranked = (
             select(scoped_matches.c.chunk_id, raw_score)
             .select_from(scoped_matches.join(frequencies, true()))
-            .where(or_(*matches))
+            .where(or_(*matches, *context_matches))
             .order_by(raw_score.desc(), scoped_matches.c.chunk_id.asc())
             .limit(limit)
             .subquery()

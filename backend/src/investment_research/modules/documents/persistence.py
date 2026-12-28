@@ -627,6 +627,26 @@ class SqlAlchemyDocumentRepository:
         )
         return None if row is None else row.to_domain()
 
+    def get_current_title(self, context: WorkspaceContext, version_id: UUID) -> str | None:
+        """Read the captured title, which never changes for one version."""
+
+        return self._session.scalar(
+            select(DocumentVersionRow.title)
+            .join(
+                DocumentRow,
+                and_(
+                    DocumentRow.workspace_id == DocumentVersionRow.workspace_id,
+                    DocumentRow.id == DocumentVersionRow.document_id,
+                    DocumentRow.current_version_id == DocumentVersionRow.id,
+                ),
+            )
+            .where(
+                DocumentVersionRow.workspace_id == context.workspace_id,
+                DocumentVersionRow.id == version_id,
+                DocumentRow.lifecycle_state == DocumentLifecycleState.ACTIVE,
+            )
+        )
+
     def get_original_artifact_by_version_id(
         self,
         context: WorkspaceContext,
