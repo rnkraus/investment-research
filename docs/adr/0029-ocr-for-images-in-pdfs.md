@@ -1,8 +1,9 @@
 # ADR-0029 — OCR for images in PDFs
 
-**Status:** Proposed on 2026-12-27. Nothing in this ADR is approved or built. The
-dependencies, the container, the evidence contract and activation each need separate
-owner approval.
+**Status:** Proposed on 2026-12-27. On 2026-12-28 the owner approved building it without
+turning it on. Reading, storage, deletion, the job and the search are
+[built and switched off](#implementation). The dependencies, the container, activation,
+reading the existing archive and the evidence contract each need separate owner approval.
 
 ## Context
 
@@ -73,7 +74,7 @@ flowchart LR
     W -->|PDF| P[Parser container<br/>PDFium]
     P -->|Page image and<br/>unread regions| W
     W -->|Page image only| C[OCR container<br/>RapidOCR]
-    C -->|Text, boxes,<br/>confidence| W
+    C -->|Text, boxes,<br/>edges of the signs| W
     W -->|Acceptance rules| D[(Derived OCR text)]
     D --> S1[Stage 1: find the page]
     D -.->|separate approval| S2[Stage 2: labeled evidence]
@@ -88,7 +89,8 @@ flowchart LR
 - It processes one page at a time in a separate child process. Start with a memory limit
   of 1.5 GiB and confirm it on the real service.
 - OCR runs after the native import as an optional job with its own version and status.
-  Failure leaves the document searchable. Limit the pages per document.
+  Failure leaves the document searchable. Read at most 60 pages per document at first. Pages
+  that failed or were left out stay visible in the result.
 
 ### Reading rules
 
@@ -97,7 +99,10 @@ flowchart LR
   the same place, no raised sign is in the line and it does not almost touch another
   number.
 - Store a rejected number as a visible gap, never as a guess. A sentence or row with a
-  gap must not look complete.
+  gap must not look complete. The gap is shown as `[?]`.
+- Link a table value only if the [position rule](../../eval/visual-evidence.md#table-structure)
+  finds the same row label and column heading with and without the rejected numbers. A value
+  whose label or heading has a gap stays in the text, without a link.
 - Record tool, model, renderer and rule versions. A change creates a new run.
 
 ### Stage 1: find the page
@@ -127,6 +132,69 @@ An answer may use OCR text only under this contract:
   clearly worse. New pages must confirm the rules.
 - Charts whose series are identified only by color stay excluded.
 
+## Implementation
+
+| Part | State |
+|---|---|
+| Find unread images and render the page in the parser | Built |
+| OCR service with one child per image, and its client | Built |
+| Rules for text, gaps and table values | Built and replayed on the stored OCR results |
+| Storage, deletion and the job in the worker | Built. The database tests have not run yet |
+| Separate search in the text of images | Built. No route offers it yet |
+| Packages, container, network and isolation test | Open |
+| "Found in image" label, then stage 2 | Open |
+
+The packages are not installed, so the unit tests use a fake PDFium and a fake RapidOCR. On
+2026-12-28 the reading also ran with the real tools on
+[three synthetic PDFs](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules).
+The parser and the OCR service reject these requests until the exact package version is
+installed. `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT` is off by default and also needs
+`INVESTMENT_RESEARCH_OCR_ENDPOINT_URL`. Compose passes neither variable, because the OCR
+container does not exist yet.
+
+The [replay](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules) linked
+317 of 356 table values and none wrongly. The other 39 are missing or stay unlinked.
+
+### Storage and job
+
+```mermaid
+flowchart LR
+    I[PDF is searchable] --> T[Repair tick<br/>every 30 seconds]
+    T --> R[(image_text_runs)]
+    T -->|message with the run ID| W[Worker: one step]
+    W -->|first step| S[List pages with images]
+    W -->|every other step| P[Read one page]
+    S --> D[(image_text_pages)]
+    P --> D
+    D -->|pages left| W
+```
+
+- **The stored run is the intent.** A message only names it. A lost or repeated message
+  changes nothing, and the repair tick sends it again.
+- **One message does one step.** The worker runs one task at a time, so an import or a
+  deletion waits for one page at most and not for 60.
+- **A failure stays small.** An unreadable page is marked and left out. If a service does
+  not answer, the step is tried three times. Two such pages in a row stop the run.
+- **Only new documents are read by themselves**, up to one day after their import. The
+  existing archive needs the command `python -m investment_research.request_image_text`.
+  It only counts. `--apply` requests the missing PDFs and `--retry-failed` reopens failed
+  pages and runs.
+- **Deletion:** a deleted document disappears from the search at once. The purge removes
+  runs and pages together with the document version.
+- **A new reader, renderer or rule version** starts a new run. The search ignores results
+  of the older one.
+
+### Search
+
+The search reads only `image_text_pages`. A hit names document and page and has no chunk ID,
+so it does not fit into the contracts of the answer path. A test also forbids imports from
+that path. Each hit shows up to five complete lines, and a rejected number stays `[?]`.
+
+A page appears only if it holds at least half of the weight of the words that occur in any
+image. In the [offline measurement](../../eval/visual-evidence.md#searching-the-text-of-images),
+the page of a table that exists only as an image came first for 80% of the questions and was
+always among the first three. Keyword search in the native text never found it.
+
 ## Dependencies
 
 Checked on 2026-12-27. They belong only in the OCR image, not in the API, worker or
@@ -153,9 +221,11 @@ Rendering needs pypdfium2 in the parser under
    They do not affect the import or other jobs.
 3. Isolation tests show no credentials, no external route and no backend network.
 4. OCR text cannot reach the answer context. Tests cover stale, deleted and
-   foreign-workspace documents.
+   foreign-workspace documents. *The tests are written. Those with a database have not run
+   yet.*
 5. Search with OCR text finds slides that native text misses and does not push out
-   native hits on the existing questions.
+   native hits on the existing questions. *Image hits form their own list, so they cannot
+   push out others. Measured offline on 67 pages. New pages must confirm it.*
 
 **Before stage 2 is active**
 
@@ -172,8 +242,8 @@ Rendering needs pypdfium2 in the parser under
 
 Slides with image tables become findable without trusting every digit. Later, answers can
 use them with a visible warning. The project takes on a second native runtime, model
-files and security updates. The worker runs one task at a time, so OCR delays other jobs.
-At the measured maximum of 8.6 seconds per page, the 174 archived pages would take at
+files and security updates. The worker runs one task at a time, so OCR delays other jobs by
+one page each time. At the measured maximum of 8.6 seconds per page, the 174 archived pages would take at
 most 25 minutes.
 
 Even with no misread number among 255 matches, an error rate of about 1% remains

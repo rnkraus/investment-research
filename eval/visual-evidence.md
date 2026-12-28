@@ -1074,7 +1074,8 @@ docker stop page-view-redis
 **Status.** Started on 2026-12-27. The archive survey and page review are complete. The
 tool comparison favors RapidOCR. The last test on new pages accepted no misread number, but
 small percentages remain a risk. [ADR-0029](../docs/adr/0029-ocr-for-images-in-pdfs.md)
-proposes the next steps. No OCR tool is approved or part of the app.
+proposes the next steps. The reading rules and adapters are built, but no OCR tool is
+installed in the app and nothing calls them.
 
 ### Survey
 
@@ -1463,6 +1464,93 @@ By the rule set in advance, neither tool is worth its packages. Continue with th
 rule. Next, keep wrapped labels together, reject a label that may be incomplete and split
 amounts that OCR joined. Then fix the rule and test it on new pages, with as many companies
 as possible.
+
+#### Text and tables through the application rules
+
+The rules now live in the
+[processing module](../backend/src/investment_research/modules/processing/image_text.py), and the
+OCR trial imports them. The table rule moved from `pdf_table_rule.py` to
+[`table_positions.py`](../backend/src/investment_research/modules/processing/table_positions.py).
+The hashes in this document name the older files.
+
+A replay on 2026-12-28 sent the stored OCR results of all three samples through this code. It
+ran no OCR again. A rejected number is replaced by `[?]`.
+
+| Text | Numbers | Correct | Gaps | Wrong |
+| --- | ---: | ---: | ---: | ---: |
+| First sample | 332 | 318 | 14 | 0 |
+| Second sample | 217 | 204 | 13 | 2, the known product name |
+| Third sample | 266 | 255 | 10 | 0, plus the 3 labels left out in advance |
+
+These counts equal the earlier results. A gap can also replace a mark that is no number, so the
+columns do not add up exactly.
+
+| Eight table pages, 356 values | Correct | Misplaced | Misread |
+| --- | ---: | ---: | ---: |
+| First position rule, 2,000 pixels only | 333 | 4 | 3 |
+| **Current rule, only values and labels without a gap** | **317** | **0** | **0** |
+
+- **29 of the 39 missing values come from one page.** The smaller size did not read the numbers
+  in the heading `September 30, 2026`. The values stay in the text, but no period is guessed.
+- OCR read a separate `$` as `S`, which hid two rows. The rule now ignores a single `S` between
+  label and amount. This added eight values.
+- The rules were adjusted on these pages. New pages must confirm them.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_text_trial
+```
+
+**Checked with the real tools on 2026-12-28:** the image search with PDFium instead of PyMuPDF,
+the rendered images and the memory limits of the children. The run read three synthetic PDFs
+from the original to the page text, without network. It found the expected pages and reported
+no problem. All 6 reference numbers were correct and none became a gap. This shows that the
+parts work together. Six numbers say nothing about the quality on real slides. The first
+command builds the test image from the layers of the earlier OCR image.
+
+```sh
+docker build --target image-text -t investment-research-pdf-comparison:b2-image-text -f eval/pdf-renderers/Dockerfile .
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_text_trial --tools
+```
+
+`--archive` compares the pages that PDFium and PyMuPDF find in all PDFs. It has not run yet. It
+reads the originals from the local app and needs separate approval.
+
+##### Searching the text of images
+
+Can a question find a page whose table exists only as an image? The
+[trial](../backend/scripts/pdf_image_search_trial.py) asked for the 356 values of the eight
+table pages above: "What was <company>'s <row label> <column heading>?". The questions name the
+company and not the document. Each page counts once. The trial ran on 2026-12-28 without
+application, network or model:
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_image_search_trial
+```
+
+| Searched text | Page comes first | Among the first 3 | Among the first 10 |
+| --- | ---: | ---: | ---: |
+| **Text of the images, 67 pages** | **80%** | **100%** | **100%** |
+
+Keyword search in 5,176 blocks of native text found the page for none of the questions, neither
+among the first 8 nor among the first 20 hits. For 42% of them, one of the first 8 hits holds
+the label and the value in another text of the company, such as the press release. Among the
+first 20 it is 52%. The rest is not reachable today.
+
+Adding the report title or the native text of the page changed nothing, so neither is searched.
+
+**Hits that nobody needs.** 282 other questions ask about native text. A page counts as a hit only
+if it holds a minimum share of the weight of the words that occur in any image. The share of 0.5
+was chosen before this run. No setting lost a table page.
+
+| Minimum share | Image pages shown per question about native text |
+| --- | ---: |
+| 0 | 9.4 |
+| **0.5** | **1.1** |
+| 0.7 | 0.4 |
+
+**Limits.** 67 pages are a small archive, and more pages mean more competition. The questions use
+the exact labels, so free wording may do worse. SQLite stems words much like PostgreSQL, but not
+identically. The values were read by Claude, and no person has checked them.
 
 #### Tables with native text
 
@@ -2183,6 +2271,36 @@ The 3,000-character blocks were applied to pypdf text, because the PDFium packag
 yet a dependency of the application. The rows were read by Claude, and no person has checked them.
 
 [ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md) proposes the last variant.
+
+##### Adding the heading from an earlier page
+
+A found row helps only if the model also sees its column labels. The same script adds the
+chunk with the labels like step 2 of ADR-0030 and counts again. It uses the last variant above,
+with 3,000-character blocks and the first 8 keyword hits. Reranking is not part of it.
+
+| Questions | Row found | Row and heading together |
+| --- | ---: | ---: |
+| Heading on an earlier page (279) | 247 → 241 | **162 → 238** |
+| Heading on the page (1,140) | 1,107 → 1,107 | 724 → 872 |
+
+The reviewed questions stay at 227 of 282. Each cell shows the count before and after. A
+heading counts only if the rule recognizes it, so the second row understates what is visible.
+
+- **Gain:** 76 more questions about continued tables get the row and its heading.
+- **Cost:** 6 rows drop out because an added heading takes their place.
+- **Limit:** An earlier check compared different limits. Two headings per question
+  completed more questions than one, and three or more completed fewer.
+
+**Are the pairs right?** The rule connects 82 of 2,315 chunks with an earlier heading. Claude
+compared the 83 pairs of the version before with their pages. 78 were right and 5 joined
+another table: two guidance lists, one note about shares and two notes with dates. No person
+has checked this review. A pair is therefore only a mark, and the evidence check decides.
+
+**Units.** In 27 of the 82 pairs, the unit stands only on the earlier page. In 43 it stands on
+both pages, in 7 only on the page of the row and in 5 on neither.
+
+No model has checked a pair yet. The [answer test](#answer-test-result) showed Luna whole pages
+and had no evidence check.
 
 ## Separate real-document checks
 

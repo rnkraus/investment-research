@@ -383,11 +383,13 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
 - B.2.3 [Started OCR for images in earnings presentations](../eval/visual-evidence.md#b23-ocr-for-images-in-earnings-presentations).
   RapidOCR read 255 of 266 numbers on new pages without a misread value under fixed
   rules. [ADR-0029](adr/0029-ocr-for-images-in-pdfs.md) proposes OCR for search first and
-  as labeled evidence later. Nothing is approved or built.
-- [Finding table rows](../eval/visual-evidence.md#finding-table-rows). Search words for
-  PDF chunks are built and inactive.
-  [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) also proposes headings from
-  earlier pages as context and an adapted evidence check. Those two are not built.
+  as labeled evidence later. Reading, storage, job and
+  [search](../eval/visual-evidence.md#searching-the-text-of-images) are built and inactive.
+  Packages, container and the label in the UI are open.
+- [Finding table rows](../eval/visual-evidence.md#finding-table-rows).
+  [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) proposes search words for PDF chunks,
+  headings from earlier pages as context and an adapted evidence check. All three are built
+  and inactive. A paid run and the decision on units are open.
 - B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

@@ -177,6 +177,8 @@ retains these filters for follow-ups and evidence checks.
 | `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal, optional [added search words](adr/0030-finding-and-citing-pdf-tables.md) that are never source text or evidence |
 | `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
+| [Image text run](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Optional reading of the images in one PDF version. Off by default | Reader and renderer version, state, tries, due time, current lease |
+| [Image text page](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Text read from the images of one page. It can be wrong and is neither source text nor evidence | Page, regions, state, text with gaps, boxes and linked table values |
 | [Document embedding cache](adr/0026-document-embedding-cache.md) | Optional rebuildable vector owned by one document version | Workspace, version, input and profile digest, checked vector payload |
 
 [ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered

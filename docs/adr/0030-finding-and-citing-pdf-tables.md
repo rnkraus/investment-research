@@ -1,8 +1,9 @@
 # ADR-0030 — Finding and citing PDF tables
 
-**Status:** Proposed on 2026-12-28. The owner approved starting with table search on the same
-day. Step 1 is built and inactive: no setting selects its profile. Steps 2 and 3 are not
-built. Activation, paid runs and reprocessing need separate approval.
+**Status:** Proposed on 2026-12-28. On the same day the owner approved building all three
+steps. They are built and inactive. No setting selects the profile of step 1, and no setting
+or request turns on steps 2 and 3. Activation, paid runs and reprocessing need separate
+approval.
 
 ## Context
 
@@ -23,6 +24,8 @@ Most of the search gain comes from the 3,000-character blocks of
 
 **Conflict with a current rule.** The evidence check requires a row and its column labels on
 the same page. It has to reject right answers about tables that continue on the next page.
+On 2026-12-28 the owner accepted an exception for passages that the application recognized as
+a pair, if the answer cites both.
 
 ## Decision drivers
 
@@ -64,10 +67,11 @@ flowchart LR
     C -->|half weight| K[Keyword search]
     X[(Chunk text)] -->|full weight| K
     X --> V[Vector search]
-    K --> S[Selected chunk]
+    K --> S[Selected chunks<br/>after reranking]
     V --> S
-    S -.->|step 2| P[Add chunk<br/>with the heading]
-    P -.->|step 3| E[Evidence check<br/>of the pair]
+    S -->|step 2| P[Add chunk<br/>with the heading]
+    P --> M[Answer cites<br/>row and labels]
+    M -->|step 3| E[Evidence check<br/>of the pair]
 ```
 
 ### Step 1: search words
@@ -88,20 +92,42 @@ flowchart LR
 ### Step 2: chunk with the heading
 
 - If a selected chunk has rows without their own heading, add the chunk that holds the
-  heading. Use the same rule, document version and active chunk set. Recheck all
+  heading. It must belong to the same document version and active chunk set. Recheck all
   eligibility rules.
-- Place it directly before the chunk with the row. The limits of 8 chunks and 24,000
-  characters stay.
-- Mark both sources as a pair in the model input. The application sets this mark. The
-  model cannot create it.
+- Use a stricter rule than step 1, because a pair can support a claim. Refuse it in these cases:
+  - The usual number of columns differs.
+  - Another period stands between the heading and the row.
+  - More than 1,500 characters of other text stand between them.
+  - The heading stands more than two pages before the row.
+- Add it after reranking, directly before the chunk with the row. The limits of 8 chunks and
+  24,000 characters stay. A question gets at most two added headings. Each can displace only
+  lower-ranked chunks that belong to no pair. If the user pinned documents, a heading uses
+  free space only.
+- Mark both sources as a pair in the model input. The application computes the mark from the
+  original blocks. The model cannot create it.
 
 ### Step 3: evidence check
 
-- Accept column labels from an earlier page only for a marked pair, and only if the answer
-  cites both passages.
-- The check must confirm that the number and order of the columns fit and that no other
-  heading stands between them. If this is unclear, reject the claim.
-- All other rules for tables stay, including the rule for units.
+- Accept column labels from an earlier page only for a marked pair, and only if the same
+  statement cites the row and the complete labels. The application checks this before the
+  model does. Otherwise the check gets no mark and the old rule applies.
+- The check also gets the text lines between the labels and the row. It must confirm that the
+  number and order of the columns fit and that no other table starts in between. If this is
+  unclear, it rejects the claim.
+- All other rules for tables stay, including the rule for units. A unit that stands only on the
+  earlier page does not count. See the open decision below.
+- The added rules reach a model only if its input contains a pair. All recorded versions of
+  selection, prompts and checks get their own suffix while the switch is on.
+
+Steps 2 and 3 share the switch `table_headings` in the process-local composition options. It
+is off by default and has no effect without citable units and page expansion.
+
+### Open decision: units on the earlier page
+
+Among the 82 pairs in the local PDFs, 27 name their unit, such as "in millions", only on the
+earlier page. The unchanged unit rule withholds or rejects amounts from these tables. Allowing
+a unit that stands in the same cited heading would close this gap, but relaxes a second evidence
+rule. The owner decides this before activation.
 
 ## Gates
 
@@ -117,10 +143,13 @@ flowchart LR
 
 **Before steps 2 and 3 are active**
 
-1. The owner accepts the changed evidence rule.
-2. New questions include tables whose earlier heading is wrong. No such answer may pass.
-3. A browser test opens both citations of a pair and shows the row and the heading. Tests
-   cover stale, deleted and foreign-workspace sources.
+1. The owner accepts the changed evidence rule. Done on 2026-12-28.
+2. The owner decides whether a unit from the earlier page counts.
+3. The PostgreSQL tests of the lookup and the pair pass. They cover deleted, stale and
+   foreign-workspace sources.
+4. An approved run with new questions includes tables whose earlier heading is wrong. No such
+   answer may pass.
+5. A browser test opens both citations of a pair and shows the row and the heading.
 
 ## Consequences
 
@@ -129,7 +158,10 @@ characters and a second small vector. Existing PDFs profit only after reprocessi
 Because the chunk text does not change, this needs no new embeddings beyond those of the
 switch to PDFium.
 
-A wrong heading can move a chunk up or down in the ranking. It cannot support a claim.
+Wrong search words can move a chunk up or down in the ranking. They cannot support a claim.
+
+A pair can be wrong as well. In a manual review of 83 pairs, 5 joined a row with the heading of
+another table. The evidence check has to reject them. It has not yet been tested with a model.
 
 The half weight was chosen from three values on the same questions that measured it. The
 heading adds little beyond the title: 84% instead of 79% on 16 pages with continued tables.
