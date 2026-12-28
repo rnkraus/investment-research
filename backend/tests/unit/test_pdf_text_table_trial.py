@@ -9,7 +9,7 @@ import pytest
 
 from scripts import compare_pdf_parsers, pdf_cell_probe
 from scripts import pdf_text_table_trial as trial
-from scripts.pdf_table_rule import read_tables
+from scripts.pdf_table_rule import Tail, read_page_tables, read_tables
 from scripts.pdf_table_trial import Link, Placed
 
 # Positions in the tests are text heights. One character is half as wide as it is high.
@@ -242,6 +242,161 @@ def test_a_date_below_a_group_heading_covers_the_whole_group() -> None:
     }
 
 
+def test_a_group_line_in_parts_covers_all_its_columns() -> None:
+    dates = [
+        *text("June 1, 2026", 47, 12),
+        *text("May 1, 2026", 59, 12),
+        *text("June 1, 2025", 71, 12),
+    ]
+    words = [
+        *text("Three Months", 59.5, 10),
+        *dates,
+        *right("June 1, 2026", 94, 12),
+        *row("Revenue", 14, "10", "20", "30"),
+        *right("40", 94, 14),
+    ]
+    parts = [line(46, 56, 11.3), line(56.8, 69, 11.3), line(69.8, 79.2, 11.3)]
+    assert {(link.value, link.column) for link in read(words, *parts, line(86, 95, 11.3))} == {
+        ("10", "Three Months June 1, 2026"),
+        ("20", "Three Months May 1, 2026"),
+        ("30", "Three Months June 1, 2025"),
+        ("40", "June 1, 2026"),
+    }
+
+
+def test_a_long_first_label_line_and_a_page_number_do_not_disturb() -> None:
+    words = [
+        *HEADING,
+        *row("Subscribers of all services in the world, as of", 12),
+        *row("period end", 13.2, "10", "20"),
+        *row("Revenue", 15, "30", "40"),
+        *text("7", 35, 30),
+    ]
+    found, unclear = read_tables(words, [], 1.0)
+    assert unclear == 0
+    assert {link.row for link in found} == {
+        "Subscribers of all services in the world, as of period end",
+        "Revenue",
+    }
+
+
+def test_a_date_wrapped_onto_three_lines_stays_complete() -> None:
+    words = [
+        *text("Quarter Ended", 58, 7),
+        *text("March", 59, 9),
+        *text("May 3,", 47, 10.1),
+        *text("1,", 60, 10.1),
+        *text("May 4,", 71, 10.1),
+        *text("2026", 47, 11.2),
+        *text("2026", 59.5, 11.2),
+        *text("2025", 71, 11.2),
+        *row("Revenue", 13, "1,000", "2,000", "3,000"),
+    ]
+    assert {link.column for link in read(words, line(46, 76, 8.2))} == {
+        "Quarter Ended May 3, 2026",
+        "Quarter Ended March 1, 2026",
+        "Quarter Ended May 4, 2025",
+    }
+
+
+def test_a_month_above_day_and_year_belongs_to_its_own_column() -> None:
+    words = [
+        *text("June", 46, 9),
+        *text("26, 2026", 46, 10.1),
+        *text("May 27, 2026", 57, 10.1),
+        *row("Revenue", 12, "1,000", "2,000"),
+    ]
+    assert {link.column for link in read(words)} == {"June 26, 2026", "May 27, 2026"}
+
+
+def test_an_unreadable_heading_part_leaves_the_heading_empty() -> None:
+    words = [
+        *text("Quarter", 46, 8),
+        *text("3 4 5", 46, 9),
+        *HEADING,
+        *row("Revenue", 12, "1,000", "2,000"),
+    ]
+    assert {link.column for link in read(words)} == {""}
+
+
+def test_a_damaged_number_is_withheld_and_makes_no_column() -> None:
+    words = [
+        *HEADING,
+        *row("Revenue", 12, "1,000", "2,000"),
+        *row("Total assets", 13.5, "7 274 0", "7 307 5"),
+        *row("", 15, "7 274 0", "7 307 5"),
+        *text("4", 95, 97),
+    ]
+    page = read_page_tables(words, [], 1.0)
+    assert {link.value for link in page.links} == {"1,000", "2,000"}
+    assert page.tail and page.tail.headings == ["June 2026", "June 2025"]
+
+
+def tail_of(*extra: list[list[Any]]) -> Tail | None:
+    words = [*HEADING, *row("Revenue", 12, "1,000", "2,000"), *(w for each in extra for w in each)]
+    return read_page_tables(words, [], 1.0).tail
+
+
+def columns_after(before: Tail | None, words: list[list[Any]]) -> set[str]:
+    return {link.column for link in read_page_tables(words, [], 1.0, before=before).links}
+
+
+CONTINUED = [
+    *text("Report https://example.test/2026", 5, 2),
+    *row("Costs", 8, "300", "400"),
+    *row("Net income", 9.5, "700", "1,600"),
+]
+
+
+def test_a_continued_table_takes_the_headings_of_the_page_before() -> None:
+    before = tail_of(text("7", 50, 95))
+    assert columns_after(before, CONTINUED) == {"June 2026", "June 2025"}
+    middle = read_page_tables(CONTINUED, [], 1.0, before=before).tail
+    assert columns_after(middle, CONTINUED) == {"June 2026", "June 2025"}
+    assert columns_after(None, CONTINUED) == {""}
+
+
+def test_headings_are_not_taken_for_another_table() -> None:
+    prose = [
+        text("The company also reports other numbers in a later part.", 30, y) for y in (20, 22, 24)
+    ]
+    assert tail_of(*prose) is None
+    before = tail_of()
+    titled = [*text("BALANCE SHEETS", 25, 6), *CONTINUED]
+    assert columns_after(before, titled) == {""}
+    three = [*row("Costs", 8, "1", "2", "3"), *row("Other", 9.5, "4", "5", "6")]
+    assert columns_after(before, three) == {""}
+    moved = [
+        *text("Costs", 5, 8),
+        *right("300", 56, 8),
+        *text("Other", 5, 10),
+        *right("40", 56, 10),
+    ]
+    assert columns_after(before, moved) == {""}
+
+
+def test_an_unreadable_sign_matches_only_letters() -> None:
+    assert (
+        trial.recognized("Accumulated de\ufffecit", {"accumulateddeficit"}) == "accumulateddeficit"
+    )
+    assert trial.recognized("Q\ufffe", {"q1"}) == "q"
+
+
+def test_earlier_pages_supply_the_headings_and_the_score_expects_them() -> None:
+    def page(words: list[list[Any]]) -> dict[str, Any]:
+        return {"words": words, "lines": [], "aspect": 1.0, "seconds": {"position": 0.1}}
+
+    first = page([*HEADING, *row("Revenue", 12, "1,000", "2,000")])
+    table = {"columns": ["", ""], "rows": [["Costs", "300", "400"], ["Net income", "700", "1,600"]]}
+    pages = [{"file": "a.pdf", "page": 2, "tables": [table]}]
+    known: dict[str, list[Any]] = {"a.pdf": ["June 2026", "June 2025"]}
+    result = trial.follow(pages, [page(CONTINUED)], [[first]], known)
+    assert trial.summary(result)["position with earlier pages"]["correct"] == 4
+    result = trial.follow(pages, [page(CONTINUED)], [[]], known)
+    assert trial.summary(result)["position with earlier pages"]["no_heading"] == 4
+    assert trial.pages_before({"file": "a.pdf", "page": 2}) == [{"file": "a.pdf", "page": 1}]
+
+
 def test_pages_are_read_once_and_the_summary_has_no_content(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -264,13 +419,15 @@ def test_pages_are_read_once_and_the_summary_has_no_content(
     monkeypatch.setattr(compare_pdf_parsers, "image_id", lambda tag: tag)
     monkeypatch.setattr(compare_pdf_parsers, "isolated", isolated)
     pages = [{"file": "a.pdf", "page": 3, "tables": [TABLE]}]
+    monkeypatch.setattr(trial, "LOCAL", tmp_path)
     store = tmp_path / "pages.json"
-    shown = trial.summary(trial.evaluate(pages, trial.collect(pages, store)))
+    answers = trial.stored("pages.json", lambda: trial.collect(pages))
+    shown = trial.summary(trial.evaluate(pages, answers))
     assert store.stat().st_mode & 0o777 == 0o600
     assert (shown["position"]["correct"], shown["pymupdf-text"]["correct"]) == (2, 0)
     assert "Revenue" not in json.dumps(shown)
-    with pytest.raises(FileExistsError):
-        trial.collect(pages, store)
+    monkeypatch.setattr(compare_pdf_parsers, "isolated", None)
+    assert trial.stored("pages.json", lambda: trial.collect(pages)) == answers
 
 
 def test_probe_derives_spans_from_cell_boxes() -> None:

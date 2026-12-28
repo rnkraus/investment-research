@@ -1589,6 +1589,236 @@ needed. The rule is not ready for the application. Correct the three causes, rea
 heading of a continued table from the previous page, and confirm both on pages that no one
 has used yet. The twelve test pages can then only serve as regression checks.
 
+##### Corrections after the test
+
+All 18 pages are known from here on. The numbers below show that the corrections work and
+that nothing else broke. They do not show how the rule does on new pages.
+
+| Cause | Correction |
+| --- | --- |
+| Heading line drawn in parts | Several parts count as one line if the heading is centered above them and no other heading is |
+| Page number taken for a column | A row without a label counts only if its numbers are in columns of the table |
+| First wrapped label rejected | Its first line now counts for the width of the label column |
+| Lost letters | See below |
+
+Lines of one label must now also stand close together. A new test had shown that a page
+header could become part of the first label.
+
+| Pages | Before | Now |
+| --- | ---: | ---: |
+| Development | 508 of 508 | 508 |
+| Test | 842 of 903 | 903 |
+| Image tables | 342 of 356 | 342 |
+
+**Lost letters.** The font of the Lumentum release does not say which letters its joined
+"fi" sign shows. PDFium returns U+FFFE there, so "financial" is stored without "fi", and
+pypdf drops the letters too. A search for the word can miss such text. The rule keeps the
+sign and guesses nothing. Only the comparison now accepts one to three letters in its place.
+The 903 above include two values that count as correct for this reason. How the
+application should treat such text is a separate decision.
+
+**Continued tables.** The rule can now take the headings of the page before. It does so only
+if all of this holds:
+
+- The table is the first one on its page and has no heading of its own.
+- At most two rows, such as an address or a page number, stand between the two parts.
+- No centered title stands above it.
+- Each column lies at the same place as one column of the last table before.
+
+Otherwise the heading stays empty. All eight continued tables of the sample have their
+heading on the page directly before. Claude read these headings from the text of that page.
+The owner read up to two earlier pages per company on 2026-12-28 with the existing image:
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_text_table_trial dev --earlier
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_text_table_trial test --earlier
+```
+
+| Pages | Correct at the run | Misplaced | No heading | Correct now |
+| --- | ---: | ---: | ---: | ---: |
+| Development | 508 of 508 | 0 | 0 | 508 |
+| Test | 714 of 903 | 149 | 40 | 903 |
+
+Two pages caused all errors, both through dates that wrap onto several lines. "Now" is a new
+score of the stored answers, without another run:
+
+- **Broadcom, 149 misplaced:** The day "1," on its own line was taken for an amount.
+- **Lumentum, 40 without heading:** The month stands above "26, 2026", which was not
+  recognized as a part of a date. In addition, a clipped last row made false columns. Numbers
+  with a space inside are now withheld and make no column.
+
+##### Test on unused pages
+
+Prepared on 2026-12-28. The rule was frozen before Claude chose or saw any of these pages,
+unlike in the first test.
+
+- Take the second latest earnings release of each company. ASML and SK hynix have none as
+  PDF, so their presentation of that quarter is used.
+- List all pages with at least eight rows that have a label and two numbers. Take the page
+  one third into this list, not the middle one. Skip a page if it shares at least half of
+  its row labels with the known page of that company. This moved only NVIDIA to another page.
+- TSMC has no such page. This leaves 19 pages with 1,546 labeled values and five without a
+  label. For 191 values, the heading is on the page before.
+- Claude read the reference from the page images. All numbers occur in the page text. No
+  second person has checked rows and columns.
+
+The companies are the same as before, and other quarters use similar layouts. The result
+therefore applies to this archive, not to filings of other companies.
+
+Fixed before the run:
+
+- **Goal:** At least 95% of the labeled values are correct, and at most 0.5% are misplaced
+  or unexpected together, which is seven values.
+- If the goal is met, the rule can be planned for the application. If not, it stays an
+  experiment. Pages with errors are then known and only serve as regression checks.
+- Run once. Do not change the rule, the reference or the scoring before the result is
+  recorded.
+
+| File | SHA-256 starts with |
+| --- | --- |
+| `pdf_table_rule.py` | `bc79d3252f25` |
+| `pdf_text_table_trial.py` | `a08137ed31a6` |
+| `pdf_table_trial.py` | `b267a8858604` |
+| Reference, local | `bfd16c1e604a` |
+| Headings of the pages before, local | `1a08c5033032` |
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_text_table_trial new --earlier
+```
+
+The command reads 57 pages with the existing image, without network access.
+
+##### Result on unused pages
+
+The owner ran the test once on 2026-12-28, with the frozen files. No page failed. **The goal
+is missed.**
+
+| | Result | Goal |
+| --- | ---: | ---: |
+| Correct | 1,084 of 1,546 (70%) | at least 95% |
+| Misplaced or unexpected | 407 (26%) | at most 0.5% |
+| No heading | 45 | |
+| Correct row label only | 1,532 (99%) | |
+
+Eleven of the 19 pages are complete. The rows are nearly always right. The errors are in the
+headings:
+
+| Cause | Pages | Misplaced |
+| --- | --- | ---: |
+| Title, unit or "(unaudited)" joined to a correct period | Vertiv, NVIDIA, Micron, Lumentum | 326 |
+| Two dates close together read as one heading | Dell | 59 |
+| Unit of the table or chart text taken as heading | SK hynix | 19, and 1 unexpected |
+| Long wrapped label with many numbers | Alphabet | 2 |
+
+- The 45 values without heading are on SK hynix (21), NVIDIA (18) and Marvell (6). The last
+  two continue a table, and the rule did not recognize that.
+- In the first group, the period is right but the heading contains too much. Even if these
+  326 counted as correct, the result would be 91% correct and 5% wrong. The goal would still
+  be missed.
+- The dates on the Dell page are the serious case. Both columns got the same heading, so a
+  reader could not tell the years apart.
+
+By the rule set in advance, the position rule stays an experiment and is not planned for the
+application. These 19 pages are now known and only serve as regression checks.
+
+The 903 of 903 on the known pages did not carry over. The rule takes everything above a
+column as its heading unless something speaks against it, so each new layout can add a new
+error. More exceptions of this kind are unlikely to solve that. A safer design accepts only
+known period forms, such as a date, a quarter or "Three Months Ended" with a date, and
+withholds every other number. It would need its own test on pages that no one has used.
+
+##### Docling as a table tool
+
+Prepared on 2026-12-28. The position rule finds the rows but not reliably the
+headings. [Docling](https://github.com/docling-project/docling) is an open-source PDF tool
+that detects tables with local models. This test shows whether it reads our tables well
+enough for a later comparison with the application's current text.
+
+| Part | Version | License | Source |
+| --- | --- | --- | --- |
+| Image `docling-serve-cpu` | v1.43.0, 2026-12-14 | MIT | ghcr.io, about 4.4 GB according to the project |
+| Docling | 2.159.1 instead of 2.159.0 | MIT | pypi.org |
+| pypdfium2 | 5.16.1 | as in the application plan | pypi.org |
+| Layout model Heron | in the image | Apache-2.0 | |
+| TableFormer, accurate and fast | in the image | CDLA-Permissive-2.0, Apache-2.0 | |
+
+The small image in `eval/docling/Dockerfile` builds on the official one, fixed by its digest.
+It changes two things:
+
+- [Docling 2.159.1](https://github.com/docling-project/docling/pull/4088) corrects values that
+  land under the wrong heading. Headings are what this test is about.
+- pypdfium2 5.16.1 contains the fix for CVE-2026-153142. The exception to the release age
+  applies to this test image only.
+
+The backend and its lockfile do not change. The test starts one container per page, without
+network access, with a read-only file system and without credentials. It shares only the
+probe script with the container and opens no port. The image is general, so other local
+projects can run it as a service. That use is not part of this test.
+
+The command converts the 37 known pages and up to two pages before each, 109 pages in all.
+It uses the CPU and no OCR. It stores Docling's complete answer in `local-docs/`, so a later
+comparison needs no second run. After an error, the same command only repeats missing pages.
+
+Fixed before the run:
+
+- Docling goes on to the comparison if at least 90% of the 2,957 values have the right row
+  label. The position rule reached 2,943, but on pages that partly served for its adjustment.
+- *Own headings* uses the heading rows that Docling marks. *Shared reading* treats its cells
+  like those of the other tools. Both are reported, neither decides alone.
+- Ideal cells made from the reference score 2,957 of 2,957 with *own headings*. *Shared
+  reading* loses 83 headings even then, so its heading count is slightly too low.
+- Time and memory are recorded with 4 CPUs and at most 8 GB. A container on the Mac cannot use
+  the GPU.
+- Known open errors of Docling are [lost rows in large tables](https://github.com/docling-project/docling/issues/4255)
+  and [values in a neighboring row](https://github.com/docling-project/docling-ibm-models/issues/192).
+  Missing values and wrong rows are therefore counted separately.
+
+The next step would compare four inputs for the answer model on the same pages: the current
+text, text in its layout with heading lines, Docling's tables, and the page as an image.
+Model calls need separate approval.
+
+Run from the repository root:
+
+```sh
+docker pull ghcr.io/docling-project/docling-serve-cpu:v1.43.0@sha256:1e16b2a58b0c54aece1b2fbed1f6fa6c9934d6b35222fd4678dd4f92aaecb731
+docker build -t docling-local:2.159.1 eval/docling
+uv run --no-cache --directory backend --no-sync python -m scripts.pdf_docling_trial
+```
+
+##### Docling result
+
+The owner ran the test once on 2026-12-28. No page failed. **The goal is met:** 2,932 of 2,957
+values (99.2%) have the right row label. Every value is in a table cell, so Docling lost no row
+on these pages.
+
+| | Own headings | Shared reading |
+| --- | ---: | ---: |
+| Right row and heading | 2,337 of 2,957 (79%) | 2,397 (81%) |
+| Right row label only | 2,894 | 2,932 |
+| Heading stands on the page: right | 2,310 of 2,390 (97%) | 1,886 |
+| Table continues from the page before: no heading invented | 27 of 567 | 511 |
+
+All 109 pages took 367 seconds with 4 CPUs, including loading the models for each document.
+The slowest document took 14 seconds, and the peak was 1,842 MiB. The parser container of
+the application has 640 MiB, so Docling does not fit into it.
+
+Causes of the errors with *own headings*:
+
+- **Continued tables, 540 values:** Docling nearly always marks a heading row, even if there is none.
+  It then takes the first data row, so an amount becomes the heading. This is the serious case.
+- **Damaged headings, 48:** On one Amazon page, "June 30, 2025" and "June 30, 2026" became
+  "June 2025" and "30, 2026".
+- **"(unaudited)" as part of the heading, 28:** Harmless on an AMD page. The date is right.
+- **Row label, 4:** Docling loses the letters "fi" in the Lumentum font, like the other tools.
+
+Checked afterwards with the stored answers, on known pages only and not part of the script: A
+marked row with a label and amounts counts as data, and a table without a heading takes that of
+the table on the page before. This gives 2,776 of 2,957 (94%). None of the remaining wrong
+headings names another year. This was adjusted on these pages, so it needs a test on others.
+
+Docling reads headings on the page clearly better than the position rule and rows about
+equally well. It goes on to the comparison with the answer model.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

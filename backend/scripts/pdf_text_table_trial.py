@@ -11,19 +11,28 @@ import re
 import subprocess
 import sys
 from collections import Counter
-from pathlib import Path
+from collections.abc import Callable
 from typing import Any, NamedTuple
 
 from scripts import compare_pdf_parsers as trial
 from scripts.pdf_ocr_trial import LOCAL, numbers
-from scripts.pdf_table_rule import read_tables
+from scripts.pdf_table_rule import Tail, read_page_tables, read_tables
 from scripts.pdf_table_trial import Link, Placed, closest, key, links, place, value
 
 IMAGE = "investment-research-pdf-comparison:b2-cells"
 ORIGINALS = LOCAL / "company documents"
-FILES = {"dev": "pdf-text-table-reference-dev.json", "test": "pdf-text-table-reference.json"}
+FILES = {
+    "dev": "pdf-text-table-reference-dev.json",
+    "test": "pdf-text-table-reference.json",
+    "new": "pdf-text-table-reference-new.json",
+}
 # Native text has no recognition errors, but fonts may lose single letters.
 MIN_LIKENESS = 0.95
+# Columns of tables that began on an earlier page, read by hand from that page.
+HEADINGS = "pdf-text-table-headings.json"
+EARLIER_PAGES = 2
+# PDFium returns this character where a font does not say which letters a sign shows.
+UNREADABLE = "\ufffe"
 COUNTS = ("values", "correct", "misplaced", "unexpected", "no_heading", "unclear", "row_correct")
 
 
@@ -44,6 +53,16 @@ def expected(tables: list[dict[str, Any]]) -> list[Expected]:
                     allowed = frozenset(key(name) for name in names)
                     found.append(Expected(next(iter(numbers([text]))), key(label), allowed))
     return found
+
+
+def recognized(label: str, known: set[str]) -> str:
+    """Find the reference label. An unreadable sign may stand for up to three letters."""
+    if UNREADABLE in label:
+        pattern = "[a-z]{1,3}".join(re.escape(key(part)) for part in label.split(UNREADABLE))
+        same = [each for each in known if re.fullmatch(pattern, each)]
+        if len(same) == 1:
+            return same[0]
+    return closest(label, known, MIN_LIKENESS)
 
 
 def with_label_column(grid: list[Placed]) -> list[Placed]:
@@ -92,7 +111,7 @@ def score(tables: list[dict[str, Any]], found: list[Link], unclear: int) -> dict
     actual = [
         Link(
             each.value,
-            closest(each.row, rows, MIN_LIKENESS),
+            recognized(each.row, rows),
             closest(each.column, columns, MIN_LIKENESS) if each.column else "",
         )
         for each in found
@@ -167,29 +186,79 @@ def summary(result: dict[str, dict[str, Any]]) -> dict[str, Any]:
     return shown
 
 
-def collect(pages: list[dict[str, Any]], store: Path) -> list[dict[str, Any]]:
-    """Read each page once in its own container and keep the answers for later scoring."""
+def with_headings(page: dict[str, Any], known: dict[str, list[Any]]) -> list[dict[str, Any]]:
+    """Expect the headings of the earlier page for a continued table."""
+    return [
+        table if any(table["columns"]) else table | {"columns": known[page["file"]]}
+        for table in page["tables"]
+    ]
+
+
+def follow(
+    pages: list[dict[str, Any]],
+    answers: list[dict[str, Any]],
+    earlier: list[list[dict[str, Any]]],
+    known: dict[str, list[Any]],
+) -> dict[str, dict[str, Any]]:
+    """Score the position rule when it may read the headings of the pages before."""
+    result = {}
+    for page, answer, previous in zip(pages, answers, earlier, strict=True):
+        tail: Tail | None = None
+        for each in previous:
+            tail = read_page_tables(each["words"], each["lines"], each["aspect"], before=tail).tail
+        found = read_page_tables(answer["words"], answer["lines"], answer["aspect"], before=tail)
+        row = score(with_headings(page, known), found.links, found.unclear)
+        seconds = answer["seconds"]["position"]
+        result[f"{page['file']} page {page['page']}"] = row | {"seconds": seconds}
+    return {"position with earlier pages": result}
+
+
+def collect(pages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Read each page once in its own container."""
     image = trial.image_id(IMAGE)
     answers = []
     for page in pages:
         data = (ORIGINALS / page["file"]).read_bytes()
         body = json.dumps({"page": page["page"]}).encode() + b"\n" + data
         answers.append(json.loads(trial.isolated(image, body, "cells")))
+    return answers
+
+
+def stored(name: str, read: Callable[[], Any]) -> Any:
+    """Keep the answers of the first run, so that later scoring needs no other run."""
+    store = LOCAL / name
+    if store.exists():
+        return json.loads(store.read_bytes())
+    answers = read()
     with store.open("x") as file:
         json.dump(answers, file, ensure_ascii=False)
     store.chmod(0o600)
     return answers
 
 
+def pages_before(page: dict[str, Any]) -> list[dict[str, Any]]:
+    first = max(1, page["page"] - EARLIER_PAGES)
+    return [{"file": page["file"], "page": number} for number in range(first, page["page"])]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("sample", choices=FILES)
-    sample = parser.parse_args().sample
+    parser.add_argument("--earlier", action="store_true", help="also read the pages before")
+    options = parser.parse_args()
+    sample = options.sample
     pages = json.loads((LOCAL / FILES[sample]).read_bytes())["pages"]
-    store = LOCAL / f"pdf-text-table-pages-{sample}.json"
-    answers = json.loads(store.read_bytes()) if store.exists() else collect(pages, store)
-    result = evaluate(pages, answers)
-    details = LOCAL / f"pdf-text-table-result-{sample}.json"
+    answers = stored(f"pdf-text-table-pages-{sample}.json", lambda: collect(pages))
+    if options.earlier:
+        known = json.loads((LOCAL / HEADINGS).read_bytes())["columns"]
+        earlier = stored(
+            f"pdf-text-table-earlier-{sample}.json",
+            lambda: [collect(pages_before(page)) for page in pages],
+        )
+        result = follow(pages, answers, earlier, known)
+    else:
+        result = evaluate(pages, answers)
+    details = LOCAL / f"pdf-text-table-result-{sample}{'-earlier' * options.earlier}.json"
     details.write_text(json.dumps(result, ensure_ascii=False, indent=1))
     details.chmod(0o600)
     failed = [
