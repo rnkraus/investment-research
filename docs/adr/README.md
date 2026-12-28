@@ -48,6 +48,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 |---|---|---|
 | [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library, subject to acceptance gates | Proposed |
 | [ADR-0028](./0028-pdf-page-citation-view.md) | Marked PDF citations on an isolated page image | Proposed |
+| [ADR-0029](./0029-ocr-for-images-in-pdfs.md) | OCR for images in PDFs, for search first and as labeled evidence later | Proposed |
 
 No open SEC proposals.
 

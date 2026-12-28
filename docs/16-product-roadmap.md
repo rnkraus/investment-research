@@ -381,7 +381,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   page image. The renderer and the delivery through worker and Redis are off by
   default. The source viewer shows a marked page if the API delivers one.
 - B.2.3 [Started OCR for images in earnings presentations](../eval/visual-evidence.md#b23-ocr-for-images-in-earnings-presentations).
-  A survey counts affected pages before any tool is compared or added.
+  RapidOCR read 255 of 266 numbers on new pages without a misread value under fixed
+  rules. [ADR-0029](adr/0029-ocr-for-images-in-pdfs.md) proposes OCR for search first and
+  as labeled evidence later. Nothing is approved or built.
 - B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed
