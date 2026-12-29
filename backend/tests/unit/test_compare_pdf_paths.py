@@ -32,6 +32,7 @@ from scripts import pdf_path_probe as probe
 
 CONTEXT = WorkspaceContext(user_id=uuid4(), workspace_id=uuid4())
 CONFIG = M1_PROCESSING_PROFILE.embedding_config_version
+FIRST, SECOND = compare.ROUNDS[1], compare.ROUNDS[2]
 INDEX_CONFIG = M1_PROCESSING_PROFILE.dense_index_config_version
 
 
@@ -190,11 +191,65 @@ def test_questions_are_spread_over_pages_and_rows() -> None:
         for row in range(3)
         for column in range(2)
     ]
-    picked = list(compare.chosen(pool, "image", 4, 2))
+    picked = list(compare.chosen(FIRST, pool, "image", 4, 2))
     assert [each["evidence"][0]["page"] for each in picked].count(1) == 2
-    assert picked == list(compare.chosen(list(reversed(pool)), "image", 4, 2))
+    assert picked == list(compare.chosen(FIRST, list(reversed(pool)), "image", 4, 2))
     with pytest.raises(ValueError, match="only 4"):
-        list(compare.chosen(pool, "image", 5, 2))
+        list(compare.chosen(FIRST, pool, "image", 5, 2))
+
+
+def test_rounds_keep_their_files_apart_and_choose_differently() -> None:
+    assert FIRST.questions != SECOND.questions
+    assert FIRST.folder not in SECOND.folder.parents
+    assert FIRST.rank("a") != SECOND.rank("a")
+    assert SECOND.rank("a") == SECOND.rank("a")
+
+
+def test_a_new_table_question_uses_the_heading_and_value_of_its_column() -> None:
+    value = {
+        "group": "continued",
+        "file": "Example-FY2026-Release.pdf",
+        "page": 7,
+        "label": "Net income",
+        "values": ["$1,234", "987"],
+        "index": 1,
+        "column": "Three Months Ended June 28, 2025",
+    }
+    [found] = compare.new_table_questions(SECOND, [value])
+    assert found["id"] == "continued-1"
+    assert "for the three months ended June 28, 2025?" in found["question"]
+    assert (found["value"], found["others"]) == ("987", ["1234"])
+    assert found["evidence"] == [{"file": value["file"], "page": 7, "markers": []}]
+
+
+def test_the_second_round_repeats_no_catalog_question(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    kinds = ["answer"] * 16 + ["abstention"] * 6
+    for part in range(1, compare.CATALOG_PARTS + 1):
+        cases = [
+            {"id": f"Q{number}", "kind": kind, "question": f"{part} {number}", "document_scope": []}
+            for number, kind in enumerate(kinds)
+        ]
+        keys = [
+            {
+                "id": each["id"],
+                "category": "table",
+                "answer": "",
+                "required_facts": [],
+                "typical_errors": [],
+                "evidence": [],
+            }
+            for each in cases
+        ]
+        catalog = tmp_path / f"rag-ultimate-v{part}"
+        catalog.with_suffix(".json").write_text(json.dumps({"sources": {}, "cases": cases}))
+        Path(f"{catalog}-key.json").write_text(json.dumps({"cases": keys}))
+    monkeypatch.setattr(compare, "CATALOG", tmp_path)
+    first = {each["id"] for each in compare.catalog_questions(FIRST, [])}
+    second = {each["id"] for each in compare.catalog_questions(SECOND, [], first)}
+    assert (len(first), len(second)) == (60, 40)
+    assert not first & second
 
 
 def test_a_rehearsal_fails_if_no_row_from_an_image_arrives(tmp_path: Path) -> None:

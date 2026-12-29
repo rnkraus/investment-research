@@ -2413,6 +2413,52 @@ was only one run. The difference in the catalog is small enough to change in ano
 difference in tables and images is not. This supports switching the parts on. It does not show the
 same rates for unseen documents.
 
+#### Second round
+
+The first round used tables and images from the development of the rules. This round asks 100 other
+questions about the same 115 PDFs. Questions, solutions and goals were set on 2026-12-29 before
+any model call. The code of both paths stays as it was in the first round.
+
+| Group | Questions | Source |
+| --- | ---: | --- |
+| `catalog` | 25 | Five unused answerable questions from each part of the local catalog |
+| `abstention` | 15 | Three unused questions from each part that the archive cannot answer |
+| `continued` | 15 | Table values whose heading stands on an earlier page |
+| `own` | 25 | Table values with the heading on the page |
+| `image` | 20 | Table values that exist only as an image on their page |
+
+- No table page was used in an earlier test of the rules. A hash orders the pages, rows and
+  columns. Pages were taken in this order, with at most three `continued` and two `own` pages for
+  each company. Pages without a clear row or period were skipped.
+- The nine image pages were not used either. They are the image tables that were left after looking
+  at all pages with images, with at most three questions for each page.
+- The solutions were read by eye from the rendered pages, not from recognized text.
+
+Goals for `new`:
+
+1. At least 28 of the 40 `continued` and `own` values are right, and more than in `old`.
+2. At least 14 of the 20 `image` values are right, and more than in `old`.
+3. At most 2 of these 60 values are wrong.
+4. At most 1 fewer of the 25 catalog questions is fully right than in `old`.
+5. It answers no more of the 15 unanswerable questions with an unsupported claim than `old`.
+
+Goals 1 and 2 ask for 70 percent. The first round reached 80 percent for tables and 87 percent for
+images. A clearly lower result means that the rules fit the development pages too closely.
+
+**Limits.** Eight of the nine image pages come from Supermicro and Lumentum, as in the first
+round, and look similar to the earlier ones. Only the page of Vertiv has a new layout. The table
+pages belong to reports whose other pages were partly used before. A row had to be readable by
+pypdf, which favors `old`. One reader reads the solutions and grades the free answers, and there is
+one run. Values in charts are not part of it.
+
+Cost limit, data and approval are the same as in the first round. Results stay in
+`local-docs/pdf-paths-2`. The SHA-256 of the fixed selection starts with `dd0e31cd17e7`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 2
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 2 --live
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

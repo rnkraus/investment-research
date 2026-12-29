@@ -4,6 +4,7 @@ Without an option, the script selects the questions and prints the plan. It need
 costs nothing. --rehearse runs a few documents through both paths without a provider key.
 --live answers all questions with Luna, which costs money, at most BUDGET for each path. Both use
 disposable Compose projects and never touch the local app, its database or the Pinecone index.
+--round 2 asks other questions, whose tables and images no earlier test used.
 """
 
 import argparse
@@ -12,7 +13,8 @@ import os
 import re
 import sys
 from collections import Counter, defaultdict
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence, Set
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from subprocess import CalledProcessError
@@ -35,17 +37,13 @@ from scripts.verify_postgres import (
     run_command,
 )
 
-FOLDER = LOCAL / "pdf-paths"
-QUESTIONS = FOLDER / "questions.json"
 CATALOG = REPOSITORY_ROOT / "eval" / "local"
 LIVE_FILE = REPOSITORY_ROOT / "compose.m1-live.yaml"
 ARMS = ("old", "new")
 # Micro-USD for each path. The application refuses a call that could exceed its monthly budget.
 BUDGET = 1_000_000
 CATALOG_PARTS = 5
-ANSWERS_PER_PART, ABSTENTIONS_PER_PART = 10, 2
 TABLE_GROUPS = {"continued": 15, "own": 10}
-IMAGE_QUESTIONS, IMAGE_QUESTIONS_PER_PAGE = 15, 2
 # These questions expect that a scanned release is unreadable. The new path may read it.
 LEFT_OUT = "ingestion-gap"
 REHEARSED_PER_GROUP = 1
@@ -61,13 +59,36 @@ INDEX_KEYS = (
 )
 
 
-def rank(*parts: object) -> str:
-    """Order by a hash, so that nobody chooses the questions."""
-    return sha256("|".join(map(str, ("pdf-paths-1", *parts))).encode()).hexdigest()
+@dataclass(frozen=True)
+class Round:
+    """Fixed numbers of questions. The name also starts every hash that chooses them."""
+
+    name: str
+    folder: Path
+    answers_per_part: int
+    abstentions_per_part: int
+    image_questions: int
+    image_questions_per_page: int
+
+    @property
+    def questions(self) -> Path:
+        return self.folder / "questions.json"
+
+    def rank(self, *parts: object) -> str:
+        """Order by a hash, so that nobody chooses the questions."""
+        return sha256("|".join(map(str, (self.name, *parts))).encode()).hexdigest()
 
 
-def catalog_questions(files: Sequence[str]) -> Iterator[dict[str, Any]]:
-    """Take the same number from each part of the local catalog."""
+ROUNDS = {
+    1: Round("pdf-paths-1", LOCAL / "pdf-paths", 10, 2, 15, 2),
+    2: Round("pdf-paths-2", LOCAL / "pdf-paths-2", 5, 3, 20, 3),
+}
+
+
+def catalog_questions(
+    test: Round, files: Sequence[str], asked: Set[str] = frozenset()
+) -> Iterator[dict[str, Any]]:
+    """Take the same number from each part of the local catalog, without questions asked before."""
     for part in range(1, CATALOG_PARTS + 1):
         catalog = json.loads((CATALOG / f"rag-ultimate-v{part}.json").read_bytes())
         answers = json.loads((CATALOG / f"rag-ultimate-v{part}-key.json").read_bytes())
@@ -75,10 +96,15 @@ def catalog_questions(files: Sequence[str]) -> Iterator[dict[str, Any]]:
         pools: dict[str, list[dict[str, Any]]] = defaultdict(list)
         for case in catalog["cases"]:
             named = [f"{catalog['sources'][alias]}.pdf" for alias in case["document_scope"]]
-            if keys[case["id"]]["category"] != LEFT_OUT and all(each in files for each in named):
+            if (
+                keys[case["id"]]["category"] != LEFT_OUT
+                and all(each in files for each in named)
+                and f"catalog-{part}-{case['id']}" not in asked
+            ):
                 pools[case["kind"]].append(case)
-        for kind, wanted in (("answer", ANSWERS_PER_PART), ("abstention", ABSTENTIONS_PER_PART)):
-            pool = sorted(pools[kind], key=lambda case: rank(part, case["id"]))
+        numbers = {"answer": test.answers_per_part, "abstention": test.abstentions_per_part}
+        for kind, wanted in numbers.items():
+            pool = sorted(pools[kind], key=lambda case: test.rank(part, case["id"]))
             if len(pool) < wanted:
                 raise ValueError(f"only {len(pool)} {kind} questions in part {part}")
             for case in pool[:wanted]:
@@ -104,7 +130,7 @@ def catalog_questions(files: Sequence[str]) -> Iterator[dict[str, Any]]:
                 }
 
 
-def table_questions(corpus: Mapping[str, Sequence[str]]) -> Iterator[dict[str, Any]]:
+def table_questions(test: Round, corpus: Mapping[str, Sequence[str]]) -> Iterator[dict[str, Any]]:
     """Take values that the earlier answer test did not ask for, at most one for each page."""
     asked = {each["question"] for each in json.loads(tables.QUESTIONS.read_bytes())}
     known = json.loads((LOCAL / HEADINGS).read_bytes())["columns"]
@@ -116,16 +142,31 @@ def table_questions(corpus: Mapping[str, Sequence[str]]) -> Iterator[dict[str, A
             pool += tables.candidates(page, texts, known)
     pool = [each for each in pool if each["question"] not in asked]
     for group, wanted in TABLE_GROUPS.items():
-        yield from chosen([each for each in pool if each["group"] == group], group, wanted, 1)
+        members = [each for each in pool if each["group"] == group]
+        yield from chosen(test, members, group, wanted, 1)
 
 
-def image_questions(files: Mapping[int, str]) -> Iterator[dict[str, Any]]:
+def new_table_questions(
+    test: Round, values: Sequence[Mapping[str, Any]]
+) -> Iterator[dict[str, Any]]:
+    """Ask for values that were read by eye from pages that no earlier test used."""
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for each in values:
+        columns = [each["column"]] * len(each["values"])
+        found = tables.entry(
+            each["group"], dict(each), columns, each["label"], each["values"], each["index"]
+        )
+        groups[each["group"]].append(found)
+    for group, members in groups.items():
+        yield from chosen(test, members, group, len(members), 1)
+
+
+def image_questions(test: Round, pages: Sequence[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     """Ask for values of the reference tables that exist only as an image on their page."""
     pool = []
-    for page in json.loads((LOCAL / "pdf-table-reference.json").read_bytes())["pages"]:
-        place = page | {"file": files[page["pdf"]]}
-        labels = Counter(row[0].casefold() for table in page["tables"] for row in table["rows"])
-        for table in page["tables"]:
+    for place in pages:
+        labels = Counter(row[0].casefold() for table in place["tables"] for row in table["rows"])
+        for table in place["tables"]:
             for label, *values in table["rows"]:
                 for index, value in enumerate(values):
                     if labels[label.casefold()] > 1 or not tables._PLAIN_AMOUNT.fullmatch(value):
@@ -137,16 +178,16 @@ def image_questions(files: Mapping[int, str]) -> Iterator[dict[str, Any]]:
                         and found["value"] not in tables.amounts(found["question"])
                     ):
                         pool.append(found)
-    yield from chosen(pool, "image", IMAGE_QUESTIONS, IMAGE_QUESTIONS_PER_PAGE)
+    yield from chosen(test, pool, "image", test.image_questions, test.image_questions_per_page)
 
 
 def chosen(
-    pool: Sequence[dict[str, Any]], group: str, wanted: int, per_page: int
+    test: Round, pool: Sequence[dict[str, Any]], group: str, wanted: int, per_page: int
 ) -> Iterator[dict[str, Any]]:
     used: Counter[tuple[str, int]] = Counter()
     rows: set[tuple[str, int, str]] = set()
     picked = 0
-    for each in sorted(pool, key=lambda item: rank(item["question"])):
+    for each in sorted(pool, key=lambda item: test.rank(item["question"])):
         place = each["file"], each["page"]
         if picked == wanted:
             return
@@ -185,19 +226,33 @@ def documents(files: Sequence[str]) -> list[dict[str, str]]:
     return result
 
 
-def prepare() -> dict[str, Any]:
+def prepare(test: Round) -> dict[str, Any]:
     """Select the questions once. Every later run uses the stored selection."""
-    if QUESTIONS.exists():
-        return dict(json.loads(QUESTIONS.read_bytes()))
+    if test.questions.exists():
+        return dict(json.loads(test.questions.read_bytes()))
     corpus = read_pages()
-    questions = [
-        *catalog_questions(list(corpus)),
-        *table_questions(corpus),
-        *image_questions(find_files(stored_lines(), corpus)),
-    ]
+    if test is ROUNDS[1]:
+        files = find_files(stored_lines(), corpus)
+        reference = json.loads((LOCAL / "pdf-table-reference.json").read_bytes())
+        questions = [
+            *catalog_questions(test, list(corpus)),
+            *table_questions(test, corpus),
+            *image_questions(
+                test, [each | {"file": files[each["pdf"]]} for each in reference["pages"]]
+            ),
+        ]
+    else:
+        # The solutions were read from the rendered pages, never from recognized text.
+        reference = json.loads((test.folder / "reference.json").read_bytes())
+        asked = {each["id"] for each in prepare(ROUNDS[1])["questions"]}
+        questions = [
+            *catalog_questions(test, list(corpus), asked),
+            *new_table_questions(test, reference["values"]),
+            *image_questions(test, reference["images"]),
+        ]
     selection = {"documents": documents(sorted(corpus)), "questions": questions}
-    FOLDER.mkdir(mode=0o700, exist_ok=True)
-    save(QUESTIONS, selection)
+    test.folder.mkdir(mode=0o700, exist_ok=True)
+    save(test.questions, selection)
     return selection
 
 
@@ -312,8 +367,8 @@ def stored(folder: Path, name: str) -> dict[str, dict[str, Any]]:
     return {row["id"]: row for row in rows}
 
 
-def open_questions(arm: str, selection: dict[str, Any]) -> int:
-    rows = stored(FOLDER, f"answers-{arm}")
+def open_questions(folder: Path, arm: str, selection: dict[str, Any]) -> int:
+    rows = stored(folder, f"answers-{arm}")
     done = {name for name, row in rows.items() if row["state"] != "FAILED"}
     return sum(each["id"] not in done for each in selection["questions"])
 
@@ -339,10 +394,10 @@ def verdict(question: dict[str, Any], row: dict[str, Any]) -> str:
     return "to read" if given & set(question["others"]) else "right"
 
 
-def summary(selection: dict[str, Any]) -> dict[str, Any]:
+def summary(folder: Path, selection: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for arm in ARMS:
-        rows = stored(FOLDER, f"answers-{arm}")
+        rows = stored(folder, f"answers-{arm}")
         groups: dict[str, Counter[str]] = defaultdict(Counter)
         for question in selection["questions"]:
             if row := rows.get(question["id"]):
@@ -359,27 +414,29 @@ def main() -> None:
     mode.add_argument("--rehearse", action="store_true", help="few documents, no provider call")
     mode.add_argument("--live", action="store_true", help="answer with Luna, which costs money")
     mode.add_argument("--summary", action="store_true", help="count the stored answers")
+    parser.add_argument("--round", type=int, choices=ROUNDS, default=1, help="set of questions")
     arguments = parser.parse_args()
-    selection = prepare()
+    test = ROUNDS[arguments.round]
+    selection = prepare(test)
     if arguments.summary:
-        print(json.dumps(summary(selection), indent=2))
+        print(json.dumps(summary(test.folder, selection), indent=2))
         return
     if not (arguments.rehearse or arguments.live):
         plan = {
             "documents": len(selection["documents"]),
             "questions": Counter(each["group"] for each in selection["questions"]),
             "highest cost in USD": len(ARMS) * BUDGET / 1_000_000,
-            "sha256": sha256(QUESTIONS.read_bytes()).hexdigest()[:12],
+            "sha256": sha256(test.questions.read_bytes()).hexdigest()[:12],
         }
         print(json.dumps(plan, indent=2))
         return
     if find_docker_executable() is None:
         sys.exit("Docker is required.")
-    folder = FOLDER / "rehearsal" if arguments.rehearse else FOLDER
+    folder = test.folder / "rehearsal" if arguments.rehearse else test.folder
     folder.mkdir(mode=0o700, exist_ok=True)
     write_input(folder, for_rehearsal(selection) if arguments.rehearse else selection)
     for arm in ARMS:
-        if arguments.live and not open_questions(arm, selection):
+        if arguments.live and not open_questions(test.folder, arm, selection):
             print(f"{arm}: all questions are answered")
             continue
         if arguments.rehearse:
@@ -389,7 +446,7 @@ def main() -> None:
         except CalledProcessError as error:
             sys.exit(f"{arm}: a step stopped with code {error.returncode}")
     if arguments.live:
-        print(json.dumps(summary(selection), indent=2))
+        print(json.dumps(summary(test.folder, selection), indent=2))
 
 
 if __name__ == "__main__":
