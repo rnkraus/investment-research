@@ -37,6 +37,7 @@ This directory contains small, reviewable development utilities. Scripts support
 | `verify_object_storage.py`    | Exercises SeaweedFS S3 contracts in an isolated internal Docker network.                 |
 | `verify_parser_isolation.py`  | Exercises the final parser image, protocol, resources, and network isolation.            |
 | `verify_ocr_isolation.py`     | Reads a synthetic scan through the real parser and OCR service and checks the isolation of the latter. |
+| `compare_pdf_paths.py` and `pdf_path_probe.py` | Compare the PDF path of today with the new parts, from import to checked answer, in [disposable projects](../../eval/visual-evidence.md#whole-path-old-against-new). `--live` needs separate approval. |
 | `verify_sec_html_import.py`   | Runs the [private SEC HTML acceptance](../../docs/17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate) in a disposable Compose project. |
 | `sec_html_import_probe.py`    | Checks capture, reuse, retained text and purge inside the acceptance worker only. |
 | `verify_sec_corpus.py` and `sec_corpus_fetch.py` | Collect a fixed sample of public filings with explicit approval and verify the [local SEC corpus](../../docs/17-sec-edgar-implementation-plan.md#block-67--local-sec-test-corpus) offline. |

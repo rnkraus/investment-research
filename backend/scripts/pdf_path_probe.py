@@ -1,0 +1,456 @@
+"""Import PDFs and ask questions with the services of the application, for one reading path.
+
+Only compare_pdf_paths starts this script, inside a disposable Compose project. "old" is the
+application as it runs today. "new" adds PDFium, search words, headings from earlier pages, and
+text and table rows from images. The vectors stay in a local file, so no Pinecone index is used.
+"""
+
+import argparse
+import json
+import os
+import sqlite3
+import struct
+from array import array
+from collections import Counter, deque
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from math import sqrt, sumprod
+from pathlib import Path
+from threading import Lock
+from time import monotonic, sleep
+from typing import Any
+from unittest.mock import patch
+from uuid import UUID
+
+from sqlalchemy import func, select
+
+from investment_research import bootstrap
+from investment_research.composition_options import ApiCompositionOptions
+from investment_research.infrastructure.acceptance import create_m1_acceptance_embedding_provider
+from investment_research.infrastructure.database.company_unit_of_work import (
+    create_company_read_unit_of_work_factory,
+    create_company_write_unit_of_work_factory,
+)
+from investment_research.infrastructure.database.image_text import PostgresImageTextStore
+from investment_research.infrastructure.database.unit_of_work import (
+    create_capture_unit_of_work_factory,
+)
+from investment_research.infrastructure.search.deterministic_index import (
+    DeterministicSqliteDenseIndex,
+)
+from investment_research.modules.companies.application import CompanyService
+from investment_research.modules.companies.contracts import CreateCompanyCommand
+from investment_research.modules.documents.application import CaptureDocumentService
+from investment_research.modules.documents.company_assignment import CompanySelection
+from investment_research.modules.documents.contracts import PdfCaptureInput
+from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.persistence import ProviderOperationRow
+from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
+    ProcessingRetryableError,
+)
+from investment_research.modules.processing.contracts import ProcessingJobV1
+from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.image_evidence_persistence import ImageEvidenceRow
+from investment_research.modules.processing.image_text_persistence import (
+    ImageTextPageRow,
+    ImageTextRunRow,
+)
+from investment_research.modules.processing.image_text_runs import (
+    ImageTextJobV1,
+    ImageTextRunState,
+)
+from investment_research.modules.processing.ports import (
+    DocumentParserError,
+    ParserProtocolError,
+    ParserTransportError,
+)
+from investment_research.modules.research.contracts import (
+    AnswerGenerationInput,
+    ResearchModel,
+    ResearchRetrievalInput,
+)
+from investment_research.modules.search.contracts import (
+    M1_EMBEDDING_DIMENSIONS,
+    DenseRetrievalHit,
+    DenseRetrievalQuery,
+)
+from investment_research.settings import load_api_settings, load_worker_settings
+
+DATA = Path("/evaluation-data")
+ORIGINALS = Path("/originals")
+ARMS = {"old": M1_PROCESSING_PROFILE, "new": PDF_SEARCH_CONTEXT_PROFILE}
+MODEL = ResearchModel.LUNA_6
+PARALLEL_QUESTIONS = 3
+MAX_FAILURES = 5
+# One release in the archive is a scan without text.
+MAX_UNREADABLE = 3
+IMAGE_TEXT_LIMIT = timedelta(minutes=60)
+OPEN_STATES = (ImageTextRunState.PENDING, ImageTextRunState.READING)
+PARTS_PER_PAGE = (
+    select(func.count())
+    .select_from(ImageEvidenceRow)
+    .group_by(ImageEvidenceRow.image_text_run_id, ImageEvidenceRow.page_number)
+)
+
+
+class LocalDenseRetriever:
+    """Rank all vectors exactly. It keeps them in memory, so each question reads no file."""
+
+    def __init__(self, path: Path) -> None:
+        self.rows: list[tuple[UUID, UUID, array[float]]] = []
+        with closing(sqlite3.connect(path)) as connection:
+            for chunk, version, values in connection.execute(
+                "SELECT chunk_id, document_version_id, vector_values FROM dense_vectors"
+            ):
+                vector = struct.unpack(f"!{M1_EMBEDDING_DIMENSIONS}d", values)
+                length = sqrt(sumprod(vector, vector))
+                scaled = array("f", (value / length for value in vector))
+                self.rows.append((UUID(chunk), UUID(version), scaled))
+
+    def retrieve(
+        self, context: WorkspaceContext, query: DenseRetrievalQuery
+    ) -> Sequence[DenseRetrievalHit]:
+        """The file holds one workspace only. Eligibility is checked later, as for Pinecone."""
+        versions = query.document_version_ids
+        length = sqrt(sumprod(query.query_vector, query.query_vector))
+        scored = [
+            (sumprod(query.query_vector, values) / length, chunk)
+            for chunk, version, values in self.rows
+            if versions is None or version in versions
+        ]
+        scored.sort(key=lambda item: (-item[0], item[1].hex))
+        return tuple(
+            DenseRetrievalHit(chunk_id=chunk, raw_score=score)
+            for score, chunk in scored[: query.candidate_limit]
+        )
+
+    def close(self) -> None:
+        self.rows.clear()
+
+
+class RehearsalEmbedding:
+    """Give the acceptance vectors the interface of a provider client. It calls nothing."""
+
+    def __init__(self) -> None:
+        self.provider = create_m1_acceptance_embedding_provider()
+        self.embed = self.provider.embed
+
+    def close(self) -> None:
+        return
+
+
+class Collected:
+    """Keep jobs for this process instead of sending them to a queue."""
+
+    def __init__(self) -> None:
+        self.jobs: deque[Any] = deque()
+
+    def dispatch(self, job: ProcessingJobV1 | ImageTextJobV1) -> None:
+        self.jobs.append(job)
+
+
+def index_path(arm: str) -> Path:
+    return DATA / f"index-{arm}.sqlite3"
+
+
+def composition(arm: str, *, rehearsal: bool) -> ExitStack:
+    """Replace only the profile, the vector store and, in a rehearsal, the embeddings."""
+    path = index_path(arm)
+    changes: dict[str, Any] = {
+        "M1_PROCESSING_PROFILE": ARMS[arm],
+        "create_pinecone_dense_index_writer": lambda **_: DeterministicSqliteDenseIndex(path),
+        "create_pinecone_dense_retriever": lambda **_: LocalDenseRetriever(path),
+    }
+    if rehearsal:
+        changes["create_openai_embedding_provider"] = lambda **_: RehearsalEmbedding()
+    stack = ExitStack()
+    for name, value in changes.items():
+        stack.enter_context(patch.object(bootstrap, name, value))
+    return stack
+
+
+def process(worker: bootstrap.WorkerContainer, job: ProcessingJobV1) -> ProcessingRun:
+    """Repeat a job after a temporary provider failure, as the queue does."""
+    for wait in (5, 30):
+        try:
+            return worker.execute_processing_job_service.execute(job)
+        except ProcessingRetryableError:
+            sleep(wait)
+    return worker.execute_processing_job_service.execute(job)
+
+
+def import_state(worker: bootstrap.WorkerContainer, job: ProcessingJobV1) -> ProcessingState:
+    """A PDF without readable text fails alone, as in the application. Other errors stop the run."""
+    try:
+        return process(worker, job).state
+    except ParserTransportError, ParserProtocolError:
+        raise
+    except DocumentParserError:
+        return ProcessingState.FAILED
+
+
+def import_documents(arm: str, documents: list[dict[str, str]], *, rehearsal: bool) -> None:
+    """Capture, parse, embed and index every PDF, and read the images in the new path."""
+    started = monotonic()
+    index_path(arm).unlink(missing_ok=True)
+    settings = load_worker_settings(env_file=None)
+    states: dict[str, str] = {}
+    ids: dict[str, str] = {}
+    unreadable = 0
+    with composition(arm, rehearsal=rehearsal):
+        worker = bootstrap.build_worker_container(settings)
+        try:
+            context = worker.identity_context_provider.resolve()
+            sessions = worker.session_factory
+            companies = CompanyService(
+                write_unit_of_work_factory=create_company_write_unit_of_work_factory(sessions),
+                read_unit_of_work_factory=create_company_read_unit_of_work_factory(sessions),
+            )
+            known = {
+                name: companies.create(context, CreateCompanyCommand(name=name)).company_id
+                for name in sorted({each["company"] for each in documents})
+            }
+            capture = CaptureDocumentService(
+                object_storage=worker.object_storage,
+                unit_of_work_factory=create_capture_unit_of_work_factory(sessions),
+                max_upload_bytes=settings.max_parser_request_bytes,
+                processing_dispatcher=Collected(),
+                processing_profile=ARMS[arm],
+            )
+            for number, each in enumerate(documents, start=1):
+                metadata = PdfCaptureInput(
+                    title=each["title"],
+                    filename=each["file"],
+                    media_type="application/pdf",
+                    document_type=DocumentCategory(each["category"]),
+                    company_selection=CompanySelection(company_ids=(known[each["company"]],)),
+                )
+                with (ORIGINALS / each["file"]).open("rb") as content:
+                    captured = capture.capture_pdf(context, metadata, content)
+                job = ProcessingJobV1.create(
+                    workspace_id=context.workspace_id, processing_run_id=captured.processing_run_id
+                )
+                state = import_state(worker, job)
+                states[each["file"]] = state.value
+                ids[str(captured.document_id)] = each["file"]
+                if state is not ProcessingState.SEARCHABLE:
+                    print(f"{arm}: {each['file']} is {state.value}", flush=True)
+                    unreadable += 1
+                if unreadable > MAX_UNREADABLE:
+                    raise SystemExit(f"{arm}: too many PDFs could not be imported")
+                if number % 20 == 0:
+                    print(f"{arm}: {number} of {len(documents)} PDFs", flush=True)
+            images = read_images(worker, context) if arm == "new" else {}
+        finally:
+            worker.close()
+    report = {
+        "documents": ids,
+        "states": states,
+        "images": images,
+        "seconds": round(monotonic() - started),
+    }
+    (DATA / f"import-{arm}.json").write_text(json.dumps(report, ensure_ascii=False))
+    print(f"{arm}: {dict(Counter(states.values()))}, images {images}", flush=True)
+
+
+def read_images(worker: bootstrap.WorkerContainer, context: WorkspaceContext) -> dict[str, int]:
+    """Run the image job of the application until no run is open."""
+    if worker.read_image_text_service is None:
+        raise RuntimeError("image text is not configured")
+    queue = Collected()
+    service = replace(worker.read_image_text_service, dispatcher=queue)
+    store = service.store
+    assert isinstance(store, PostgresImageTextStore)
+    while store.request_missing(context, captured_since=None, now=datetime.now(UTC)):
+        pass
+    end = monotonic() + IMAGE_TEXT_LIMIT.total_seconds()
+    steps = 0
+    while monotonic() < end:
+        service.continue_runs()
+        while queue.jobs and monotonic() < end:
+            service.execute(queue.jobs.popleft())
+            steps += 1
+            if steps % 50 == 0:
+                print(f"new: {steps} steps of the image job", flush=True)
+        with worker.session_factory() as db:
+            left = db.scalar(
+                select(func.count())
+                .select_from(ImageTextRunRow)
+                .where(ImageTextRunRow.state.in_(OPEN_STATES))
+            )
+        if not left:
+            break
+        sleep(5)
+    with worker.session_factory() as db:
+        runs = db.execute(
+            select(ImageTextRunRow.state, func.count()).group_by(ImageTextRunRow.state)
+        ).all()
+        pages = db.execute(
+            select(ImageTextPageRow.state, func.count()).group_by(ImageTextPageRow.state)
+        ).all()
+        parts = db.scalars(PARTS_PER_PAGE).all()
+    return (
+        {"citable parts": sum(parts), "pages with parts": len(parts)}
+        | {f"runs {state}": count for state, count in runs}
+        | {f"pages {state}": count for state, count in pages}
+    )
+
+
+def command(question: str, *, rehearsal: bool) -> ResearchRetrievalInput:
+    """Ask like the chat does with Luna and pointwise reranking."""
+    return ResearchRetrievalInput(
+        question=question,
+        generation_model=MODEL,
+        support_model=MODEL,
+        rerank_with_luna=not rehearsal,
+        luna_strategy=None if rehearsal else "pointwise",
+    )
+
+
+def finished(path: Path) -> Iterator[str]:
+    if path.exists():
+        for line in path.read_text().splitlines():
+            row = json.loads(line)
+            if row["state"] != "FAILED":
+                yield row["id"]
+
+
+def image_sources(row: dict[str, Any]) -> int:
+    kind = SourceLocatorKind.PDF_IMAGE_REGION.value
+    return sum(source["kind"] == kind for source in row["context"])
+
+
+def require_image_sources(results: Path) -> None:
+    """Stop before a paid run if the question on an image got no row from one."""
+    rows = [json.loads(line) for line in results.read_text().splitlines()]
+    missing = [
+        row["id"] for row in rows if row["id"].startswith("image-") and not image_sources(row)
+    ]
+    if missing:
+        raise SystemExit(f"new: no row from an image reached {', '.join(missing)}")
+
+
+def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) -> None:
+    """Answer every question that has no stored answer yet."""
+    documents = json.loads((DATA / f"import-{arm}.json").read_text())["documents"]
+    results = DATA / f"{'rehearsal' if rehearsal else 'answers'}-{arm}.jsonl"
+    done = set(finished(results))
+    waiting = [each for each in questions if each["id"] not in done]
+    lock = Lock()
+    failures = 0
+    options = ApiCompositionOptions(table_headings=arm == "new", image_evidence=arm == "new")
+    with composition(arm, rehearsal=rehearsal):
+        api = bootstrap.build_api_container(load_api_settings(env_file=None), options=options)
+    try:
+        context = api.identity_context_provider.resolve()
+
+        def ask(question: dict[str, str]) -> None:
+            nonlocal failures
+            if failures >= MAX_FAILURES:
+                return
+            row: dict[str, Any] = {"id": question["id"], "context": []}
+
+            def keep(prepared: AnswerGenerationInput) -> None:
+                row["context"] = [
+                    {
+                        "file": documents.get(str(source.document_id)),
+                        "kind": source.source_locator_kind.value,
+                        "page": source.page_number,
+                        "text": source.text,
+                    }
+                    for source in prepared.sources
+                ]
+
+            started = monotonic()
+            try:
+                request = command(question["question"], rehearsal=rehearsal)
+                service = api.answer_research_request_service
+                if rehearsal:
+                    # Stops before the answer, so no model is called.
+                    assert service.model_services is not None
+                    found = api.retrieve_research_service.retrieve(context, request)
+                    pair = service.model_services[(MODEL, MODEL)]
+                    keep(pair.prepare_generation_input(context, found))
+                    row["state"] = "REHEARSED"
+                else:
+
+                    def reject(_: object, decision: Any) -> None:
+                        row["rejection"] = [
+                            {
+                                "rule": str(each.rule),
+                                "reason": each.support_reason or str(each.reason),
+                            }
+                            for each in decision.findings
+                            if not each.passed
+                        ]
+
+                    result = service.answer(context, request, on_context=keep, on_rejection=reject)
+                    row["state"] = result.answer.state.value
+                    row["coverage"] = result.answer.coverage_status
+                    row["answer"] = result.answer.rendered_text
+                    row["evidence"] = [
+                        {
+                            "kind": span.source_locator_kind.value,
+                            "page": span.page_number,
+                            "text": span.exact_text,
+                        }
+                        for span in result.evidence_spans
+                    ]
+            except Exception as error:
+                # Provider messages can hold request content, so only the type is kept.
+                row |= {"state": "FAILED", "error": type(error).__name__}
+            row["seconds"] = round(monotonic() - started, 1)
+            with lock:
+                failures = failures + 1 if row["state"] == "FAILED" else 0
+                with results.open("a", encoding="utf-8") as journal:
+                    journal.write(json.dumps(row, ensure_ascii=False) + "\n")
+                read = image_sources(row)
+                print(
+                    f"{arm}: {row['id']} {row['state']} {row['seconds']} s, {read} from images",
+                    flush=True,
+                )
+
+        with ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool:
+            list(pool.map(ask, waiting))
+        with api.session_factory() as db:
+            costs = db.execute(
+                select(
+                    ProviderOperationRow.operation,
+                    func.count(),
+                    func.coalesce(func.sum(ProviderOperationRow.actual_cost_micro_usd), 0),
+                ).group_by(ProviderOperationRow.operation)
+            ).all()
+    finally:
+        api.close()
+    spent = {str(name): {"calls": calls, "micro_usd": int(cost)} for name, calls, cost in costs}
+    with (DATA / f"costs-{arm}.jsonl").open("a") as ledger:
+        ledger.write(json.dumps({"rehearsal": rehearsal, "costs": spent}) + "\n")
+    print(f"{arm}: costs {spent}", flush=True)
+    if failures >= MAX_FAILURES:
+        raise SystemExit(f"{arm}: stopped after {MAX_FAILURES} failures in a row")
+    if rehearsal and arm == "new":
+        require_image_sources(results)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("step", choices=("import", "ask"))
+    parser.add_argument("arm", choices=tuple(ARMS))
+    parser.add_argument("--rehearsal", action="store_true", help="no provider call")
+    arguments = parser.parse_args()
+    os.umask(0o077)
+    work = json.loads((DATA / "input.json").read_text())
+    if arguments.step == "import":
+        import_documents(arguments.arm, work["documents"], rehearsal=arguments.rehearsal)
+    else:
+        ask_questions(arguments.arm, work["questions"], rehearsal=arguments.rehearsal)
+
+
+if __name__ == "__main__":
+    main()
