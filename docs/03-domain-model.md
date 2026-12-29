@@ -8,7 +8,8 @@
 
 1. Every product record belongs to exactly one workspace unless explicitly defined as global reference data.
 2. Original evidence and document versions are immutable; corrections create new versions.
-3. Reprocessing creates new derived outputs, not new source evidence.
+3. Reprocessing creates new derived outputs, not new source evidence. The proposed, inactive
+   [image evidence](#image-evidence-proposed) would be a labeled exception.
 4. Retrieval chunks help find evidence but are not the evidence itself.
 5. Every archive-derived answer statement resolves to an eligible span in an original document version.
 6. Model output is an untrusted suggestion until schema and business-rule validation succeed.
@@ -179,6 +180,7 @@ retains these filters for follow-ups and evidence checks.
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
 | [Image text run](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Optional reading of the images in one PDF version. Off by default | Reader and renderer version, state, tries, due time, current lease |
 | [Image text page](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Text read from the images of one page. It can be wrong and is neither source text nor evidence | Page, regions, state, text with gaps, boxes and linked table values |
+| [Image evidence](#image-evidence-proposed) | Proposed. Binds one block of table rows read from an image to that image. Off by default | Image text run, page, boxes of the values, unit header, image checksum and size |
 | [Document embedding cache](adr/0026-document-embedding-cache.md) | Optional rebuildable vector owned by one document version | Workspace, version, input and profile digest, checked vector payload |
 
 [ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered
@@ -200,6 +202,18 @@ During M0, `ProcessingRun.attempt_count`, `lease_id`, and `lease_expires_at` pro
 canonical ownership needed for safe at-least-once Celery delivery. A terminal run has no lease. M2
 replaces this single-operation mechanism with the richer `ProcessingStage` retry and history model;
 the M0 lease does not prematurely create stage records.
+
+#### Image evidence (proposed)
+
+[ADR-0029](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence) proposes a second kind of source.
+It is built, off by default and needs owner acceptance.
+
+- **The region of the page image is the source.** The stored text is a reading of it and always
+  carries the label "Read from image".
+- The rows have their own `ProcessingRun`, `ChunkSet` and blocks with the locator
+  `PDF_IMAGE_REGION`. They never enter embeddings or the normal search.
+- The page image is a derived object, kept with its checksum. Permanent deletion removes it.
+- A row is eligible only beside the active text layer of the same document version.
 
 In the local M1 profile a failed run remains terminal for ordinary queue delivery.
 An explicit [indexing retry](17-sec-edgar-implementation-plan.md#8143--retry-processing)
@@ -547,7 +561,8 @@ Model extraction creates suggestions, never silently accepted facts or relations
 4. A chunk must resolve to source blocks in exactly one document version.
 5. A vector-search result is unusable until its chunk is active, authorized, and not deleted in canonical state.
 6. An archive-derived answer statement has at least one validated evidence link.
-7. An evidence span resolves to exact source text in the cited immutable version.
+7. An evidence span resolves to exact source text in the cited immutable version. A span read
+   from an image would resolve to the reading and its image region (proposed).
 8. Conversation history and model output are not evidence.
 9. Missing evidence is represented as insufficient coverage, not a negative real-world fact.
 10. Conflicting evidence remains attributable to each source.

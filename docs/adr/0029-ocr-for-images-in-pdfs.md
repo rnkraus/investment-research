@@ -1,7 +1,7 @@
 # ADR-0029 — OCR for images in PDFs
 
 **Status:** Proposed on 2026-12-27. On 2026-12-28 the owner approved building it without
-turning it on. Reading, storage, deletion, the job and the search are
+turning it on. Reading, storage, search and labeled evidence are
 [built and switched off](#implementation). The dependencies, the container, activation,
 reading the existing archive and the evidence contract each need separate owner approval.
 
@@ -139,18 +139,24 @@ An answer may use OCR text only under this contract:
 | Find unread images and render the page in the parser | Built |
 | OCR service with one child per image, and its client | Built |
 | Rules for text, gaps and table values | Built and replayed on the stored OCR results |
-| Storage, deletion and the job in the worker | Built. The database tests have not run yet |
-| Separate search in the text of images | Built. No route offers it yet |
+| Storage, deletion and the job in the worker | Built. The database tests passed on 2026-12-28 |
+| Stage 1: search in the text of images, shown as "Found in image" | Built |
+| Stage 2: [labeled evidence](#labeled-evidence) | Built. The database tests passed on 2026-12-28. The browser test has not run yet |
 | Packages, container, network and isolation test | Open |
-| "Found in image" label, then stage 2 | Open |
 
 The packages are not installed, so the unit tests use a fake PDFium and a fake RapidOCR. On
 2026-12-28 the reading also ran with the real tools on
 [three synthetic PDFs](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules).
 The parser and the OCR service reject these requests until the exact package version is
-installed. `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT` is off by default and also needs
-`INVESTMENT_RESEARCH_OCR_ENDPOINT_URL`. Compose passes neither variable, because the OCR
-container does not exist yet.
+installed.
+
+| Switch, all off by default | Effect |
+|---|---|
+| `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT` | The worker reads images and also needs `INVESTMENT_RESEARCH_OCR_ENDPOINT_URL`. The API adds the hits to the archive search |
+| `INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE` | The worker also stores citable table rows with their page image |
+| `image_evidence` in `ApiCompositionOptions` | Answers may use these rows. No environment variable sets it |
+
+Compose passes none of these variables, because the OCR container does not exist yet.
 
 The [replay](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules) linked
 317 of 356 table values and none wrongly. The other 39 are missing or stay unlinked.
@@ -190,10 +196,64 @@ The search reads only `image_text_pages`. A hit names document and page and has 
 so it does not fit into the contracts of the answer path. A test also forbids imports from
 that path. Each hit shows up to five complete lines, and a rejected number stays `[?]`.
 
+The archive search shows these pages below the passages, labeled "Found in image". They form
+their own list and are left out of a search by meaning.
+
 A page appears only if it holds at least half of the weight of the words that occur in any
 image. In the [offline measurement](../../eval/visual-evidence.md#searching-the-text-of-images),
 the page of a table that exists only as an image came first for 80% of the questions and was
 always among the first three. Keyword search in the native text never found it.
+
+### Labeled evidence
+
+```mermaid
+flowchart LR
+    R[Checked reading<br/>of one page] --> B[Rows with label,<br/>column and value]
+    B --> E[(Own processing run<br/>and page image)]
+    Q[Question] --> S[Search in rows]
+    E --> S
+    S -->|"at most 2, image unchanged"| A[Answer and<br/>evidence check]
+    A --> C["Citation 'Read from image'<br/>with the marked value"]
+```
+
+- **One line per table row.** It repeats the row label and names every column:
+  `Services margin | March 2026: 75.4% | March 2025: 74.7%`. One line is the smallest
+  citable unit, so a value never loses its label.
+- **Only linked values.** Text outside of tables, gaps and values without a tested link never
+  become evidence. If a page has two different numbers under the same labels, both are left out.
+- **Own processing run.** The rows have their own run, chunk set and locator kind
+  `PDF_IMAGE_REGION`. Embeddings and the normal search do not see them.
+- **Bound to the text layer.** A row counts only while the reading, its page image and the
+  searched text layer of the same document are active. The text layer also names the document
+  for the evidence check.
+- **Last in the selection.** At most two rows are added at the end. They fill free space or
+  replace passages of the lower half. If the question names one company, only its reviewed
+  documents count.
+- **Own instructions.** Generator and evidence check are told that software read the row. Without
+  such a row, both prompts stay unchanged. Selector, prompt and validation versions record the
+  switch.
+- **The view needs no renderer.** It shows the stored image that was read, with the values of
+  the cited row marked. Citations stay readable after the switch is turned off.
+
+**Differences from the contract above**
+
+| Contract | Built |
+|---|---|
+| Show a conflict between image and native text | The value from the image is withheld. The text layer is the better source, and nothing decides which one is right |
+| No citation without its image | The image is checked before an answer uses the row. If it disappears later, the citation keeps its text and label and opens the original page without a mark |
+
+**Known limits**
+
+- A conflict is found by equal labels. `Q2 26` and `March 2026` are not recognized as the same
+  period.
+- Pages that were read before `INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE` was on stay search-only
+  until they are read again.
+- A new reader or rule version keeps the old rows in use until the new reading has its first row.
+  Earlier citations always keep theirs.
+- The page image is stored just before the database commit. If the commit fails, the next try
+  replaces the image, and permanent deletion also finds one without a row.
+- The threshold and the limit of two rows were measured on a small corpus or chosen. No answer
+  has been generated from such a row yet.
 
 ## Dependencies
 
@@ -221,8 +281,7 @@ Rendering needs pypdfium2 in the parser under
    They do not affect the import or other jobs.
 3. Isolation tests show no credentials, no external route and no backend network.
 4. OCR text cannot reach the answer context. Tests cover stale, deleted and
-   foreign-workspace documents. *The tests are written. Those with a database have not run
-   yet.*
+   foreign-workspace documents. *The tests passed on 2026-12-28.*
 5. Search with OCR text finds slides that native text misses and does not push out
    native hits on the existing questions. *Image hits form their own list, so they cannot
    push out others. Measured offline on 67 pages. New pages must confirm it.*
@@ -236,7 +295,8 @@ Rendering needs pypdfium2 in the parser under
 3. Words, units and the link between values and labels pass their own test on tables and
    simple charts.
 4. An approved answer sample shows no unsupported claim from OCR text.
-5. A browser test opens an OCR citation and shows label, region and original page.
+5. A browser test opens an OCR citation and shows label, region and original page. *The test is
+   written with mocked responses. It has not run yet.*
 
 ## Consequences
 

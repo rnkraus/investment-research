@@ -347,8 +347,10 @@ evidence span.
   profile adds such words yet. See [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md).
   The same ADR adds the chunk with the column labels if a selected PDF table continues from an
   earlier page. This step runs after reranking and is off by default.
-  Text that OCR reads from images in PDFs has its own tables and its own search. It never
-  enters this path. It is off by default, see [ADR-0029](adr/0029-ocr-for-images-in-pdfs.md).
+  Text that OCR reads from images in PDFs has its own tables and its own search, shown as
+  "Found in image". It never enters this path. Checked table rows from images can be added to
+  the selection as [labeled evidence](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence).
+  Both are off by default.
   In provider-backed **Ask the archive**, users can select Simple OR for partial matches
   scored with PostgreSQL cover density, or Websearch for PostgreSQL web-style query syntax.
   Both OR modes preserve explicit full-text syntax through Websearch. Weighted OR also falls
