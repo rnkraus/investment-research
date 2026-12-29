@@ -386,7 +386,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   as labeled evidence later. Reading, storage, job,
   [search](../eval/visual-evidence.md#searching-the-text-of-images) and
   [labeled evidence](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence) are built and
-  inactive. Packages, container and an answer test are open.
+  inactive. The [container](adr/0029-ocr-for-images-in-pdfs.md#container) is built and passed
+  its isolation test. An answer test is open.
 - [Finding table rows](../eval/visual-evidence.md#finding-table-rows).
   [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) proposes search words for PDF chunks,
   headings from earlier pages as context and an adapted evidence check. All three are built

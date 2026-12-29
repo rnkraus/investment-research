@@ -2,8 +2,9 @@
 
 **Status:** Proposed on 2026-12-27. On 2026-12-28 the owner approved building it without
 turning it on. Reading, storage, search and labeled evidence are
-[built and switched off](#implementation). The dependencies, the container, activation,
-reading the existing archive and the evidence contract each need separate owner approval.
+[built and switched off](#implementation). On 2026-12-29 the owner approved the dependencies and
+the container. Activation, reading the existing archive and the evidence contract each need
+separate owner approval.
 
 ## Context
 
@@ -142,24 +143,53 @@ An answer may use OCR text only under this contract:
 | Storage, deletion and the job in the worker | Built. The database tests passed on 2026-12-28 |
 | Stage 1: search in the text of images, shown as "Found in image" | Built |
 | Stage 2: [labeled evidence](#labeled-evidence) | Built. The database tests passed on 2026-12-28. The browser test has not run yet |
-| Packages, container, network and isolation test | Open |
+| Packages, [container](#container), network and isolation test | Built. The isolation test passed on 2026-12-29 |
 
-The packages are not installed, so the unit tests use a fake PDFium and a fake RapidOCR. On
-2026-12-28 the reading also ran with the real tools on
+The unit tests use a fake PDFium and a fake RapidOCR. On 2026-12-28 the reading also ran with
+the real tools on
 [three synthetic PDFs](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules).
-The parser and the OCR service reject these requests until the exact package version is
+The parser and the OCR service reject these requests unless the exact package version is
 installed.
 
 | Switch, all off by default | Effect |
 |---|---|
-| `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT` | The worker reads images and also needs `INVESTMENT_RESEARCH_OCR_ENDPOINT_URL`. The API adds the hits to the archive search |
+| `COMPOSE_PROFILES=image-text` | Compose starts the OCR container |
+| `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT` | The worker reads images and also needs the OCR container. The API adds the hits to the archive search |
 | `INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE` | The worker also stores citable table rows with their page image |
 | `image_evidence` in `ApiCompositionOptions` | Answers may use these rows. No environment variable sets it |
 
-Compose passes none of these variables, because the OCR container does not exist yet.
+Set the profile and the first variable together. Without the container, the worker cannot reach
+the service and stops each run after two pages. Outside of Compose, the worker also needs
+`INVESTMENT_RESEARCH_OCR_ENDPOINT_URL`.
 
 The [replay](../../eval/visual-evidence.md#text-and-tables-through-the-application-rules) linked
 317 of 356 table values and none wrongly. The other 39 are missing or stay unlinked.
+
+### Container
+
+```mermaid
+flowchart LR
+    subgraph P[Network parser, internal]
+        PA[parser]
+    end
+    subgraph O[Network ocr, internal]
+        OC[ocr]
+    end
+    W[worker] -->|PDF| PA
+    W -->|page image| OC
+```
+
+- The `ocr` target of the backend Dockerfile adds the `ocr` dependency group to the common
+  runtime. No other image contains OpenCV, NumPy, Pillow or ONNX Runtime.
+- The build installs wheels only and starts the engine once without a network. It fails if a
+  library is missing or a model would need a download.
+- The service has no secret, volume or published port. It may use 1 CPU, 1.5 GiB and
+  64 processes. Its child may use 1,280 MiB of data memory.
+- `scripts.verify_ocr_isolation` reads a synthetic scan from the worker through the parser and
+  the OCR service. It also sends a damaged image, noise and stripes, and then reads the scan
+  again. Backend, parser and internet must be unreachable from the service.
+- On 2026-12-29 the service rejected the damaged image after 0.3 s. It finished noise after
+  1.7 s and stripes after 1.9 s, and then read the scan again.
 
 ### Storage and job
 
@@ -257,17 +287,37 @@ flowchart LR
 
 ## Dependencies
 
-Checked on 2026-12-27. They belong only in the OCR image, not in the API, worker or
-parser.
+Checked on 2026-12-29. They belong only in the OCR image, not in the API, worker or
+parser. The lockfile pins every file by hash.
 
 | Package | License | Released | Known advisories on PyPI |
 |---|---|---|---|
-| rapidocr 3.10.1 | Apache-2.0, separate model licenses | 2026-12-08 | none |
+| rapidocr 3.10.1 | Apache-2.0, also for the models | 2026-12-08 | none |
 | onnxruntime 1.32.0 | MIT | 2026-11-13 | none |
+| opencv-python-headless 5.1.0.95 | Apache-2.0 | 2026-11-17 | none |
+| numpy 2.5.5 | BSD-3-Clause, parts under other permissive licenses | 2026-11-15 | none |
+| pillow 13.0.0 | MIT-CMU | 2026-10-16 | [CVE-2026-137940](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9), no fixed release |
+| shapely 2.2.0 | BSD-3-Clause | 2026-10-07 | none |
+| omegaconf 2.4.0 | BSD-3-Clause | 2026-10-09 | none |
+| pyclipper 1.4.0 | MIT, Clipper under BSL-1.0 | 2025-12-01 | none |
+| tqdm 4.70.2 | MPL-2.0 and MIT | 2026-12-15 | none |
+| flatbuffers 26.12.11 | Apache-2.0 | 2026-12-12 | none |
+| colorlog 6.12.0 | MIT | 2026-07-23 | none |
 
-RapidOCR also brings opencv-python-headless, NumPy, Shapely, pyclipper, Pillow,
-OmegaConf, requests and others. Their exact versions, licenses and advisories are not
-reviewed yet. The models are part of the wheel, so the service needs no download.
+- **NumPy** 2.6.0 appeared on 2026-12-28 and is too new for the release-age policy.
+- **Pillow:** the advisory concerns only integer division in `ImageMath`. RapidOCR 3.10.1
+  [opens images](https://github.com/RapidAI/RapidOCR/blob/v3.10.1/python/rapidocr/utils/load_image.py)
+  without it, and the service accepts only PNG. A crash would end only the child. Update Pillow
+  once the fix is released.
+- **Models:** they are converted PaddleOCR models inside the wheel, so the service needs no
+  download. RapidOCR lists their
+  [licenses](https://github.com/RapidAI/RapidOCR/blob/main/python/MODEL_LICENSES.md).
+- requests, PyYAML, protobuf, packaging and six are already part of the backend. RapidOCR uses
+  requests only for image addresses and model downloads. The service passes bytes and has no
+  external network.
+- The table shows the licenses of the packages. The licenses of native libraries inside the
+  wheels were not reviewed. This matters before an image is given to others.
+
 Rendering needs pypdfium2 in the parser under
 [ADR-0027](./0027-pdfium-as-single-pdf-library.md).
 
@@ -278,8 +328,10 @@ Rendering needs pypdfium2 in the parser under
 1. All direct and transitive packages are pinned by hash. Licenses, including the model
    licenses, and advisories are reviewed.
 2. Damaged, huge and hostile images, timeouts and memory exhaustion end in a safe state.
-   They do not affect the import or other jobs.
-3. Isolation tests show no credentials, no external route and no backend network.
+   They do not affect the import or other jobs. *Damaged and hostile images passed in the
+   container on 2026-12-29. A timeout and memory exhaustion did not occur there.*
+3. Isolation tests show no credentials, no external route and no backend network. *The tests
+   passed on 2026-12-29.*
 4. OCR text cannot reach the answer context. Tests cover stale, deleted and
    foreign-workspace documents. *The tests passed on 2026-12-28.*
 5. Search with OCR text finds slides that native text misses and does not push out

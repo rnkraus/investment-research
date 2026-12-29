@@ -91,9 +91,11 @@ add rules for individual documents or questions.
 
 ## Rollout
 
-Before activation, add the pinned dependency and test the real service. The owner
-reduced the release age for pypdfium2 5.16.1 from seven to three days, so the
-earliest date is 2026-12-29 at 15:17 UTC. This exception covers no other version.
+The owner reduced the release age for pypdfium2 5.16.1 from seven to three days.
+This exception covers no other version. The manifest has pinned it since
+2026-12-29. No profile selects it. The parser isolation check now also parses,
+surveys, renders and marks the synthetic PDF with the real library and rejects a
+damaged one. It passed on 2026-12-29. It must pass again before activation.
 Also stop the catalog from marking pasted text as outdated when only the PDF
 profile changes.
 

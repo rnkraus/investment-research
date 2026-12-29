@@ -524,7 +524,7 @@ After installing dependencies, run one command from the repository root.
 | Command | Scope |
 | --- | --- |
 | `pnpm --silent check` | Validate the pre-commit configuration, run all hooks on tracked files, then run frontend tests and build. |
-| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser isolation, offline SEC HTML import, queue recovery, M0 and M1 runtime journeys and cleanup. |
+| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser and OCR isolation, offline SEC HTML import, queue recovery, M0 and M1 runtime journeys and cleanup. |
 
 The hooks cover backend formatting, lint, types and unit tests, OpenAPI, and
 frontend formatting, lint and types. Stage new files to include them in Git-based
@@ -590,7 +590,7 @@ uv run --locked python -m scripts.verify_object_storage
 ```
 
 Verify the pinned non-root backend image targets from `backend/`. This command builds the API,
-migration, seed, worker, and parser targets, checks their runtime contents and image metadata,
+migration, seed, worker, parser, and OCR targets, checks their runtime contents and image metadata,
 starts the API against a freshly migrated disposable PostgreSQL database, verifies `/health` and
 `/ready`, and removes all resources it created:
 
@@ -606,6 +606,15 @@ limit failures, and removes its disposable resources:
 ```shell
 uv run --locked python -m scripts.verify_parser_isolation
 ```
+
+Verify the optional OCR service in the same way. The worker reads a synthetic scan through the
+real parser and OCR service. Damaged and hostile images must not stop the service:
+
+```shell
+uv run --locked python -m scripts.verify_ocr_isolation
+```
+
+The OCR libraries belong to the dependency group `ocr`. `uv sync` does not install them locally.
 
 Verify the complete automatic M0 fixture journey from `backend/`. The command creates a fresh
 disposable runtime with random loopback ports and credentials, starts the containerized web, API,
@@ -847,12 +856,14 @@ prompts, or private document content.
 
 - `frontend/` contains the Next.js, TypeScript, and Tailwind CSS web application.
 - `backend/` contains the shared FastAPI, Celery worker, parser, and application package and tests.
-- `backend/Dockerfile` provides reproducible non-root API, Celery worker, and private parser targets.
+- `backend/Dockerfile` provides reproducible non-root API, Celery worker, and private parser and
+  OCR targets.
 - `compose.yaml` provides PostgreSQL, authenticated Redis, the Celery worker, the credential-free
   parser, the API, and internally isolated SeaweedFS master, volume, filer, S3 gateway, and one-shot
   bucket bootstrap services. PostgreSQL has no normal host port and the backend network is internal.
   The API alone bridges the loopback-facing frontend network to backend and storage-data; the worker
-  alone bridges backend, storage-data, and parser. `compose.test.yaml` adds a separate test-only
+  alone bridges backend, storage-data, parser, and the optional OCR service, which only the profile
+  `image-text` starts. `compose.test.yaml` adds a separate test-only
   bridge and loopback database port for isolated host-driven verification. `compose.m1-live.yaml`
   adds the approved live M1 provider configuration, role-scoped secret mounts, and a dedicated
   outbound network for the worker's OpenAI and Pinecone calls. The parser stays on its internal
