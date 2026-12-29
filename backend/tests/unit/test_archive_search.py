@@ -21,6 +21,12 @@ from investment_research.modules.search.contracts import (
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import RetrievalFilters
+from investment_research.modules.search.image_text import (
+    IMAGE_TEXT_HIT_LIMIT,
+    ImageTextHit,
+    ImageTextSearchReader,
+    SearchImageTextService,
+)
 
 VERSION = "test-lexical-v1"
 
@@ -151,3 +157,62 @@ def test_hybrid_result_limit_is_applied_after_fusing_unique_chunks() -> None:
     assert result.has_more
     assert len(result.items) == len({item.chunk_id for item in result.items}) == 20
     assert [item.chunk_id.int for item in result.items[:4]] == [1, 101, 2, 102]
+
+
+@pytest.mark.parametrize("mode", ["keyword", "semantic", "hybrid"])
+def test_pages_found_in_images_stay_apart_from_citable_passages(mode: str) -> None:
+    context = FixedLocalIdentityContextProvider().resolve()
+    page = ImageTextHit(
+        document_id=UUID(int=100),
+        document_version_id=UUID(int=200),
+        title="Synthetic slides",
+        published_at=None,
+        page_number=7,
+        excerpt="Gross margin | 41.2% | [?]",
+    )
+    reader = create_autospec(ArchiveSearchReader, instance=True)
+    reader.read.return_value = ArchiveSearchCandidates(
+        lexical=(), dense=(), companies=(), documents=()
+    )
+    semantic = create_autospec(ArchiveSemanticRetrieval, instance=True)
+    semantic.retrieve.return_value = DenseQualificationRequest(
+        provider_hits=(),
+        filters=RetrievalFilters(),
+        lexical_config_version=VERSION,
+        embedding_config_version="test-embedding-v1",
+        dense_index_config_version="test-index-v1",
+    )
+    images = create_autospec(ImageTextSearchReader, instance=True)
+    images.search.return_value = (page,)
+    query = ArchiveSearchInput.model_validate(
+        {"query": "  Gross   MARGIN ", "mode": mode, "company_id": str(UUID(int=500))}
+    )
+
+    def search(image_text: SearchImageTextService | None) -> dict[str, object]:
+        return (
+            SearchArchiveService(
+                reader=reader,
+                semantic=semantic,
+                lexical_config_version=VERSION,
+                image_text=image_text,
+            )
+            .search(context, query)
+            .model_dump(mode="json")
+        )
+
+    # The response keeps its earlier shape while the feature is off.
+    assert "image_pages" not in search(None)
+    result = search(SearchImageTextService(images))
+
+    assert result["items"] == [] and result["has_more"] is False
+    if mode == "semantic":
+        images.search.assert_not_called()
+        assert "image_pages" not in result
+    else:
+        assert result["image_pages"] == [page.model_dump(mode="json")]
+        images.search.assert_called_once_with(
+            context,
+            normalized_query="gross margin",
+            filters=RetrievalFilters(company_id=UUID(int=500)),
+            limit=IMAGE_TEXT_HIT_LIMIT,
+        )

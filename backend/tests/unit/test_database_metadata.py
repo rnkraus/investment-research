@@ -22,6 +22,7 @@ EXPECTED_TABLE_NAMES = {
     "document_purge_attempts",
     "documents",
     "evidence_spans",
+    "image_evidence",
     "image_text_pages",
     "image_text_runs",
     "original_artifacts",

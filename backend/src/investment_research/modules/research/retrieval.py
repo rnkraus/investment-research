@@ -68,6 +68,7 @@ from investment_research.modules.search.contracts import (
     M1SelectionProfile,
     QualifiedDenseHit,
     SelectedRetrievalCandidate,
+    image_evidence_selector_version,
     report_selector_version,
     table_heading_selector_version,
 )
@@ -86,6 +87,7 @@ from investment_research.modules.search.fusion_contracts import (
     RrfSelectionProfile,
 )
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     DenseRetriever,
     EmbeddingProvider,
     LexicalSearch,
@@ -272,6 +274,7 @@ class RetrieveResearchService:
         expand_page_context: bool = False,
         report_scope: bool = False,
         table_headings: bool = False,
+        cited_images: CitedImageCheck | None = None,
         focus_target: int = 5,
         tracer: OperationTracer | None = None,
         clock: Clock = lambda: datetime.now(UTC),
@@ -305,6 +308,7 @@ class RetrieveResearchService:
             expand_text_neighbors=expand_text_neighbors,
             expand_page_context=expand_page_context,
             table_headings=table_headings and page_selection,
+            cited_images=cited_images if page_selection else None,
             tracer=tracer,
         )
         self._luna_reranker = luna_reranker
@@ -1102,6 +1106,18 @@ class RetrieveResearchService:
                 character_limit=selection_profile.context_character_limit,
             )
             selector_version = table_heading_selector_version(selector_version)
+        if self._context_selector.cited_images is not None:
+            selected_candidates = self._context_selector.add_image_evidence(
+                context,
+                lanes.query,
+                lanes.qualification_request,
+                request.search_question,
+                reader,
+                selected_candidates,
+                chunk_limit=chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+            )
+            selector_version = image_evidence_selector_version(selector_version)
         selected_candidates, structured_hits = self._number_structured(selected_candidates)
         return _DualLaneSelection(
             candidates=selected_candidates,

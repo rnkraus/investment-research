@@ -8,7 +8,7 @@ from uuid import UUID
 
 from pydantic import ValidationError
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
 from investment_research.modules.evidence.application import ValidateGeneratedAnswerService
 from investment_research.modules.evidence.ports import CanonicalEvidenceSourceReader
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -92,7 +92,7 @@ class CitableGenerationInputBuilder:
                     canonical.document_title
                     if canonical.document_category is not None
                     and canonical.source_locator_kind
-                    in (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.HTML_BLOCK)
+                    in (*PAGE_LOCATORS, SourceLocatorKind.HTML_BLOCK)
                     else None
                 )
                 if requested_report is not None and company_documents is not None:

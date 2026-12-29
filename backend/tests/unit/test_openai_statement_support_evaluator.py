@@ -45,6 +45,7 @@ from investment_research.modules.research.contracts import ResearchModel
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
 from tests.unit.test_statement_support_context import (
     make_document_source_and_reference,
+    make_image_row,
     make_source_and_reference,
     make_table_pair,
     prepare,
@@ -334,6 +335,25 @@ def test_table_pair_rules_are_sent_only_for_a_marked_and_fully_cited_pair(
         assert "continued_table" not in row
         # Without a pair the recorded instructions stay byte for byte the same.
         assert instructions.startswith(openai_module._document_attribution_instructions(True))
+
+
+def test_rules_for_rows_from_images_are_sent_only_with_such_a_row() -> None:
+    row = "Services margin | March 2026: 75.4%"
+    request = prepare_document(*make_image_row(row))
+    plain = prepare_document(
+        *make_document_source_and_reference(kind=SourceLocatorKind.PDF_PAGE, quote=row)
+    )
+    assert request is not None and plain is not None
+
+    fields = [OpenAIStatementSupportEvaluator._input_fields(item) for item in (request, plain)]
+    ((marked,), (unmarked,)) = (cast(list[dict[str, object]], item["evidence"]) for item in fields)
+    assert marked == unmarked | {"read_from_image": True}
+    rules = openai_module._IMAGE_ROW_SUPPORT_CRITERIA
+    instructions = openai_module._document_attribution_instructions
+    assert rules in instructions(True, (plain, request))
+    # Without such a row the recorded instructions stay byte for byte the same.
+    assert instructions(True, (plain,)) == instructions(True)
+    assert instructions(True, (request,)).replace("\n" + rules, "") == instructions(True)
 
 
 def contextual_input() -> ContextualStatementSupportInput:

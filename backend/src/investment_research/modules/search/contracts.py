@@ -14,7 +14,7 @@ from pydantic import (
     model_validator,
 )
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.search.domain import (
     ConfigurationVersion,
@@ -85,9 +85,21 @@ def table_heading_selector_version(base: str) -> str:
     return f"{base}:pdf-table-heading-v1"
 
 
+_IMAGE_EVIDENCE_STEP = ":pdf-image-evidence-v1"
+
+
+def image_evidence_selector_version(base: str) -> str:
+    return f"{base}{_IMAGE_EVIDENCE_STEP}"
+
+
+def selects_image_evidence(selector: str) -> bool:
+    return _IMAGE_EVIDENCE_STEP in selector
+
+
 def selector_variants(base: str) -> frozenset[str]:
     """Return a selector with each combination of its optional steps."""
-    versions = (base, table_heading_selector_version(base))
+    versions = [base, table_heading_selector_version(base)]
+    versions += map(image_evidence_selector_version, tuple(versions))
     return frozenset((*versions, *map(report_selector_version, versions)))
 
 
@@ -116,9 +128,9 @@ class LexicalSearchHit(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> LexicalSearchHit:
         """Require a physical page only for PDF-backed search hits."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE search hit requires page_number")
+                raise ValueError(f"{self.source_locator_kind} search hit requires page_number")
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE search hit must not define page_number")
         return self
@@ -352,9 +364,11 @@ class QualifiedDenseHit(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> QualifiedDenseHit:
         """Require a physical page only for PDF-backed qualified hits."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE qualified dense hit requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} qualified dense hit requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE qualified dense hit must not define page_number")
         return self
@@ -409,9 +423,11 @@ class SelectedRetrievalCandidate(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> SelectedRetrievalCandidate:
         """Require a physical page only for PDF-backed selected candidates."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE selected candidate requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} selected candidate requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE selected candidate must not define page_number")
         return self

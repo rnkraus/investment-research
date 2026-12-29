@@ -118,7 +118,7 @@ def build_document_contextual_support_input(
         if (
             attribution.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or attribution.workspace_id != context.workspace_id
-            or attribution.processing_run_id != source.processing_run_id
+            or attribution.processing_run_id != source.text_run_id
             or attribution.document_id != source.document_id
             or attribution.document_version_id != source.document_version_id
         ):
@@ -140,7 +140,8 @@ def build_document_contextual_support_input(
                 text_source_author=source.text_source_author,
                 table_unit_header=(
                     source.table_unit_header
-                    if source.table_unit_header and has_table_number_rows(reference.exact_text)
+                    if source.table_unit_header
+                    and (source.image_row or has_table_number_rows(reference.exact_text))
                     else None
                 ),
                 continued_table=_continued_table(reference, source, references, sources),

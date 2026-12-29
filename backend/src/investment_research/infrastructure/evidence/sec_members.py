@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
+from investment_research.infrastructure.search.postgresql import ImageRowReader
 from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.application import eligible_dual_lane_origin
@@ -57,6 +58,7 @@ from investment_research.modules.research.member_citations import (
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     DenseRetrievalHit,
+    selects_image_evidence,
 )
 from investment_research.modules.search.domain import RetrievalMode
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
@@ -107,7 +109,10 @@ def selected_members(
         embedding_config_version=run.embedding_config_version,
         dense_index_config_version=run.dense_index_config_version,
     )
-    current = MixedRetrievalProbe(db).qualify(context, request)
+    eligible = {hit.chunk_id: hit for hit in MixedRetrievalProbe(db).qualify(context, request)}
+    if run.selector_config_version and selects_image_evidence(run.selector_config_version):
+        eligible |= ImageRowReader(db).qualify(context, request)
+    current = [eligible[item.chunk_id] for item in selected if item.chunk_id in eligible]
     if len(current) != len(selected) or sum(len(hit.text) for hit in current) > (
         run.context_character_limit or 0
     ):

@@ -34,7 +34,7 @@ async function drawPage(page: Page) {
   };
 }
 
-async function mockSource(page: Page) {
+async function mockSource(page: Page, kind = "PDF_PAGE") {
   await page.route("**/api/**", (route) => route.abort());
   await page.route(`**/api/v1/evidence-spans/${span}`, (route) =>
     route.fulfill({
@@ -48,7 +48,7 @@ async function mockSource(page: Page) {
         end_character: exact.length,
         text_sha256: "a".repeat(64),
         viewer_url: `/sources/${span}`,
-        locator: { kind: "PDF_PAGE", page: 2 },
+        locator: { kind, page: 2 },
       },
     }),
   );
@@ -138,5 +138,38 @@ for (const [name, response] of [
     await expect(
       page.getByText(/This source could not be verified/),
     ).toHaveCount(0);
+  });
+}
+
+for (const state of ["READY", "UNAVAILABLE"] as const) {
+  test(`a citation read from an image keeps its label when the page view is ${state}`, async ({
+    page,
+  }) => {
+    const image = await drawPage(page);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await mockSource(page, "PDF_IMAGE_REGION");
+    await page.route(`**/api/v1/evidence-spans/${span}/page-view`, (route) =>
+      route.fulfill({
+        json: {
+          evidence_span_id: span,
+          state,
+          image: state === "READY" ? image : null,
+        },
+      }),
+    );
+    const requested = page.waitForResponse("**/page-view");
+    await page.goto(`/sources/${span}`);
+    await requested;
+
+    await expect(page.getByText("Read from image.")).toBeVisible();
+    await expect(page.getByText(/so it can be wrong/)).toBeVisible();
+    await expect(page.locator("blockquote")).toHaveText(exact);
+    const ready = state === "READY";
+    await expect(page.getByTestId("page-mark")).toHaveCount(ready ? 1 : 0);
+    await expect(page.locator("iframe")).toBeVisible({ visible: !ready });
+    await expect(page.locator("iframe")).toHaveAttribute(
+      "src",
+      /^blob:.*#page=2$/,
+    );
   });
 }

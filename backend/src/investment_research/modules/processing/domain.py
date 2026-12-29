@@ -15,7 +15,7 @@ from pydantic import (
     model_validator,
 )
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
 
 ConfigurationVersion = Annotated[
     str,
@@ -486,9 +486,9 @@ class StructureBlock(ImmutableProcessingModel):
             raise ValueError("end_character must be greater than start_character")
         if self.end_character - self.start_character != len(self.text):
             raise ValueError("source offsets must match text length")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE block requires page_number")
+                raise ValueError(f"{self.source_locator_kind} block requires page_number")
         elif self.page_number is not None:
             raise ValueError(f"{self.source_locator_kind} block must not define page_number")
         return self

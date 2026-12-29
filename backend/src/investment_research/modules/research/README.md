@@ -17,7 +17,7 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `errors.py`                 | Defines the safe provider failure shared by retrieval and answer generation.              |
 | `contracts.py`              | Defines strict retrieval, generation, and validated-answer boundary values.               |
 | `citable_unit_contracts.py` | Defines immutable source snapshots, exact range identities, and bounded request catalogs. |
-| `citable_units.py`          | Prepares exact source units and resolves selected IDs to unvalidated evidence references. |
+| `citable_units.py`          | Prepares exact source units and resolves selected IDs to unvalidated evidence references. A table row read from an image is always one whole unit. |
 | `citable_generation.py`     | Reloads eligible canonical blocks in a short read scope and builds detached generation input. |
 | `domain.py`                 | Defines requests, temporal modes, answer states, coverage, statements, and invariants.    |
 | `ports.py`                  | Defines repositories, units of work, and the answer-generator contract.                   |

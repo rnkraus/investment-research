@@ -24,6 +24,7 @@ from investment_research.modules.evidence.contracts import (
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
     ContinuedTableContext,
+    ImageRowSource,
     OriginalSupportContext,
     OriginalSupportRange,
     StatementSupportInput,
@@ -36,16 +37,19 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROFILE
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
     PdfTablePair,
 )
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
+from investment_research.modules.search.contracts import image_evidence_selector_version
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
     RetrievalOrigin,
 )
+from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION
 
 CONTEXT = WorkspaceContext(user_id=UUID(int=1), workspace_id=UUID(int=2))
 RUN_ID = UUID(int=3)
@@ -296,6 +300,49 @@ def test_document_context_supplies_scale_only_to_a_pdf_table_quote(quote: str) -
     (evidence,) = contextual.evidence
     assert evidence.reference is reference
     assert evidence.table_unit_header == (None if quote == QUOTE else "(in thousands)")
+
+
+def make_image_row(
+    row: str,
+) -> tuple[CanonicalEvidenceSource, ValidatedEvidenceReference]:
+    """Cite a row that was read from an image of a document with a searchable text layer."""
+
+    source, reference = make_document_source_and_reference(
+        kind=SourceLocatorKind.PDF_PAGE, quote=row
+    )
+    assert source.processing_run_id is not None
+    image = SourceLocatorKind.PDF_IMAGE_REGION
+    source = source.model_copy(
+        update={
+            "source_locator_kind": image,
+            "origin": RetrievalOrigin.STRUCTURED,
+            "retrieval_selector_config_version": image_evidence_selector_version(
+                PAGE_SELECTOR_VERSION
+            ),
+            "chunk_set_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+            "processing_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+            "processing_state": ProcessingState.LEXICAL_READY,
+            "processing_run_id": UUID(int=500),
+            "image_row": ImageRowSource(text_run_id=source.processing_run_id),
+        }
+    )
+    return source, reference.model_copy(update={"source_locator_kind": image})
+
+
+def test_a_row_from_an_image_is_named_by_the_text_layer_and_keeps_its_scale() -> None:
+    # In the text layer, a line with one number is no table row. Here every line is one.
+    source, reference = make_image_row("Services margin | March: 75.4%")
+    source = source.model_copy(update={"table_unit_header": "(in millions)"})
+    request = prepare_document(source, reference)
+
+    assert request is not None
+    (evidence,) = request.evidence
+    assert evidence.reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+    assert evidence.attribution_context.text == HEADER
+    assert evidence.table_unit_header == "(in millions)"
+    # The opening pages of another processing run do not name the document.
+    other = source.model_copy(update={"image_row": ImageRowSource(text_run_id=UUID(int=501))})
+    assert prepare_document(other, reference) is None
 
 
 TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"

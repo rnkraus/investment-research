@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
     DocumentTitle,
     SourceAttributionScope,
     SourceLocatorKind,
@@ -262,9 +263,11 @@ class CanonicalCandidateSource(ImmutableResearchContract):
     def require_media_appropriate_locator(self) -> Self:
         """Keep the canonical locator consistent with the source medium."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE canonical source requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} canonical source requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE canonical source must not define page_number")
         return self
@@ -344,9 +347,11 @@ class AnswerGenerationSource(ImmutableResearchContract):
     def require_media_appropriate_locator(self) -> Self:
         """Keep generator context aligned with the canonical source medium."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE generation source requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} generation source requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE generation source must not define page_number")
         return self

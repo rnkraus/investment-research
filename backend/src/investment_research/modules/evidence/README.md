@@ -11,7 +11,7 @@ This module owns exact source spans, statement-to-source relationships, and immu
 | `domain.py`      | Defines exact spans, relationships, validation rules, hashes, and invariants.      |
 | `ports.py`       | Defines canonical source, citation-read, statement-support, and persistence ports. |
 | `support_context.py` | Builds bounded, source-separated original attribution context for M1.5 support checks. |
-| `page_view.py` | Authorizes, queues and renders disposable marked PDF pages. Off by default, never evidence. |
+| `page_view.py` | Authorizes, queues and renders disposable marked PDF pages. Off by default, never evidence. Also shows the stored image behind a citation read from an image. |
 | `persistence.py` | Maps three PostgreSQL tables and implements workspace-scoped repository behavior.  |
 
 ## Evidence chain
@@ -46,6 +46,11 @@ without depending on a chunk. A `PDF_PAGE` span requires a physical page number 
 source offsets. A `TEXT_PASSAGE` span has no page number and carries the absolute start and end
 characters in the plain-text original. Domain validation and PostgreSQL constraints reject mixed
 shapes such as a text passage with an invented page number.
+
+A `PDF_IMAGE_REGION` span has the shape of a `PDF_PAGE` span, but its text is a machine reading of
+an image. It is eligible only if the run recorded the switch, the reading and its page image exist
+and the searched text layer of the same document is active. It is proposed and off by default, see
+[ADR-0029](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence).
 
 ```mermaid
 flowchart LR
@@ -208,8 +213,8 @@ an unknown identifier from inaccessible or stale evidence.
 and optional publication timestamp from that same immutable document version. Metadata is returned
 only after the existing authorization and eligibility checks pass; no catalog lookup is needed.
 An unknown publication date remains unknown rather than falling back to capture time. The
-HTTP layer maps its immutable source locator to the discriminated `PDF_PAGE` or `TEXT_PASSAGE`
-result and constructs `/sources/{evidence_span_id}` because URLs are a transport concern rather
+HTTP layer maps its immutable source locator to the discriminated `PDF_PAGE`, `PDF_IMAGE_REGION` or
+`TEXT_PASSAGE` result and constructs `/sources/{evidence_span_id}` because URLs are a transport concern rather
 than an Evidence domain value. It never exposes a storage URL or places exact source text in the
 viewer URL.
 

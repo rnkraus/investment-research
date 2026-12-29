@@ -19,6 +19,8 @@ from investment_research.infrastructure.generation.openai import (
     OpenAIAnswerGenerator,
     OpenAIAnswerProviderContractError,
 )
+from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
@@ -81,6 +83,16 @@ source in the same pdf. The units from first_label_unit to last_label_unit hold 
 This is the only exception to the same-page rule. Use a label only if the number and order of the
 labels fit the row. Cite the row and all of these label units in every statement that uses one.
 Otherwise withhold the value. The labels supply no unit or scale for the row.
+"""
+
+# Added only for a source that was read from an image. The profile names it whenever they are
+# possible.
+_IMAGE_ROW_INSTRUCTIONS = """\
+When a source has read_from_image, software read its rows from a picture of a table on the page.
+Each unit is one whole row: its label, then each column label with its value. These labels are
+enough, so cite only that unit. Never use a value under another label, period or unit than stated.
+If another source states the same fact in its text, cite that source instead. If they differ,
+withhold the value: it can be a reading error. Do not correct labels or numbers that look damaged.
 """
 
 _CITABLE_ANSWER_INSTRUCTIONS = """\
@@ -264,6 +276,7 @@ def citable_answer_profile(
     *,
     statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
     table_pairs: bool = False,
+    image_evidence: bool = False,
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
@@ -271,6 +284,7 @@ def citable_answer_profile(
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""
+    suffix += f"-{IMAGE_EVIDENCE_PROMPT_VERSION}" if image_evidence else ""
     return AnswerGenerationProfile(
         generator_version=M1_5_CITABLE_ANSWER_GENERATOR_VERSION,
         generation_config_version=configuration_version + suffix,
@@ -311,6 +325,10 @@ def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable
     return tables
 
 
+def _is_image(locator: SourceLocatorKind) -> bool:
+    return locator is SourceLocatorKind.PDF_IMAGE_REGION
+
+
 def _require_citable_input(generation_input: AnswerGenerationInput) -> CitableAnswerGenerationInput:
     """Fail before a provider call when scope, provenance, or complete mapping is invalid."""
 
@@ -345,6 +363,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             generation_input.catalog
         ):
             instructions += _TABLE_PAIR_INSTRUCTIONS
+        if any(_is_image(source.source_locator_kind) for source in generation_input.sources):
+            instructions += _IMAGE_ROW_INSTRUCTIONS
         if isinstance(generation_input, CitableAnswerGenerationInput) and any(
             item.transcript_contexts for item in generation_input.catalog.sources
         ):
@@ -426,6 +446,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                     item.source.document_version_id, f"p{len(pdf_aliases) + 1}"
                 )
                 source["page"] = item.source.page_number
+            if _is_image(item.source.source_locator_kind):
+                source["read_from_image"] = True
             if item.report_title is not None:
                 source["report_title"] = item.report_title
             if item.text_source_author is not None:

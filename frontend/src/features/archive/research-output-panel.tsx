@@ -11,6 +11,7 @@ import type {
 } from "@/lib/api/client";
 
 import { archiveCopy } from "./copy";
+import { pageLocation } from "./page-location";
 import {
   copyText,
   describeContextGaps,
@@ -222,8 +223,12 @@ export function SourcesOnlyPanel({
                   {labels.rank} {hit.rank} · {title}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {hit.source_locator_kind === "PDF_PAGE"
-                    ? `${labels.page} ${hit.page_number}`
+                  {hit.page_number != null
+                    ? pageLocation(
+                        labels.page,
+                        hit.page_number,
+                        hit.source_locator_kind,
+                      )
                     : hit.source_locator_kind === "HTML_BLOCK"
                       ? archiveCopy.catalog.html
                       : labels.textSource}

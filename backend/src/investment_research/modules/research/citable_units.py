@@ -7,6 +7,7 @@ from uuid import UUID
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.research.citable_unit_contracts import (
     M1_5_CITABLE_UNIT_CHARACTER_LIMIT,
     M1_5_CITABLE_UNIT_LIMIT,
@@ -117,6 +118,20 @@ def citable_source_ranges(text: str, *, pdf: bool) -> Iterator[tuple[int, int]]:
         start = end
 
 
+def citable_block_ranges(block: StructureBlock) -> Iterator[tuple[int, int]]:
+    """Split a block. A row read from an image stays whole, so a value keeps its labels."""
+
+    if block.source_locator_kind is not SourceLocatorKind.PDF_IMAGE_REGION:
+        yield from citable_source_ranges(
+            block.text, pdf=block.source_locator_kind is SourceLocatorKind.PDF_PAGE
+        )
+        return
+    start = 0
+    for row in block.text.split("\n"):
+        yield start, start + len(row)
+        start += len(row) + 1
+
+
 def build_citable_unit_catalog(
     *,
     context: WorkspaceContext,
@@ -167,9 +182,7 @@ def build_citable_unit_catalog(
         by_block[item.block.id] = item
         retained.append(item)
         for ordinal, (offset, block) in enumerate(item.blocks()):
-            for start, end in citable_source_ranges(
-                block.text, pdf=block.source_locator_kind is SourceLocatorKind.PDF_PAGE
-            ):
+            for start, end in citable_block_ranges(block):
                 if len(units) == M1_5_CITABLE_UNIT_LIMIT:
                     raise CitableUnitLimitError(
                         "source-unit preparation exceeds the unit limit",

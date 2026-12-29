@@ -47,6 +47,7 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
 
 
 class ProcessingRunRow(Base):
@@ -284,7 +285,8 @@ class StructureBlockRow(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "(source_locator_kind = 'PDF_PAGE' AND page_number IS NOT NULL AND page_number > 0) OR "
+            "(source_locator_kind IN ('PDF_PAGE','PDF_IMAGE_REGION') AND page_number IS NOT NULL "
+            "AND page_number > 0) OR "
             "(source_locator_kind IN ('TEXT_PASSAGE','HTML_BLOCK') AND page_number IS NULL)",
             name="valid_source_locator",
         ),
@@ -506,10 +508,14 @@ def latest_processing_run_order() -> tuple[
 ]:
     """Choose the same latest run in catalog and batched status reads."""
 
-    # Pending and failed replacements never displace the public status.
-    shadow = and_(
-        ProcessingRunRow.replaces_run_id.is_not(None),
-        ProcessingRunRow.state != ProcessingState.SEARCHABLE,
+    # Pending and failed replacements never displace the public status. Text read from images
+    # is an addition to the document and never its status.
+    shadow = or_(
+        and_(
+            ProcessingRunRow.replaces_run_id.is_not(None),
+            ProcessingRunRow.state != ProcessingState.SEARCHABLE,
+        ),
+        ProcessingRunRow.chunker_version == IMAGE_EVIDENCE_CHUNKER,
     )
     return (
         case((shadow, 1), else_=0),

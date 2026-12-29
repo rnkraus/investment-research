@@ -154,7 +154,7 @@ def synthetic(image: str) -> dict[str, Any]:
                 for region in surface["regions"].values()
             ]
             # The reference holds only a part of the text, so other numbers are not wrong.
-            counts = text_counts(reader.read_page(original, page), texts)
+            counts = text_counts(reader.read_page(original, page).text, texts)
             del counts["wrong"]
             result[f"{name} page {page.page_number}"] = counts
     return result

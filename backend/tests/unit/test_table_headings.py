@@ -212,6 +212,10 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
         "selector-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v1",
         "selector-v1:pdf-table-heading-v1:pdf-report-v1",
+        "selector-v1:pdf-image-evidence-v1",
+        "selector-v1:pdf-image-evidence-v1:pdf-report-v1",
+        "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1",
+        "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1:pdf-report-v1",
     }
     for current, known in (
         (COMPANY_PAGE_RRF_SELECTOR_VERSION, COMPANY_PAGE_RRF_SELECTOR_VERSIONS),
@@ -220,3 +224,8 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
     ):
         assert table_heading_selector_version(current) in known
         assert report_selector_version(table_heading_selector_version(current)) in known
+
+
+def test_every_selector_fits_the_column_of_the_retrieval_run() -> None:
+    known = COMPANY_PAGE_RRF_SELECTOR_VERSIONS | PAGE_SELECTOR_VERSIONS | LUNA_SELECTOR_VERSIONS
+    assert max(map(len, known)) <= 128

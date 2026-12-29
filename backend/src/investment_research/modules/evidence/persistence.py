@@ -74,7 +74,8 @@ class EvidenceSpanRow(Base):
         CheckConstraint(
             "(source_locator_kind = 'HTML_BLOCK' AND page_number IS NULL "
             "AND source_start_character IS NULL AND source_end_character IS NULL) OR "
-            "(source_locator_kind = 'PDF_PAGE' AND page_number IS NOT NULL AND page_number > 0 "
+            "(source_locator_kind IN ('PDF_PAGE','PDF_IMAGE_REGION') "
+            "AND page_number IS NOT NULL AND page_number > 0 "
             "AND source_start_character IS NULL AND source_end_character IS NULL) OR "
             "(source_locator_kind = 'TEXT_PASSAGE' AND page_number IS NULL "
             "AND source_start_character IS NOT NULL AND source_end_character IS NOT NULL "

@@ -14,6 +14,7 @@ import {
   isRecord,
   isUuid,
   isNonEmptyString,
+  isPageLocator,
   isResearchModel,
   isNonNegativeInteger,
   isErrorCode,
@@ -104,7 +105,7 @@ function isResearchSourceHit(value: unknown): value is ResearchSourceHit {
         !Number.isNaN(Date.parse(value.published_at)))) &&
     validScope(value.scope) &&
     isOneOf(value.origin, RETRIEVAL_ORIGINS) &&
-    ((value.source_locator_kind === "PDF_PAGE" &&
+    ((isPageLocator(value.source_locator_kind) &&
       isOptionalPositiveInteger(value.page_number) &&
       value.page_number != null) ||
       ((value.source_locator_kind === "TEXT_PASSAGE" ||
@@ -244,7 +245,7 @@ function isRetrievalContextSource(
     typeof value.text === "string" &&
     value.text.trim().length > 0 &&
     Array.from(value.text).length <= 24_000 &&
-    ((value.source_locator_kind === "PDF_PAGE" &&
+    ((isPageLocator(value.source_locator_kind) &&
       Number.isInteger(value.page_number) &&
       Number(value.page_number) >= 1) ||
       ((value.source_locator_kind === "TEXT_PASSAGE" ||

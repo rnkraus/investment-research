@@ -92,6 +92,7 @@ from investment_research.modules.search.fusion_contracts import (
 from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION, PdfNeighbor
 from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     DenseCandidateQualifier,
     DenseRetriever,
     EmbeddingProvider,
@@ -155,6 +156,7 @@ class RecordingUnitOfWork:
         self.lexical_search_mock.search.return_value = lexical_hits
         self.lexical_search_mock.pdf_neighbors.return_value = ()
         self.lexical_search_mock.earlier_pdf_chunks.return_value = ()
+        self.lexical_search_mock.image_evidence.return_value = ()
         self.dense_qualifier_mock.qualify.return_value = dense_hits
         self.events = events if events is not None else []
         self.enter_count = 0
@@ -357,6 +359,7 @@ def make_service(
     selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile | None = None,
     report_scope: bool = False,
     table_headings: bool = False,
+    cited_images: CitedImageCheck | None = None,
     lexical_limit: int = 10,
     dense_limit: int = 10,
     reranking: AccountedRerankingService | None = None,
@@ -407,6 +410,7 @@ def make_service(
         identifier_factory=identifier_values.__next__,
         report_scope=report_scope,
         table_headings=table_headings,
+        cited_images=cited_images,
         expand_text_neighbors=expand_text_neighbors,
         expand_page_context=expand_page_context,
         company_priority=company_priority,
@@ -2200,6 +2204,137 @@ def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool
         assert added.fused_rank is None
 
 
+def make_image_hit(number: int, document_id: UUID = DOCUMENT_ID) -> LexicalSearchHit:
+    """Build one table row that was read from an image."""
+
+    return make_lexical_hit().model_copy(
+        update={
+            "chunk_id": UUID(int=number),
+            "document_id": document_id,
+            "structure_block_id": UUID(int=number + 1_000),
+            "source_locator_kind": SourceLocatorKind.PDF_IMAGE_REGION,
+            "page_number": 14,
+            "text": "Services margin | March 2026: 75.4%",
+        }
+    )
+
+
+def make_image_check(*missing: LexicalSearchHit) -> CitedImageCheck:
+    """Report every page image as unchanged except those of the given rows."""
+
+    blocks = {hit.structure_block_id for hit in missing}
+    check = create_autospec(CitedImageCheck, instance=True)
+    check.is_intact.side_effect = lambda _, block_id: block_id not in blocks
+    return cast(CitedImageCheck, check)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_rows_from_images_come_last_and_are_recorded(enabled: bool) -> None:
+    first = make_lexical_hit()
+    second = first.model_copy(update={"chunk_id": UUID(int=850), "text": "Orders grew."})
+    row = make_image_hit(860)
+    uow = RecordingUnitOfWork(lexical_hits=(first, second))
+    uow.lexical_search_mock.image_evidence.return_value = (row,)
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        cited_images=make_image_check() if enabled else None,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What was the services margin?")
+    )
+
+    found = [item.chunk_id for item in result.sources]
+    if not enabled:
+        uow.lexical_search_mock.image_evidence.assert_not_called()
+        assert found == [first.chunk_id, second.chunk_id]
+        assert result.retrieval_run.selector_config_version == PAGE_SELECTOR_VERSION
+        return
+    assert found == [first.chunk_id, row.chunk_id]
+    assert result.retrieval_run.selector_config_version == (
+        f"{PAGE_SELECTOR_VERSION}:pdf-image-evidence-v1"
+    )
+    added = next(item for item in result.candidates if item.chunk_id == row.chunk_id)
+    assert added.origin is RetrievalOrigin.STRUCTURED
+    assert added.fused_rank is None and added.selection_rank == 2
+
+
+@pytest.mark.parametrize("scope", ["one_company", "two_companies", "unreviewed", "filter"])
+def test_rows_from_images_stay_with_the_company_of_the_question(scope: str) -> None:
+    first = make_lexical_hit()
+    own, foreign = make_image_hit(860, UUID(int=870)), make_image_hit(861, UUID(int=871))
+    uow = RecordingUnitOfWork(lexical_hits=(first,))
+    uow.lexical_search_mock.search_pages.return_value = ()
+    uow.lexical_search_mock.image_evidence.return_value = (foreign, own)
+    embedding, dense = make_provider_mocks()
+    company_priority = create_autospec(CompanyPriorityReader, instance=True)
+    company_priority.resolve.return_value = {
+        "one_company": CompanyPriorityMatch(
+            frozenset({own.document_id}), "preferred_documents_found", 1
+        ),
+        # The company is known, but no document with a hit is reviewed for it.
+        "unreviewed": CompanyPriorityMatch(frozenset(), "no_reviewed_candidate_documents", 1),
+    }.get(scope, CompanyPriorityMatch(frozenset(), "ambiguous_company_mention", 2))
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=8),
+        expand_page_context=True,
+        cited_images=make_image_check(),
+        company_priority=company_priority,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(5))),
+    )
+
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What was the margin of Northstar?",
+            company_id=UUID(int=805) if scope == "filter" else None,
+        ),
+    )
+
+    found = [
+        item.document_id
+        for item in result.sources
+        if item.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+    ]
+    expected = {"one_company": [own.document_id], "unreviewed": []}
+    assert found == expected.get(scope, [foreign.document_id, own.document_id])
+
+
+def test_a_row_without_its_page_image_never_reaches_the_answer() -> None:
+    rows = tuple(make_image_hit(number) for number in range(860, 864))
+    uow = RecordingUnitOfWork(lexical_hits=(make_lexical_hit(),))
+    uow.lexical_search_mock.search_pages.return_value = ()
+    uow.lexical_search_mock.image_evidence.return_value = rows
+    embedding, dense = make_provider_mocks()
+    check = make_image_check(rows[0])
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=8),
+        expand_page_context=True,
+        cited_images=check,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(5))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What was the services margin?")
+    )
+
+    assert [item.chunk_id for item in result.sources][1:] == [rows[1].chunk_id, rows[2].chunk_id]
+    # Every check reads one image, so it stops as soon as the limit is reached.
+    assert cast(Mock, check).is_intact.call_count == 3
+
+
 def test_table_headings_need_page_selection() -> None:
     uow = RecordingUnitOfWork()
     embedding, dense = make_provider_mocks()
@@ -2209,9 +2344,11 @@ def test_table_headings_need_page_selection() -> None:
         dense_retriever=dense,
         selection_profile=RrfSelectionProfile(),
         table_headings=True,
+        cited_images=make_image_check(),
     )
 
     assert not service._context_selector.table_headings
+    assert service._context_selector.cited_images is None
 
 
 def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranker() -> None:

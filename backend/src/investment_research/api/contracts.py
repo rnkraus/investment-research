@@ -399,6 +399,13 @@ class EvidencePdfPageLocator(StrictContract):
     page: int = Field(ge=1)
 
 
+class EvidencePdfImageRegionLocator(StrictContract):
+    """Part of an image on one PDF page. The quote is a machine reading of that image."""
+
+    kind: Literal["PDF_IMAGE_REGION"] = "PDF_IMAGE_REGION"
+    page: int = Field(ge=1)
+
+
 class EvidenceTextPassageLocator(StrictContract):
     """Absolute Python-code-point range inside an immutable plain-text original."""
 
@@ -423,7 +430,10 @@ class EvidenceHtmlBlockLocator(StrictContract):
 
 
 EvidenceSourceLocator = Annotated[
-    EvidencePdfPageLocator | EvidenceTextPassageLocator | EvidenceHtmlBlockLocator,
+    EvidencePdfPageLocator
+    | EvidencePdfImageRegionLocator
+    | EvidenceTextPassageLocator
+    | EvidenceHtmlBlockLocator,
     Field(discriminator="kind"),
 ]
 

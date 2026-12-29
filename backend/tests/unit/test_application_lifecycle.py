@@ -24,6 +24,7 @@ from investment_research.bootstrap import (
     build_worker_container,
 )
 from investment_research.composition_options import ApiCompositionOptions
+from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
@@ -32,6 +33,7 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_citable_source_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
+from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
     OPENAI_STATEMENT_SUPPORT_MODEL,
@@ -916,30 +918,66 @@ def test_table_headings_switch_selection_marks_and_versions_together(
         container.close()
 
 
+@pytest.mark.parametrize("table_headings", [False, True])
+def test_image_evidence_switches_selection_and_versions_together(
+    table_headings: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=True),
+        options=ApiCompositionOptions(image_evidence=True, table_headings=table_headings),
+    )
+    try:
+        views = container.request_page_view_service
+        # The selection checks the same stored images that a citation shows later.
+        selector = container.retrieve_research_service._context_selector
+        assert isinstance(selector.cited_images, StoredCitedImageReader)
+        assert views.images is selector.cited_images
+        services = container.answer_research_request_service.model_services
+        assert services is not None
+        suffix = ("-table-pairs-v1" if table_headings else "") + "-image-evidence-v1"
+        for service in services.values():
+            assert service._statement_support_accounting is not None
+            for version in (
+                service._generation_profile.generation_config_version,
+                service._generation_profile.prompt_version,
+                service._validation_profile.validation_config_version,
+                service._statement_support_accounting.configuration_version,
+            ):
+                assert version.endswith(suffix) and len(version) <= 128
+                assert table_headings or "table-pairs" not in version
+        # Stored citations stay readable without the renderer for marked pages.
+        assert views.store is None
+    finally:
+        container.close()
+
+
 def test_table_headings_stay_off_without_citable_units(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     install_api_provider_fakes(monkeypatch, citable_units=False)
     container = build_api_container(
         make_m1_api_settings(tmp_path / "objects", citable_units=False),
-        options=ApiCompositionOptions(table_headings=True),
+        options=ApiCompositionOptions(table_headings=True, image_evidence=True),
     )
     try:
         assert not container.retrieve_research_service._context_selector.table_headings
+        assert container.retrieve_research_service._context_selector.cited_images is None
     finally:
         container.close()
-    with pytest.raises(ValueError, match="citable source units"):
-        answer_composition.build_answer_services(
-            settings=Mock(),
-            session_factory=Mock(),
-            company_reader=Mock(),
-            operation_tracer=Mock(),
-            provider_operation_executor=Mock(),
-            generators={},
-            evaluators={},
-            citable_units_enabled=False,
-            table_pairs=True,
-        )
+    for option in ({"table_pairs": True}, {"image_evidence": True}):
+        with pytest.raises(ValueError, match="citable source units"):
+            answer_composition.build_answer_services(
+                settings=Mock(),
+                session_factory=Mock(),
+                company_reader=Mock(),
+                operation_tracer=Mock(),
+                provider_operation_executor=Mock(),
+                generators={},
+                evaluators={},
+                citable_units_enabled=False,
+                **option,
+            )
 
 
 @pytest.mark.parametrize("citable_units", [False, True])
@@ -1693,10 +1731,14 @@ def test_image_text_is_wired_only_when_enabled(tmp_path: Path, worker_grpc_index
     base = make_worker_settings(tmp_path / "objects").model_copy(
         update={"redis_url": SecretStr(LOCAL_REDIS_URL)}
     )
-    for enabled in (False, True):
+    for enabled, evidence in ((False, False), (True, False), (True, True)):
         worker = build_worker_container(
             base.model_copy(
-                update={"pdf_image_text": enabled, "ocr_endpoint_url": "http://127.0.0.1:8200"}
+                update={
+                    "pdf_image_text": enabled,
+                    "pdf_image_evidence": evidence,
+                    "ocr_endpoint_url": "http://127.0.0.1:8200",
+                }
             )
         )
         try:
@@ -1705,5 +1747,18 @@ def test_image_text_is_wired_only_when_enabled(tmp_path: Path, worker_grpc_index
             if service is not None:
                 assert service.originals is worker.open_original_service
                 assert service.reader.max_pdf_pages == base.max_pdf_pages
+                assert isinstance(service.store, PostgresImageTextStore)
+                kept = worker.object_storage if evidence else None
+                assert service.store.page_images is kept
         finally:
             worker.close()
+
+
+def test_archive_search_reads_image_text_only_when_enabled(tmp_path: Path) -> None:
+    settings = make_api_settings(tmp_path / "objects")
+    for enabled in (False, True):
+        api = build_api_container(settings.model_copy(update={"pdf_image_text": enabled}))
+        try:
+            assert (api.search_archive_service._image_text is not None) is enabled
+        finally:
+            api.close()

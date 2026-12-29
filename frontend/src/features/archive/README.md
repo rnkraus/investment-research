@@ -14,6 +14,7 @@ PostgreSQL, or parse document content.
 | `archive-passage-search.tsx`    | Owns the archive query, search controls and request lifecycle.                         |
 | `archive-matches.tsx`           | Filters returned matches, expands passages and previews the selected original.         |
 | `archive-match-text.ts`         | Prepares literal highlights and bounded text previews.                                 |
+| `page-location.ts`              | Names the page of a passage and says if its text was read from an image.               |
 | `keyword-strategy-select.tsx`   | Shares the keyword strategy choices and default between both views.                    |
 | `document-selection.ts`         | Keeps bounded selection and empty-scope admission independent of React.                |
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
@@ -509,6 +510,7 @@ flowchart LR
     SOURCE --> ORIGINAL[Authorized immutable original]
     ORIGINAL --> LOCATOR{Locator kind}
     LOCATOR -->|PDF_PAGE| PAGE[PDF blob at stored physical page]
+    LOCATOR -->|PDF_IMAGE_REGION| IMAGE[Stored page image with marked value<br/>and Read from image label]
     LOCATOR -->|TEXT_PASSAGE| TEXT[Verified exact-range highlight]
     SESSION -->|insufficient evidence| EMPTY[Explicit empty result]
     SESSION -->|evidence rejection includes diagnostics| DIAGNOSTIC[Unvalidated claims and selected excerpts]

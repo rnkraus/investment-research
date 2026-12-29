@@ -61,15 +61,20 @@ def make_input(
     request_id: UUID = REQUEST_ID,
     empty: bool = False,
     page: int | None = None,
+    image: bool = False,
 ) -> CitableAnswerGenerationInput:
     """Build independently owned synthetic block snapshots and their scoped catalog."""
+
+    kind = SourceLocatorKind.PDF_PAGE if page else SourceLocatorKind.TEXT_PASSAGE
+    if image:
+        kind = SourceLocatorKind.PDF_IMAGE_REGION
 
     block = StructureBlock(
         id=UUID(int=4),
         workspace_id=CONTEXT.workspace_id,
         processing_run_id=UUID(int=5),
         document_version_id=UUID(int=6),
-        source_locator_kind=SourceLocatorKind.PDF_PAGE if page else SourceLocatorKind.TEXT_PASSAGE,
+        source_locator_kind=kind,
         page_number=page,
         block_type=StructureBlockType.PARAGRAPH,
         ordinal=0,
@@ -1229,6 +1234,30 @@ def test_the_table_pair_switch_has_its_own_profile_versions(model: ResearchModel
     assert paired.generator_version == plain.generator_version
     assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v1"
     assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v1"
+
+
+def test_only_a_source_from_an_image_is_marked_and_explained() -> None:
+    rows = "Services margin | March 2026: 75.4%\nProducts margin | March 2026: 36.1%"
+    image, page = (make_input(text=rows, page=6, image=read) for read in (True, False))
+    generator, _ = make_generator(image)
+    (marked,) = json.loads(generator._serialize_input(image))["sources"]
+    (plain,) = json.loads(generator._serialize_input(page))["sources"]
+
+    assert marked["read_from_image"] is True and marked["page"] == 6
+    assert [unit["text"] for unit in marked["units"]] == rows.splitlines()
+    assert "read_from_image" not in plain
+    # Without such a source the instructions stay byte for byte the same.
+    base = generator._request_instructions(page)
+    assert generator._request_instructions(image) == base + adapter._IMAGE_ROW_INSTRUCTIONS
+
+
+@pytest.mark.parametrize("model", list(ResearchModel))
+def test_image_evidence_has_its_own_profile_versions(model: ResearchModel) -> None:
+    plain = adapter.citable_answer_profile(model, table_pairs=True)
+    image = adapter.citable_answer_profile(model, table_pairs=True, image_evidence=True)
+
+    assert image.prompt_version == f"{plain.prompt_version}-image-evidence-v1"
+    assert image.generation_config_version == f"{plain.generation_config_version}-image-evidence-v1"
 
 
 def test_only_a_pdf_source_can_carry_a_table_pair() -> None:

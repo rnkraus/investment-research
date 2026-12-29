@@ -577,6 +577,9 @@ def load_api_settings(
         "pdf_page_view": _configuration_value(
             "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
         ),
+        "pdf_image_text": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT", file_values, "false"
+        ),
     }
     return ApiSettings.model_validate(values)
 
@@ -646,6 +649,9 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
         ),
         "pdf_image_text": _configuration_value(
             "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT", file_values, "false"
+        ),
+        "pdf_image_evidence": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE", file_values, "false"
         ),
         "ocr_endpoint_url": _configuration_value(
             "INVESTMENT_RESEARCH_OCR_ENDPOINT_URL", file_values

@@ -21,6 +21,7 @@ from investment_research.modules.evidence.domain import EvidenceSpan
 from investment_research.modules.evidence.ports import EvidenceReadUnitOfWorkFactory
 from investment_research.modules.identity.application import IdentityContextProvider
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.image_evidence import MarkedPageImage
 from investment_research.modules.processing.page_view import (
     MAX_PASSAGE_CHARACTERS,
     PAGE_VIEW_PROFILE,
@@ -157,12 +158,19 @@ class PageRenderer(Protocol):
         """Return a validated page image."""
 
 
+class CitedImageReader(Protocol):
+    """Read the image from which a citation was read. It is a source, not a disposable view."""
+
+    def read(self, context: WorkspaceContext, span: EvidenceSpan) -> MarkedPageImage | None:
+        """Return the unchanged image with the cited values, or nothing if it is missing."""
+
+
 @dataclass(frozen=True, slots=True)
 class PageViewResult:
     """Outcome of one authorized request."""
 
     state: PageViewState
-    view: PageView | None = None
+    view: PageView | MarkedPageImage | None = None
 
 
 def _supported(span: EvidenceSpan) -> bool:
@@ -180,12 +188,18 @@ class RequestPageViewService:
     spans: ResolveEvidenceSpanService
     store: PageViewStore | None = None
     dispatcher: PageViewDispatcher | None = None
+    images: CitedImageReader | None = None
 
     def request(self, context: WorkspaceContext, evidence_span_id: UUID) -> PageViewResult:
         """Raise EvidenceSpanUnavailableError for a stale, deleted or foreign citation."""
 
         span = self.spans.resolve(context, evidence_span_id).span
         unavailable = PageViewResult(PageViewState.UNAVAILABLE)
+        if span.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION:
+            image = None if self.images is None else self.images.read(context, span)
+            if image is None or image.page_number != span.page_number:
+                return unavailable
+            return PageViewResult(PageViewState.READY, image)
         if self.store is None or self.dispatcher is None or not _supported(span):
             return unavailable
         key = PageViewKey.of(span)

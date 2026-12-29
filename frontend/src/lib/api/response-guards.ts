@@ -87,6 +87,22 @@ function isArchiveDocumentHit(
   );
 }
 
+function isImageTextHit(
+  value: unknown,
+): value is NonNullable<ArchiveSearchResult["image_pages"]>[number] {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isNonEmptyString(value.title) &&
+    isNonEmptyString(value.excerpt) &&
+    (value.published_at === null || isTimestamp(value.published_at)) &&
+    typeof value.page_number === "number" &&
+    Number.isSafeInteger(value.page_number) &&
+    value.page_number > 0
+  );
+}
+
 export function isArchiveSearchResult(
   value: unknown,
 ): value is ArchiveSearchResult {
@@ -117,7 +133,11 @@ export function isArchiveSearchResult(
           ((item.source_locator_kind === "TEXT_PASSAGE" ||
             item.source_locator_kind === "HTML_BLOCK") &&
             item.page_number === null)),
-    )
+    ) &&
+    (value.image_pages === undefined ||
+      (Array.isArray(value.image_pages) &&
+        value.image_pages.length <= 10 &&
+        value.image_pages.every(isImageTextHit)))
   );
 }
 
@@ -639,13 +659,18 @@ function isEvidenceAdjacency(value: unknown): boolean {
   );
 }
 
+/** A place on a PDF page: its text, or an image that software read. */
+export function isPageLocator(kind: unknown): boolean {
+  return kind === "PDF_PAGE" || kind === "PDF_IMAGE_REGION";
+}
+
 function isEvidenceLocator(
   value: unknown,
 ): value is EvidenceSpanResult["locator"] {
   if (!isRecord(value)) {
     return false;
   }
-  if (value.kind === "PDF_PAGE") {
+  if (isPageLocator(value.kind)) {
     return Number.isInteger(value.page) && Number(value.page) >= 1;
   }
   if (value.kind === "TEXT_PASSAGE") {

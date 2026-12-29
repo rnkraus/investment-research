@@ -92,7 +92,12 @@ def test_mixed_answer_transaction(
     result = service.retrieve(
         context, ResearchRetrievalInput(question="revenue", incognito=private)
     )
-    assert {s.source_locator_kind for s in result.sources} == set(SourceLocatorKind)
+    # Rows read from images are switched off here, so none may appear.
+    assert {s.source_locator_kind for s in result.sources} == {
+        SourceLocatorKind.PDF_PAGE,
+        SourceLocatorKind.TEXT_PASSAGE,
+        SourceLocatorKind.HTML_BLOCK,
+    }
     catalog = PostgresDocumentCatalogReader(sessions, include_sec_html=True)
     html_query = DocumentListQuery(media_type="text/html")
     html_page = catalog.list_current_documents(context, html_query)

@@ -909,6 +909,8 @@ export interface components {
             readonly documents: readonly components["schemas"]["ArchiveDocumentHit"][];
             /** Has More */
             readonly has_more: boolean;
+            /** Image Pages */
+            readonly image_pages?: readonly components["schemas"]["ImageTextHit"][];
             /** Items */
             readonly items: readonly components["schemas"]["ArchiveSearchHit"][];
         };
@@ -1690,6 +1692,19 @@ export interface components {
             readonly state: "READY" | "PENDING" | "UNAVAILABLE";
         };
         /**
+         * EvidencePdfImageRegionLocator
+         * @description Part of an image on one PDF page. The quote is a machine reading of that image.
+         */
+        readonly EvidencePdfImageRegionLocator: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "PDF_IMAGE_REGION";
+            /** Page */
+            readonly page: number;
+        };
+        /**
          * EvidencePdfPageLocator
          * @description Physical one-based page inside an immutable PDF original.
          */
@@ -1757,7 +1772,7 @@ export interface components {
             /** Exact Text */
             readonly exact_text: string;
             /** Locator */
-            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
+            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidencePdfImageRegionLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
             /** Published At */
             readonly published_at?: string | null;
             /** Start Character */
@@ -1874,6 +1889,30 @@ export interface components {
             readonly search_question: string;
             /** Statements */
             readonly statements: readonly components["schemas"]["HistoryStatement"][];
+        };
+        /**
+         * ImageTextHit
+         * @description One page whose images hold words of the question.
+         */
+        readonly ImageTextHit: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Excerpt */
+            readonly excerpt: string;
+            /** Page Number */
+            readonly page_number: number;
+            /** Published At */
+            readonly published_at: string | null;
+            /** Title */
+            readonly title: string;
         };
         /**
          * IncognitoResolution
@@ -2999,7 +3038,7 @@ export interface components {
          * @description Stable ways to locate exact content inside an immutable original.
          * @enum {string}
          */
-        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK";
+        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK" | "PDF_IMAGE_REGION";
         readonly StoredMediaType: components["schemas"]["OriginalMediaType"] | "text/html";
         /** SupportWarning[WarningPassage] */
         readonly SupportWarning_WarningPassage_: {

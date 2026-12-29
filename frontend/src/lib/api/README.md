@@ -87,7 +87,8 @@ or inconsistent availability data. The API advertises GPT-6.2 Sol as the default
 alongside GPT-5.6 Terra and GPT-6 Luna. The UI waits for the options before submitting research
 and sends the selected identifiers in the typed request body. Provider credentials stay server-side.
 Processing status URLs must stay under `/api/v1/`. The client checks viewer paths
-against the requested evidence ID. Regular citations require `PDF_PAGE` or `TEXT_PASSAGE`.
+against the requested evidence ID. Regular citations require `PDF_PAGE`,
+`PDF_IMAGE_REGION` or `TEXT_PASSAGE`.
 An `HTML_BLOCK` citation requires the separate SEC response with a retained answer ID or
 an owner-bound temporary reference. HTML context hits cannot carry a page number.
 Unknown locator kinds fail before display.

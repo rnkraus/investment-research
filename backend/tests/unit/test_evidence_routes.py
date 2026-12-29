@@ -223,6 +223,23 @@ def test_evidence_route_returns_absolute_text_passage_locator(
     assert response.headers["cache-control"] == "private, no-store"
 
 
+def test_evidence_route_names_a_quote_that_was_read_from_an_image(
+    evidence_client: tuple[TestClient, FakeResolveEvidenceSpanService],
+) -> None:
+    client, service = evidence_client
+    result = service.result
+    assert result is not None
+    span = result.span.model_copy(
+        update={"source_locator_kind": SourceLocatorKind.PDF_IMAGE_REGION}
+    )
+    service.result = result.model_copy(update={"span": span})
+
+    response = client.get(f"/api/v1/evidence-spans/{SPAN_ID}")
+
+    assert response.status_code == 200
+    assert response.json()["locator"] == {"kind": "PDF_IMAGE_REGION", "page": 2}
+
+
 @pytest.mark.parametrize(
     ("error", "expected_status", "expected_code"),
     [

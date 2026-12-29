@@ -8,6 +8,7 @@ import type {
   ResearchRequestInput,
 } from "../../lib/api/client.ts";
 import { archiveCopy } from "./copy.ts";
+import { pageLocation } from "./page-location.ts";
 import type { ResearchCitation, ResearchSession } from "./research-session.ts";
 
 type TemporaryTurn = {
@@ -274,8 +275,12 @@ export function citationLocation(
   locator: CitationLocator | undefined,
   lastLocator: CitationLocator | undefined,
 ): string | undefined {
-  if (locator?.kind === "PDF_PAGE") {
-    return `${archiveCopy.citation.pageLabel} ${locator.page}`;
+  if (locator?.kind === "PDF_PAGE" || locator?.kind === "PDF_IMAGE_REGION") {
+    return pageLocation(
+      archiveCopy.citation.pageLabel,
+      locator.page,
+      locator.kind,
+    );
   }
   if (locator?.kind === "TEXT_PASSAGE") {
     const end =

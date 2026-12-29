@@ -50,6 +50,13 @@ class SearchProviderUnavailableError(SearchProviderError):
     """Raised when a later-milestone search provider is intentionally unavailable."""
 
 
+class CitedImageCheck(Protocol):
+    """Prove that a reader can compare a passage with the image it was read from."""
+
+    def is_intact(self, context: WorkspaceContext, structure_block_id: UUID) -> bool:
+        """Return whether the stored page image is present and unchanged."""
+
+
 class LexicalSearch(Protocol):
     """Select bounded, eligible PostgreSQL full-text candidates."""
 
@@ -98,6 +105,11 @@ class LexicalSearch(Protocol):
         anchors: Sequence[UUID],
     ) -> Sequence[EarlierPdfChunk]:
         """Read the eligible chunks before each anchor that could hold its table heading."""
+
+    def image_evidence(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
+    ) -> Sequence[LexicalSearchHit]:
+        """Rank the table rows read from images of the documents in the eligible scope."""
 
     def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest

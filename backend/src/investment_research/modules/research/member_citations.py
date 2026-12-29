@@ -4,7 +4,6 @@ from dataclasses import dataclass, field
 from typing import Final
 from uuid import UUID, uuid5
 
-from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
     BoundCandidate as BoundCandidate,
 )
@@ -19,7 +18,7 @@ from investment_research.modules.research.citable_unit_contracts import (
     CitableUnitError,
     CitableUnitLimitError,
 )
-from investment_research.modules.research.citable_units import citable_source_ranges
+from investment_research.modules.research.citable_units import citable_block_ranges
 from investment_research.modules.research.contracts import (
     M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
     UnvalidatedEvidenceReference,
@@ -118,9 +117,7 @@ def build_member_catalog(
             ):
                 raise CitableUnitError("invalid member identity")
             seen.add(block.id)
-            for start, end in citable_source_ranges(
-                block.text, pdf=block.source_locator_kind == SourceLocatorKind.PDF_PAGE
-            ):
+            for start, end in citable_block_ranges(block):
                 if len(units) + len(pending) >= M1_5_CITABLE_UNIT_LIMIT:
                     if not i:
                         raise CitableUnitLimitError("first candidate exceeds unit budget")

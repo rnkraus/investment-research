@@ -20,6 +20,8 @@ class ApiCompositionOptions:
     report_scope: bool = False
     # ADR-0030, steps 2 and 3. Requires citable units and page expansion.
     table_headings: bool = False
+    # ADR-0029, stage 2. Requires citable units and page expansion.
+    image_evidence: bool = False
     admit_provider_attempt: Callable[[ProviderOperationAttempt], None] | None = None
     wrap_dense_retriever: Callable[[DenseRetriever], DenseRetriever] | None = None
     observe_provider_completion: (

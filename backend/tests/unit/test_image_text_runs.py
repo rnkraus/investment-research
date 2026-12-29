@@ -40,7 +40,7 @@ from investment_research.modules.documents.ports import ObjectStorageError
 from investment_research.modules.identity.application import FixedLocalIdentityContextProvider
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ParserMediaType
-from investment_research.modules.processing.image_reading import DocumentImageReader
+from investment_research.modules.processing.image_reading import DocumentImageReader, PageReading
 from investment_research.modules.processing.image_text import ImagePageText
 from investment_research.modules.processing.image_text_runs import (
     LEASE,
@@ -172,6 +172,7 @@ class MemoryStore:
         default_factory=dict
     )
     deleted: bool = False
+    storage_down: bool = False
     requested: list[datetime | None] = field(default_factory=list)
 
     def request_missing(
@@ -213,11 +214,14 @@ class MemoryStore:
         self,
         context: WorkspaceContext,
         step: ImageTextStep,
-        text: ImagePageText | None,
+        reading: PageReading | None,
         *,
         now: datetime,
     ) -> bool:
-        self._finish(step, ImageTextPageState.READ if text else ImageTextPageState.FAILED, text)
+        if self.storage_down:
+            raise ObjectStorageError("down")
+        state = ImageTextPageState.READ if reading else ImageTextPageState.FAILED
+        self._finish(step, state, reading and reading.text)
         return self._save(step.run.after_result(now, pages_left=self._left()))
 
     def save_no_answer(
@@ -317,6 +321,14 @@ def test_document_without_images_is_done_after_the_first_message() -> None:
     service.continue_runs()
     assert deliver_all(service, queue) == 1
     assert (store.run.state, store.pages) == (COMPLETED, {})
+
+
+def test_page_is_read_again_if_its_image_cannot_be_kept() -> None:
+    service, store, queue = make_service(Tools(1))
+    store.storage_down = True
+    service.continue_runs()
+    assert deliver_all(service, queue) == 2
+    assert (store.states, store.run.tries, store.run.lease_id) == ({1: "PENDING"}, 1, None)
 
 
 @pytest.mark.parametrize("error", [DOWN, ObjectStorageError("down")])
@@ -484,6 +496,13 @@ def test_image_text_needs_the_private_ocr_service() -> None:
     )
     assert valid.pdf_image_text
     assert not settings.WorkerSettings.model_validate(WORKER_VALUES).pdf_image_text
+    assert not valid.pdf_image_evidence
+    evidence = {"pdf_image_evidence": True}
+    assert settings.WorkerSettings.model_validate(
+        {**valid.model_dump(), **evidence}
+    ).pdf_image_evidence
+    with pytest.raises(ValidationError, match="requires pdf_image_text"):
+        settings.WorkerSettings.model_validate({**WORKER_VALUES, **evidence})
     for change in (
         {"pdf_image_text": True},
         {"ocr_endpoint_url": "http://ocr:8200"},

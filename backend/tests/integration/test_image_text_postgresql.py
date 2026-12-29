@@ -29,6 +29,7 @@ from investment_research.modules.documents.deletion_contracts import DeleteDocum
 from investment_research.modules.documents.domain import OriginalMediaType
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.image_reading import PageReading
 from investment_research.modules.processing.image_text import (
     ImagePageText,
     ImageTableValue,
@@ -55,6 +56,7 @@ from tests.integration.factories import (
     persist_research_source,
 )
 from tests.integration.test_lexical_search_postgresql import make_query, search
+from tests.unit.test_image_reading import page_image
 
 NOW = FIXTURE_TIME + timedelta(hours=1)
 PLACE = PageRegion(left=0.1, top=0.2, right=0.6, bottom=0.3)
@@ -70,6 +72,11 @@ def make_text(text: str) -> ImagePageText:
         values=(ImageTableValue(value="1234.5", row="Zephyrine margin", column="2026", box=PLACE),),
         unlinked=0,
     )
+
+
+def make_reading(text: str) -> PageReading:
+    """The store without a place for images ignores the page image."""
+    return PageReading(make_text(text), page_image([]))
 
 
 def make_survey(*pages: int) -> ImageSurvey:
@@ -110,7 +117,7 @@ def read(engine: Engine, source: ResearchSource, pages: Mapping[int, str]) -> UU
     while more:
         step = claim(store, context, run_id)
         assert step.page is not None
-        more = store.save_page(context, step, make_text(pages[step.page.page_number]), now=NOW)
+        more = store.save_page(context, step, make_reading(pages[step.page.page_number]), now=NOW)
     return run_id
 
 
@@ -185,7 +192,7 @@ def test_run_reads_page_by_page_and_keeps_every_outcome(
 
     step = claim(store, context, run_id)
     assert step.page == UnreadPage(page_number=1, regions=(PLACE,))
-    assert store.save_page(context, step, make_text(TABLE), now=NOW)
+    assert store.save_page(context, step, make_reading(TABLE), now=NOW)
     assert store.save_page(context, claim(store, context, run_id), None, now=NOW)
     for attempt in (1, 2, 3):
         step = claim(store, context, run_id)
@@ -233,8 +240,8 @@ def test_failed_runs_and_pages_are_read_again_only_on_request(
     second = request(store, partly.context)
     step = claim(store, partly.context, second)
     assert store.save_survey(partly.context, step, make_survey(1, 2), now=NOW)
-    for text in (make_text(TABLE), None):
-        store.save_page(partly.context, claim(store, partly.context, second), text, now=NOW)
+    for reading in (make_reading(TABLE), None):
+        store.save_page(partly.context, claim(store, partly.context, second), reading, now=NOW)
     assert run_state(engine, first) is ImageTextRunState.FAILED
     assert run_state(engine, second) is ImageTextRunState.COMPLETED
 
@@ -339,7 +346,7 @@ def test_deletion_hides_the_text_at_once_and_removes_it(
     context = source.context
     run_id = request(store, context)
     assert store.save_survey(context, claim(store, context, run_id), make_survey(1, 2), now=NOW)
-    assert store.save_page(context, claim(store, context, run_id), make_text(TABLE), now=NOW)
+    assert store.save_page(context, claim(store, context, run_id), make_reading(TABLE), now=NOW)
     assert len(find(engine, context)) == 1
     open_step = claim(store, context, run_id)
 
@@ -349,7 +356,7 @@ def test_deletion_hides_the_text_at_once_and_removes_it(
         context, DeleteDocumentsCommand(document_ids=(source.document.id,))
     )
     assert find(engine, context) == ()
-    assert not store.save_page(context, open_step, make_text(TABLE), now=NOW)
+    assert not store.save_page(context, open_step, make_reading(TABLE), now=NOW)
     assert store.claim(context, run_id, lease_id=uuid4(), now=NOW + LEASE) is None
     assert store.take_due(context, limit=5, now=NOW + LEASE) == ()
     assert store.count_missing(context) == 0
@@ -361,7 +368,7 @@ def test_deletion_hides_the_text_at_once_and_removes_it(
         for row in (ImageTextRunRow, ImageTextPageRow):
             count = select(func.count()).where(row.workspace_id == context.workspace_id)
             assert session.scalar(count) == 0
-    assert not store.save_page(context, open_step, make_text(TABLE), now=NOW)
+    assert not store.save_page(context, open_step, make_reading(TABLE), now=NOW)
 
 
 def test_database_rejects_a_read_page_without_text(integration_database_engine: Engine) -> None:

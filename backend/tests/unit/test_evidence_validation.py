@@ -19,6 +19,7 @@ from investment_research.modules.evidence.application import ValidateGeneratedAn
 from investment_research.modules.evidence.contracts import (
     CanonicalEvidenceSource,
     ContextualStatementSupportInput,
+    ImageRowSource,
     StatementSupportDecision,
     StatementSupportResult,
     ValidationFinding,
@@ -29,17 +30,20 @@ from investment_research.modules.evidence.support_context import build_contextua
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROFILE
 from investment_research.modules.research.contracts import (
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
     UnvalidatedGeneratedStatement,
 )
 from investment_research.modules.research.domain import CoverageStatus
+from investment_research.modules.search.contracts import image_evidence_selector_version
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
     RetrievalOrigin,
 )
+from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION
 
 USER_ID = UUID("00000000-0000-4000-8000-000000000001")
 WORKSPACE_ID = UUID("00000000-0000-4000-8000-000000000002")
@@ -155,6 +159,64 @@ def test_structured_text_neighbor_requires_its_recorded_selector() -> None:
     assert not ValidateGeneratedAnswerService.is_source_eligible(
         context, RUN_ID, current.model_copy(update={"chunk_set_is_active": False})
     )
+
+
+def make_image_source(**changes: object) -> CanonicalEvidenceSource:
+    """Build one selected table row that was read from an image."""
+
+    defaults: dict[str, object] = {
+        "origin": RetrievalOrigin.STRUCTURED,
+        "source_locator_kind": SourceLocatorKind.PDF_IMAGE_REGION,
+        "chunk_set_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+        "processing_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+        "processing_state": ProcessingState.LEXICAL_READY,
+        "retrieval_selector_config_version": image_evidence_selector_version(PAGE_SELECTOR_VERSION),
+        "image_row": ImageRowSource(text_run_id=UUID(int=77)),
+    }
+    return make_dual_lane_source(**(defaults | changes))
+
+
+def test_a_row_from_an_image_is_eligible_only_if_the_run_added_it() -> None:
+    def eligible(**changes: object) -> bool:
+        return ValidateGeneratedAnswerService.is_source_eligible(
+            make_context(), RUN_ID, make_image_source(**changes)
+        )
+
+    assert eligible()
+    refused: tuple[dict[str, object], ...] = (
+        # The page image or the text layer is gone.
+        {"image_row": None},
+        {"chunk_set_is_active": False},
+        {"origin": RetrievalOrigin.LEXICAL},
+        {"origin": RetrievalOrigin.DENSE},
+        {"selection_rank": None},
+        {"retrieval_mode": RetrievalMode.LEXICAL},
+        {"retrieval_run_id": UUID(int=78)},
+        {"retrieval_selector_config_version": PAGE_SELECTOR_VERSION},
+        {"retrieval_selector_config_version": None},
+        {"retrieval_selector_config_version": "unknown:pdf-image-evidence-v1"},
+        {"chunk_set_lexical_config_version": "english-lexical-v1"},
+        {"processing_lexical_config_version": "image-table-rows-v0"},
+        {"processing_state": ProcessingState.SEARCHABLE},
+        # The general rules for documents still apply.
+        {"workspace_id": UUID(int=79)},
+        {"document_lifecycle_state": DocumentLifecycleState.PURGE_PENDING},
+        {"document_current_version_id": UUID(int=80)},
+        {"retrieval_filters": RetrievalFilters(document_ids=(UUID(int=81),))},
+    )
+    for changes in refused:
+        assert not eligible(**changes), changes
+
+
+def test_an_answer_can_cite_a_row_from_an_image() -> None:
+    service, _ = make_service(make_image_source())
+
+    decision = service.validate(make_context(), RUN_ID, make_answer())
+
+    assert decision.accepted is True
+    ((reference,),) = (statement.evidence for statement in decision.statements)
+    assert reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+    assert reference.page_number == 2
 
 
 def make_answer(

@@ -10,6 +10,7 @@ from pydantic import ValidationError
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
+from investment_research.modules.processing.image_evidence_build import MAX_ROW_CHARACTERS
 from investment_research.modules.research.citable_unit_contracts import (
     M1_5_CITABLE_UNIT_CHARACTER_LIMIT,
     M1_5_CITABLE_UNIT_LIMIT,
@@ -27,6 +28,11 @@ from investment_research.modules.research.citable_units import (
     resolve_citable_unit_ids,
 )
 from investment_research.modules.research.contracts import CanonicalCandidateSource
+from investment_research.modules.research.member_citations import (
+    BoundCandidate,
+    BoundMember,
+    build_member_catalog,
+)
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
 )
@@ -42,17 +48,20 @@ def make_source(
     ordinal: int = 1,
     workspace_id: UUID = CONTEXT.workspace_id,
     pdf: bool = False,
+    image: bool = False,
 ) -> CitableUnitSource:
     """Create matching synthetic snapshots without a database or provider."""
 
     kind = SourceLocatorKind.PDF_PAGE if pdf else SourceLocatorKind.TEXT_PASSAGE
+    if image:
+        kind = SourceLocatorKind.PDF_IMAGE_REGION
     block = StructureBlock(
         id=UUID(int=ordinal * 10 + 1),
         workspace_id=workspace_id,
         processing_run_id=UUID(int=ordinal * 10 + 2),
         document_version_id=UUID(int=ordinal * 10 + 3),
         source_locator_kind=kind,
-        page_number=4 if pdf else None,
+        page_number=4 if pdf or image else None,
         block_type=StructureBlockType.PARAGRAPH,
         ordinal=0,
         text=text,
@@ -119,6 +128,27 @@ def test_ranges_preserve_every_visible_character(text: str, expected: tuple[str,
         assert unit.key.workspace_id == CONTEXT.workspace_id
         assert unit.key.document_version_id == source.block.document_version_id
         assert unit.key.structure_block_id == source.block.id
+
+
+def test_a_row_from_an_image_is_one_unit_with_all_its_labels() -> None:
+    rows = (
+        # A sentence rule would split the first row and separate a value from its labels.
+        "U.S. Dept. of Example Inc. | Q1. 2026: 1.5 | Q1. 2025: 1.4",
+        "SERVICES",
+        "Margin | " + " | ".join(f"Column {index}: {index}.5%" for index in range(40)),
+    )
+    source = make_source("\n".join(rows), image=True)
+    assert max(map(len, rows)) <= MAX_ROW_CHARACTERS == M1_5_CITABLE_UNIT_CHARACTER_LIMIT
+    catalog = make_catalog(source)
+
+    assert tuple(unit.text for unit in catalog.units) == rows
+    members = build_member_catalog(
+        CONTEXT.workspace_id,
+        REQUEST_ID,
+        UUID(int=9),
+        (BoundCandidate(source.source, (BoundMember(0, 0, source.block),)),),
+    )
+    assert tuple(unit.proposal.exact_text for unit in members.units) == rows
 
 
 @pytest.mark.parametrize("pdf", [False, True])

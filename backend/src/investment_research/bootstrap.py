@@ -77,6 +77,7 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_provider_operation_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
+from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
     OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
@@ -140,6 +141,7 @@ from investment_research.infrastructure.search.company_priority import PostgresC
 from investment_research.infrastructure.search.deterministic_index import (
     DeterministicSqliteDenseIndex,
 )
+from investment_research.infrastructure.search.image_text import PostgresImageTextSearch
 from investment_research.infrastructure.search.openai import (
     OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OpenAIEmbeddingProvider,
@@ -242,6 +244,7 @@ from investment_research.modules.search.contracts import (
     M1SelectionProfile,
 )
 from investment_research.modules.search.fusion_contracts import RrfSelectionProfile
+from investment_research.modules.search.image_text import SearchImageTextService
 from investment_research.modules.search.indexing import (
     DocumentEmbeddingAccountingProfile,
     IndexActiveChunksService,
@@ -809,7 +812,10 @@ def _assemble_api_container(
     m1_query_retrieval = providers.m1_query_retrieval
     generators = providers.generators
     evaluators = providers.evaluators
-    table_headings = citable_units_enabled and options.page_expansion and options.table_headings
+    page_expansion = citable_units_enabled and options.page_expansion
+    table_headings = page_expansion and options.table_headings
+    image_evidence = page_expansion and options.image_evidence
+    cited_images = StoredCitedImageReader(database.session_factory, object_storage.adapter)
     query_planner = None
     luna_reranker = None
     follow_up_rewriter = None
@@ -841,9 +847,10 @@ def _assemble_api_container(
         luna_reranker=luna_reranker,
         company_priority=company_reader if options.company_priority else None,
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
-        expand_page_context=citable_units_enabled and options.page_expansion,
+        expand_page_context=page_expansion,
         report_scope=options.report_scope,
         table_headings=table_headings,
+        cited_images=cited_images if image_evidence else None,
         tracer=operation_tracer,
     )
     answers = build_answer_services(
@@ -856,6 +863,7 @@ def _assemble_api_container(
         evaluators=evaluators,
         citable_units_enabled=citable_units_enabled,
         table_pairs=table_headings,
+        image_evidence=image_evidence,
     )
     open_original_service = OpenOriginalService(
         object_storage=object_storage.adapter,
@@ -889,12 +897,15 @@ def _assemble_api_container(
     resolve_evidence_span_service = ResolveEvidenceSpanService(
         create_evidence_read_unit_of_work_factory(database.session_factory)
     )
-    request_page_view_service = RequestPageViewService(resolve_evidence_span_service)
+    # Stored citations from images stay readable, also after image evidence is switched off.
+    request_page_view_service = RequestPageViewService(
+        resolve_evidence_span_service, images=cited_images
+    )
     if settings.pdf_page_view:
-        request_page_view_service = RequestPageViewService(
-            resolve_evidence_span_service,
-            RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
-            CeleryPageViewDispatcher(queue_application),
+        request_page_view_service = replace(
+            request_page_view_service,
+            store=RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
+            dispatcher=CeleryPageViewDispatcher(queue_application),
         )
     return ApiContainer(
         sec=sec_services,
@@ -963,6 +974,11 @@ def _assemble_api_container(
                     profile=m1_query_retrieval.dense_profile,
                 )
                 if m1_query_retrieval is not None
+                else None
+            ),
+            image_text=(
+                SearchImageTextService(PostgresImageTextSearch(database.session_factory))
+                if settings.pdf_image_text
                 else None
             ),
         ),
@@ -1240,7 +1256,10 @@ def build_worker_container(
             resources.callback(image_text_queue.close)
             read_image_text_service = ReadImageTextService(
                 identity_context_provider=identity_context_provider,
-                store=PostgresImageTextStore(database.session_factory),
+                store=PostgresImageTextStore(
+                    database.session_factory,
+                    object_storage.adapter if settings.pdf_image_evidence else None,
+                ),
                 originals=open_original_service,
                 reader=DocumentImageReader(
                     source=active_parser,

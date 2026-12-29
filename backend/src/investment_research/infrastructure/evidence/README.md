@@ -9,6 +9,7 @@ persist, authorize, or publish generated answer content.
 | File               | Responsibility                                                             |
 | ------------------ | -------------------------------------------------------------------------- |
 | `__init__.py`      | Identifies the evidence-adapter package without exporting implementations. |
+| `cited_images.py` | Checks and reads the stored page image behind text that was read from an image. |
 | `deterministic.py` | Implements the explicit synthetic M0.0 statement-to-evidence support rule. |
 | `openai.py`        | Implements bounded individual and batched OpenAI statement checks.       |
 | `postgresql.py`    | Reloads scoped candidate sources and already-persisted citation sources.   |

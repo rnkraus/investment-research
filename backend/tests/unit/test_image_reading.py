@@ -318,7 +318,10 @@ def test_page_is_read_in_both_sizes() -> None:
     reader = DocumentImageReader(tools, tools, 250)
     pages = reader.survey(b"%PDF").pages
     assert [page.page_number for page in pages] == [2, 5]
-    assert reader.read_page(b"%PDF", pages[1]).text == "Sites 12 and [?]"
+    text, image = reader.read_page(b"%PDF", pages[1])
+    assert text.text == "Sites 12 and [?]"
+    # The image that is kept must fit the page view.
+    assert (image.page_number, image.longest_side) == (5, 1_500)
     assert tools.rendered == [(5, 2_000), (5, 1_500)]
 
 

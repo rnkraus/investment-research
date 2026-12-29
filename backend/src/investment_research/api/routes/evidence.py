@@ -11,6 +11,7 @@ from investment_research.api.contracts import (
     ErrorCode,
     ErrorResponse,
     EvidencePageViewResult,
+    EvidencePdfImageRegionLocator,
     EvidencePdfPageLocator,
     EvidenceSourceLocator,
     EvidenceSpanResult,
@@ -66,6 +67,11 @@ def resolve_evidence_span(
     locator: EvidenceSourceLocator
     if span.source_locator_kind is SourceLocatorKind.PDF_PAGE and span.page_number is not None:
         locator = EvidencePdfPageLocator(page=span.page_number)
+    elif (
+        span.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+        and span.page_number is not None
+    ):
+        locator = EvidencePdfImageRegionLocator(page=span.page_number)
     elif (
         span.source_locator_kind is SourceLocatorKind.TEXT_PASSAGE
         and span.source_start_character is not None

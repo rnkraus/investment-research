@@ -592,6 +592,7 @@ class ApiSettings(ObjectStorageSettings):
     local_model_failure_output: bool = False
     langsmith_api_key: SecretStr | None = None
     pdf_page_view: bool = False
+    pdf_image_text: bool = False
 
     @field_validator("langsmith_api_key")
     @classmethod
@@ -750,6 +751,8 @@ class WorkerSettings(ObjectStorageSettings):
     acceptance_dense_index_path: Path | None = None
     pdf_page_view: bool = False
     pdf_image_text: bool = False
+    # Also keep page images, so that values read from them can be cited.
+    pdf_image_evidence: bool = False
     ocr_endpoint_url: str | None = None
 
     @model_validator(mode="after")
@@ -853,6 +856,8 @@ class WorkerSettings(ObjectStorageSettings):
             self._require_private_service("ocr_endpoint_url", self.ocr_endpoint_url, "ocr")
         elif self.pdf_image_text:
             raise ValueError("pdf_image_text requires ocr_endpoint_url")
+        if self.pdf_image_evidence and not self.pdf_image_text:
+            raise ValueError("pdf_image_evidence requires pdf_image_text")
         return self
 
     def _require_private_service(self, name: str, url: str, service: str) -> None:

@@ -271,6 +271,10 @@ test("citation location spans text ranges and labels PDF pages", () => {
     citationLocation({ kind: "PDF_PAGE", page: 3 }, undefined),
     / 3$/,
   );
+  assert.equal(
+    citationLocation({ kind: "PDF_IMAGE_REGION", page: 3 }, undefined),
+    "Page 3 · Read from image",
+  );
   assert.equal(citationLocation(undefined, undefined), undefined);
 });
 

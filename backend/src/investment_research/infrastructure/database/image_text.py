@@ -19,9 +19,11 @@ from investment_research.modules.documents.persistence import (
     DocumentVersionRow,
     OriginalArtifactRow,
 )
+from investment_research.modules.documents.ports import ObjectStorage
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
-from investment_research.modules.processing.image_text import IMAGE_TEXT_PROFILE, ImagePageText
+from investment_research.modules.processing.image_reading import PageReading
+from investment_research.modules.processing.image_text import IMAGE_TEXT_PROFILE
 from investment_research.modules.processing.image_text_persistence import (
     ImageTextPageRow,
     ImageTextRunRow,
@@ -41,6 +43,8 @@ from investment_research.modules.processing.page_images import (
     UnreadPage,
 )
 from investment_research.modules.processing.persistence import ChunkSetRow, ProcessingRunRow
+
+from .image_evidence import publish_image_evidence
 
 REQUEST_LIMIT = 100
 
@@ -66,6 +70,8 @@ class PostgresImageTextStore:
     """Lock the document before the run, in the same order as a deletion."""
 
     sessions: SessionFactory
+    # Keeps the images of citable values. Without it, the text can only be searched.
+    page_images: ObjectStorage | None = None
 
     def count_missing(self, context: WorkspaceContext) -> int:
         """Count the searchable PDFs without a run of the current reader."""
@@ -215,7 +221,7 @@ class PostgresImageTextStore:
         self,
         context: WorkspaceContext,
         step: ImageTextStep,
-        text: ImagePageText | None,
+        reading: PageReading | None,
         *,
         now: datetime,
     ) -> bool:
@@ -224,12 +230,16 @@ class PostgresImageTextStore:
             if row is None:
                 return False
             page = _page(db, step)
-            if text is None:
+            if reading is None:
                 page.state = ImageTextPageState.FAILED
             else:
                 page.state = ImageTextPageState.READ
-                page.text = text.text
-                page.reading = text.model_dump(mode="json")
+                page.text = reading.text.text
+                page.reading = reading.text.model_dump(mode="json")
+                if self.page_images is not None:
+                    publish_image_evidence(
+                        db, self.page_images, context, step.run, reading, now=now
+                    )
             return _apply(row, step.run.after_result(now, pages_left=_pages_left(db, step.run)))
 
     def save_no_answer(

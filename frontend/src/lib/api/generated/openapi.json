@@ -511,6 +511,14 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "image_pages": {
+            "items": {
+              "$ref": "#/components/schemas/ImageTextHit"
+            },
+            "maxItems": 10,
+            "title": "Image Pages",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ArchiveSearchHit"
@@ -2374,6 +2382,28 @@
         "title": "EvidencePageViewResult",
         "type": "object"
       },
+      "EvidencePdfImageRegionLocator": {
+        "additionalProperties": false,
+        "description": "Part of an image on one PDF page. The quote is a machine reading of that image.",
+        "properties": {
+          "kind": {
+            "const": "PDF_IMAGE_REGION",
+            "default": "PDF_IMAGE_REGION",
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "title": "EvidencePdfImageRegionLocator",
+        "type": "object"
+      },
       "EvidencePdfPageLocator": {
         "additionalProperties": false,
         "description": "Physical one-based page inside an immutable PDF original.",
@@ -2506,6 +2536,7 @@
             "discriminator": {
               "mapping": {
                 "HTML_BLOCK": "#/components/schemas/EvidenceHtmlBlockLocator",
+                "PDF_IMAGE_REGION": "#/components/schemas/EvidencePdfImageRegionLocator",
                 "PDF_PAGE": "#/components/schemas/EvidencePdfPageLocator",
                 "TEXT_PASSAGE": "#/components/schemas/EvidenceTextPassageLocator"
               },
@@ -2514,6 +2545,9 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EvidencePdfPageLocator"
+              },
+              {
+                "$ref": "#/components/schemas/EvidencePdfImageRegionLocator"
               },
               {
                 "$ref": "#/components/schemas/EvidenceTextPassageLocator"
@@ -2844,6 +2878,61 @@
           "statements"
         ],
         "title": "HistoryTurn",
+        "type": "object"
+      },
+      "ImageTextHit": {
+        "additionalProperties": false,
+        "description": "One page whose images hold words of the question.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "excerpt": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "page_number": {
+            "minimum": 1.0,
+            "title": "Page Number",
+            "type": "integer"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "document_version_id",
+          "title",
+          "published_at",
+          "page_number",
+          "excerpt"
+        ],
+        "title": "ImageTextHit",
         "type": "object"
       },
       "IncognitoResolution": {
@@ -5620,7 +5709,8 @@
         "enum": [
           "PDF_PAGE",
           "TEXT_PASSAGE",
-          "HTML_BLOCK"
+          "HTML_BLOCK",
+          "PDF_IMAGE_REGION"
         ],
         "title": "SourceLocatorKind",
         "type": "string"

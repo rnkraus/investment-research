@@ -32,6 +32,7 @@ type SourceViewerState =
       readonly attribution?: string;
       readonly exactText: string;
       readonly page: number;
+      readonly readFromImage: boolean;
       readonly viewerUrl: string;
     }
   | {
@@ -90,7 +91,10 @@ export function SourceViewer({
         }
 
         const attribution = formatSourceAttribution(source);
-        if (source.locator.kind === "PDF_PAGE") {
+        if (
+          source.locator.kind === "PDF_PAGE" ||
+          source.locator.kind === "PDF_IMAGE_REGION"
+        ) {
           if (original.kind !== "PDF") {
             throw new ApiProtocolError("The source media type does not match.");
           }
@@ -100,6 +104,7 @@ export function SourceViewer({
             attribution,
             exactText: source.exact_text,
             page: source.locator.page,
+            readFromImage: source.locator.kind === "PDF_IMAGE_REGION",
             viewerUrl: `${objectUrl}#page=${source.locator.page}`,
           });
           return;
@@ -214,6 +219,19 @@ export function SourceViewer({
                     {state.exactText}
                   </blockquote>
                 </article>
+              )}
+              {state.readFromImage && (
+                <div className="rounded-xl border border-warning-line bg-warning-tint p-4 text-sm leading-6 text-warning">
+                  <p>
+                    <strong>{archiveCopy.imageEvidence.label}.</strong>{" "}
+                    {archiveCopy.imageEvidence.note}
+                  </p>
+                  {embedded && (
+                    <blockquote className="mt-2 border-l-2 border-warning-line pl-3 wrap-anywhere">
+                      {state.exactText}
+                    </blockquote>
+                  )}
+                </div>
               )}
               <PdfSource
                 embedded={embedded}

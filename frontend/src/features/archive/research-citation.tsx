@@ -94,6 +94,11 @@ export function ResearchCitationItem({
             <blockquote className="mt-3 border-l-2 border-accent-deep pl-3 text-sm leading-6 wrap-anywhere text-muted">
               {text}
             </blockquote>
+            {source.locator.kind === "PDF_IMAGE_REGION" && (
+              <p className="mt-2 text-xs leading-5 text-warning">
+                {archiveCopy.imageEvidence.note}
+              </p>
+            )}
             <p className="mt-2 text-xs leading-5 text-subtle">
               {[
                 formatSourceAttribution(source),

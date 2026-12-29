@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
     DocumentCategory,
     DocumentLifecycleState,
     DocumentTitle,
@@ -304,6 +305,15 @@ class BoundCandidate:
         raise CitableUnitError("quote crosses a source boundary")
 
 
+@dataclass(frozen=True, slots=True)
+class ImageRowSource:
+    """What the canonical reader found for a passage that was read from an image."""
+
+    # The active run of the text layer. It names the document and proves that it is searchable.
+    text_run_id: UUID
+    unit_header: str | None = field(default=None, repr=False)
+
+
 class CanonicalEvidenceSource(ImmutableEvidenceContract):
     """Scoped canonical state needed to revalidate one retrieved candidate."""
 
@@ -316,6 +326,7 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     chunk_id: UUID
     chunk_text: str = Field(min_length=1, max_length=100_000)
     html_binding: BoundCandidate | None = Field(default=None, exclude=True, repr=False)
+    image_row: ImageRowSource | None = Field(default=None, exclude=True, repr=False)
     chunk_set_is_active: bool
     chunk_set_lexical_config_version: ConfigurationVersion
     processing_state: ProcessingState
@@ -348,6 +359,11 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     retrieval_lexical_config_version: ConfigurationVersion
     retrieval_embedding_config_version: ConfigurationVersion | None = None
     retrieval_dense_index_config_version: ConfigurationVersion | None = None
+
+    @property
+    def text_run_id(self) -> UUID | None:
+        """Return the run whose opening blocks name the document."""
+        return self.processing_run_id if self.image_row is None else self.image_row.text_run_id
 
     def turns_for_block(self, block_id: UUID) -> tuple[TranscriptSourceContext, ...]:
         """Evidence references use offsets relative to their original block."""
@@ -403,9 +419,9 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
             turn.end_character > len(self.structure_block_text) for turn in self.transcript_contexts
         ):
             raise ValueError("transcript context must be within its original block")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE evidence source requires page_number")
+                raise ValueError(f"{self.source_locator_kind} evidence source requires page_number")
         elif self.page_number is not None:
             raise ValueError(
                 f"{self.source_locator_kind} evidence source must not define page_number"
@@ -463,11 +479,13 @@ class ValidatedEvidenceReference(ImmutableEvidenceContract):
             raise ValueError("end_character must be greater than start_character")
         if self.end_character - self.start_character != len(self.exact_text):
             raise ValueError("validated offsets must match exact_text length")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE reference requires page_number")
+                raise ValueError(f"{self.source_locator_kind} reference requires page_number")
             if self.source_start_character is not None or self.source_end_character is not None:
-                raise ValueError("PDF_PAGE reference must not define text-passage offsets")
+                raise ValueError(
+                    f"{self.source_locator_kind} reference must not define text-passage offsets"
+                )
         elif self.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
             validate_html_locator(
                 self.page_number, self.source_start_character, self.source_end_character
@@ -536,7 +554,7 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             raise ValueError("transcript context must contain the complete cited excerpt")
         if self.table_unit_header is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
-            or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            or reference.source_locator_kind not in PAGE_LOCATORS
         ):
             raise ValueError("table unit context requires a cited PDF page")
         if self.continued_table is not None and (

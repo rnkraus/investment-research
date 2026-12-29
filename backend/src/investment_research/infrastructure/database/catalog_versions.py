@@ -18,6 +18,7 @@ from investment_research.modules.processing.domain import (
     ProcessingState,
 )
 from investment_research.modules.processing.html_chunking import REVIEW_CONFIGS
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -76,6 +77,7 @@ def with_versions(
             c.workspace_id == v.workspace_id,
             c.document_version_id == v.id,
             c.is_active.is_(True),
+            c.chunker_version != IMAGE_EVIDENCE_CHUNKER,
             r.state.in_((ProcessingState.LEXICAL_READY, ProcessingState.SEARCHABLE)),
             exists().where(
                 ChunkRow.workspace_id == c.workspace_id,

@@ -91,6 +91,42 @@ test("archive search posts filters privately and validates all result groups", a
   await assert.rejects(client.searchArchive(input), ApiProtocolError);
 });
 
+test("archive search accepts pages found in images only with a page and a text", async () => {
+  const page = {
+    document_id: DOCUMENT_ID,
+    document_version_id: VERSION_ID,
+    title: "Synthetic slides",
+    published_at: null,
+    page_number: 7,
+    excerpt: "Gross margin | 41.2% | [?]",
+  };
+  const search = async (image_pages) => {
+    const payload = {
+      companies: [],
+      documents: [],
+      items: [],
+      has_more: false,
+      image_pages,
+    };
+    const client = createApiClient(
+      async () => new Response(JSON.stringify(payload)),
+    );
+    return (await client.searchArchive({ query: "margin" })).image_pages;
+  };
+
+  assert.deepEqual(await search([page]), [page]);
+  for (const wrong of [
+    "text",
+    [{ ...page, page_number: 0 }],
+    [{ ...page, page_number: null }],
+    [{ ...page, excerpt: "" }],
+    [{ ...page, document_id: "invalid" }],
+    Array(11).fill(page),
+  ]) {
+    await assert.rejects(search(wrong), ApiProtocolError);
+  }
+});
+
 function entry(overrides = {}) {
   return {
     document_id: DOCUMENT_ID,

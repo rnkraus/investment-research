@@ -22,8 +22,8 @@ from investment_research.modules.documents.ports import ObjectStorageError
 from investment_research.modules.identity.application import IdentityContextProvider
 from investment_research.modules.identity.domain import WorkspaceContext
 
-from .image_reading import DocumentImageReader
-from .image_text import IMAGE_TEXT_PROFILE, ImagePageText, ImageTextContract, ImageTextProfile
+from .image_reading import DocumentImageReader, PageReading
+from .image_text import IMAGE_TEXT_PROFILE, ImageTextContract, ImageTextProfile
 from .page_images import PAGE_IMAGE_PROFILE, ImageSurvey, PageImageProfile, UnreadPage
 from .ports import (
     DocumentParserError,
@@ -224,11 +224,14 @@ class ImageTextStore(Protocol):
         self,
         context: WorkspaceContext,
         step: ImageTextStep,
-        text: ImagePageText | None,
+        reading: PageReading | None,
         *,
         now: datetime,
     ) -> bool:
-        """Store the reading of one page. Without a text the page is unreadable."""
+        """Store the reading of one page. Without a reading the page is unreadable.
+
+        Raise ObjectStorageError and store nothing if the page image cannot be kept.
+        """
 
     def save_no_answer(
         self, context: WorkspaceContext, step: ImageTextStep, *, now: datetime
@@ -278,13 +281,13 @@ class ReadImageTextService:
 
     def _run(self, context: WorkspaceContext, step: ImageTextStep) -> bool:
         survey: ImageSurvey | None = None
-        text: ImagePageText | None = None
+        reading: PageReading | None = None
         try:
             original = self._original(context, step.run.document_version_id)
             if step.page is None:
                 survey = self.reader.survey(original)
             else:
-                text = self.reader.read_page(original, step.page)
+                reading = self.reader.read_page(original, step.page)
         except ParserTransportError, ObjectStorageError:
             return self.store.save_no_answer(context, step, now=self.clock())
         except DocumentParserError, OriginalIntegrityError, OriginalUnavailableError:
@@ -292,7 +295,10 @@ class ReadImageTextService:
             pass
         if step.page is None:
             return self.store.save_survey(context, step, survey, now=self.clock())
-        return self.store.save_page(context, step, text, now=self.clock())
+        try:
+            return self.store.save_page(context, step, reading, now=self.clock())
+        except ObjectStorageError:
+            return self.store.save_no_answer(context, step, now=self.clock())
 
     def _original(self, context: WorkspaceContext, document_version_id: UUID) -> bytes:
         with self.originals.open_for_processing(context, document_version_id) as original:

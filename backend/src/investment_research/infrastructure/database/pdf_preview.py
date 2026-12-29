@@ -37,6 +37,7 @@ from investment_research.modules.processing.contracts import (
     MAX_CONFIGURABLE_EXTRACTED_CHARACTERS,
 )
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
 from investment_research.modules.processing.pdf_preview import (
     PdfLayoutPreview,
     estimate_pdf_chunks,
@@ -227,6 +228,8 @@ def preview_pdf(
             ProcessingRunRow.workspace_id == context.workspace_id,
             ProcessingRunRow.document_version_id == version,
             ProcessingRunRow.state.not_in((ProcessingState.SEARCHABLE, ProcessingState.FAILED)),
+            # Text read from images is complete without the dense index.
+            ProcessingRunRow.chunker_version != IMAGE_EVIDENCE_CHUNKER,
         )
     )
     remaining = pdf_balance(db, context, budget) if balance is None else balance

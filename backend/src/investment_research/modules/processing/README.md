@@ -20,6 +20,9 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `image_text_runs.py` | Defines the run, its retries and the job that does one step per message. Off by default. |
 | `image_text_persistence.py` | Maps the runs and pages of image text. Answers must not import it. |
 | `image_text.py` | Accepts numbers only if both sizes agree. Shows every other number as a gap. |
+| `image_evidence.py` | Defines citable table rows, their marks and the stored page image. Off by default. |
+| `image_evidence_build.py` | Writes one line per table row and leaves out values that the text layer covers. |
+| `image_evidence_persistence.py` | Binds each block of rows to its image. Finds the text layer it depends on. |
 | `table_positions.py` | Links a number to row label and column heading by position. |
 | `persistence.py` | Maps four PostgreSQL tables, generated lexical vectors, indexes, and scoped repository behavior. |
 
@@ -27,7 +30,9 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 
 `DocumentImageReader` asks the parser for pages with unread images. It then gets each page at
 2,000 and 1,500 pixels and has both images read by the OCR service. The result is derived text.
-It is not a source block, a chunk or evidence.
+It is not a source block, a chunk or evidence. Only checked table rows can become
+[labeled evidence](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence), in
+their own processing run and only with `INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE`.
 
 - A number counts only if both sizes read it alike at the same place. A raised sign in the line
   or an almost touching number rejects it. It then appears as `[?]`.

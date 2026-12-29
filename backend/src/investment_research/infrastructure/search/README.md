@@ -14,7 +14,7 @@ query must read physical data owned by several business modules.
 | `openai.py`              | Creates bounded, correlated embeddings through one retry-free OpenAI SDK call.          |
 | `pinecone.py`            | Writes, verifies, and queries bounded vectors through retry-free Pinecone gRPC clients. |
 | `pinecone_reranking.py`  | Implements the opt-in M1.5 inference boundary; runtime wiring and adoption remain pending. |
-| `postgresql.py`          | Implements `LexicalSearch` as one bounded, eligibility-first PostgreSQL query.          |
+| `postgresql.py`          | Implements `LexicalSearch` as one bounded, eligibility-first PostgreSQL query. `ImageRowReader` alone selects table rows read from images. |
 | `unavailable.py`         | Rejects embedding, dense-retrieval, and reranking calls before their assigned steps.    |
 
 ## Dependency direction

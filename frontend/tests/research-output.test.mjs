@@ -391,6 +391,10 @@ test("source links open the original at its page and dates stay publication date
     `/documents/${DOCUMENT_ID}/versions/${VERSION_ID}`,
   );
   assert.equal(
+    sourceLocationHref(hit(1, { source_locator_kind: "PDF_IMAGE_REGION" })),
+    `/documents/${DOCUMENT_ID}/versions/${VERSION_ID}?page=3`,
+  );
+  assert.equal(
     sourceLocationHref(
       hit(1, { source_locator_kind: "HTML_BLOCK", page_number: null }),
     ),

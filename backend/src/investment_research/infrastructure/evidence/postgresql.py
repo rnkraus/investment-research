@@ -9,7 +9,11 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.document_titles import display_title
 from investment_research.infrastructure.evidence.sec_members import selected_members
-from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
+    DocumentCategory,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentSourceAttributionRow,
@@ -25,6 +29,7 @@ from investment_research.modules.evidence.contracts import (
     BoundCandidate,
     CanonicalEvidenceSource,
     CanonicalEvidenceSpanSource,
+    ImageRowSource,
     OriginalSupportContext,
     OriginalSupportRange,
 )
@@ -35,6 +40,10 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.image_evidence_persistence import (
+    ImageEvidenceRow,
+    text_layer_run,
+)
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_CHUNK_LIMIT,
     TABLE_PAIR_PAGES,
@@ -270,6 +279,28 @@ class PostgresCanonicalEvidenceSourceReader:
             lines_between=match.lines_between,
         )
 
+    def _image_row(
+        self, block: StructureBlockRow, retrieval_run: RetrievalRunRow
+    ) -> ImageRowSource | None:
+        """Require the page image and the text layer that the retrieval run searched."""
+        embedding = retrieval_run.embedding_config_version
+        dense_index = retrieval_run.dense_index_config_version
+        if embedding is None or dense_index is None:
+            return None
+        evidence = self._session.get(ImageEvidenceRow, (block.workspace_id, block.id))
+        text_run_id = self._session.scalar(
+            text_layer_run(
+                block.workspace_id,
+                block.document_version_id,
+                lexical_config_version=retrieval_run.lexical_config_version,
+                embedding_config_version=embedding,
+                dense_index_config_version=dense_index,
+            )
+        )
+        if evidence is None or text_run_id is None:
+            return None
+        return ImageRowSource(text_run_id=text_run_id, unit_header=evidence.unit_header)
+
     def _transcript_context(
         self, block: StructureBlockRow | StructureBlock
     ) -> tuple[TranscriptSourceContext, ...]:
@@ -309,11 +340,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 StructureBlockRow.processing_run_id == processing_run_id,
             )
             .order_by(StructureBlockRow.ordinal)
-            .limit(
-                PDF_ATTRIBUTION_BLOCK_LIMIT
-                if source_locator_kind is SourceLocatorKind.PDF_PAGE
-                else 1
-            )
+            .limit(PDF_ATTRIBUTION_BLOCK_LIMIT if source_locator_kind in PAGE_LOCATORS else 1)
         ).all()
         ranges: list[OriginalSupportRange] = []
         remaining = M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT
@@ -334,7 +361,7 @@ class PostgresCanonicalEvidenceSourceReader:
             remaining -= end - start + 2  # Separate the original ranges with a blank line.
         if not ranges:
             return None
-        if source_locator_kind is SourceLocatorKind.PDF_PAGE and blocks[0].page_number == 1:
+        if source_locator_kind in PAGE_LOCATORS and blocks[0].page_number == 1:
             for block in blocks:
                 if block.page_number != 2:
                     continue
@@ -545,6 +572,11 @@ class PostgresCanonicalEvidenceSourceReader:
                     return None
             except ValueError, TypeError, KeyError, SecSourceUnavailableError:
                 return None
+        image_row = None
+        if structure_block.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION:
+            image_row = self._image_row(structure_block, retrieval_run)
+            if image_row is None:
+                return None
         table_block: StructureBlockRow | StructureBlock = structure_block
         is_transcript = (
             self._include_transcript_context
@@ -567,6 +599,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 )
         return CanonicalEvidenceSource(
             html_binding=binding,
+            image_row=image_row,
             workspace_id=context.workspace_id,
             retrieval_candidate_id=candidate.id,
             retrieval_selector_config_version=retrieval_run.selector_config_version,
@@ -580,7 +613,11 @@ class PostgresCanonicalEvidenceSourceReader:
             processing_state=processing_run.state,
             processing_run_id=processing_run.id,
             table_unit_header=(
-                self._pdf_table_unit_header(table_block) if self._include_pdf_table_units else None
+                None
+                if not self._include_pdf_table_units
+                else image_row.unit_header
+                if image_row is not None
+                else self._pdf_table_unit_header(table_block)
             ),
             table_pair=(
                 self._pdf_table_pair(structure_block)
@@ -597,7 +634,8 @@ class PostgresCanonicalEvidenceSourceReader:
                     context,
                     document.id,
                     document_version.id,
-                    processing_run.id,
+                    # A reading of an image does not name its document. The text layer does.
+                    processing_run.id if image_row is None else image_row.text_run_id,
                     structure_block.source_locator_kind,
                 )
                 if self._include_document_attribution

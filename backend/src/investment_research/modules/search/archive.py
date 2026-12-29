@@ -30,6 +30,11 @@ from investment_research.modules.search.contracts import (
 )
 from investment_research.modules.search.domain import ConfigurationVersion, RetrievalFilters
 from investment_research.modules.search.fusion import fuse_rrf_hits
+from investment_research.modules.search.image_text import (
+    IMAGE_TEXT_HIT_LIMIT,
+    ImageTextHit,
+    SearchImageTextService,
+)
 from investment_research.modules.search.ports import (
     DenseRetriever,
     SearchProviderContractError,
@@ -100,6 +105,12 @@ class ArchiveSearchResult(ImmutableSearchContract):
     documents: tuple[ArchiveDocumentHit, ...] = Field(max_length=ARCHIVE_SEARCH_LIMIT)
     items: tuple[ArchiveSearchHit, ...] = Field(max_length=ARCHIVE_SEARCH_LIMIT)
     has_more: bool
+    # A reading of images can be wrong. These pages stay apart from citable passages.
+    image_pages: tuple[ImageTextHit, ...] = Field(
+        default_factory=tuple,
+        max_length=IMAGE_TEXT_HIT_LIMIT,
+        exclude_if=lambda pages: not pages,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,8 +208,10 @@ class SearchArchiveService:
         reader: ArchiveSearchReader,
         lexical_config_version: ConfigurationVersion,
         semantic: ArchiveSemanticRetrieval | None = None,
+        image_text: SearchImageTextService | None = None,
     ) -> None:
         self._reader = reader
+        self._image_text = image_text
         self._lexical_config_version = lexical_config_version
         self._semantic = semantic
 
@@ -252,9 +265,13 @@ class SearchArchiveService:
         else:
             lane = candidates.dense if command.mode == "semantic" else candidates.lexical
             items = tuple(item.to_result() for item in lane)
+        image_pages: tuple[ImageTextHit, ...] = ()
+        if self._image_text is not None and command.mode != "semantic":
+            image_pages = self._image_text.search(context, query=command.query, filters=filters)
         return ArchiveSearchResult(
             companies=candidates.companies,
             documents=candidates.documents,
+            image_pages=image_pages,
             items=items[:ARCHIVE_SEARCH_LIMIT],
             has_more=(
                 len(items) > ARCHIVE_SEARCH_LIMIT

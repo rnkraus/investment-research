@@ -8,6 +8,7 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
     DocumentTitle,
     SourceAuthorName,
     SourceLocatorKind,
@@ -150,7 +151,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
             )
             or (
                 self.table_unit_header is not None
-                and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+                and self.block.source_locator_kind not in PAGE_LOCATORS
             )
             or (
                 self.table_pair is not None

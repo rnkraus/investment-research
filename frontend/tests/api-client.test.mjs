@@ -307,6 +307,8 @@ test("streamResearch rejects malformed or misplaced rejection diagnostics", asyn
 test("streamResearch retains exact selected passages and accepts empty context", async () => {
   const event = contextEvent();
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
+  event.sources[0].source_locator_kind = "PDF_IMAGE_REGION";
+  assert.deepEqual(await collectResearch(contextClient(event)), [event]);
   event.sources[0].source_locator_kind = "HTML_BLOCK";
   await assert.rejects(collectResearch(contextClient(event)), ApiProtocolError);
   event.sources[0].page_number = null;
@@ -638,9 +640,10 @@ test("research model options reject unapproved or inconsistent values", async ()
   }
 });
 
-test("evidence spans accept PDF-page and text-passage locators", async () => {
+test("evidence spans accept PDF-page, image and text-passage locators", async () => {
   const locators = [
     { kind: "PDF_PAGE", page: 2 },
+    { kind: "PDF_IMAGE_REGION", page: 2 },
     { kind: "TEXT_PASSAGE", start_character: 11, end_character: 29 },
   ];
 

@@ -3,6 +3,7 @@ import type {
   RetrievalContextSource,
 } from "../../lib/api/client";
 import { archiveCopy } from "./copy";
+import { pageLocation } from "./page-location";
 
 interface RetrievalContextProps {
   readonly sources: readonly RetrievalContextSource[];
@@ -48,8 +49,12 @@ export function RetrievalContext({
                     {index + 1}.{" "}
                     {title ?? `${copy.document} ${source.document_id}`}
                     {" · "}
-                    {source.source_locator_kind === "PDF_PAGE"
-                      ? `${copy.page} ${source.page_number}`
+                    {source.page_number != null
+                      ? pageLocation(
+                          copy.page,
+                          source.page_number,
+                          source.source_locator_kind,
+                        )
                       : source.source_locator_kind === "HTML_BLOCK"
                         ? archiveCopy.catalog.html
                         : copy.textSource}

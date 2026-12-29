@@ -49,6 +49,14 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.image_evidence import (
+    IMAGE_EVIDENCE_CHUNKER,
+    IMAGE_EVIDENCE_PROFILE,
+)
+from investment_research.modules.processing.image_evidence_persistence import (
+    ImageEvidenceRow,
+    text_layer_run,
+)
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_CHUNK_LIMIT,
     TABLE_PAIR_PAGES,
@@ -81,6 +89,7 @@ from investment_research.modules.search.contracts import (
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
+from investment_research.modules.search.image_evidence import ImageRowWords, rank_image_rows
 from investment_research.modules.search.observation_dates import contains_observation_date
 from investment_research.modules.search.page_context import (
     PAGE_CONTEXT_SLOTS,
@@ -682,6 +691,48 @@ class PostgresLexicalSearch:
             )
         )
 
+    def image_evidence(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
+    ) -> tuple[LexicalSearchHit, ...]:
+        """Compare the question with the rows and with all words of their page."""
+        terms = tuple(
+            self._session.scalar(
+                select(func.tsvector_to_array(func.to_tsvector("english", query.normalized_query)))
+            )
+            or ()
+        )
+        if not terms:
+            return ()
+        # The configuration of the text layer decides, also for the readings beside it.
+        eligible = ImageRowReader.eligible(context, index)
+        page_vector = ChunkRow.search_vector.concat(ChunkRow.context_vector)
+        found: dict[UUID, ImageRowWords] = {
+            chunk_id: ImageRowWords(
+                *(
+                    frozenset(term for term, match in zip(terms, matches, strict=True) if match)
+                    for matches in (rows, page)
+                )
+            )
+            for chunk_id, rows, page in self._session.execute(
+                eligible.with_only_columns(
+                    ChunkRow.id,
+                    *(
+                        array([vector.bool_op("@@")(term_query(term)) for term in terms])
+                        for vector in (ChunkRow.search_vector, page_vector)
+                    ),
+                )
+            )
+        }
+        weights = term_weights(frozenset(terms), (words.page for words in found.values()))
+        scores = rank_image_rows(found, weights)
+        if not scores:
+            return ()
+        hits = {
+            row[0]: _page_hit(*row, scores[row[0]])
+            for row in self._session.execute(eligible.where(ChunkRow.id.in_(scores))).tuples()
+        }
+        return tuple(hits[key] for key in scores if key in hits)
+
     def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
     ) -> dict[UUID, QuarterReport]:
@@ -887,6 +938,53 @@ def _page_hit(
         text=body,
         raw_score=float(score),
     )
+
+
+class ImageRowReader(PostgresLexicalSearch):
+    """Select table rows read from images. No other search returns them."""
+
+    _locators = (SourceLocatorKind.PDF_IMAGE_REGION,)
+
+    @classmethod
+    def eligible(
+        cls, context: WorkspaceContext, index: DenseQualificationRequest
+    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str]]:
+        """Require the active reading, its page image and the active text layer beside it."""
+        request = index.model_copy(update={"lexical_config_version": IMAGE_EVIDENCE_PROFILE})
+        text_layer = text_layer_run(
+            ChunkRow.workspace_id,
+            ChunkRow.document_version_id,
+            lexical_config_version=index.lexical_config_version,
+            embedding_config_version=index.embedding_config_version,
+            dense_index_config_version=index.dense_index_config_version,
+        )
+        return cls._eligible_chunks(context, request).where(
+            ProcessingRunRow.chunker_version == IMAGE_EVIDENCE_CHUNKER,
+            ProcessingRunRow.state == ProcessingState.LEXICAL_READY,
+            ChunkRow.text == StructureBlockRow.text,
+            select(ImageEvidenceRow.structure_block_id)
+            .where(
+                ImageEvidenceRow.workspace_id == ChunkRow.workspace_id,
+                ImageEvidenceRow.structure_block_id == ChunkRow.structure_block_id,
+            )
+            .exists(),
+            text_layer.exists(),
+        )
+
+    def qualify(
+        self, context: WorkspaceContext, request: DenseQualificationRequest
+    ) -> dict[UUID, QualifiedDenseHit]:
+        """Check again which of the given chunks are still eligible rows."""
+        scores = {hit.chunk_id: hit.raw_score for hit in request.provider_hits}
+        if not scores:
+            return {}
+        rows = self._session.execute(
+            self.eligible(context, request).where(ChunkRow.id.in_(scores))
+        ).tuples()
+        return {
+            row[0]: QualifiedDenseHit.model_validate(_page_hit(*row, scores[row[0]]).model_dump())
+            for row in rows
+        }
 
 
 class PostgresArchiveSearchReader:

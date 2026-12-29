@@ -52,6 +52,14 @@ export const archiveCopy = {
     empty: "No eligible passages were selected for this question.",
     openOriginal: "Open original",
   },
+  imageMatches: {
+    heading: "Found in image",
+    note: "This text was read from images and can be wrong. Check it on the original page. [?] marks a number that could not be confirmed.",
+  },
+  imageEvidence: {
+    label: "Read from image",
+    note: "Software read this text from an image on this page, so it can be wrong. Compare it with the page.",
+  },
   safetyNote: "Use only public, synthetic, or non-sensitive research.",
   upload: {
     heading: "Add a source",

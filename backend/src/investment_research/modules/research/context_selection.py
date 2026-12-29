@@ -3,6 +3,7 @@
 import re
 from collections.abc import Set
 from dataclasses import dataclass
+from itertools import islice
 from typing import NamedTuple
 from uuid import UUID
 
@@ -43,6 +44,10 @@ from investment_research.modules.search.fusion_contracts import (
     RrfFusedCandidate,
     RrfSelectionProfile,
 )
+from investment_research.modules.search.image_evidence import (
+    IMAGE_EVIDENCE_LIMIT,
+    add_image_evidence,
+)
 from investment_research.modules.search.observation_dates import (
     ends_with_observation_date,
     requested_observation_date,
@@ -57,6 +62,7 @@ from investment_research.modules.search.page_context import (
     reserve_context_passages,
 )
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     LexicalSearch,
 )
 from investment_research.modules.search.quarter_context import (
@@ -111,6 +117,8 @@ class ResearchContextSelector:
     tracer: OperationTracer | None
     focus_target: int = 5
     table_headings: bool = False
+    # Rows read from images are only used while their page images can be checked.
+    cited_images: CitedImageCheck | None = None
 
     def select(
         self,
@@ -208,6 +216,41 @@ class ResearchContextSelector:
             chunk_limit=chunk_limit,
             character_limit=character_limit,
             # Focus documents have reserved slots, so a heading may only use free space.
+            may_replace=not query.filters.focus_versions,
+        )
+
+    def add_image_evidence(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        *,
+        chunk_limit: int,
+        character_limit: int,
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Add table rows read from images. If the question names one company, only from it."""
+
+        hits = tuple(reader.image_evidence(context, query, index))
+        if (
+            hits
+            and self.company_priority is not None
+            and not query.filters.has_single_company_scope
+        ):
+            match = self.company_priority.resolve(
+                context, question, {hit.document_id for hit in hits}
+            )
+            if match.matched_company_count == 1:
+                hits = tuple(hit for hit in hits if hit.document_id in match.document_ids)
+        check = self.cited_images
+        intact = (hit for hit in hits if check and check.is_intact(context, hit.structure_block_id))
+        return add_image_evidence(
+            selected,
+            tuple(islice(intact, IMAGE_EVIDENCE_LIMIT)),
+            chunk_limit=chunk_limit,
+            character_limit=character_limit,
             may_replace=not query.filters.focus_versions,
         )
 

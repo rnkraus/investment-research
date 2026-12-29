@@ -17,7 +17,8 @@ This module owns reproducible retrieval records and ranked candidates from eligi
 | `fusion_contracts.py` | Defines versioned RRF contributions, fusion ranks, and context limits. |
 | `fusion.py` | Calculates opt-in M1.5 RRF and bounded context without provider or database calls. |
 | `reranking_contracts.py` | Freezes BGE input bounds, RRF-plus-rerank policy, correlation, and context invariants. |
-| `image_text.py` | Finds pages by the text in their images. Apart from answers, and no route offers it yet. |
+| `image_text.py` | Finds pages by the text in their images for the archive search. Never for answers. Off by default. |
+| `image_evidence.py` | Ranks table rows read from images and adds at most two to a selection. Off by default. |
 | `table_headings.py` | Adds the chunk with the column labels of a selected PDF table. Off by default. |
 | `reranking.py` | Prepares deduplicated RRF inputs and applies a complete reranking response without external calls. |
 
@@ -40,6 +41,10 @@ Keyword mode applies the configured lexical profile and canonical workspace, act
 company, and publication filters. PostgreSQL ranks keywords and quoted phrases. The
 endpoint returns up to 20 passage previews with original identifiers and PDF pages.
 Keyword mode creates no records and makes no provider calls.
+
+With `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT`, keyword and hybrid searches also return `image_pages`.
+These pages were found by text that software read from images. They form their own list, and the
+UI labels them "Found in image". The field is absent if there are none.
 
 The response also provides separate `companies` and `documents` groups, each capped at 20.
 Company matches require the entire stored display ticker and are scoped to the selected
