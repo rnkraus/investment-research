@@ -35,6 +35,16 @@ const TEXT_EVIDENCE =
 const PDF_TITLE = "M1 browser PDF source";
 const TEXT_TITLE = "M1 browser pasted-text source";
 
+/** These journeys import documents and ask questions. Never run them with paid models. */
+async function requireDeterministicRuntime(page: Page) {
+  const response = await page.request.get("/api/v1/research-requests/models");
+  expect(response.ok()).toBe(true);
+  expect(
+    (await response.json()).provider_enabled,
+    "Run this journey only through scripts.verify_m1_runtime.",
+  ).toBe(false);
+}
+
 async function waitUntilSearchable(page: Page) {
   await expect(page.getByText("SEARCHABLE", { exact: true })).toBeVisible({
     timeout: 90_000,
@@ -242,6 +252,7 @@ test.describe("M1 visible browser journey", () => {
   test("a PDF answer opens the immutable original at its physical page", async ({
     page,
   }) => {
+    await requireDeterministicRuntime(page);
     await page.goto("/");
     await page
       .getByRole("button", { name: "New document", exact: true })
@@ -442,6 +453,7 @@ test.describe("M1 visible browser journey", () => {
   test("a pasted-text answer highlights its exact verified source range", async ({
     page,
   }) => {
+    await requireDeterministicRuntime(page);
     const sourceText = await readFile(TEXT_FIXTURE, "utf8");
 
     await page.goto("/");
