@@ -35,6 +35,7 @@ export const docker = [
   verify("Backend images", "backend_images"),
   verify("Object storage", "object_storage"),
   verify("Parser isolation", "parser_isolation"),
+  verify("OCR isolation", "ocr_isolation"),
   verify("Offline SEC HTML import", "sec_html_import", "--offline"),
   verify("Queue recovery", "queue_recovery"),
   verify("M0 runtime", "m0_runtime"),

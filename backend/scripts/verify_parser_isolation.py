@@ -35,9 +35,11 @@ PARSER_MEMORY_LIMIT_BYTES = 640 * 1024 * 1024
 PARSER_NANO_CPUS = 1_000_000_000
 PARSER_PID_LIMIT = 64
 
-PARSER_RUNTIME_PROBE = """\
+# Pass every address that the service must not reach as an argument.
+SERVICE_RUNTIME_PROBE = """\
 import os
 import socket
+import sys
 from pathlib import Path
 
 from investment_research.settings import (
@@ -58,13 +60,13 @@ assert "CapEff:\\t0000000000000000" in status
 assert "NoNewPrivs:\\t1" in status
 
 try:
-    Path("/app/parser-isolation-probe").write_text("forbidden", encoding="utf-8")
+    Path("/app/isolation-probe").write_text("forbidden", encoding="utf-8")
 except OSError:
     pass
 else:
-    raise AssertionError("parser root filesystem is writable")
+    raise AssertionError("service root filesystem is writable")
 
-temporary_probe = Path("/tmp/parser-isolation-probe")
+temporary_probe = Path("/tmp/isolation-probe")
 temporary_probe.write_text("allowed", encoding="utf-8")
 assert temporary_probe.read_text(encoding="utf-8") == "allowed"
 temporary_probe.unlink()
@@ -74,12 +76,13 @@ assert not Path("/workspace").exists()
 secret_root = Path("/run/secrets")
 assert not secret_root.exists() or not any(secret_root.iterdir())
 
-for host, port in (("redis", 6379), ("1.1.1.1", 443)):
+for target in sys.argv[1:]:
+    host, port = target.rsplit(":", 1)
     try:
-        socket.create_connection((host, port), timeout=2).close()
+        socket.create_connection((host, int(port)), timeout=2).close()
     except OSError:
         continue
-    raise AssertionError(f"parser unexpectedly reached {host}:{port}")
+    raise AssertionError(f"service unexpectedly reached {target}")
 """
 
 WORKER_PROTOCOL_PROBE = f"""\
@@ -229,6 +232,55 @@ for invalid in (html.replace(b"<p>", b"<p onclick='x'>"),
 """
 
 
+# The dependency is installed but no profile uses it. Check the real library in the real service.
+WORKER_PROTOCOL_PROBE += r"""
+from investment_research.infrastructure.parsing.pdfium import PDFIUM_PARSER_VERSION
+from investment_research.modules.processing.contracts import PDFIUM_PARSER_CONFIG_VERSION
+from investment_research.modules.processing.page_images import SMALL_SIDE
+from investment_research.modules.processing.ports import DocumentParserError
+
+limits = ParserLimits(max_pages=10, max_extracted_characters=100_000)
+pdfium = HttpDocumentParser(
+    endpoint_url="http://parser:8100",
+    parser_version=PDFIUM_PARSER_VERSION,
+    parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
+    timeout_seconds=25,
+    max_request_bytes=16_384,
+)
+original = Path("/fixture.pdf").read_bytes()
+
+
+def parse_with_pdfium():
+    parsed = pdfium.parse(BytesIO(original), limits=limits, media_type="application/pdf")
+    assert parsed.physical_page_count == 4
+    assert "FY2025 revenue was $184.2 million" in " ".join(
+        " ".join(block.text.split()) for block in parsed.blocks if block.page_number == 2
+    )
+
+
+parse_with_pdfium()
+survey = pdfium.survey_images(BytesIO(original), max_pages=10)
+assert (survey.page_count, survey.pages) == (4, ())
+image = pdfium.render_page(BytesIO(original), page_number=2, longest_side=SMALL_SIDE, max_pages=10)
+assert max(image.width, image.height) == SMALL_SIDE
+view = pdfium.view_page(
+    BytesIO(original),
+    passage="FY2025 revenue was $184.2 million, up 22.0% from $151.0 million in FY2024.",
+    page_number=2,
+    max_pages=10,
+)
+assert view.passage == "LOCATED"
+try:
+    pdfium.parse(BytesIO(b"%PDF-1.7 damaged"), limits=limits, media_type="application/pdf")
+except DocumentParserError:
+    pass
+else:
+    raise AssertionError("damaged PDF accepted")
+# A failed child must not stop the service.
+parse_with_pdfium()
+"""
+
+
 class ParserIsolationVerificationError(RuntimeError):
     """Report one failed parser-boundary invariant without exposing credentials."""
 
@@ -348,42 +400,63 @@ def require_confinement(
     return config, host_config
 
 
+def verify_service_metadata(
+    inspection: Mapping[str, object],
+    *,
+    service: str,
+    memory_limit_bytes: int,
+    project_name: str,
+    credentials: Sequence[str],
+) -> None:
+    """Verify secrets, mounts, networks, privileges and limits of a service for untrusted files."""
+
+    _, host_config = require_confinement(
+        inspection,
+        service=service,
+        expected_user="65532:65532",
+    )
+    if host_config.get("Memory") != memory_limit_bytes:
+        raise ParserIsolationVerificationError(
+            f"{service} memory limit does not match the contract"
+        )
+    if host_config.get("NanoCpus") != PARSER_NANO_CPUS:
+        raise ParserIsolationVerificationError(f"{service} CPU limit does not match the contract")
+    if host_config.get("PidsLimit") != PARSER_PID_LIMIT:
+        raise ParserIsolationVerificationError(f"{service} PID limit does not match the contract")
+
+    mounts = inspection.get("Mounts")
+    if not isinstance(mounts, list):
+        raise ParserIsolationVerificationError(f"{service} mount metadata is unavailable")
+    if any(isinstance(mount, dict) and mount.get("Type") in {"bind", "volume"} for mount in mounts):
+        raise ParserIsolationVerificationError(f"{service} has a forbidden bind or volume mount")
+
+    network_settings = require_mapping(inspection, "NetworkSettings")
+    networks = require_mapping(network_settings, "Networks")
+    if set(networks) != {f"{project_name}_{service}"}:
+        raise ParserIsolationVerificationError(f"{service} has unexpected network membership")
+
+    serialized = json.dumps(inspection, sort_keys=True)
+    if any(credential in serialized for credential in credentials):
+        raise ParserIsolationVerificationError(f"{service} metadata contains a credential value")
+    if "/var/run/docker.sock" in serialized:
+        raise ParserIsolationVerificationError(f"{service} receives the Docker socket")
+
+
 def verify_parser_metadata(
     inspection: Mapping[str, object],
     *,
     project_name: str,
     credentials: Sequence[str],
 ) -> None:
-    """Verify parser secrets, mounts, networks, privileges, and resource ceilings."""
+    """Verify the runtime contract of the parser."""
 
-    _, host_config = require_confinement(
+    verify_service_metadata(
         inspection,
         service="parser",
-        expected_user="65532:65532",
+        memory_limit_bytes=PARSER_MEMORY_LIMIT_BYTES,
+        project_name=project_name,
+        credentials=credentials,
     )
-    if host_config.get("Memory") != PARSER_MEMORY_LIMIT_BYTES:
-        raise ParserIsolationVerificationError("parser memory limit does not match the contract")
-    if host_config.get("NanoCpus") != PARSER_NANO_CPUS:
-        raise ParserIsolationVerificationError("parser CPU limit does not match the contract")
-    if host_config.get("PidsLimit") != PARSER_PID_LIMIT:
-        raise ParserIsolationVerificationError("parser PID limit does not match the contract")
-
-    mounts = inspection.get("Mounts")
-    if not isinstance(mounts, list):
-        raise ParserIsolationVerificationError("parser mount metadata is unavailable")
-    if any(isinstance(mount, dict) and mount.get("Type") in {"bind", "volume"} for mount in mounts):
-        raise ParserIsolationVerificationError("parser has a forbidden bind or volume mount")
-
-    network_settings = require_mapping(inspection, "NetworkSettings")
-    networks = require_mapping(network_settings, "Networks")
-    if set(networks) != {f"{project_name}_parser"}:
-        raise ParserIsolationVerificationError("parser has unexpected network membership")
-
-    serialized = json.dumps(inspection, sort_keys=True)
-    if any(credential in serialized for credential in credentials):
-        raise ParserIsolationVerificationError("parser metadata contains a credential value")
-    if "/var/run/docker.sock" in serialized:
-        raise ParserIsolationVerificationError("parser receives the Docker socket")
 
 
 def verify_redis_metadata(
@@ -408,23 +481,26 @@ def verify_redis_metadata(
         raise ParserIsolationVerificationError("redis metadata contains a credential value")
 
 
-def verify_parser_runtime(
+def verify_service_runtime(
     compose_command: Sequence[str],
+    service: str,
     *,
+    unreachable: Sequence[str],
     environment: Mapping[str, str],
 ) -> None:
-    """Exercise parser process, filesystem, secret, and network denial controls."""
+    """Exercise process, filesystem, secret, and network denial controls of one service."""
 
     run_command(
-        "Verify parser runtime isolation",
+        f"Verify {service} runtime isolation",
         [
             *compose_command,
             "exec",
             "--no-TTY",
-            "parser",
+            service,
             "/app/.venv/bin/python",
             "-c",
-            PARSER_RUNTIME_PROBE,
+            SERVICE_RUNTIME_PROBE,
+            *unreachable,
         ],
         environment=environment,
     )
@@ -537,7 +613,12 @@ def verify_parser_isolation() -> int:
                 project_name=project_name,
                 credentials=credential_values,
             )
-            verify_parser_runtime(compose_command, environment=environment)
+            verify_service_runtime(
+                compose_command,
+                "parser",
+                unreachable=("redis:6379", "1.1.1.1:443"),
+                environment=environment,
+            )
             verify_worker_parser_protocol(project_name, environment=environment)
         except (
             json.JSONDecodeError,

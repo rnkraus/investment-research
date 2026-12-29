@@ -23,10 +23,15 @@ FROM builder AS verification-builder
 ENV UV_NO_DEV=0
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --all-groups --no-install-project
+    uv sync --locked --group dev --no-install-project
 
 COPY tests ./tests
 RUN chmod -R a+rX /app/tests
+
+FROM builder AS ocr-builder
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-dev --group ocr --no-build --no-install-project
 
 FROM python:3.14.7-slim-trixie@sha256:cad9a2c871761c413caa6fdd6441c783451e740a48aaeba60ae62a8b53525ef6 AS runtime
 
@@ -93,6 +98,24 @@ HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=10 \
     CMD ["/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8100/internal/health', timeout=2).close()"]
 
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "investment_research.parser_app"]
+CMD []
+
+FROM runtime AS ocr
+
+# The service has one CPU. Without a limit, the libraries start one thread per host core.
+ENV OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1
+
+COPY --from=ocr-builder /app/.venv /app/.venv
+
+# Fail the build if a library is missing or a model would need a download.
+RUN --network=none ["/app/.venv/bin/python", "-c", "from investment_research.infrastructure.parsing.rapidocr import create_engine, rapidocr_installed; assert rapidocr_installed(); create_engine()"]
+
+EXPOSE 8200
+HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=10 \
+    CMD ["/app/.venv/bin/python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8200/internal/health', timeout=2).close()"]
+
+ENTRYPOINT ["/app/.venv/bin/python", "-m", "investment_research.ocr_app"]
 CMD []
 
 FROM runtime AS verification

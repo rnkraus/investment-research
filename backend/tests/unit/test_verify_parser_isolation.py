@@ -106,7 +106,7 @@ def test_verification_builds_exercises_and_cleans_isolated_project(
     monkeypatch.setattr(verify_parser_isolation, "inspect_service", return_inspection)
     monkeypatch.setattr(
         verify_parser_isolation,
-        "verify_parser_runtime",
+        "verify_service_runtime",
         lambda *args, **kwargs: runtime_checks.append("runtime"),
     )
     monkeypatch.setattr(

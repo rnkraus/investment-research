@@ -22,7 +22,7 @@ only receive bounded bytes and non-secret parsing metadata.
 | `http_service.py`     | Checks binary requests and answers them in a child, for the parser and the OCR service.                 |
 | `client.py`           | Selects v1/v2 from the recorded parser profile and validates the complete untrusted HTTP response.       |
 | `../../parser_app.py` | Hosts both private protocols in the credential-free parser container and owns child-process execution. |
-| `../../ocr_app.py`    | Hosts the credential-free OCR service. No container runs it yet.                                        |
+| `../../ocr_app.py`    | Hosts the credential-free OCR service. Compose starts it only with the profile `image-text`.            |
 
 ## Trust boundary
 
@@ -60,7 +60,7 @@ slice against the canonical original bytes.
 `parser_for_profile` maps the recorded parser and configuration versions to one parser.
 PDFium always uses blocks of up to 3,000 characters. pypdf keeps its blocks. Mixed
 combinations are rejected. No setting selects PDFium, and the service rejects its
-profile unless pypdfium2 5.16.1 is installed. The dependency is not in the lockfile yet.
+profile unless pypdfium2 5.16.1 is installed. The backend images contain it.
 
 On Linux a PDFium child may use at most 256 MiB of data memory. Two children and their
 parent then fit into the 640 MiB container. A native abort ends only the child. The

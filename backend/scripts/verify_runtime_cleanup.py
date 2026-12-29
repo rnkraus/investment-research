@@ -9,6 +9,7 @@ from collections.abc import Sequence
 
 PROJECT_PREFIXES = (
     "investment-research-parser-check-",
+    "investment-research-ocr-check-",
     "investment-research-queue-check-",
     "investment-research-m0-check-",
     "investment-research-m1-check-",
