@@ -108,6 +108,7 @@ from investment_research.modules.search.reranking_contracts import (
     RrfRerankingProfile,
     RrfRerankingSelectionResult,
 )
+from investment_research.modules.search.table_headings import added_headings
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
@@ -1095,7 +1096,9 @@ class RetrieveResearchService:
                 if pointwise_cutoff is not None
                 else LUNA_RERANK_SELECTOR_VERSION
             )
+        table_parts: frozenset[UUID] = frozenset()
         if self._context_selector.table_headings:
+            ranked = selected_candidates
             selected_candidates = self._context_selector.add_table_headings(
                 context,
                 lanes.query,
@@ -1105,6 +1108,7 @@ class RetrieveResearchService:
                 chunk_limit=chunk_limit,
                 character_limit=selection_profile.context_character_limit,
             )
+            table_parts = added_headings(ranked, selected_candidates)
             selector_version = table_heading_selector_version(selector_version)
         if self._context_selector.cited_images is not None:
             selected_candidates = self._context_selector.add_image_evidence(
@@ -1116,6 +1120,7 @@ class RetrieveResearchService:
                 selected_candidates,
                 chunk_limit=chunk_limit,
                 character_limit=selection_profile.context_character_limit,
+                keep=table_parts,
             )
             selector_version = image_evidence_selector_version(selector_version)
         selected_candidates, structured_hits = self._number_structured(selected_candidates)

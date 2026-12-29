@@ -47,6 +47,7 @@ def add(
     chunk_limit: int = 4,
     character_limit: int = 10_000,
     may_replace: bool = True,
+    keep: frozenset[UUID] = frozenset(),
 ) -> list[int]:
     result = add_image_evidence(
         selected,
@@ -54,6 +55,7 @@ def add(
         chunk_limit=chunk_limit,
         character_limit=character_limit,
         may_replace=may_replace,
+        keep=keep,
     )
     assert [item.selection_rank for item in result] == list(range(1, len(result) + 1))
     return [item.chunk_id.int for item in result]
@@ -101,16 +103,29 @@ def test_rows_displace_only_the_last_passages_of_the_lower_half() -> None:
     assert add((candidate(1),), hit(50), chunk_limit=1) == [1]
 
 
-def test_rows_keep_added_passages_and_those_they_belong_to() -> None:
-    pair = (candidate(1), candidate(2), candidate(3, origin=STRUCTURED), candidate(4))
-    assert add(pair, hit(50)) == [1, 2, 3, 4]
-    free = (*pair, candidate(5))
-    assert add(free, hit(50), chunk_limit=5) == [1, 2, 3, 4, 50]
+def test_rows_displace_passages_that_the_page_search_added() -> None:
+    # The page search fills the lower half of a normal selection.
+    selected = (
+        *(candidate(number) for number in range(1, 5)),
+        *(candidate(number, origin=STRUCTURED) for number in range(5, 9)),
+    )
+    assert add(selected, hit(50), hit(51), chunk_limit=8) == [1, 2, 3, 4, 5, 6, 50, 51]
 
+
+def test_rows_keep_a_heading_and_its_table() -> None:
+    pair = (candidate(1), candidate(2), candidate(3, origin=STRUCTURED), candidate(4))
+    kept = frozenset({UUID(int=3), UUID(int=4)})
+    assert add(pair, hit(50), keep=kept) == [1, 2, 3, 4]
+    assert add((*pair, candidate(5)), hit(50), chunk_limit=5, keep=kept) == [1, 2, 3, 4, 50]
+
+
+def test_rows_respect_the_limit_for_added_passages() -> None:
     full = tuple(
         candidate(number, origin=STRUCTURED) for number in range(1, STRUCTURED_CONTEXT_LIMIT + 1)
     )
-    assert add(full, hit(50), chunk_limit=32) == [item.chunk_id.int for item in full]
+    numbers = list(range(1, STRUCTURED_CONTEXT_LIMIT + 1))
+    assert add(full, hit(50), chunk_limit=32) == [*numbers[:-1], 50]
+    assert add(full, hit(50), chunk_limit=32, may_replace=False) == numbers
 
 
 @pytest.mark.parametrize(

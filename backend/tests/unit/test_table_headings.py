@@ -28,6 +28,7 @@ from investment_research.modules.search.table_headings import (
     TABLE_HEADING_LIMIT,
     EarlierPdfChunk,
     add_table_headings,
+    added_headings,
 )
 
 HEADING = "Three Months Ended June 30,\n2031 2030\nGross sales 910 820"
@@ -229,3 +230,12 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
 def test_every_selector_fits_the_column_of_the_retrieval_run() -> None:
     known = COMPANY_PAGE_RRF_SELECTOR_VERSIONS | PAGE_SELECTOR_VERSIONS | LUNA_SELECTOR_VERSIONS
     assert max(map(len, known)) <= 128
+
+
+def test_an_added_heading_is_named_with_its_table() -> None:
+    row = candidate(2, ROWS)
+    before = (candidate(1), row, candidate(3))
+    after = complete(before, (earlier(row, index=50),))
+    assert [item.chunk_id.int for item in after] == [1, 50, 2, 3]
+    assert added_headings(before, after) == {UUID(int=50), UUID(int=2)}
+    assert added_headings(before, before) == frozenset()

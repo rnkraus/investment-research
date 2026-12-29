@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from uuid import UUID
 
 from investment_research.modules.documents.domain import SourceLocatorKind
@@ -74,6 +75,19 @@ def add_table_headings(
             paired |= {row.chunk_id, heading.chunk_id}
     return tuple(
         item.model_copy(update={"selection_rank": rank}) for rank, item in enumerate(kept, 1)
+    )
+
+
+def added_headings(
+    before: Sequence[SelectedRetrievalCandidate], after: Sequence[SelectedRetrievalCandidate]
+) -> frozenset[UUID]:
+    """Return each heading that was added, together with the table chunk behind it."""
+    known = {item.chunk_id for item in before}
+    return frozenset(
+        chunk_id
+        for heading, row in pairwise(after)
+        if heading.chunk_id not in known
+        for chunk_id in (heading.chunk_id, row.chunk_id)
     )
 
 

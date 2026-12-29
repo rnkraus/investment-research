@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Final, NamedTuple
 from uuid import UUID
 
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
@@ -55,27 +56,29 @@ def add_image_evidence(
     chunk_limit: int,
     character_limit: int,
     may_replace: bool,
+    keep: frozenset[UUID] = frozenset(),
 ) -> tuple[SelectedRetrievalCandidate, ...]:
     """Append the best rows and give up only passages of the lower half for them.
 
-    Passages that were added for another one stay, and so does the one behind them. The rows
+    The passages in `keep` stay, such as a table and the heading that was added for it. The rows
     come last. If an answer has to drop sources, it drops them first.
     """
     kept = list(selected)
-    protected = len(selected) // 2
+    protected = max(len(selected) // 2, 1)
     for hit in hits[:IMAGE_EVIDENCE_LIMIT]:
-        if sum(item.origin is RetrievalOrigin.STRUCTURED for item in kept) >= (
-            STRUCTURED_CONTEXT_LIMIT
-        ):
-            break
         trial = [*kept, structured_hit(hit)]
-        while len(trial) > chunk_limit or sum(len(item.text) for item in trial) > character_limit:
+        while (
+            len(trial) > chunk_limit
+            or sum(len(item.text) for item in trial) > character_limit
+            or sum(item.origin is RetrievalOrigin.STRUCTURED for item in trial)
+            > STRUCTURED_CONTEXT_LIMIT
+        ):
             last = next(
                 (
                     index
-                    for index in range(len(trial) - 2, max(protected, 1) - 1, -1)
-                    if trial[index].origin is not RetrievalOrigin.STRUCTURED
-                    and trial[index - 1].origin is not RetrievalOrigin.STRUCTURED
+                    for index in range(len(trial) - 1, protected - 1, -1)
+                    if trial[index].chunk_id not in keep
+                    and trial[index].source_locator_kind is not SourceLocatorKind.PDF_IMAGE_REGION
                 ),
                 None,
             )

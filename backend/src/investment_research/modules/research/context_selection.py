@@ -230,6 +230,7 @@ class ResearchContextSelector:
         *,
         chunk_limit: int,
         character_limit: int,
+        keep: frozenset[UUID],
     ) -> tuple[SelectedRetrievalCandidate, ...]:
         """Add table rows read from images. If the question names one company, only from it."""
 
@@ -252,6 +253,7 @@ class ResearchContextSelector:
             chunk_limit=chunk_limit,
             character_limit=character_limit,
             may_replace=not query.filters.focus_versions,
+            keep=keep,
         )
 
     @staticmethod
