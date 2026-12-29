@@ -2302,6 +2302,117 @@ both pages, in 7 only on the page of the row and in 5 on neither.
 No model has checked a pair yet. The [answer test](#answer-test-result) showed Luna whole pages
 and had no evidence check.
 
+### Whole path, old against new
+
+Earlier checks looked at one step each. This one imports the same PDFs twice and asks the same
+questions through retrieval, reranking, answer and evidence check of the application. Rules and
+goals were set on 2026-12-29 before any model call.
+
+| | `old`, as the application runs today | `new`, all parts that are built and switched off |
+| --- | --- | --- |
+| Native text | pypdf, split at blank lines | PDFium, blocks of up to 3,000 characters |
+| Search | Text | Text, report title and table heading |
+| Tables that continue | Page of the row | With the heading from an earlier page |
+| Images | Not read | RapidOCR, table rows as labeled evidence |
+
+Everything else is equal: 115 PDFs, `gpt-6-luna` for answers and evidence checks, and Luna
+pointwise reranking. The vectors are ranked exactly in a local file instead of Pinecone.
+One of the PDFs is a scan without text. Both paths reject it, and no question needs it.
+
+| Group | Questions | Source |
+| --- | ---: | --- |
+| `catalog` | 50 | Ten answerable questions from each part of the local catalog |
+| `abstention` | 10 | Two questions from each part that the archive cannot answer |
+| `continued` | 15 | Table values whose heading stands on an earlier page |
+| `own` | 10 | Table values with the heading on the page |
+| `image` | 15 | Table values that exist only as an image on their page |
+
+- A hash chooses the questions. Table values that the [answer test](#answer-test-result) asked for
+  are left out. So are catalog questions that expect a scanned release to be unreadable.
+- Table values are compared by number. An answer with another value, and every free answer, is
+  read by hand against the expected facts.
+
+Goals for `new`, set before the run:
+
+1. More of the 40 table and image values are right than in `old`, and at most 1 is wrong.
+2. At most 2 fewer of the 50 catalog questions are right than in `old`.
+3. It answers no more of the 10 unanswerable questions with an unsupported claim than `old`.
+
+**Limits.** The table pages and all eight image pages were used to develop the rules, so their
+result is optimistic. The image pages come from two companies. Table values were kept only if
+pypdf reads their row completely, which favors `old`. One run does not show how much answers vary
+between runs. 100 questions show large effects only.
+
+**Rehearsal, 2026-12-29.** Both paths ran through, but no row from an image reached the image
+question. The page search fills the lower half of a normal selection, and rows from images could
+not replace its passages. Now they can. A rehearsal of `new` also fails if this row is missing.
+The second rehearsal passed: the row with the expected value reached the image question. Two
+things stay visible in the full run. A question about a company without documents also got two
+rows of another company, because the company rule only knows companies of the archive. One
+percentage in the rows, printed with a decimal point, was read as `96` in both image sizes. The
+questions and goals did not change.
+
+**Cost:** The monthly budget of the application is set to 1 USD for each path, so both together
+cannot exceed 2 USD. **Data:** OpenAI gets the text of published earnings documents and the
+questions. Results stay in `local-docs/pdf-paths`, which Git ignores.
+
+Without an option, the script only selects the questions. `--rehearse` takes one question of each
+group and its PDFs through both paths without a provider key and stops before the answer. `--live`
+needs the approval of the owner. A repeated run asks only for missing answers.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --live
+```
+
+#### Whole path result
+
+The owner ran it on 2026-12-29. Both paths answered all 100 questions without a failed call. All
+three goals are met.
+
+| Goal | `old` | `new` | Met |
+| --- | ---: | ---: | --- |
+| 1. Table and image values right, of 40 | 10 | 33 | Yes |
+| 1. Table and image values wrong | 0 | 0 | Yes |
+| 2. Catalog questions fully right, of 50 | 27 | 33 | Yes |
+| 3. Unsupported claims on 10 unanswerable questions | 0 | 0 | Yes |
+
+| Values right | `old` | `new` |
+| --- | ---: | ---: |
+| Heading on an earlier page, of 15 | 4 | 12 |
+| Heading on the same page, of 10 | 5 | 8 |
+| Only in an image, of 15 | 1 | 13 |
+
+| Catalog, of 50 | `old` | `new` |
+| --- | ---: | ---: |
+| Fully right | 27 | 33 |
+| Correct but incomplete | 12 | 10 |
+| Does not answer the question | 1 | 0 |
+| Withheld | 10 | 7 |
+
+- "Fully right" means that the answer holds everything the question asks for. In 11 catalog
+  questions only `new` was fully right, in 5 only `old`.
+- No answer of either path contained one of the errors listed in the catalog.
+- `old` answered one image question because the value also stands in the text of another page.
+- The evidence check withheld 2 of the 7 missing values in `new` because it saw no column
+  headings, and 1 because of a different row label. The answer model found no evidence for the
+  other 4. In 1 of them the page was in the context.
+- Two correct statements were withheld only in `new`, `catalog-3-A23` and `catalog-3-A24`. The
+  check objected to a job title and to a contrast in the wording. `old` lost other correct answers
+  in the same way, so this is not specific to one path.
+- Of 154 pages read by OCR, 23 gave citable table rows. The others have no table or no value with
+  a safe row and column. Values in charts therefore stay without evidence.
+- The import took 153 seconds in `old` and 1,175 in `new`, almost all of it OCR. The median time
+  of an answer was 5.6 seconds in both.
+- The run cost 0.25 USD for `old` and 0.28 USD for `new`.
+
+**Reading the result.** One reader graded the free answers, knew the path of each answer and had
+no second opinion. The limits above still apply: the image pages and tables are not new, and there
+was only one run. The difference in the catalog is small enough to change in another run. The
+difference in tables and images is not. This supports switching the parts on. It does not show the
+same rates for unseen documents.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

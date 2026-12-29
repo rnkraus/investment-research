@@ -142,7 +142,7 @@ An answer may use OCR text only under this contract:
 | Rules for text, gaps and table values | Built and replayed on the stored OCR results |
 | Storage, deletion and the job in the worker | Built. The database tests passed on 2026-12-28 |
 | Stage 1: search in the text of images, shown as "Found in image" | Built |
-| Stage 2: [labeled evidence](#labeled-evidence) | Built. The database tests passed on 2026-12-28. The browser test has not run yet |
+| Stage 2: [labeled evidence](#labeled-evidence) | Built. The database tests passed on 2026-12-28 and the browser test on 2026-12-29 |
 | Packages, [container](#container), network and isolation test | Built. The isolation test passed on 2026-12-29 |
 
 The unit tests use a fake PDFium and a fake RapidOCR. On 2026-12-28 the reading also ran with
@@ -257,8 +257,9 @@ flowchart LR
   searched text layer of the same document are active. The text layer also names the document
   for the evidence check.
 - **Last in the selection.** At most two rows are added at the end. They fill free space or
-  replace passages of the lower half. If the question names one company, only its reviewed
-  documents count.
+  replace passages of the lower half, also those that the page search added. A table and the
+  heading added for it stay. If the question names one company, only its reviewed documents
+  count.
 - **Own instructions.** Generator and evidence check are told that software read the row. Without
   such a row, both prompts stay unchanged. Selector, prompt and validation versions record the
   switch.
@@ -347,8 +348,8 @@ Rendering needs pypdfium2 in the parser under
 3. Words, units and the link between values and labels pass their own test on tables and
    simple charts.
 4. An approved answer sample shows no unsupported claim from OCR text.
-5. A browser test opens an OCR citation and shows label, region and original page. *The test is
-   written with mocked responses. It has not run yet.*
+5. A browser test opens an OCR citation and shows label, region and original page. *The test
+   passed with mocked responses on 2026-12-29.*
 
 ## Consequences
 
