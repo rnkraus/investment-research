@@ -43,7 +43,9 @@ PostgreSQL, or parse document content.
 | `research-model-settings.tsx`   | Renders the generation and support model selects.                                      |
 | `research-progress.tsx`         | Shows the running research stages.                                                     |
 | `research-citation.tsx`         | Renders one grouped citation with its original link and cited text.                    |
-| `citation-preview.tsx`          | Shows the cited original beside the answer on wide screens.                            |
+| `citation-preview.tsx`          | Shows the cited original in a large panel on wide screens.                             |
+| `company-details-form.tsx`      | Edits the name, ticker and further names of one company.                               |
+| `sidebar-dialogs.tsx`           | Opens the company form and renames one document.                                       |
 | `retrieval-context.tsx`         | Displays ordered selected passages separately from validated answer citations.         |
 | `source-anchor.ts`              | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
 | `source-viewer.tsx`             | Resolves and renders an authorized immutable PDF or pasted-text source.                |
@@ -61,6 +63,11 @@ active PDF/text uploads and their processing polls are preserved. The workspace 
 the catalog after capture and observed processing transitions. On automatic refresh,
 revalidate selected and focused document versions across pages with the active filters.
 An unavailable selection blocks a scoped question until the user resolves it.
+
+The three-dot menu of a company group opens its name, ticker and further names. The menu of a
+document renames this one document; renaming several at once is not offered. **Unused companies**
+below the list shows companies without documents and deletes them one by one after a confirmation. On wide screens, a
+citation opens in a large panel over the workspace. Smaller screens open the full source view.
 
 **Update status** filters the document list independently of **Processing status**.
 Open **Edit document info → Processing versions** to compare active and target settings.

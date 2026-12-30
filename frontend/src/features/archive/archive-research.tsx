@@ -44,6 +44,12 @@ import { ContextChips, type ContextChip } from "./context-chips";
 import { PdfBatchUpdates } from "./pdf-batch-updates";
 import { BulkCompanyEditor } from "./bulk-company-editor";
 import { DocumentCatalogRow } from "./document-catalog-row";
+import {
+  CompanyDetailsDialog,
+  RenameDocumentDialog,
+  UnusedCompaniesDialog,
+} from "./sidebar-dialogs";
+import { RowMenu } from "./row-menu";
 import { DocumentDeletionPanel } from "./document-deletion-panel";
 import {
   DocumentListFilterControls,
@@ -131,6 +137,9 @@ export function ArchiveResearch({
     listFilters.media_type != null ||
     listFilters.processing_state != null ||
     listFilters.version_status != null;
+  const [companyEdit, setCompanyEdit] = useState<CompanySummary>();
+  const [showUnused, setShowUnused] = useState(false);
+  const [renaming, setRenaming] = useState<DocumentCatalogEntry>();
   const [panel, setPanel] = useState<{
     id: string;
     version: string;
@@ -272,6 +281,8 @@ export function ArchiveResearch({
     values: Partial<
       Pick<
         DocumentCatalogEntry,
+        | "title"
+        | "sec_sidebar_title"
         | "author_name"
         | "username"
         | "companies"
@@ -771,7 +782,7 @@ export function ArchiveResearch({
                           }}
                         />
                         <details className="group/documents">
-                          <summary className="ml-7 flex cursor-pointer list-none items-start gap-2 rounded-lg pl-1 pr-2 py-1.5 text-xs font-semibold text-subtle hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
+                          <summary className="ml-7 flex cursor-pointer list-none items-start gap-2 rounded-lg pl-1 pr-10 py-1.5 text-xs font-semibold text-subtle hover:bg-surface-raised focus-visible:outline-2 focus-visible:outline-accent [&::-webkit-details-marker]:hidden">
                             <span
                               aria-hidden="true"
                               className="shrink-0 text-accent transition-transform group-open/documents:rotate-90"
@@ -816,6 +827,7 @@ export function ArchiveResearch({
                                       ? () => toggleFocus(document)
                                       : undefined
                                   }
+                                  onRename={() => setRenaming(document)}
                                   onOpen={(action) => {
                                     if (isImportOpen) closeImport();
                                     setPanel({
@@ -834,6 +846,21 @@ export function ArchiveResearch({
                             })}
                           </ul>
                         </details>
+                        {group.companies.length > 0 && (
+                          <div className="group absolute top-0 right-0 has-[details[open]]:z-30">
+                            <RowMenu
+                              label={`Actions for group ${group.label}`}
+                              pinned
+                              actions={group.companies.map((company) => ({
+                                label:
+                                  group.companies.length === 1
+                                    ? "Edit company details"
+                                    : `Edit ${company.name}`,
+                                onSelect: () => setCompanyEdit(company),
+                              }))}
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })}
@@ -841,6 +868,49 @@ export function ArchiveResearch({
               </div>
             </fieldset>
 
+            <button
+              type="button"
+              className="mt-4 rounded px-2 text-xs text-subtle underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-accent"
+              disabled={controlsLocked}
+              onClick={() => setShowUnused(true)}
+            >
+              Unused companies
+            </button>
+            {showUnused && (
+              <UnusedCompaniesDialog
+                onDeleted={(id) => {
+                  if (companies.some((item) => item.company_id === id))
+                    selectCompanies(
+                      companies.filter((item) => item.company_id !== id),
+                    );
+                }}
+                onClose={() => setShowUnused(false)}
+              />
+            )}
+            {companyEdit && (
+              <CompanyDetailsDialog
+                company={companyEdit}
+                onSaved={updateCompanyMetadata}
+                onClose={() => setCompanyEdit(undefined)}
+              />
+            )}
+            {renaming && (
+              <RenameDocumentDialog
+                document={renaming}
+                onRenamed={(title, restored) => {
+                  // The list name of a filing comes from its metadata on the server.
+                  if (restored && renaming.media_type === "text/html")
+                    setRefreshCount((current) => current + 1);
+                  else
+                    updateDocument(renaming, {
+                      title,
+                      sec_sidebar_title: undefined,
+                    });
+                  setUpdatedTitle(title);
+                }}
+                onClose={() => setRenaming(undefined)}
+              />
+            )}
             <div aria-live="polite" className="mt-3 text-sm text-muted">
               {companyChanges !== undefined && !isLoading && (
                 <p className="text-success">

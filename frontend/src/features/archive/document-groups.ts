@@ -69,6 +69,7 @@ export function groupCatalogDocuments(
       label: string;
       ticker: string | null;
       companyIds: Set<string>;
+      companies: CompanySummary[];
       documents: DocumentCatalogEntry[];
     }
   >();
@@ -78,7 +79,7 @@ export function groupCatalogDocuments(
     label: string,
     document: DocumentCatalogEntry,
     ticker: string | null = null,
-    companyId?: string,
+    company?: CompanySummary,
   ) {
     const group = groups.get(key);
     if (group === undefined) {
@@ -86,11 +87,15 @@ export function groupCatalogDocuments(
         key,
         label,
         ticker,
-        companyIds: new Set(companyId ? [companyId] : []),
+        companyIds: new Set(company ? [company.company_id] : []),
+        companies: company ? [company] : [],
         documents: [document],
       });
     } else {
-      if (companyId) group.companyIds.add(companyId);
+      if (company && !group.companyIds.has(company.company_id)) {
+        group.companyIds.add(company.company_id);
+        group.companies.push(company);
+      }
       if (group.documents.at(-1)?.document_id !== document.document_id)
         group.documents.push(document);
       if (
@@ -112,7 +117,7 @@ export function groupCatalogDocuments(
       );
       for (const company of matching.length ? matching : companies) {
         const { key, label, ticker } = describe(company);
-        append(key, label, document, ticker, company.company_id);
+        append(key, label, document, ticker, company);
       }
     } else {
       const label = formatSourceAttribution(document);

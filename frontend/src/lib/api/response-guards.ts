@@ -2,6 +2,7 @@ import {
   type CompanySummary,
   type CompanyCatalogPage,
   type DocumentCompanyAssignment,
+  COMPANY_ALIAS_LIMIT,
   COMPANY_ASSIGNMENT_LIMIT,
   COMPANY_PAGE_SIZE,
   type DocumentAccepted,
@@ -276,6 +277,13 @@ export function isCompanySummary(value: unknown): value is CompanySummary {
     (value.ticker == null ||
       (typeof value.ticker === "string" &&
         /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(value.ticker))) &&
+    (value.also_known_as === undefined ||
+      (Array.isArray(value.also_known_as) &&
+        value.also_known_as.length <= COMPANY_ALIAS_LIMIT &&
+        value.also_known_as.every(
+          (name: unknown) =>
+            isNonEmptyString(name) && Array.from(name).length <= 200,
+        ))) &&
     isTimestamp(value.created_at)
   );
 }

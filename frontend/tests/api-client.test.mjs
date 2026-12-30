@@ -417,6 +417,42 @@ test("document category edits validate the returned document and category", asyn
   );
 });
 
+test("deleting a company requires an empty success response", async () => {
+  const calls = [];
+  const client = createApiClient(async (path, init) => {
+    calls.push([path, init.method]);
+    return new Response(null, { status: 204 });
+  });
+  await client.deleteCompany(DOCUMENT_ID);
+  assert.deepEqual(calls, [[`/api/v1/companies/${DOCUMENT_ID}`, "DELETE"]]);
+  await assert.rejects(client.deleteCompany("x"), ApiProtocolError);
+  const used = createApiClient(async () =>
+    jsonResponse({ error: { code: "CONFLICT", message: "Used" } }, 409),
+  );
+  await assert.rejects(
+    used.deleteCompany(DOCUMENT_ID),
+    (error) => error.status === 409,
+  );
+});
+
+test("renaming a document validates the returned document and title", async () => {
+  const bodies = [];
+  const client = createApiClient(async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${DOCUMENT_ID}/title`);
+    assert.equal(init.method, "PUT");
+    bodies.push(JSON.parse(init.body));
+    return jsonResponse({ document_id: DOCUMENT_ID, title: "Own name" });
+  });
+  await client.renameDocument(DOCUMENT_ID, "Own name");
+  await client.renameDocument(DOCUMENT_ID, null);
+  assert.deepEqual(bodies, [{ title: "Own name" }, { title: null }]);
+  await assert.rejects(
+    client.renameDocument(DOCUMENT_ID, "Another name"),
+    ApiProtocolError,
+  );
+  await assert.rejects(client.renameDocument("x", "Own name"));
+});
+
 test("captureDocument sends the exact multipart API fields", async () => {
   let capturedPath;
   let capturedInit;

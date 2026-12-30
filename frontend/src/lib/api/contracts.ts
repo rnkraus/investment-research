@@ -9,6 +9,7 @@ export type DocumentCompanyAssignment =
 export type ReplaceDocumentCompaniesCommand =
   components["schemas"]["ReplaceDocumentCompaniesCommand"];
 export const COMPANY_ASSIGNMENT_LIMIT = 20;
+export const COMPANY_ALIAS_LIMIT = 20;
 export const COMPANY_PAGE_SIZE = 20;
 
 export type DocumentAccepted = components["schemas"]["DocumentAccepted"];
@@ -21,6 +22,8 @@ export type DocumentCatalogEntry = Omit<
   readonly companies?: readonly CompanySummary[];
 };
 export type DocumentCategory = components["schemas"]["DocumentCategory"];
+export type UnusedCompanies = components["schemas"]["UnusedCompanies"];
+export type DocumentNameResult = components["schemas"]["DocumentNameResult"];
 export type DocumentCategoryResult =
   components["schemas"]["DocumentCategoryResult"];
 export type DocumentSourceAttribution =

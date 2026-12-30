@@ -11,6 +11,7 @@ import {
   type DocumentCompanyAssignment,
 } from "@/lib/api/client";
 
+import { CompanyDetailsForm } from "./company-details-form";
 import {
   DocumentIssuerPicker,
   useCompanySelection,
@@ -233,11 +234,7 @@ export function CompanyFields({
   } | null>(null);
   const [newName, setNewName] = useState("");
   const [newTicker, setNewTicker] = useState("");
-  const [companyEdit, setCompanyEdit] = useState<{
-    company: CompanySummary;
-    name: string;
-    ticker: string;
-  } | null>(null);
+  const [companyEdit, setCompanyEdit] = useState<string | null>(null);
   async function search(query: string, cursor?: string, assignedOnly = true) {
     if (isBusy) return;
     setCompanyEdit(null);
@@ -304,54 +301,20 @@ export function CompanyFields({
     }
   }
 
-  async function saveCompany() {
-    if (companyEdit === null || isBusy) return;
-    const { company } = companyEdit;
-    const name = companyEdit.name.trim();
-    const ticker = companyEdit.ticker.trim() || null;
-    if (!name) return;
-    const changes = {
-      ...(name === company.name ? {} : { name }),
-      ...(ticker === (company.ticker ?? null) ? {} : { ticker }),
-    };
-    if (Object.keys(changes).length === 0) {
-      setCompanyEdit(null);
-      return;
+  async function companySaved(updated: CompanySummary) {
+    onCompanyUpdated?.(updated);
+    setSelected((current) =>
+      current.map((company) =>
+        company.company_id === updated.company_id ? updated : company,
+      ),
+    );
+    setCompanyEdit(null);
+    // Restart the applied search because the edited company may no longer match.
+    if (results !== null) {
+      setResults(null);
+      await search(results.query);
     }
-    setError(null);
-    setNotice(null);
-    setPending("edit");
-    try {
-      const updated = await apiClient.updateCompanyDetails(
-        company.company_id,
-        changes,
-      );
-      onCompanyUpdated?.(updated);
-      setSelected((current) =>
-        current.map((company) =>
-          company.company_id === updated.company_id ? updated : company,
-        ),
-      );
-      setCompanyEdit(null);
-      // Restart the applied search because the edited company may no longer match.
-      if (results !== null) {
-        setResults(null);
-        await search(results.query);
-      }
-      setNotice("Company details saved.");
-    } catch (failure) {
-      if (failure instanceof ApiRequestError && failure.status === 409) {
-        setError("That company name already exists.");
-      } else if (failure instanceof ApiRequestError && failure.status === 422) {
-        setError("Enter a valid company name and ticker.");
-      } else {
-        setError(
-          "Could not save the company. Search again to check its current details.",
-        );
-      }
-    } finally {
-      setPending(null);
-    }
+    setNotice("Company details saved.");
   }
 
   const local = (
@@ -418,77 +381,18 @@ export function CompanyFields({
                       </button>
                     </div>
                     {editor &&
-                      (companyEdit?.company.company_id ===
-                      company.company_id ? (
-                        <form
-                          className="space-y-1"
-                          onSubmit={(event) => {
-                            event.preventDefault();
-                            void saveCompany();
-                          }}
-                        >
-                          <label
-                            className="block font-semibold"
-                            htmlFor={`${nameId}-edit`}
-                          >
-                            Company name
-                          </label>
-                          <input
-                            id={`${nameId}-edit`}
-                            className={inputClass}
-                            maxLength={nameInputMaxLength}
-                            required
-                            value={companyEdit.name}
-                            onChange={(event) =>
-                              setCompanyEdit({
-                                ...companyEdit,
-                                name: event.target.value,
-                              })
-                            }
-                          />
-                          <label
-                            className="block font-semibold"
-                            htmlFor={`${tickerId}-edit`}
-                          >
-                            Company ticker
-                          </label>
-                          <input
-                            id={`${tickerId}-edit`}
-                            className={inputClass}
-                            maxLength={tickerMaxLength}
-                            value={companyEdit.ticker}
-                            onChange={(event) =>
-                              setCompanyEdit({
-                                ...companyEdit,
-                                ticker: event.target.value,
-                              })
-                            }
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            <button type="submit" className={buttonClass}>
-                              Save company details
-                            </button>
-                            <button
-                              type="button"
-                              className={buttonClass}
-                              onClick={() => setCompanyEdit(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </form>
+                      (companyEdit === company.company_id ? (
+                        <CompanyDetailsForm
+                          company={company}
+                          onSaved={(updated) => void companySaved(updated)}
+                          onCancel={() => setCompanyEdit(null)}
+                        />
                       ) : (
                         <button
                           type="button"
                           className="font-semibold text-accent underline focus-visible:outline-2"
                           aria-label={`Edit company details for ${company.name}`}
-                          onClick={() =>
-                            setCompanyEdit({
-                              company,
-                              name: company.name,
-                              ticker: company.ticker ?? "",
-                            })
-                          }
+                          onClick={() => setCompanyEdit(company.company_id)}
                         >
                           Edit company details
                         </button>

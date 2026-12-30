@@ -19,6 +19,8 @@ import {
   type DocumentAccepted,
   type DocumentCategory,
   type DocumentCategoryResult,
+  type DocumentNameResult,
+  type UnusedCompanies,
   type DocumentSourceAttribution,
   type ReplaceDocumentSourceAttribution,
   type SourceAttributionPage,
@@ -91,6 +93,8 @@ export type {
   DocumentCatalogPage,
   DocumentCategory,
   DocumentCategoryResult,
+  DocumentNameResult,
+  UnusedCompanies,
   DocumentCompanyAssignment,
   DocumentDeletionInput,
   DocumentDeletionResult,
@@ -123,7 +127,7 @@ export type {
   SourceAttributionPage,
   UpdateCompanyDetailsCommand,
 } from "./contracts.ts";
-export { COMPANY_ASSIGNMENT_LIMIT } from "./contracts.ts";
+export { COMPANY_ALIAS_LIMIT, COMPANY_ASSIGNMENT_LIMIT } from "./contracts.ts";
 export {
   ApiProtocolError,
   ApiRequestError,
@@ -205,6 +209,34 @@ export function createApiClient(
       return page;
     },
 
+    listUnusedCompanies(signal?: AbortSignal): Promise<UnusedCompanies> {
+      return requestJson(
+        fetchImplementation,
+        "/api/v1/companies/unused",
+        (value): value is UnusedCompanies =>
+          isRecord(value) &&
+          Array.isArray(value.items) &&
+          value.items.length <= 100 &&
+          value.items.every(isCompanySummary) &&
+          typeof value.has_more === "boolean",
+        { cache: "no-store", signal },
+      );
+    },
+
+    /** The server refuses a company that a document uses. */
+    async deleteCompany(companyId: string): Promise<void> {
+      if (!isUuid(companyId))
+        throw new ApiProtocolError("The company identifier is invalid.");
+      await withRequestTimeout(undefined, 30_000, async (signal) => {
+        const response = await fetchImplementation(
+          `/api/v1/companies/${companyId}`,
+          { method: "DELETE", signal },
+        );
+        if (!response.ok) throw await requestError(response);
+        if (response.status !== 204) throw new ApiProtocolError();
+      });
+    },
+
     createCompany(name: string, ticker?: string): Promise<CompanySummary> {
       return requestJson(
         fetchImplementation,
@@ -257,6 +289,30 @@ export function createApiClient(
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ document_type: category }),
+        },
+      );
+    },
+
+    /** Null restores the original title. */
+    async renameDocument(
+      documentId: string,
+      title: string | null,
+    ): Promise<DocumentNameResult> {
+      if (!isUuid(documentId))
+        throw new ApiProtocolError("The document identifier is invalid.");
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/documents/${documentId}/title`,
+        (value): value is DocumentNameResult =>
+          isRecord(value) &&
+          value.document_id === documentId.toLowerCase() &&
+          typeof value.title === "string" &&
+          value.title.length > 0 &&
+          (title === null || value.title === title),
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title }),
         },
       );
     },

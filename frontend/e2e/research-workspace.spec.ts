@@ -396,7 +396,7 @@ test("adjacent citations stay compact and open the correct original on desktop a
   ).toBeFocused();
   await expect(preview.locator("iframe")).toHaveAttribute(
     "src",
-    /^blob:.*#page=2$/,
+    /^blob:.*#page=2&view=FitH&navpanes=0$/,
   );
   await expect(page.getByText(statement, { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -413,7 +413,7 @@ test("adjacent citations stay compact and open the correct original on desktop a
   await expect(original.locator("blockquote")).toHaveText(excerpts[0]);
   await expect(original.locator("iframe")).toHaveAttribute(
     "src",
-    /^blob:.*#page=2$/,
+    /^blob:.*#page=2&view=FitH&navpanes=0$/,
   );
   await expect(preview).toBeHidden();
 });
@@ -794,8 +794,10 @@ test("the document sidebar groups sources and shares selections across company g
   const shared = northstar.getByText("Shared report", { exact: true });
   const groups = page
     .getByTestId("documents-scroll")
-    .locator("fieldset details");
+    .locator("fieldset details")
+    .filter({ has: page.locator("ul") });
   await expect(groups).toHaveCount(4);
+  await expect(page.getByLabel(/^Actions for group /)).toHaveCount(2);
   await expect(groups.locator(":scope > summary")).toHaveCount(4);
   await expect(
     page.getByTestId("documents-scroll").locator("details[open]"),
