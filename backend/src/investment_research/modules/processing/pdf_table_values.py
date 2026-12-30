@@ -20,6 +20,7 @@ ASSIGNED_ROW_LIMIT = 4
 _GAP_ROW_LIMIT = 12
 _NUMBER = re.compile(r"\d[\d,.]*")
 _WORD = re.compile(r"[^\W\d_]+")
+_DASH = re.compile(r"[\u2212\u2013\u2014-]")
 # These words alone do not say what a row is about.
 _GENERIC_WORDS = frozenset(
     {"and", "for", "from", "in", "net", "of", "on", "or", "other", "per", "the", "total"}
@@ -33,6 +34,22 @@ def _words(text: str) -> frozenset[str]:
     return frozenset(
         word if len(word) < 4 or word.endswith("ss") else word.removesuffix("s")
         for word in _WORD.findall(text.casefold())
+    )
+
+
+def is_value_row(line: str) -> bool:
+    """Recognize a table row, but not a forecast such as "EPS: $1.85 - $2.25".
+
+    Each range is one value, although it reads like two amounts beside an empty cell.
+    """
+    return is_table_row(line) and not _only_ranges(row_values(line)[1])
+
+
+def _only_ranges(values: Sequence[str]) -> bool:
+    """Return whether all values form ranges. Without signs, a dash may be an empty cell."""
+    return len(values) % 3 == 0 and all(
+        _DASH.fullmatch(dash) and any(sign in low and sign in high for sign in "$%")
+        for low, dash, high in zip(values[::3], values[1::3], values[2::3], strict=True)
     )
 
 
@@ -85,7 +102,7 @@ def table_columns(text: str, count: int, edges: Sequence[int] | None) -> tuple[i
         [
             line.edges
             for line in _lines(text, edges)
-            if len(line.values) == count and line.edges and is_table_row(line.text)
+            if len(line.values) == count and line.edges and is_value_row(line.text)
         ]
     )
 
@@ -127,14 +144,18 @@ def read_rows(
         if columns is not None:
             if (found := _cells(line, columns)) is not None:
                 label, cells = found
-        elif len(line.values) == count and is_table_row(line.text):
+        elif len(line.values) == count and is_value_row(line.text):
             cells = line.values
         if cells:
             goes_on = label[:1].islower() or _OPEN_END.search(above) is not None
             label = f"{above} {label}".strip() if above and goes_on else label
         if cells or (
             line.values
-            and (columns is not None or len(line.values) != count)
+            and (
+                columns is not None
+                or len(line.values) != count
+                or (is_table_row(line.text) and not is_value_row(line.text))
+            )
             and any(letter.isalpha() for letter in line.text)
             and not names_period(line.text)
         ):

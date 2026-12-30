@@ -164,6 +164,10 @@ flowchart LR
   the question names, unless several rows share that label. The evidence check gets it for quoted
   rows that share a number with the statement. It is no evidence.
   The answer model also gets the rows with an empty cell, because counting misleads there.
+- A forecast such as "EPS: $1.85 - $2.25" reads like two amounts beside an empty cell. A line that
+  holds nothing but such ranges is no row and never gets columns. Both ends need a dollar or percent
+  sign, because "103 - 126" is usually a row with an empty cell. In the local PDFs, all 46 lines with
+  one signed range are forecasts.
 - Only the labels must be cited. Titles between them and the first row, such as "Assets", go to the
   evidence check as text in between.
 

@@ -19,11 +19,11 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .pdf_table_columns import is_label_part, is_sentence, name_columns, names_period
 from .pdf_table_units import continued_table_unit
-from .pdf_table_values import TableRow, read_rows, table_columns
-from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns, is_table_row
+from .pdf_table_values import TableRow, is_value_row, read_rows, table_columns
+from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns
 from .value_positions import same_columns, value_ends
 
-TABLE_PAIR_VERSION = "table-pairs-v4"
+TABLE_PAIR_VERSION = "table-pairs-v5"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96
@@ -107,7 +107,7 @@ def _read(text: str) -> _Lines:
             starts.append(position + len(line) - len(line.lstrip()))
             texts.append(visible)
         position += len(line)
-    return _Lines(starts, texts, [is_table_row(line) for line in texts])
+    return _Lines(starts, texts, [is_value_row(line) for line in texts])
 
 
 def _usual_columns(texts: Sequence[str], rows: Sequence[bool]) -> int:
@@ -117,7 +117,7 @@ def _usual_columns(texts: Sequence[str], rows: Sequence[bool]) -> int:
 
 def _other_lines(texts: Sequence[str]) -> list[str]:
     """Keep every line that could start another table."""
-    return [text[:LINE_LIMIT] for text in texts if not is_table_row(text)]
+    return [text[:LINE_LIMIT] for text in texts if not is_value_row(text)]
 
 
 def _periods(lines: _Lines) -> list[int]:
@@ -318,4 +318,4 @@ def lines_before_quote(text: str, start: int, rows: Sequence[TableRow] = ()) -> 
 
 
 def has_table_row(text: str) -> bool:
-    return any(is_table_row(line) for line in text.splitlines())
+    return any(is_value_row(line) for line in text.splitlines())

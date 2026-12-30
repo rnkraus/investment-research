@@ -141,7 +141,7 @@ it takes the column from `assigned_values`, does not judge the labels again and 
 cited unit at the head of the same table. Without it, the labels supply no unit. A quote with rows
 can also carry `labels_below`, the positions of cited column labels that stand after these rows in the
 document. They never apply to the rows. The validation and accounting versions get the suffix
-`-table-pairs-v4` while the option is on.
+`-table-pairs-v5` while the option is on.
 
 If a claim cites several quotes of one original block with at most 300 characters between them, the
 later quote carries `preceding_quote` with the original text in between. Only then does the checker

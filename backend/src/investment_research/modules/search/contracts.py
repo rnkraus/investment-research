@@ -85,7 +85,7 @@ def report_selector_version(base: str) -> str:
 
 
 def table_heading_selector_version(base: str) -> str:
-    return f"{base}:pdf-table-heading-v3"
+    return f"{base}:pdf-table-heading-v4"
 
 
 _IMAGE_EVIDENCE_STEP = ":pdf-image-evidence-v1"
@@ -115,9 +115,10 @@ def lane_limit(selector: str) -> int:
 
 def selector_variants(base: str) -> frozenset[str]:
     """Return a selector with each combination of its optional steps."""
-    # v1 added only headings. v2 added every continued row before a missing heading.
+    # v1 added only headings. v2 added every continued row before a missing heading. v3 read a
+    # range as a row.
     versions = [base, table_heading_selector_version(base)]
-    versions += (f"{base}:pdf-table-heading-{version}" for version in ("v1", "v2"))
+    versions += (f"{base}:pdf-table-heading-{version}" for version in ("v1", "v2", "v3"))
     versions += map(image_evidence_selector_version, tuple(versions))
     versions += map(report_selector_version, tuple(versions))
     return frozenset((*versions, *map(company_search_selector_version, versions)))

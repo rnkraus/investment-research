@@ -8,6 +8,7 @@ from investment_research.modules.processing.pdf_table_values import (
     ASSIGNED_ROW_LIMIT,
     asked_rows,
     asked_words,
+    is_value_row,
     read_rows,
     shown_rows,
     stated_rows,
@@ -146,6 +147,28 @@ def test_positions_of_another_number_rule_are_ignored() -> None:
 
     assert table_columns(text, 2, (5_000,)) is None
     assert read_rows(text, 2, (5_000,), (5_000, 6_000))[0].values == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "is_row"),
+    [
+        ("Earnings per share: $1.85 - $2.25", False),
+        ("Margin 34.0 % \u2013 36.0 %", False),
+        ("Costs $ 574 - $ 614 $ 520 - $ 540", False),
+        # Without signs, or beside other values, the dash is an empty cell.
+        ("Asset sales (9,405) \u2014 (767)", True),
+        ("Taxes $ 5 $ \u2014 $ 3", True),
+        ("Revenue $82,886 - $70,066 - 18% -", True),
+        ("Growth \u2014 14% \u2014 94% 96%", True),
+        ("Margin 5% \u2014% 3%", True),
+    ],
+)
+def test_a_range_is_one_value_and_no_row_of_a_table(line: str, is_row: bool) -> None:
+    count = count_columns(line)
+
+    assert is_value_row(line) is is_row
+    (row,) = read_rows(line, count)
+    assert bool(row.values) is is_row
 
 
 def test_an_amount_and_its_percentage_may_share_a_label() -> None:

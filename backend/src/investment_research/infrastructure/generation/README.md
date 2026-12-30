@@ -177,7 +177,7 @@ the row that the question names, and of rows with an empty cell, with their colu
 positions confirm the pair. Only then does the prompt allow
 labels from that page. Every statement must cite the row and all label units, and values from unclear
 rows are withheld.
-The configuration and prompt versions get the suffix `-table-pairs-v4` while the option is on.
+The configuration and prompt versions get the suffix `-table-pairs-v5` while the option is on.
 
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use

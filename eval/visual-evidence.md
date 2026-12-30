@@ -2689,7 +2689,7 @@ The PDFium path stays off.
 
 #### Fifth round
 
-This round tests `table-pairs-v4` with other questions. The path is the same (`tables`). Questions,
+This round tests `table-pairs-v5` with other questions. The path is the same (`tables`). Questions,
 solutions and goals were set on 2026-12-30 before any model call.
 
 | Group | Questions | Expected |
@@ -2704,7 +2704,8 @@ solutions and goals were set on 2026-12-30 before any model call.
 - A hash chose the pages of `known`, with at most two for each company, and proposed rows and columns
   for both groups. Three rows were chosen by hand: two in `continued`, because no row on their page
   passed the rules for a unique label and value, and one in `known`, because the label of the proposed
-  row said nothing without the row above. One page of `known` was replaced because its image shows its own heading.
+  row said nothing without the row above. One page of `known` was replaced because its image shows its
+  own heading.
 - The solutions were read by eye from the rendered pages. The columns that the application names agree
   with the reading for all 20 values of `continued` and `known` and for all 6 of `repeated`.
 
@@ -2717,11 +2718,12 @@ Goals:
 `repeated` does not count for goal 1, because the changes were made with these questions in view. Both
 groups of goal 1 are also reported separately. All answers are read.
 
-**Known fault before the run.** Page 3 of two Bloom Energy releases gives a forecast as a range, such
-as "$1.85 - $2.25". The application reads it as a row with three values and assigns them to the three
-quarters of the table on the page before. The positions do not confirm this pair, but it is still
-shown. `unclear-2` and `unclear-3` test whether a wrong answer follows. No other table across pages in
-the local PDFs has such a range.
+**Fault fixed before the run** (`table-pairs-v5`). Page 3 of two Bloom Energy releases gives a forecast
+as a range, such as "$1.85 - $2.25". The application read it as a row with three values and assigned
+them to the three quarters of the table on the page before. A line that holds only ranges is no row
+any more. This removes exactly these two of 82 pairs across pages and changes no other pair.
+`unclear-2` and `unclear-3` were written because of this fault, so they check the correction and are
+no unseen cases. Questions and goals stayed the same.
 
 **Limits.** The rules were developed on the text of all 115 PDFs, so no page is unseen, and the pages of
 `known` were part of earlier rounds. There is one run and one reader. After this round no unused page

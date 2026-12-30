@@ -214,6 +214,18 @@ def test_rows_with_an_empty_cell_have_unclear_columns() -> None:
     ]
 
 
+def test_a_forecast_range_is_no_row_of_an_earlier_table() -> None:
+    heading = "Per share data Q1'31 Q4'30 Q1'30\nDiluted earnings $ 0.44 $ 0.45 $ 0.03"
+    outlook = "Outlook\nRevenue: $3.4B - $3.8B\nDiluted earnings: $1.85 - $2.25"
+
+    assert match_table([(4, heading)], 5, "Basic earnings $ 0.49 $ 0.51 $ 0.03") is not None
+    assert match_table([(4, heading)], 5, outlook) is None
+    assert not has_table_row(outlook)
+    match = match_table([(4, heading), (5, outlook)], 5, "Basic earnings $ 0.49 $ 0.51 $ 0.03")
+    assert match is not None
+    assert "Diluted earnings: $1.85 - $2.25" in match.lines_between
+
+
 def test_rows_below_a_following_heading_are_not_covered() -> None:
     text = f"{ROWS}\nAs of September 30, 2031\nCash 41 39"
     match = match_table([(4, HEADING)], 5, text)

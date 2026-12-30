@@ -267,7 +267,7 @@ row whose whole label stands in the question. The part for the row that the ques
 first. A question gets at most two such chunks, stored as
 structured selections next to their partner. They displace only lower-ranked chunks that belong to no
 pair, and none if the question pins documents. The selector version then ends in
-`:pdf-table-heading-v3`, before an optional `:pdf-report-v1`.
+`:pdf-table-heading-v4`, before an optional `:pdf-report-v1`.
 
 The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` is off by default and implements
 [ADR-0031](../../../../../docs/adr/0031-search-companies-named-in-the-question.md). It adds up to

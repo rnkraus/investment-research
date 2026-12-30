@@ -2200,7 +2200,7 @@ def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool
             [row.chunk_id, first.chunk_id] if rerank else [first.chunk_id, row.chunk_id]
         )
         return
-    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v3"
+    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v4"
     # Only the chunk with a table row is looked up, after the reranking.
     read.assert_called_once()
     assert read.call_args.args[3] == (row.chunk_id,)
