@@ -1,11 +1,11 @@
 """Import PDFs and ask questions with the services of the application, for one reading path.
 
-compare_pdf_paths and compare_company_search start it inside a disposable Compose project.
-"old" is the application as it runs today. "new" adds PDFium, search words, headings from earlier
-pages, and text and table rows from images. "text" is "new" without the images. "tables"
-is "text" with labels for the reranking and the company search. The vectors stay in a local file, so
-no Pinecone index is used. The step "find" only searches and never calls Luna. "select" lets Luna
-grade the passages but answers nothing.
+compare_pdf_paths, compare_company_search and compare_final_paths start it inside a disposable
+Compose project. "old" is the application without the company search, "current" is with it. "new"
+adds PDFium, search words, headings from earlier pages, and text and table rows from images. "text"
+is "new" without the images. "tables" is "text" with labels for the reranking and the company
+search. The vectors stay in a local file, so no Pinecone index is used. The step "find" only
+searches and never calls Luna. "select" lets Luna grade the passages but answers nothing.
 """
 
 import argparse
@@ -15,7 +15,7 @@ import sqlite3
 import struct
 from array import array
 from collections import Counter, deque
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from dataclasses import replace
@@ -29,6 +29,7 @@ from unittest.mock import patch
 from uuid import UUID
 
 from sqlalchemy import func, select
+from sqlalchemy.orm import Session
 
 from investment_research import bootstrap
 from investment_research.composition_options import ApiCompositionOptions
@@ -91,18 +92,23 @@ from investment_research.modules.search.contracts import (
     DenseRetrievalHit,
     DenseRetrievalQuery,
 )
+from investment_research.modules.search.persistence import RetrievalRunRow
 from investment_research.settings import load_api_settings, load_worker_settings
 
 DATA = Path("/evaluation-data")
 ORIGINALS = Path("/originals")
+# Invented reports of a test. All other PDFs come from the originals.
+MADE = DATA / "pdfs"
 ARMS = {
     "old": M1_PROCESSING_PROFILE,
+    "current": M1_PROCESSING_PROFILE,
     "new": PDF_SEARCH_CONTEXT_PROFILE,
     "text": PDF_SEARCH_CONTEXT_PROFILE,
     "tables": PDF_SEARCH_CONTEXT_PROFILE,
 }
 ANSWER_OPTIONS: dict[str, dict[str, Any]] = {
     "old": {},
+    "current": {"company_search": 40},
     "new": {"table_headings": True, "image_evidence": True},
     "tables": {"table_headings": True, "passage_labels": True, "company_search": 40},
 }
@@ -116,6 +122,8 @@ SELECTION_VARIANTS: dict[str, dict[str, Any]] = {
 MODEL = ResearchModel.LUNA_6
 PARALLEL_QUESTIONS = 3
 MAX_FAILURES = 5
+# A question that failed once is asked again before the documents are removed.
+ATTEMPTS = 2
 # One release in the archive is a scan without text.
 MAX_UNREADABLE = 3
 IMAGE_TEXT_LIMIT = timedelta(minutes=60)
@@ -125,6 +133,10 @@ PARTS_PER_PAGE = (
     .select_from(ImageEvidenceRow)
     .group_by(ImageEvidenceRow.image_text_run_id, ImageEvidenceRow.page_number)
 )
+
+
+class NotGradedError(RuntimeError):
+    """The application fell back to its selection without Luna, so the answer would not compare."""
 
 
 class LocalDenseRetriever:
@@ -203,6 +215,37 @@ def composition(arm: str, *, rehearsal: bool) -> ExitStack:
     return stack
 
 
+def record_spending(arm: str, sessions: Callable[[], Session]) -> int:
+    """Store what this project has spent so far, so that an interrupted run still counts.
+
+    An unfinished call counts with its reservation. The first call names the project.
+    """
+    cost = func.coalesce(
+        ProviderOperationRow.actual_cost_micro_usd, ProviderOperationRow.reserved_cost_micro_usd
+    )
+    with sessions() as db:
+        first, spent = db.execute(
+            select(func.min(ProviderOperationRow.started_at), func.coalesce(func.sum(cost), 0))
+        ).one()
+    if first is not None:
+        with (DATA / f"spent-{arm}.jsonl").open("a") as ledger:
+            row = {"project": first.isoformat(), "micro_usd": int(spent)}
+            ledger.write(json.dumps(row) + "\n")
+    return int(spent)
+
+
+def require_grading(sessions: Callable[[], Session], request_id: UUID) -> None:
+    """Refuse an answer whose passages Luna did not grade, before it costs anything."""
+    with sessions() as db:
+        version = db.scalar(
+            select(RetrievalRunRow.selector_config_version).where(
+                RetrievalRunRow.research_request_id == request_id
+            )
+        )
+    if version is None or "luna-pointwise" not in version:
+        raise NotGradedError
+
+
 def process(worker: bootstrap.WorkerContainer, job: ProcessingJobV1) -> ProcessingRun:
     """Repeat a job after a temporary provider failure, as the queue does."""
     for wait in (5, 30):
@@ -263,7 +306,8 @@ def import_documents(arm: str, documents: list[dict[str, str]], *, rehearsal: bo
                     document_type=DocumentCategory(each["category"]),
                     company_selection=CompanySelection(company_ids=(known[each["company"]],)),
                 )
-                with (ORIGINALS / each["file"]).open("rb") as content:
+                made = MADE / each["file"]
+                with (made if made.exists() else ORIGINALS / each["file"]).open("rb") as content:
                     captured = capture.capture_pdf(context, metadata, content)
                 job = ProcessingJobV1.create(
                     workspace_id=context.workspace_id, processing_run_id=captured.processing_run_id
@@ -276,7 +320,8 @@ def import_documents(arm: str, documents: list[dict[str, str]], *, rehearsal: bo
                     unreadable += 1
                 if unreadable > MAX_UNREADABLE:
                     raise SystemExit(f"{arm}: too many PDFs could not be imported")
-                if number % 20 == 0:
+                if number % 20 == 0 or number == len(documents):
+                    record_spending(arm, sessions)
                     print(f"{arm}: {number} of {len(documents)} PDFs", flush=True)
             images = read_images(worker, context) if arm == "new" else {}
         finally:
@@ -372,23 +417,26 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
     """Answer every question that has no stored answer yet."""
     documents = json.loads((DATA / f"import-{arm}.json").read_text())["documents"]
     results = DATA / f"{'rehearsal' if rehearsal else 'answers'}-{arm}.jsonl"
-    done = set(finished(results))
-    waiting = [each for each in questions if each["id"] not in done]
     lock = Lock()
-    failures = 0
+    failures = spent = 0
     options = ApiCompositionOptions(**ANSWER_OPTIONS[arm])
+    settings = load_api_settings(env_file=None)
+    # The application counts by month. This limit also holds if the month ends during a run.
+    budget = settings.provider_monthly_budget_micro_usd or 0
     with composition(arm, rehearsal=rehearsal):
-        api = bootstrap.build_api_container(load_api_settings(env_file=None), options=options)
+        api = bootstrap.build_api_container(settings, options=options)
     try:
         context = api.identity_context_provider.resolve()
 
         def ask(question: dict[str, str]) -> None:
-            nonlocal failures
-            if failures >= MAX_FAILURES:
+            nonlocal failures, spent
+            if failures >= MAX_FAILURES or (spent >= budget and not rehearsal):
                 return
             row: dict[str, Any] = {"id": question["id"], "context": []}
 
             def keep(prepared: AnswerGenerationInput) -> None:
+                if not rehearsal:
+                    require_grading(api.session_factory, prepared.research_request_id)
                 row["context"] = [
                     {
                         "file": documents.get(str(source.document_id)),
@@ -442,14 +490,18 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
                 failures = failures + 1 if row["state"] == "FAILED" else 0
                 with results.open("a", encoding="utf-8") as journal:
                     journal.write(json.dumps(row, ensure_ascii=False) + "\n")
+                spent = record_spending(arm, api.session_factory)
                 read = image_sources(row)
                 print(
                     f"{arm}: {row['id']} {row['state']} {row['seconds']} s, {read} from images",
                     flush=True,
                 )
 
-        with ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool:
-            list(pool.map(ask, waiting))
+        for _ in range(ATTEMPTS):
+            done = set(finished(results))
+            waiting = [each for each in questions if each["id"] not in done]
+            with ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool:
+                list(pool.map(ask, waiting))
         with api.session_factory() as db:
             costs = db.execute(
                 select(
@@ -460,12 +512,14 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
             ).all()
     finally:
         api.close()
-    spent = {str(name): {"calls": calls, "micro_usd": int(cost)} for name, calls, cost in costs}
+    totals = {str(name): {"calls": calls, "micro_usd": int(cost)} for name, calls, cost in costs}
     with (DATA / f"costs-{arm}.jsonl").open("a") as ledger:
-        ledger.write(json.dumps({"rehearsal": rehearsal, "costs": spent}) + "\n")
-    print(f"{arm}: costs {spent}", flush=True)
+        ledger.write(json.dumps({"rehearsal": rehearsal, "costs": totals}) + "\n")
+    print(f"{arm}: costs {totals}", flush=True)
     if failures >= MAX_FAILURES:
         raise SystemExit(f"{arm}: stopped after {MAX_FAILURES} failures in a row")
+    if spent >= budget and not rehearsal:
+        raise SystemExit(f"{arm}: stopped at the cost limit")
     if rehearsal and arm == "new":
         require_image_sources(results)
 

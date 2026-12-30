@@ -117,26 +117,26 @@ def catalog_questions(
             if len(pool) < wanted:
                 raise ValueError(f"only {len(pool)} {kind} questions in part {part}")
             for case in pool[:wanted]:
-                key = keys[case["id"]]
-                yield {
-                    "id": f"catalog-{part}-{case['id']}",
-                    "group": "catalog" if kind == "answer" else "abstention",
-                    "question": case["question"],
-                    "files": [
-                        f"{catalog['sources'][alias]}.pdf" for alias in case["document_scope"]
-                    ],
-                    "expected": key["answer"],
-                    "facts": key["required_facts"],
-                    "errors": key["typical_errors"],
-                    "evidence": [
-                        {
-                            "file": f"{each['document']}.pdf",
-                            "page": each["page"],
-                            "markers": each["markers"],
-                        }
-                        for each in key["evidence"]
-                    ],
-                }
+                yield catalog_entry(part, catalog["sources"], case, keys[case["id"]])
+
+
+def catalog_entry(
+    part: int, sources: Mapping[str, str], case: Mapping[str, Any], key: Mapping[str, Any]
+) -> dict[str, Any]:
+    """Join a catalog question with its solution."""
+    return {
+        "id": f"catalog-{part}-{case['id']}",
+        "group": "catalog" if case["kind"] == "answer" else "abstention",
+        "question": case["question"],
+        "files": [f"{sources[alias]}.pdf" for alias in case["document_scope"]],
+        "expected": key["answer"],
+        "facts": key["required_facts"],
+        "errors": key["typical_errors"],
+        "evidence": [
+            {"file": f"{each['document']}.pdf", "page": each["page"], "markers": each["markers"]}
+            for each in key["evidence"]
+        ],
+    }
 
 
 def table_questions(test: Round, corpus: Mapping[str, Sequence[str]]) -> Iterator[dict[str, Any]]:

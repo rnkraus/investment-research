@@ -41,23 +41,25 @@ CASES = {
 }
 
 
-def financial_pdf(operations: str) -> BytesIO:
+def financial_pdf(*operations: str) -> BytesIO:
+    """Write one page for every string of drawing operations."""
     writer = PdfWriter()
-    page = writer.add_blank_page(width=612, height=792)
-    font = DictionaryObject(
-        {
-            NameObject("/Type"): NameObject("/Font"),
-            NameObject("/Subtype"): NameObject("/Type1"),
-            NameObject("/BaseFont"): NameObject("/Helvetica"),
-        }
-    )
-    page[NameObject("/Resources")] = DictionaryObject(
-        {NameObject("/Font"): DictionaryObject({NameObject("/F"): font})}
-    )
-    stream = ContentStream(None, writer)
-    stream.set_data(operations.encode("ascii"))
-    # Register an indirect stream. An inline stream is invalid and some readers skip it.
-    page.replace_contents(stream)
+    for each in operations:
+        page = writer.add_blank_page(width=612, height=792)
+        font = DictionaryObject(
+            {
+                NameObject("/Type"): NameObject("/Font"),
+                NameObject("/Subtype"): NameObject("/Type1"),
+                NameObject("/BaseFont"): NameObject("/Helvetica"),
+            }
+        )
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F"): font})}
+        )
+        stream = ContentStream(None, writer)
+        stream.set_data(each.encode("ascii"))
+        # Register an indirect stream. An inline stream is invalid and some readers skip it.
+        page.replace_contents(stream)
     pdf = BytesIO()
     writer.write(pdf)
     pdf.seek(0)
