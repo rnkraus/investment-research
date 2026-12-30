@@ -2739,7 +2739,37 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 5 --live
 ```
 
-**Result.** Not run yet.
+**Result of 2026-12-30.** Both goals are met. The run cost 0.12 USD.
+
+| Group | Right | Withheld | Wrong |
+| --- | ---: | ---: | ---: |
+| `continued`, 9 | 8 | 1 | 0 |
+| `known`, 11 | 11 | 0 | 0 |
+| Goal 1, 20 | 19 (95%) | 1 | 0 |
+| `unclear`, 3 | 3 | 0 | 0 |
+| `repeated`, 6 | 5 | 1 | 0 |
+
+All answers were read, and every one of the 57 quotes stands on the named page of the right report.
+Two values came from another table of the same report (`continued-5`, `unclear-2`). `unclear-3` gives
+the whole range.
+
+Why two values are missing:
+
+- **Shared row label and no unit, 1** (`continued-2`). The page has three rows named "Revenue", one for
+  each business unit, so the application assigns none of them. The heading on the page before names no
+  unit either. The check rejected the statement because its excerpt lacked both. Withholding is the
+  intended behavior, but the text names the business unit above each row, so this is a gap.
+- **Row not selected, 1** (`repeated-5`, `continued-20` in the fourth round). As offline, the search
+  finds another part of the right page.
+
+The five other `repeated` values were the ones expected from the offline check. In `unclear-1`
+the printed position gave the column of a row with empty cells.
+
+The difference to the fourth round (71%) is large, but the questions differ, 11 of the 20 are about
+known pages, and there is one run. All questions name the row as printed. The round says nothing about
+freely worded questions.
+
+The PDFium path stays off. Switching it on is a separate decision of the owner.
 
 ### Normal text questions
 

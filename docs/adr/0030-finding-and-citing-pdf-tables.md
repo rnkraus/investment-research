@@ -295,11 +295,13 @@ column name each with the rendered page. All 19 agree. The pairs cover 1,158 row
 least two values, and 52 rows are listed as unclear. The effect on answers is measured
 in the [third round](../../eval/visual-evidence.md#third-round).
 
-With printed positions, 74 of 82 pairs across pages are confirmed and none is refused. 65 of them have
+With printed positions, 74 of 80 pairs across pages are confirmed and none is refused. 65 of them have
 a certain unit at their head. 37 rows with an empty cell get their columns, and 35 rows stay unclear.
 The assignment now rests on the application. If it is wrong, the check will hardly notice, because it
 no longer judges the labels. That is why text rules and positions must both agree. All numbers come
-from the PDFs used to build the rules, and the effect on answers is not measured yet.
+from the PDFs used to build the rules. In the
+[fifth round](../../eval/visual-evidence.md#fifth-round), 19 of 20 answers were right, one was withheld
+and none was wrong.
 
 Only documents that PDFium reads again get positions. Blocks from pypdf have none and keep the text
 rules.
