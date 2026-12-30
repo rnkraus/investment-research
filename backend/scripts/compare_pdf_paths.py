@@ -48,9 +48,10 @@ TABLE_GROUPS = {"continued": 15, "own": 10}
 LEFT_OUT = "ingestion-gap"
 REHEARSED_PER_GROUP = 1
 COMPANIES = {"META": "Meta", "NVDA": "NVIDIA", "asml": "ASML"}
+GENERATION_KEY = "INVESTMENT_RESEARCH_OPENAI_GENERATION_API_KEY_SECRET_FILE"
 PROVIDER_KEYS = (
     "INVESTMENT_RESEARCH_OPENAI_QUERY_API_KEY_SECRET_FILE",
-    "INVESTMENT_RESEARCH_OPENAI_GENERATION_API_KEY_SECRET_FILE",
+    GENERATION_KEY,
     "INVESTMENT_RESEARCH_OPENAI_DOCUMENT_API_KEY_SECRET_FILE",
 )
 INDEX_KEYS = (
@@ -275,13 +276,24 @@ def write_input(folder: Path, selection: dict[str, Any]) -> None:
 
 
 def compose_environment(
-    arm: str, secrets: Mapping[str, str], keys: Path, *, rehearsal: bool
+    arm: str,
+    secrets: Mapping[str, str],
+    keys: Path,
+    *,
+    rehearsal: bool,
+    answers: bool = True,
+    budget: int = BUDGET,
 ) -> dict[str, str]:
-    """Pass the paths of the key files only. Pinecone always gets a placeholder."""
+    """Pass the paths of the key files only. Pinecone always gets a placeholder.
+
+    Without answers, the key for answers and reranking is replaced too.
+    """
     placeholder = keys / "placeholder"
     placeholder.write_text("not-a-key")
     placeholder.chmod(0o444)
     replaced = (*INDEX_KEYS, *PROVIDER_KEYS) if rehearsal else INDEX_KEYS
+    if not answers:
+        replaced = (*replaced, GENERATION_KEY)
     new = str(arm == "new").lower()
     return (
         dict(os.environ)
@@ -297,7 +309,7 @@ def compose_environment(
             "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT": new,
             "INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE": new,
             "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": "unused.pinecone.io",
-            "INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD": str(BUDGET),
+            "INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD": str(budget),
             "INVESTMENT_RESEARCH_RESEARCH_PROFILE": "m1-5-citable-units",
         }
     )
@@ -320,7 +332,9 @@ def probe_command(compose: Sequence[str], step: str, arm: str, folder: Path) -> 
     return [*command, service, "-m", "scripts.pdf_path_probe", step, arm]
 
 
-def run_arm(arm: str, folder: Path, *, rehearsal: bool) -> None:
+def run_arm(
+    arm: str, folder: Path, *, rehearsal: bool, use: str = "ask", budget: int = BUDGET
+) -> None:
     """Build, use and always remove the project of one path."""
     project = f"investment-research-path-check-{arm}-{uuid4().hex[:8]}"
     compose = ["docker", "compose", "--project-name", project]
@@ -331,7 +345,9 @@ def run_arm(arm: str, folder: Path, *, rehearsal: bool) -> None:
         disposable_compose_secret_environment(passwords) as secrets,
         TemporaryDirectory(prefix="investment-research-path-keys-") as keys,
     ):
-        environment = compose_environment(arm, secrets, Path(keys), rehearsal=rehearsal)
+        environment = compose_environment(
+            arm, secrets, Path(keys), rehearsal=rehearsal, answers=use != "find", budget=budget
+        )
 
         def run(label: str, command: Sequence[str], *, check: bool = True) -> None:
             run_command(
@@ -350,7 +366,7 @@ def run_arm(arm: str, folder: Path, *, rehearsal: bool) -> None:
             run("create the workspace", [*compose, "run", "--rm", "seed"])
             run("create the bucket", [*compose, "run", "--rm", "seaweedfs-bootstrap"])
             extra = ["--rehearsal"] if rehearsal else []
-            for step in ("import", "ask"):
+            for step in ("import", use):
                 run(step, [*probe_command(compose, step, arm, folder), *extra])
         finally:
             run(

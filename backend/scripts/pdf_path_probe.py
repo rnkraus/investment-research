@@ -1,8 +1,10 @@
 """Import PDFs and ask questions with the services of the application, for one reading path.
 
-Only compare_pdf_paths starts this script, inside a disposable Compose project. "old" is the
-application as it runs today. "new" adds PDFium, search words, headings from earlier pages, and
-text and table rows from images. The vectors stay in a local file, so no Pinecone index is used.
+compare_pdf_paths and compare_company_search start it inside a disposable Compose project.
+"old" is the application as it runs today. "new" adds PDFium, search words, headings from earlier
+pages, and text and table rows from images. "text" is "new" without the images. The vectors stay
+in a local file, so no Pinecone index is used. The step "find" only searches and never calls Luna.
+"select" lets Luna grade the passages but answers nothing.
 """
 
 import argparse
@@ -47,7 +49,9 @@ from investment_research.modules.documents.application import CaptureDocumentSer
 from investment_research.modules.documents.company_assignment import CompanySelection
 from investment_research.modules.documents.contracts import PdfCaptureInput
 from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.documents.persistence import DocumentVersionRow
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.operations.persistence import ProviderOperationRow
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
@@ -65,6 +69,7 @@ from investment_research.modules.processing.image_text_runs import (
     ImageTextJobV1,
     ImageTextRunState,
 )
+from investment_research.modules.processing.persistence import ChunkRow, StructureBlockRow
 from investment_research.modules.processing.ports import (
     DocumentParserError,
     ParserProtocolError,
@@ -75,6 +80,11 @@ from investment_research.modules.research.contracts import (
     ResearchModel,
     ResearchRetrievalInput,
 )
+from investment_research.modules.research.luna_reranking import (
+    ListwiseRanking,
+    LunaRerankingUnavailableError,
+    PointwiseGrades,
+)
 from investment_research.modules.search.contracts import (
     M1_EMBEDDING_DIMENSIONS,
     DenseRetrievalHit,
@@ -84,7 +94,18 @@ from investment_research.settings import load_api_settings, load_worker_settings
 
 DATA = Path("/evaluation-data")
 ORIGINALS = Path("/originals")
-ARMS = {"old": M1_PROCESSING_PROFILE, "new": PDF_SEARCH_CONTEXT_PROFILE}
+ARMS = {
+    "old": M1_PROCESSING_PROFILE,
+    "new": PDF_SEARCH_CONTEXT_PROFILE,
+    "text": PDF_SEARCH_CONTEXT_PROFILE,
+}
+# Additional candidates per lane from the companies in the question. 0 is the search of today.
+COMPANY_CANDIDATES = (0, 20, 40)
+SELECTION_VARIANTS: dict[str, dict[str, Any]] = {
+    "today": {},
+    "companies": {"company_search": 40},
+    "companies and labels": {"company_search": 40, "passage_labels": True},
+}
 MODEL = ResearchModel.LUNA_6
 PARALLEL_QUESTIONS = 3
 MAX_FAILURES = 5
@@ -213,8 +234,12 @@ def import_documents(arm: str, documents: list[dict[str, str]], *, rehearsal: bo
                 read_unit_of_work_factory=create_company_read_unit_of_work_factory(sessions),
             )
             known = {
-                name: companies.create(context, CreateCompanyCommand(name=name)).company_id
-                for name in sorted({each["company"] for each in documents})
+                name: companies.create(
+                    context, CreateCompanyCommand(name=name, ticker=ticker)
+                ).company_id
+                for name, ticker in {
+                    each["company"]: each.get("ticker") for each in documents
+                }.items()
             }
             capture = CaptureDocumentService(
                 object_storage=worker.object_storage,
@@ -438,9 +463,156 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
         require_image_sources(results)
 
 
+def find_pages(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) -> None:
+    """Store which pages the search offers to the reranking, for each size of company search."""
+    documents = json.loads((DATA / f"import-{arm}.json").read_text())["documents"]
+    results = DATA / f"found-{arm}.jsonl"
+    results.unlink(missing_ok=True)
+    for limit in COMPANY_CANDIDATES:
+        with composition(arm, rehearsal=rehearsal):
+            api = bootstrap.build_api_container(
+                load_api_settings(env_file=None),
+                options=ApiCompositionOptions(company_search=limit),
+            )
+        try:
+            context = api.identity_context_provider.resolve()
+            for number, question in enumerate(questions, start=1):
+                started = monotonic()
+                # A rehearsal request asks for no reranking, which holds for this step too.
+                request = command(question["question"], rehearsal=True)
+                found = api.retrieve_research_service.retrieve(context, request)
+                seconds = round(monotonic() - started, 2)
+                ranks = {
+                    each.chunk_id: each.fused_rank
+                    for each in found.candidates
+                    if each.fused_rank is not None
+                }
+                with api.session_factory() as db:
+                    chunks = db.execute(
+                        select(
+                            ChunkRow.id,
+                            DocumentVersionRow.document_id,
+                            StructureBlockRow.page_number,
+                            func.octet_length(ChunkRow.text),
+                        )
+                        .join(
+                            StructureBlockRow, StructureBlockRow.id == ChunkRow.structure_block_id
+                        )
+                        .join(
+                            DocumentVersionRow,
+                            DocumentVersionRow.id == ChunkRow.document_version_id,
+                        )
+                        .where(ChunkRow.id.in_(ranks))
+                    ).all()
+                row = {
+                    "id": question["id"],
+                    "limit": limit,
+                    "companies": "company-search" in found.retrieval_run.selector_config_version,
+                    "seconds": seconds,
+                    "found": sorted(
+                        (ranks[chunk], documents.get(str(document)), page, size)
+                        for chunk, document, page, size in chunks
+                    ),
+                }
+                with results.open("a", encoding="utf-8") as journal:
+                    journal.write(json.dumps(row, ensure_ascii=False) + "\n")
+                if number % 50 == 0:
+                    print(f"{arm}: +{limit}, {number} of {len(questions)} questions", flush=True)
+        finally:
+            api.close()
+
+
+class RehearsalGrader:
+    """Stand in for Luna. Fail if the passages do or do not carry labels as expected."""
+
+    def __init__(self, *_: object) -> None:
+        self.usage = ProviderUsage(input_units=0, output_units=0)
+
+    def __call__(self, *_: object) -> ListwiseRanking:
+        raise LunaRerankingUnavailableError("not part of this step")
+
+    def grade(self, payload: str, count: int) -> PointwiseGrades:
+        passages = json.loads(payload)["passages"]
+        if any("report" in each for each in passages):
+            raise RuntimeError("unexpected labels")
+        return PointwiseGrades((1,) * count, self.usage)
+
+    def grade_labeled(self, payload: str, count: int) -> PointwiseGrades:
+        passages = json.loads(payload)["passages"]
+        if not all(each.get("report") for each in passages):
+            raise RuntimeError("a passage has no report title")
+        return PointwiseGrades((1,) * count, self.usage)
+
+
+def select_pages(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) -> None:
+    """Let Luna grade the passages and store the pages it selects. It answers nothing."""
+    documents = json.loads((DATA / f"import-{arm}.json").read_text())["documents"]
+    results = DATA / f"selected-{arm}.jsonl"
+    rows = (
+        [json.loads(line) for line in results.read_text().splitlines()] if results.exists() else []
+    )
+    done = {(row["variant"], row["id"]) for row in rows if row["state"] == "SELECTED"}
+    lock = Lock()
+    failures = 0
+    for variant, choices in SELECTION_VARIANTS.items():
+        waiting = [each for each in questions if (variant, each["id"]) not in done]
+        if not waiting:
+            continue
+        with ExitStack() as stack:
+            stack.enter_context(composition(arm, rehearsal=rehearsal))
+            if rehearsal:
+                stack.enter_context(patch.object(bootstrap, "OpenAILunaReranker", RehearsalGrader))
+            api = bootstrap.build_api_container(
+                load_api_settings(env_file=None), options=ApiCompositionOptions(**choices)
+            )
+        try:
+            context = api.identity_context_provider.resolve()
+
+            def ask(
+                question: dict[str, str],
+                variant: str = variant,
+                api: bootstrap.ApiContainer = api,
+                context: WorkspaceContext = context,
+            ) -> None:
+                nonlocal failures
+                if failures >= MAX_FAILURES:
+                    return
+                row: dict[str, Any] = {"variant": variant, "id": question["id"]}
+                started = monotonic()
+                try:
+                    found = api.retrieve_research_service.retrieve(
+                        context, command(question["question"], rehearsal=False)
+                    )
+                    # Without a grading the application keeps its standard selection.
+                    graded = "luna-pointwise" in found.retrieval_run.selector_config_version
+                    row["state"] = "SELECTED" if graded else "FALLBACK"
+                    row["pages"] = [
+                        (documents.get(str(source.document_id)), source.page_number)
+                        for source in found.sources
+                    ]
+                except Exception as error:
+                    # Provider messages can hold request content, so only the type is kept.
+                    row |= {"state": "FAILED", "error": type(error).__name__}
+                row["seconds"] = round(monotonic() - started, 1)
+                with lock:
+                    failures = 0 if row["state"] == "SELECTED" else failures + 1
+                    with results.open("a", encoding="utf-8") as journal:
+                        journal.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+            with ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool:
+                list(pool.map(ask, waiting))
+            with api.session_factory() as db:
+                spent = db.scalar(select(func.sum(ProviderOperationRow.actual_cost_micro_usd)))
+            print(f"{arm}: {variant} is done, {spent or 0} micro-USD so far", flush=True)
+        finally:
+            api.close()
+        if failures >= MAX_FAILURES:
+            raise SystemExit(f"{arm}: stopped after {MAX_FAILURES} failures in a row")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("import", "ask"))
+    parser.add_argument("step", choices=("import", "ask", "find", "select"))
     parser.add_argument("arm", choices=tuple(ARMS))
     parser.add_argument("--rehearsal", action="store_true", help="no provider call")
     arguments = parser.parse_args()
@@ -448,8 +620,12 @@ def main() -> None:
     work = json.loads((DATA / "input.json").read_text())
     if arguments.step == "import":
         import_documents(arguments.arm, work["documents"], rehearsal=arguments.rehearsal)
-    else:
+    elif arguments.step == "ask":
         ask_questions(arguments.arm, work["questions"], rehearsal=arguments.rehearsal)
+    elif arguments.step == "select":
+        select_pages(arguments.arm, work["questions"], rehearsal=arguments.rehearsal)
+    else:
+        find_pages(arguments.arm, work["questions"], rehearsal=arguments.rehearsal)
 
 
 if __name__ == "__main__":
