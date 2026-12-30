@@ -341,6 +341,8 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     transcript_contexts: tuple[TranscriptSourceContext, ...] = ()
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     table_pair: PdfTablePair | None = Field(default=None, repr=False)
+    # The place of a PDF passage in its document. It is only read together with table pairs.
+    block_ordinal: int | None = Field(default=None, ge=0)
     document_id: UUID
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
@@ -514,10 +516,12 @@ class ContinuedTableContext(ImmutableEvidenceContract):
     lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
     columns: tuple[str, ...] = Field(min_length=1, repr=False)
     unclear_rows: tuple[str, ...] = Field(default=(), repr=False)
+    assigned_values: tuple[str, ...] = Field(default=(), repr=False)
 
     @property
     def character_count(self) -> int:
-        return sum(map(len, (self.lines_between, *self.columns, *self.unclear_rows)))
+        texts = (self.lines_between, *self.columns, *self.unclear_rows, *self.assigned_values)
+        return sum(map(len, texts))
 
 
 class PrecedingQuoteContext(ImmutableEvidenceContract):
@@ -545,6 +549,8 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     preceding_quote: PrecedingQuoteContext | None = Field(
         default=None, repr=False, exclude_if=lambda context: context is None
     )
+    # Positions of cited quotes with column labels that stand below the rows of this quote.
+    labels_below: tuple[int, ...] = Field(default=(), exclude_if=lambda positions: not positions)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -663,6 +669,15 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
             for item in self.evidence
         ):
             raise ValueError("a continued table requires its column labels among the citations")
+        for position, item in enumerate(self.evidence):
+            if any(
+                not 0 <= below < len(self.evidence)
+                or below == position
+                or self.evidence[below].reference.document_version_id
+                != item.reference.document_version_id
+                for below in item.labels_below
+            ):
+                raise ValueError("labels below a row must be cited from the same original version")
         for item in self.evidence:
             if (near := item.preceding_quote) is None:
                 continue

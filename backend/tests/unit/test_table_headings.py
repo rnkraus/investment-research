@@ -1,5 +1,6 @@
 """Check which earlier passages complete a selection and what they may displace."""
 
+from functools import partial
 from uuid import UUID
 
 import pytest
@@ -25,10 +26,9 @@ from investment_research.modules.search.page_context import (
     STRUCTURED_CONTEXT_LIMIT,
 )
 from investment_research.modules.search.table_headings import (
-    TABLE_HEADING_LIMIT,
-    EarlierPdfChunk,
-    add_table_headings,
-    added_headings,
+    TABLE_PART_LIMIT,
+    NearbyPdfChunk,
+    complete_tables,
 )
 
 HEADING = "Three Months Ended June 30,\n2031 2030\nGross sales 910 820"
@@ -60,9 +60,9 @@ def candidate(
 
 def earlier(
     row: SelectedRetrievalCandidate, distance: int = 1, *, index: int, text: str = HEADING
-) -> EarlierPdfChunk:
+) -> NearbyPdfChunk:
     hit = candidate(index, text, page=(row.page_number or 1) - 1)
-    return EarlierPdfChunk(
+    return NearbyPdfChunk(
         anchor_id=row.chunk_id,
         distance=distance,
         hit=LexicalSearchHit(**hit.model_dump(exclude={"origin", "rank", "selection_rank"})),
@@ -71,19 +71,21 @@ def earlier(
 
 def complete(
     selected: tuple[SelectedRetrievalCandidate, ...],
-    chunks: tuple[EarlierPdfChunk, ...],
+    chunks: tuple[NearbyPdfChunk, ...],
     *,
     chunk_limit: int = 8,
     character_limit: int = 24_000,
     may_replace: bool = True,
 ) -> tuple[SelectedRetrievalCandidate, ...]:
-    return add_table_headings(
+    return complete_tables(
+        "",
         selected,
         chunks,
+        (),
         chunk_limit=chunk_limit,
         character_limit=character_limit,
         may_replace=may_replace,
-    )
+    ).candidates
 
 
 def numbers(selected: tuple[SelectedRetrievalCandidate, ...]) -> list[int]:
@@ -135,7 +137,7 @@ def test_at_most_two_headings_are_added_and_pairs_stay_complete() -> None:
     rows = tuple(candidate(index, ROWS) for index in range(1, 5))
     chunks = tuple(earlier(row, index=50 + row.chunk_id.int) for row in rows)
 
-    assert TABLE_HEADING_LIMIT == 2
+    assert TABLE_PART_LIMIT == 2
     assert numbers(complete(rows, chunks)) == [51, 1, 52, 2, 3, 4]
     # The second heading would only fit without the row it belongs to or without the first pair.
     assert numbers(complete(rows[:2], chunks[:2], chunk_limit=3)) == [51, 1, 2]
@@ -179,14 +181,14 @@ def test_an_uncertain_heading_is_not_added(change: str) -> None:
         chunk = earlier(row, 2, index=50)
     elif change == "version":
         hit = chunk.hit.model_copy(update={"document_version_id": UUID(int=201)})
-        chunk = EarlierPdfChunk(row.chunk_id, 1, hit)
+        chunk = NearbyPdfChunk(row.chunk_id, 1, hit)
     elif change == "locator":
         hit = chunk.hit.model_copy(
             update={"source_locator_kind": SourceLocatorKind.TEXT_PASSAGE, "page_number": None}
         )
-        chunk = EarlierPdfChunk(row.chunk_id, 1, hit)
+        chunk = NearbyPdfChunk(row.chunk_id, 1, hit)
     elif change == "row":
-        chunk = EarlierPdfChunk(UUID(int=99), 1, chunk.hit)
+        chunk = NearbyPdfChunk(UUID(int=99), 1, chunk.hit)
     elif change == "no-heading":
         chunk = earlier(row, index=50, text=PROSE)
     else:
@@ -213,6 +215,10 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
         "selector-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v1",
         "selector-v1:pdf-table-heading-v1:pdf-report-v1",
+        "selector-v1:pdf-table-heading-v2",
+        "selector-v1:pdf-table-heading-v2:pdf-report-v1",
+        "selector-v1:pdf-table-heading-v2:pdf-image-evidence-v1",
+        "selector-v1:pdf-table-heading-v2:pdf-image-evidence-v1:pdf-report-v1",
         "selector-v1:pdf-image-evidence-v1",
         "selector-v1:pdf-image-evidence-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1",
@@ -236,7 +242,127 @@ def test_every_selector_fits_the_column_of_the_retrieval_run() -> None:
 def test_an_added_heading_is_named_with_its_table() -> None:
     row = candidate(2, ROWS)
     before = (candidate(1), row, candidate(3))
-    after = complete(before, (earlier(row, index=50),))
-    assert [item.chunk_id.int for item in after] == [1, 50, 2, 3]
-    assert added_headings(before, after) == {UUID(int=50), UUID(int=2)}
-    assert added_headings(before, before) == frozenset()
+    complete_all = partial(
+        complete_tables, "", before, chunk_limit=8, character_limit=24_000, may_replace=True
+    )
+
+    after = complete_all((earlier(row, index=50),), ())
+    assert numbers(after.candidates) == [1, 50, 2, 3]
+    assert after.parts == {UUID(int=50), UUID(int=2)}
+    assert complete_all((), ()) == (before, frozenset())
+
+
+QUESTION = "What were net other items in the quarter ended June 30, 2031?"
+
+
+def later(
+    heading: SelectedRetrievalCandidate, distance: int = 1, *, index: int, text: str = ROWS
+) -> NearbyPdfChunk:
+    hit = candidate(index, text, page=(heading.page_number or 0) + 1)
+    return NearbyPdfChunk(
+        anchor_id=heading.chunk_id,
+        distance=distance,
+        hit=LexicalSearchHit(**hit.model_dump(exclude={"origin", "rank", "selection_rank"})),
+    )
+
+
+def continue_tables(
+    selected: tuple[SelectedRetrievalCandidate, ...],
+    chunks: tuple[NearbyPdfChunk, ...],
+    *,
+    question: str = QUESTION,
+    headings: tuple[NearbyPdfChunk, ...] = (),
+    chunk_limit: int = 8,
+    may_replace: bool = True,
+) -> list[int]:
+    result = complete_tables(
+        question,
+        selected,
+        headings,
+        chunks,
+        chunk_limit=chunk_limit,
+        character_limit=24_000,
+        may_replace=may_replace,
+    )
+    return numbers(result.candidates)
+
+
+def test_the_row_a_question_names_follows_its_labels_and_displaces_the_last_chunk() -> None:
+    heading = candidate(2, HEADING)
+    selected = (candidate(1), heading, *(candidate(index) for index in range(3, 9)))
+    chunks = (later(heading, 1, index=50, text=PROSE), later(heading, 2, index=51))
+
+    assert continue_tables(selected, chunks) == [1, 2, 51, 3, 4, 5, 6, 7]
+    # Without free space, pinned documents and better chunks stay.
+    assert continue_tables(selected, chunks, may_replace=False) == list(range(1, 9))
+    assert continue_tables(selected[:2], chunks, chunk_limit=2) == [1, 2]
+
+
+@pytest.mark.parametrize(
+    ("question", "text"),
+    [
+        pytest.param("What was the operating margin?", ROWS, id="other-question"),
+        pytest.param("What was the total?", "Total 77 78", id="generic-label"),
+        pytest.param(QUESTION, "Net other items (12) 35 7", id="other-columns"),
+        pytest.param(QUESTION, f"September 30, 2031\n{ROWS}", id="own-heading"),
+    ],
+)
+def test_rows_are_not_added_without_a_clear_match(question: str, text: str) -> None:
+    heading = candidate(1, HEADING)
+
+    assert continue_tables(
+        (heading,), (later(heading, index=50, text=text),), question=question
+    ) == [1]
+
+
+def test_a_missing_chunk_or_a_table_in_between_ends_the_search() -> None:
+    heading = candidate(1, HEADING)
+    rows = later(heading, 2, index=51)
+
+    assert continue_tables((heading,), (rows,)) == [1]
+    between = later(heading, 1, index=50, text=HEADING.replace("June", "September"))
+    assert continue_tables((heading,), (between, rows)) == [1]
+
+
+def test_the_longest_named_label_decides_between_continued_rows() -> None:
+    heading = candidate(1, HEADING)
+    question = "What was the operating income of the cloud unit?"
+    chunks = (
+        later(heading, 1, index=50, text="Income 5 6"),
+        later(heading, 2, index=51, text="Operating income 7 8"),
+    )
+
+    assert continue_tables((heading,), chunks, question=question) == [1, 51]
+    selected = (heading, candidate(51, "Operating income 7 8", page=6))
+    assert continue_tables(selected, chunks, question=question) == [1, 51]
+
+
+def test_a_better_row_below_the_labels_needs_no_continuation_but_an_equal_one_does() -> None:
+    rows = "Items 3 4"
+    better = candidate(1, f"{HEADING}\nNet other items 1 2")
+    assert continue_tables((better,), (later(better, index=50, text=rows),)) == [1]
+    # Both rows are called the same, so only reading both tells which one is meant.
+    equal = candidate(1, f"{HEADING}\nItems 1 2")
+    assert continue_tables((equal,), (later(equal, index=50, text=rows),)) == [1, 50]
+
+
+def test_named_rows_come_before_missing_headings_and_share_their_limit() -> None:
+    headings = tuple(candidate(index, HEADING) for index in (2, 3))
+    row = candidate(1, ROWS)
+    selected = (row, *headings)
+    chunks = tuple(later(item, index=50 + item.chunk_id.int) for item in headings)
+
+    assert continue_tables(selected, chunks[:1], headings=(earlier(row, index=60),)) == [
+        60,
+        1,
+        2,
+        52,
+        3,
+    ]
+    assert continue_tables(selected, chunks, headings=(earlier(row, index=60),)) == [
+        1,
+        2,
+        52,
+        3,
+        53,
+    ]

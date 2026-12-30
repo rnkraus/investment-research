@@ -251,10 +251,11 @@ def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
         heading = reader.get_source(source.context, retrieval.run.id, retrieval.candidates[0].id)
         row = reader.get_source(*target)
 
-    assert plain is not None and plain.table_pair is None
+    assert plain is not None and plain.table_pair is None and plain.block_ordinal is None
     assert heading is not None and heading.table_pair is None
     assert row is not None and row.table_pair is not None
     assert row.table_pair.heading_block_id == blocks[0].id
+    assert (heading.block_ordinal, row.block_ordinal) == (blocks[0].ordinal, blocks[1].ordinal)
     assert texts[0][row.table_pair.label_start : row.table_pair.label_end] == labels
     assert row.table_pair.rows_end == len(texts[1])
     assert row.table_pair.columns == (

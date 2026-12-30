@@ -354,6 +354,7 @@ TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"
 TABLE_COLUMNS = ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
 TABLE_HEADING = f"Statements of Operations\n{TABLE_LABELS}\nGross sales 910 820"
 TABLE_ROW = "Net other items (12) 35"
+ASSIGNED_ROW = f"Net other items | {TABLE_COLUMNS[0]}: (12) | {TABLE_COLUMNS[1]}: 35"
 SHORT_ROW = "Interest income 7"
 TABLE_ROWS = f"Page 5\nOther income:\n{TABLE_ROW}\n{SHORT_ROW}\nShares outstanding\nClass A 41 39"
 
@@ -446,6 +447,7 @@ def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple
         label_structure_block_id=cited[0].reference.structure_block_id,
         lines_between="Halden Works Inc.\nPage 5\nOther income:",
         columns=TABLE_COLUMNS,
+        assigned_values=(ASSIGNED_ROW,),
     )
     assert tuple(item.reference for item in request.evidence) == pair[0]
     assert all(item.continued_table is None for item in cited)
@@ -482,7 +484,66 @@ def test_a_quote_names_its_rows_whose_columns_are_unclear() -> None:
     assert request is not None
     table = request.evidence[0].continued_table
     assert table is not None and table.unclear_rows == (SHORT_ROW,)
-    assert table.character_count == sum(map(len, (table.lines_between, *TABLE_COLUMNS, SHORT_ROW)))
+    assert table.character_count == sum(
+        map(len, (table.lines_between, *TABLE_COLUMNS, SHORT_ROW, ASSIGNED_ROW))
+    )
+
+
+@pytest.mark.parametrize(
+    ("row_place", "label_place", "marked"),
+    [(3, 4, True), (4, 3, False), (3, None, False), (None, 4, False)],
+)
+def test_a_row_names_cited_labels_that_stand_below_it(
+    row_place: int | None, label_place: int | None, marked: bool
+) -> None:
+    references, sources = make_table_pair()
+    places = dict(zip(sources, (row_place, label_place), strict=True))
+    placed: dict[UUID, CanonicalEvidenceSource | None] = {
+        key: source.model_copy(update={"block_ordinal": places[key]})
+        for key, source in sources.items()
+        if source is not None
+    }
+    request = prepare_table_pair((references, placed))
+
+    assert request is not None
+    row, labels = request.evidence
+    assert row.labels_below == ((1,) if marked else ())
+    assert ("labels_below" in row.model_dump(mode="json")) is marked
+    assert labels.labels_below == ()
+
+
+@pytest.mark.parametrize(("quote", "marked"), [("June 30, 2031", True), ("Notes follow", False)])
+def test_labels_below_a_row_are_found_in_the_same_passage(quote: str, marked: bool) -> None:
+    text = f"{TABLE_ROW}\nNotes follow\nJune 30, 2031"
+    kind = SourceLocatorKind.PDF_PAGE
+    source, row = make_document_source_and_reference(kind=kind, quote=text)
+    source = source.model_copy(update={"block_ordinal": 3})
+    cited = [
+        make_source_and_reference(text, kind=kind, quote=each)[1] for each in (TABLE_ROW, quote)
+    ]
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement=STATEMENT,
+        references=cited,
+        sources={row.retrieval_candidate_id: source},
+    )
+
+    assert request is not None
+    assert [item.labels_below for item in request.evidence] == [(1,) if marked else (), ()]
+
+
+@pytest.mark.parametrize("position", [-1, 0, 2])
+def test_labels_below_need_another_cited_quote(position: int) -> None:
+    request = prepare_table_pair(make_table_pair())
+    assert request is not None
+    row, labels = request.evidence
+
+    with pytest.raises(ValidationError, match="labels below a row"):
+        ContextualStatementSupportInput(
+            statement=STATEMENT,
+            evidence=(row.model_copy(update={"labels_below": (position,)}), labels),
+        )
 
 
 def test_labels_from_another_processing_run_do_not_mark_a_row() -> None:

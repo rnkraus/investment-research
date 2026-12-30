@@ -199,13 +199,25 @@ Accept the labels only if all of this is clear:
 - their number and order fit the values of the quoted row;
 - the names in columns agree with the labels. The application put them together from the labels,
   from left to right. They prove nothing themselves;
-- the statement uses the value at the place of its period in columns, and no value of a row in
-  unclear_rows. Such a row has more or fewer values than the table has columns;
+- the statement uses the value of its period, and no value of a row in unclear_rows. Such a row
+  has more or fewer values than the table has columns;
 - the row fits the table that the labels belong to;
 - neither lines_between nor the quote starts another table or gives other labels above the row.
 Section titles inside one table and repeated page headers or footers may stand in between.
+assigned_values lists quoted rows that share a number with the statement. The application paired
+each value with its column by counting, so do not count again: compare the statement with the pair.
+Check that the row and its values stand in exact_text. assigned_values is no evidence itself.
 If any of this is unclear, return false. The labels supply no unit or scale for the row. The
 rules for units stay unchanged.
+"""
+
+# Added only if a statement cites a row and column labels below it. It is part of the table pairs.
+_LABELS_BELOW_SUPPORT_CRITERIA = """\
+labels_below lists the zero-based positions of quotes in the same evidence list that stand below
+the rows of this quote in the original document. The application read this from their positions.
+Column labels apply only to rows below them. So the labels in those quotes never apply to these
+rows, even on the same page. If a value of these rows has no other cited labels for its period or
+column, return false.
 """
 
 # Added only if a statement cites a row that was read from an image. The configuration names it
@@ -258,10 +270,12 @@ def _document_attribution_instructions(
     evidence = tuple(item for request in requests for item in request.evidence)
     has_pair = any(item.continued_table is not None for item in evidence)
     has_image = any(map(_is_from_image, evidence))
+    has_labels_below = any(item.labels_below for item in evidence)
     has_near_quotes = any(item.preceding_quote is not None for item in evidence)
     return (
         _DOCUMENT_ATTRIBUTION_SUPPORT_CRITERIA
         + ("\n" + _TABLE_PAIR_SUPPORT_CRITERIA if has_pair else "")
+        + ("\n" + _LABELS_BELOW_SUPPORT_CRITERIA if has_labels_below else "")
         + ("\n" + _IMAGE_ROW_SUPPORT_CRITERIA if has_image else "")
         + ("\n" + _PRECEDING_QUOTE_SUPPORT_CRITERIA if has_near_quotes else "")
         + _OBSERVATION_SUPPORT_CRITERIA
@@ -733,6 +747,7 @@ class OpenAIStatementSupportEvaluator:
                             if item.continued_table is not None
                             else {}
                         ),
+                        **({"labels_below": item.labels_below} if item.labels_below else {}),
                         **(
                             {"preceding_quote": item.preceding_quote.model_dump(mode="json")}
                             if item.preceding_quote is not None

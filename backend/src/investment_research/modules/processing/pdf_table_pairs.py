@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .pdf_table_columns import is_label_part, is_sentence, name_columns, names_period
 from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns, is_table_row
 
-TABLE_PAIR_VERSION = "table-pairs-v2"
+TABLE_PAIR_VERSION = "table-pairs-v3"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96
@@ -117,7 +117,7 @@ def _next_label_part(lines: _Lines, start: int) -> int | None:
 def _last_labels(lines: _Lines, period: int) -> tuple[int, int] | None:
     """Return the range of the labels around the last period of a chunk.
 
-    They end at the first row, or at the end of the labels if the rows start in a later chunk.
+    Titles between the labels and the first row, such as "Assets", are no part of it.
     """
     if is_sentence(lines.texts[period]):
         return None
@@ -130,10 +130,27 @@ def _last_labels(lines: _Lines, period: int) -> tuple[int, int] | None:
     end = period + 1
     while part := _next_label_part(lines, end):
         end = part + 1
-    if True not in lines.rows[end:]:
-        return start, end
-    row = lines.rows.index(True, end)
-    return (start, row) if row - end <= _TITLE_LINES else None
+    if True in lines.rows[end:] and lines.rows.index(True, end) - end > _TITLE_LINES:
+        return None
+    return start, end
+
+
+def ends_with_open_table(text: str) -> bool:
+    """Return whether a chunk holds column labels that later rows without labels could use."""
+    lines = _read(text)
+    periods = _periods(lines)
+    return bool(periods) and _last_labels(lines, periods[-1]) is not None
+
+
+def closes_table(text: str) -> bool:
+    """Return whether a chunk names a period, so that later rows cannot use labels before it."""
+    return bool(_periods(_read(text)))
+
+
+def names_columns(text: str) -> bool:
+    """Return whether a text has a line with a period that is no row and no sentence."""
+    lines = _read(text)
+    return any(not is_sentence(lines.texts[index]) for index in _periods(lines))
 
 
 def match_table(earlier: Sequence[tuple[int, str]], page: int, text: str) -> TableMatch | None:

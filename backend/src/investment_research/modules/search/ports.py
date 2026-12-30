@@ -25,7 +25,7 @@ from investment_research.modules.search.contracts import (
 from investment_research.modules.search.domain import FocusVersion, RetrievalCandidate, RetrievalRun
 from investment_research.modules.search.page_context import PdfNeighbor
 from investment_research.modules.search.quarter_context import QuarterPassage, QuarterReport
-from investment_research.modules.search.table_headings import EarlierPdfChunk
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import TextNeighbor
 
 
@@ -114,8 +114,17 @@ class LexicalSearch(Protocol):
         query: LexicalSearchQuery,
         index: DenseQualificationRequest,
         anchors: Sequence[UUID],
-    ) -> Sequence[EarlierPdfChunk]:
+    ) -> Sequence[NearbyPdfChunk]:
         """Read the eligible chunks before each anchor that could hold its table heading."""
+
+    def later_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> Sequence[NearbyPdfChunk]:
+        """Read the eligible chunks after each anchor that could continue its table."""
 
     def image_evidence(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest

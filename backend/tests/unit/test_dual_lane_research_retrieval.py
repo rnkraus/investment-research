@@ -112,7 +112,7 @@ from investment_research.modules.search.reranking_contracts import (
     BGE_RERANK_MODEL,
     RrfRerankingProfile,
 )
-from investment_research.modules.search.table_headings import EarlierPdfChunk
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_SELECTOR_VERSION,
     TextNeighbor,
@@ -158,6 +158,7 @@ class RecordingUnitOfWork:
         self.lexical_search_mock.search.return_value = lexical_hits
         self.lexical_search_mock.pdf_neighbors.return_value = ()
         self.lexical_search_mock.earlier_pdf_chunks.return_value = ()
+        self.lexical_search_mock.later_pdf_chunks.return_value = ()
         self.lexical_search_mock.image_evidence.return_value = ()
         self.dense_qualifier_mock.qualify.return_value = dense_hits
         self.events = events if events is not None else []
@@ -2162,7 +2163,7 @@ def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool
     )
     uow = RecordingUnitOfWork(lexical_hits=(first, row))
     uow.lexical_search_mock.earlier_pdf_chunks.return_value = (
-        EarlierPdfChunk(row.chunk_id, 1, heading),
+        NearbyPdfChunk(row.chunk_id, 1, heading),
     )
     embedding, dense = make_provider_mocks()
     provider = Mock(
@@ -2199,7 +2200,7 @@ def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool
             [row.chunk_id, first.chunk_id] if rerank else [first.chunk_id, row.chunk_id]
         )
         return
-    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v1"
+    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v2"
     # Only the chunk with a table row is looked up, after the reranking.
     read.assert_called_once()
     assert read.call_args.args[3] == (row.chunk_id,)
@@ -2210,6 +2211,42 @@ def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool
         added = next(item for item in result.candidates if item.chunk_id == heading.chunk_id)
         assert added.origin is RetrievalOrigin.STRUCTURED
         assert added.fused_rank is None
+
+
+def test_a_selected_heading_gets_the_later_row_that_the_question_names() -> None:
+    first = make_lexical_hit()
+    heading = first.model_copy(
+        update={"page_number": 8, "text": "June 30,\n2031 2030\nGross sales 910 820"}
+    )
+    row = first.model_copy(
+        update={
+            "chunk_id": UUID(int=850),
+            "structure_block_id": UUID(int=852),
+            "page_number": 9,
+            "text": "Net other items (12) 35",
+        }
+    )
+    uow = RecordingUnitOfWork(lexical_hits=(heading,))
+    uow.lexical_search_mock.later_pdf_chunks.return_value = (
+        NearbyPdfChunk(heading.chunk_id, 1, row),
+    )
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        table_headings=True,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What were net other items?")
+    )
+
+    assert [item.chunk_id for item in result.sources] == [heading.chunk_id, row.chunk_id]
+    assert uow.lexical_search_mock.later_pdf_chunks.call_args.args[3] == (heading.chunk_id,)
 
 
 def make_image_hit(number: int, document_id: UUID = DOCUMENT_ID) -> LexicalSearchHit:

@@ -16,9 +16,12 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.pdf_table_pairs import (
     PdfTablePair,
     TableMatch,
+    closes_table,
+    ends_with_open_table,
     has_table_row,
     lines_before_quote,
     match_table,
+    names_columns,
     unclear_rows,
 )
 from investment_research.modules.processing.persistence import StructureBlockRow
@@ -141,13 +144,14 @@ def test_labels_at_the_end_of_a_page_belong_to_the_rows_on_the_next_one(
 
 
 def test_labels_on_many_short_lines_reach_the_first_row() -> None:
-    labels = (
-        "Three Months Ended\nSales by market\n% of total\nJune\n30,\n2031\nMarch\n31,\n2031\n"
-        "Assets\nCurrent assets:"
-    )
-    match = match_table([(4, f"Balance Sheets\n{labels}\nCash 41 39")], 5, ROWS)
+    labels = "Three Months Ended\nSales by market\n% of total\nJune\n30,\n2031\nMarch\n31,\n2031\n"
+    chunk = f"Balance Sheets\n{labels}Assets\nCurrent assets:\nCash 41 39"
+    match = match_table([(4, chunk)], 5, ROWS)
 
     assert match is not None
+    # Titles below the labels need no citation, but the evidence check sees them.
+    assert label_text(chunk, match) == labels
+    assert match.lines_between == "Assets\nCurrent assets:"
     assert match.columns == (
         "Three Months Ended June 30, 2031",
         "Three Months Ended March 31, 2031",
@@ -177,6 +181,23 @@ def test_a_row_label_that_names_a_date_is_no_heading() -> None:
 )
 def test_labels_that_do_not_name_every_column_are_refused(heading: str) -> None:
     assert match_table([(4, heading)], 5, ROWS) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "is_open", "closes", "names"),
+    [
+        (HEADING, True, True, True),
+        (ROWS, False, False, False),
+        (PROSE, False, False, False),
+        ("Sales grew in the three months ended June 30, 2031.", False, True, False),
+    ],
+)
+def test_a_chunk_shows_whether_its_labels_can_reach_later_rows(
+    text: str, is_open: bool, closes: bool, names: bool
+) -> None:
+    assert ends_with_open_table(text) is is_open
+    assert closes_table(text) is closes
+    assert names_columns(text) is names
 
 
 def test_rows_with_an_empty_cell_have_unclear_columns() -> None:

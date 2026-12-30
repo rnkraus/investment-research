@@ -15,6 +15,7 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `ports.py`       | Defines parser, verified-original-provider, repository, and processing unit-of-work contracts.   |
 | `search_context.py` | Adds the report title and missing table headings as search words. No active profile uses it. |
 | `pdf_table_pairs.py` | Links PDF table rows to their column labels in an earlier chunk, or refuses if in doubt. Off by default. |
+| `pdf_table_values.py` | Pairs the values of continued PDF table rows with their columns and finds the row a question names. Off by default. |
 | `page_images.py` | Defines the contracts for finding and rendering images without readable text. Off by default. |
 | `image_reading.py` | Lists the pages with unread images and reads one page in both sizes. |
 | `image_text_runs.py` | Defines the run, its retries and the job that does one step per message. Off by default. |

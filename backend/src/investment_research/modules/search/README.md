@@ -19,7 +19,7 @@ This module owns reproducible retrieval records and ranked candidates from eligi
 | `reranking_contracts.py` | Freezes BGE input bounds, RRF-plus-rerank policy, correlation, and context invariants. |
 | `image_text.py` | Finds pages by the text in their images for the archive search. Never for answers. Off by default. |
 | `image_evidence.py` | Ranks table rows read from images and adds at most two to a selection. Off by default. |
-| `table_headings.py` | Adds the chunk with the column labels of a selected PDF table. Off by default. |
+| `table_headings.py` | Adds the chunk with the column labels or the continued rows of a selected PDF table. Off by default. |
 | `reranking.py` | Prepares deduplicated RRF inputs and applies a complete reranking response without external calls. |
 
 ## Ownership and relationships

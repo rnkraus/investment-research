@@ -630,6 +630,13 @@ class PostgresCanonicalEvidenceSourceReader:
                 if self._include_table_pairs and binding is None
                 else None
             ),
+            block_ordinal=(
+                structure_block.ordinal
+                if self._include_table_pairs
+                and binding is None
+                and structure_block.source_locator_kind is SourceLocatorKind.PDF_PAGE
+                else None
+            ),
             transcript_contexts=(
                 self._transcript_context(structure_block)
                 if is_transcript and binding is None

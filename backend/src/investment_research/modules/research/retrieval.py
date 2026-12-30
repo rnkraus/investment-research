@@ -117,7 +117,6 @@ from investment_research.modules.search.reranking_contracts import (
     RrfRerankingProfile,
     RrfRerankingSelectionResult,
 )
-from investment_research.modules.search.table_headings import added_headings
 
 type Clock = Callable[[], datetime]
 type IdentifierFactory = Callable[[], UUID]
@@ -1206,17 +1205,16 @@ class RetrieveResearchService:
                 selector_version = labeled_selector_version(selector_version)
         table_parts: frozenset[UUID] = frozenset()
         if self._context_selector.table_headings:
-            ranked = selected_candidates
-            selected_candidates = self._context_selector.add_table_headings(
+            selected_candidates, table_parts = self._context_selector.add_table_headings(
                 context,
                 lanes.query,
                 lanes.qualification_request,
+                request.search_question,
                 reader,
                 selected_candidates,
                 chunk_limit=chunk_limit,
                 character_limit=selection_profile.context_character_limit,
             )
-            table_parts = added_headings(ranked, selected_candidates)
             selector_version = table_heading_selector_version(selector_version)
         if self._context_selector.cited_images is not None:
             selected_candidates = self._context_selector.add_image_evidence(

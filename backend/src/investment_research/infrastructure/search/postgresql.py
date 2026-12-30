@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -106,7 +106,7 @@ from investment_research.modules.search.quarter_context import (
     QuarterReport,
 )
 from investment_research.modules.search.report_source_context import requested_citation_report
-from investment_research.modules.search.table_headings import EarlierPdfChunk
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_RADIUS, TextNeighbor
 
 type LexicalStatement = Select[
@@ -661,17 +661,41 @@ class PostgresLexicalSearch:
         query: LexicalSearchQuery,
         index: DenseQualificationRequest,
         anchors: Sequence[UUID],
-    ) -> tuple[EarlierPdfChunk, ...]:
+    ) -> tuple[NearbyPdfChunk, ...]:
         """Read the preceding chunks of the same chunk set from up to two pages before."""
+        return self._nearby_pdf_chunks(context, query, index, anchors, step=-1)
+
+    def later_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> tuple[NearbyPdfChunk, ...]:
+        """Read the following chunks of the same chunk set from up to two pages after."""
+        return self._nearby_pdf_chunks(context, query, index, anchors, step=1)
+
+    def _nearby_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+        *,
+        step: Literal[-1, 1],
+    ) -> tuple[NearbyPdfChunk, ...]:
+        """Read the chunks on one side of each anchor. A negative step reads backwards."""
         if not anchors:
             return ()
         anchor = aliased(ChunkRow)
         anchor_block = aliased(StructureBlockRow)
         # Bound the lookup by anchor and ordinal before joining the eligibility tables.
-        earlier_keys = (
+        distance_limits = sorted((step, step * TABLE_PAIR_CHUNK_LIMIT))
+        page_limits = sorted((0, step * TABLE_PAIR_PAGES))
+        nearby_keys = (
             select(
                 anchor.id.label("anchor_id"),
-                (anchor.ordinal - ChunkRow.ordinal).label("distance"),
+                func.abs(ChunkRow.ordinal - anchor.ordinal).label("distance"),
                 ChunkRow.id.label("chunk_id"),
                 anchor_block.page_number.label("page_number"),
             )
@@ -692,7 +716,7 @@ class PostgresLexicalSearch:
                     ChunkRow.workspace_id == anchor.workspace_id,
                     ChunkRow.chunk_set_id == anchor.chunk_set_id,
                     ChunkRow.ordinal.between(
-                        anchor.ordinal - TABLE_PAIR_CHUNK_LIMIT, anchor.ordinal - 1
+                        anchor.ordinal + distance_limits[0], anchor.ordinal + distance_limits[1]
                     ),
                     ChunkRow.document_version_id == anchor.document_version_id,
                     ChunkRow.processing_run_id == anchor.processing_run_id,
@@ -703,22 +727,23 @@ class PostgresLexicalSearch:
                 anchor.id.in_(anchors),
                 anchor_block.source_locator_kind == SourceLocatorKind.PDF_PAGE,
             )
-            .cte("earlier_pdf_chunk_keys")
+            .cte("nearby_pdf_chunk_keys")
             .prefix_with("MATERIALIZED")
         )
         statement = (
             self._searchable_chunks(context, query, index)
-            .join_from(ChunkRow, earlier_keys, ChunkRow.id == earlier_keys.c.chunk_id)
+            .join_from(ChunkRow, nearby_keys, ChunkRow.id == nearby_keys.c.chunk_id)
             .where(
                 StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
                 StructureBlockRow.page_number.between(
-                    earlier_keys.c.page_number - TABLE_PAIR_PAGES, earlier_keys.c.page_number
+                    nearby_keys.c.page_number + page_limits[0],
+                    nearby_keys.c.page_number + page_limits[1],
                 ),
             )
-            .add_columns(earlier_keys.c.anchor_id, earlier_keys.c.distance)
+            .add_columns(nearby_keys.c.anchor_id, nearby_keys.c.distance)
         )
         return tuple(
-            EarlierPdfChunk(
+            NearbyPdfChunk(
                 anchor_id,
                 distance,
                 _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0),

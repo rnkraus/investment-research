@@ -25,10 +25,13 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
     has_clear_row,
+    has_table_row,
     lines_before_quote,
+    names_columns,
     unclear_rows,
 )
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
+from investment_research.modules.processing.pdf_table_values import stated_rows
 
 _PARAGRAPH_SEPARATOR = re.compile(r"\n[ \t]*\n")
 _FORWARD_LOOKING_DISCLOSURE = re.compile(
@@ -151,7 +154,8 @@ def build_document_contextual_support_input(
                     and (source.image_row or has_table_number_rows(reference.exact_text))
                     else None
                 ),
-                continued_table=_continued_table(reference, source, references, sources),
+                continued_table=_continued_table(reference, source, references, sources, statement),
+                labels_below=_labels_below(reference, source, references, sources),
             )
         )
     plain = tuple(evidence)
@@ -210,6 +214,7 @@ def _continued_table(
     source: CanonicalEvidenceSource,
     references: Sequence[ValidatedEvidenceReference],
     sources: Mapping[UUID, CanonicalEvidenceSource | None],
+    statement: str,
 ) -> ContinuedTableContext | None:
     """Mark a cited row only if the same statement also cites all of its column labels."""
 
@@ -244,12 +249,44 @@ def _continued_table(
     lines = "\n".join(filter(None, (pair.lines_between, above)))
     if len(lines) > TABLE_PAIR_TEXT_LIMIT:
         return None
+    end = min(row.end_character, pair.rows_end)
     return ContinuedTableContext(
         label_structure_block_id=pair.heading_block_id,
         lines_between=lines,
         columns=pair.columns,
         unclear_rows=unclear_rows(row.exact_text, len(pair.columns)),
+        assigned_values=stated_rows(
+            source.structure_block_text[row.start_character : end],
+            pair.columns,
+            statement,
+        ),
     )
+
+
+def _labels_below(
+    row: ValidatedEvidenceReference,
+    source: CanonicalEvidenceSource,
+    references: Sequence[ValidatedEvidenceReference],
+    sources: Mapping[UUID, CanonicalEvidenceSource | None],
+) -> tuple[int, ...]:
+    """Find cited column labels that start after the rows of a quote and so never apply to them."""
+
+    if source.block_ordinal is None or not has_table_row(row.exact_text):
+        return ()
+    end = (source.block_ordinal, row.end_character)
+    found = []
+    for index, each in enumerate(references):
+        other = sources.get(each.retrieval_candidate_id)
+        if (
+            other is not None
+            and other.block_ordinal is not None
+            and other.processing_run_id == source.processing_run_id
+            and other.document_version_id == source.document_version_id
+            and (other.block_ordinal, each.start_character) >= end
+            and names_columns(each.exact_text)
+        ):
+            found.append(index)
+    return tuple(found)
 
 
 def original_attribution_prefix_range(

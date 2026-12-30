@@ -29,6 +29,7 @@ from investment_research.infrastructure.evidence.openai import (
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
+    CanonicalEvidenceSource,
     ContextualStatementSupportInput,
     OriginalSupportRange,
     StatementSupportDecision,
@@ -44,6 +45,7 @@ from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.research.contracts import ResearchModel
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
 from tests.unit.test_statement_support_context import (
+    ASSIGNED_ROW,
     SPEECH,
     TABLE_COLUMNS,
     make_document_source_and_reference,
@@ -334,12 +336,31 @@ def test_table_pair_rules_are_sent_only_for_a_marked_and_fully_cited_pair(
             "lines_between": "Halden Works Inc.\nPage 5\nOther income:",
             "columns": list(TABLE_COLUMNS),
             "unclear_rows": [],
+            "assigned_values": [ASSIGNED_ROW],
         }
         assert "continued_table" not in labels[0]
     else:
         assert "continued_table" not in row
         # Without a pair the recorded instructions stay byte for byte the same.
         assert instructions.startswith(openai_module._document_attribution_instructions(True))
+
+
+@pytest.mark.parametrize("below", [False, True])
+def test_labels_below_a_row_are_explained_only_if_they_are_cited(below: bool) -> None:
+    references, sources = make_table_pair()
+    placed: dict[UUID, CanonicalEvidenceSource | None] = {
+        key: source.model_copy(update={"block_ordinal": place if below else 9 - place})
+        for place, (key, source) in enumerate(sources.items(), 3)
+        if source is not None
+    }
+    request = prepare_table_pair((references, placed))
+    assert request is not None
+    fields = OpenAIStatementSupportEvaluator._input_fields(request)
+    row, _ = cast(list[dict[str, object]], fields["evidence"])
+    instructions = openai_module._document_attribution_instructions(True, (request,))
+
+    assert row.get("labels_below") == ((1,) if below else None)
+    assert (openai_module._LABELS_BELOW_SUPPORT_CRITERIA in instructions) is below
 
 
 def test_rules_for_rows_from_images_are_sent_only_with_such_a_row() -> None:

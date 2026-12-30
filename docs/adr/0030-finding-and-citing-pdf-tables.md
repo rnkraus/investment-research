@@ -108,6 +108,13 @@ flowchart LR
   lower-ranked chunks that belong to no pair. If the user pinned documents, a heading uses
   free space only.
 - The labels may stand on the last lines of a page, with all their rows on the next one.
+- It also works the other way round. If a selected chunk holds the labels and the question names a
+  row of a later chunk, add that chunk directly behind the labels:
+  - All words of the row label must stand in the question. Words such as "total" or "net" alone are
+    not enough. The longest label wins.
+  - The same pair rule and eligibility checks apply, up to two pages ahead.
+  - Nothing is added if the labels stand above a better matching row in their own chunk.
+  - These chunks come first and share the limit of two additions with the headings.
 - Mark both sources as a pair in the model input. The application computes the mark from the
   original blocks. The model cannot create it.
 
@@ -134,6 +141,12 @@ flowchart LR
 - A row with an empty cell has fewer values than columns. The text does not say which cell is empty.
   Both models get these rows as unclear and must withhold their values. If no row of a quote has
   a value for every column, the application gives the quote no mark.
+- The application also pairs the values with the names, such as "Taxes | June 30, 2031: (12) | June
+  30, 2030: 35", because a model can miscount columns. The answer model gets this for the row that
+  the question names, unless several rows share that label. The evidence check gets it for quoted
+  rows that share a number with the statement. It is no evidence.
+- Only the labels must be cited. Titles between them and the first row, such as "Assets", go to the
+  evidence check as text in between.
 
 ### Step 3: evidence check
 
@@ -143,6 +156,10 @@ flowchart LR
 - The check also gets the text lines between the labels and the row. It must confirm that the
   number and order of the columns fit and that no other table starts in between. If this is
   unclear, it rejects the claim.
+- Column labels apply only to rows below them. If a statement cites a row and labels that start
+  after it in the same document, the application gives the check their positions. The check must
+  then reject a value that has no other cited labels. A PDF page whose text stores a heading after
+  its rows therefore loses these values. This order comes from the text, not from the layout.
 - All other rules for tables stay, including the rule for units. A unit that stands only on the
   earlier page does not count. See the open decision below.
 - The added rules reach a model only if its input contains a pair. All recorded versions of

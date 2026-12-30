@@ -13,7 +13,10 @@ from investment_research.modules.operations.application import (
     trace_operation,
 )
 from investment_research.modules.operations.ports import OperationSpan, OperationTracer
-from investment_research.modules.processing.pdf_table_pairs import has_table_row
+from investment_research.modules.processing.pdf_table_pairs import (
+    ends_with_open_table,
+    has_table_row,
+)
 from investment_research.modules.research.company_priority import CompanyPriorityReader
 from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.search.application import (
@@ -89,7 +92,7 @@ from investment_research.modules.search.report_source_context import (
     requested_report_source,
 )
 from investment_research.modules.search.selection import ranked_m1_candidates, select_m1_context
-from investment_research.modules.search.table_headings import add_table_headings
+from investment_research.modules.search.table_headings import TableSelection, complete_tables
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_ANCHOR_LIMIT,
     TEXT_NEIGHBOR_CONTEXT_LIMIT,
@@ -197,12 +200,13 @@ class ResearchContextSelector:
         context: WorkspaceContext,
         query: LexicalSearchQuery,
         index: DenseQualificationRequest,
+        question: str,
         reader: LexicalSearch,
         selected: tuple[SelectedRetrievalCandidate, ...],
         *,
         chunk_limit: int,
         character_limit: int,
-    ) -> tuple[SelectedRetrievalCandidate, ...]:
+    ) -> TableSelection:
         """Complete the final selection, after any reranking that could drop a bare heading."""
 
         tables = tuple(
@@ -210,14 +214,20 @@ class ResearchContextSelector:
             for item in selected
             if item.source_locator_kind is SourceLocatorKind.PDF_PAGE and has_table_row(item.text)
         )
-        if not tables:
-            return selected
-        return add_table_headings(
+        open_tables = tuple(
+            item.chunk_id
+            for item in selected
+            if item.source_locator_kind is SourceLocatorKind.PDF_PAGE
+            and ends_with_open_table(item.text)
+        )
+        return complete_tables(
+            question,
             selected,
-            reader.earlier_pdf_chunks(context, query, index, tables),
+            reader.earlier_pdf_chunks(context, query, index, tables) if tables else (),
+            reader.later_pdf_chunks(context, query, index, open_tables) if open_tables else (),
             chunk_limit=chunk_limit,
             character_limit=character_limit,
-            # Focus documents have reserved slots, so a heading may only use free space.
+            # Focus documents have reserved slots, so an added chunk may only use free space.
             may_replace=not query.filters.focus_versions,
         )
 

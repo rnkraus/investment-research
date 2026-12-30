@@ -45,6 +45,22 @@ def count_columns(line: str) -> int:
     return sum(bool(each.strip(_SIGNS)) or _is_empty_value(each.strip("%")) for each in values)
 
 
+def row_values(line: str) -> tuple[str, tuple[str, ...]]:
+    """Split a line into its label and the values that `count_columns` counts, with their signs."""
+    words = line.split()
+    values: list[str] = []
+    opening = ""
+    for word in reversed(_take_values(words)):
+        if word.strip(_SIGNS) or _is_empty_value(word.strip("%")):
+            values.append(opening + word)
+            opening = ""
+        elif values and not opening and not word.strip("%)"):
+            values[-1] += word
+        else:
+            opening += word
+    return " ".join(words), tuple(values)
+
+
 def _is_empty_value(word: str) -> bool:
     return bool(word) and _DASHES.issuperset(word)
 

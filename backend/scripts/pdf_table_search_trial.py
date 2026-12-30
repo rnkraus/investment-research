@@ -47,7 +47,7 @@ from investment_research.modules.search.contracts import (
     SelectedRetrievalCandidate,
 )
 from investment_research.modules.search.domain import RetrievalOrigin
-from investment_research.modules.search.table_headings import EarlierPdfChunk, add_table_headings
+from investment_research.modules.search.table_headings import NearbyPdfChunk, complete_tables
 from scripts.evaluation_profiles import REPOSITORY_ROOT
 from scripts.pdf_docling_tables import without_note
 from scripts.pdf_docling_trial import save
@@ -333,7 +333,7 @@ def chunks_before(chunks: Sequence[Chunk], number: int) -> list[int]:
 def with_headings(chunks: Sequence[Chunk], hits: Sequence[int]) -> list[int]:
     """Apply step 2 of ADR-0030 to the hits that the answer model would get."""
     earlier = [
-        EarlierPdfChunk(
+        NearbyPdfChunk(
             UUID(int=number),
             distance,
             LexicalSearchHit(
@@ -343,14 +343,17 @@ def with_headings(chunks: Sequence[Chunk], hits: Sequence[int]) -> list[int]:
         for number in hits
         for distance, each in enumerate(chunks_before(chunks, number), 1)
     ]
-    selected = add_table_headings(
+    # This trial measures only added headings, so it offers no later chunks.
+    selected = complete_tables(
+        "",
         tuple(candidate(chunks, number, rank) for rank, number in enumerate(hits, 1)),
         earlier,
+        (),
         chunk_limit=DEPTHS[0],
         character_limit=M1_CONTEXT_CHARACTER_LIMIT,
         may_replace=True,
     )
-    return [item.chunk_id.int for item in selected]
+    return [item.chunk_id.int for item in selected.candidates]
 
 
 def heading_of(chunks: Sequence[Chunk], number: int) -> int | None:

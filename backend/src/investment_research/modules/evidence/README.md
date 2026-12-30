@@ -184,8 +184,11 @@ With the inactive option `table_headings`, the canonical source reader looks for
 of a PDF row in the original blocks of the same processing run. It stores their position as a
 `PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
 the complete labels. It then names the block with the labels and adds the text lines in
-between, up to 1,500 characters, and the names of the columns. Without a row that has a value for
-every column, the quote gets no mark. The pair is a mark for the check and never evidence. See step 3 of
+between, up to 1,500 characters, the names of the columns and the values assigned to them. Without
+a row that has a value for every column, the quote gets no mark. The pair is a mark for the check
+and never evidence.
+The reader also returns the place of each PDF passage in its document. With it the support context
+marks cited column labels that stand below a cited row. See step 3 of
 [ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md).
 
 ## Citation resolution

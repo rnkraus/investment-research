@@ -1213,9 +1213,13 @@ def test_a_continued_table_names_its_label_and_row_units() -> None:
         "last_row_unit",
         "columns",
         "unclear_rows",
+        "assigned_values",
     }
     assert tuple(table["columns"]) == TABLE_COLUMNS
     assert table["unclear_rows"] == ["Interest income 7"]
+    assert table["assigned_values"] == [
+        f"Net other items | {TABLE_COLUMNS[0]}: (12) | {TABLE_COLUMNS[1]}: 35"
+    ]
     first, last = (int(table[name][1:]) for name in ("first_label_unit", "last_label_unit"))
     labels = " ".join(text_by_id[f"u{number}"] for number in range(first, last + 1))
     assert labels.split() == ["Three", "Months", "Ended", "June", "30,", "2031", "2030"]
@@ -1243,8 +1247,8 @@ def test_the_table_pair_switch_has_its_own_profile_versions(model: ResearchModel
     paired = adapter.citable_answer_profile(model, table_pairs=True)
 
     assert paired.generator_version == plain.generator_version
-    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v2"
-    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v2"
+    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v3"
+    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v3"
 
 
 def test_only_a_source_from_an_image_is_marked_and_explained() -> None:

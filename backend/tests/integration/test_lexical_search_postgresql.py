@@ -171,7 +171,7 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
     assert excluded == ()
 
 
-def test_earlier_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
+def test_nearby_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
     integration_database_engine: Engine,
 ) -> None:
     def searchable(source: ResearchSource) -> ResearchSource:
@@ -234,7 +234,17 @@ def test_earlier_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
             == ()
         )
         assert reader.earlier_pdf_chunks(foreign.context, query, index, ids) == ()
+        following = reader.later_pdf_chunks(source.context, query, index, anchors)
+        assert reader.later_pdf_chunks(source.context, query, index, ()) == ()
+        assert reader.later_pdf_chunks(foreign.context, query, index, ids) == ()
 
+    # Page 4 is more than two pages after page 1, and nothing follows the last chunk.
+    assert {(item.anchor_id, item.distance, item.hit.chunk_id) for item in following} == {
+        (ids[0], 1, ids[1]),
+        (ids[0], 2, ids[2]),
+        (ids[0], 3, ids[3]),
+        (ids[3], 1, ids[4]),
+    }
     assert {(item.anchor_id, item.distance, item.hit.chunk_id) for item in found} == {
         (ids[3], 1, ids[2]),
         (ids[3], 2, ids[1]),
@@ -253,6 +263,7 @@ def test_earlier_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
     with session_factory() as session:
         reader = PostgresLexicalSearch(session)
         assert reader.earlier_pdf_chunks(source.context, query, index, anchors) == ()
+        assert reader.later_pdf_chunks(source.context, query, index, anchors) == ()
 
 
 def test_quarter_followup_reads_only_eligible_report_titles_and_passages(

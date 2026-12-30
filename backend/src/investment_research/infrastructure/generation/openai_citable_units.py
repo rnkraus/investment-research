@@ -22,6 +22,7 @@ from investment_research.infrastructure.generation.openai import (
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, unclear_rows
+from investment_research.modules.processing.pdf_table_values import asked_rows
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
     CitableSourceUnit,
@@ -82,8 +83,11 @@ When a source has continued_table, its rows up to last_row_unit continue a table
 source in the same pdf. The units from first_label_unit to last_label_unit hold the column labels.
 This is the only exception to the same-page rule. columns names the columns from left to right, so
 the first value of a row belongs to the first name. Use a value only if the names agree with the
-labels. Withhold every value of a row in unclear_rows, because its columns are not certain. Cite
+labels. Withhold every value of a row in unclear_rows, because its columns are not certain.
+assigned_values pairs the values of the rows that the question seems to name with their columns.
+Take the value from there instead of counting. Ignore them if they are not the requested row. Cite
 the row and all of these label units in every statement. The labels supply no unit or scale.
+Labels that stand below a row never apply to it.
 """
 
 # Added only for a source that was read from an image. The profile names it whenever they are
@@ -300,9 +304,12 @@ class _ContinuedTable(NamedTuple):
     last_row_unit: str
     columns: tuple[str, ...]
     unclear_rows: tuple[str, ...]
+    assigned_values: tuple[str, ...]
 
 
-def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable]:
+def _continued_tables(
+    catalog: CitableUnitCatalog, question: str = ""
+) -> dict[UUID, _ContinuedTable]:
     """Address the labels and rows of each pair whose passages both reached the model."""
 
     alias_by_id = {identifier: alias for alias, identifier in _source_unit_aliases(catalog).items()}
@@ -323,12 +330,14 @@ def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable
             unit for unit in by_block[item.block.id] if unit.key.start_character < pair.rows_end
         ]
         if labels and rows:
+            text = item.block.text[: pair.rows_end]
             tables[item.source.retrieval_candidate_id] = _ContinuedTable(
                 first_label_unit=alias_by_id[labels[0].source_unit_id],
                 last_label_unit=alias_by_id[labels[-1].source_unit_id],
                 last_row_unit=alias_by_id[rows[-1].source_unit_id],
                 columns=pair.columns,
-                unclear_rows=unclear_rows(item.block.text[: pair.rows_end], len(pair.columns)),
+                unclear_rows=unclear_rows(text, len(pair.columns)),
+                assigned_values=asked_rows(text, pair.columns, question),
             )
     return tables
 
@@ -425,7 +434,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         }
         sources: list[dict[str, object]] = []
         pdf_aliases: dict[UUID, str] = {}
-        tables = _continued_tables(scoped.catalog)
+        tables = _continued_tables(scoped.catalog, scoped.question)
         for item in scoped.catalog.sources:
             units: list[dict[str, str]] = []
             located_units: list[tuple[str, int, int]] = []
