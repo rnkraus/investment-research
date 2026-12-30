@@ -137,13 +137,7 @@ export function ResearchEvidence({
   }
 
   return (
-    <div
-      className={
-        previewSource
-          ? "grid items-start gap-5 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]"
-          : undefined
-      }
-    >
+    <div>
       <div className="min-w-0">
         {children}
         <ol className="mt-3 space-y-3">

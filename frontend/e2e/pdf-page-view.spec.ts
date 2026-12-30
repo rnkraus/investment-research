@@ -83,7 +83,10 @@ test("a marked page replaces the PDF once it is ready and can be switched back",
 
   const pdf = page.locator("iframe");
   await expect(pdf).toBeVisible();
-  await expect(pdf).toHaveAttribute("src", /^blob:.*#page=2$/);
+  await expect(pdf).toHaveAttribute(
+    "src",
+    /^blob:.*#page=2&view=FitH&navpanes=0$/,
+  );
   await expect(page.getByTestId("page-mark")).toHaveCount(0);
   ready = true;
 
@@ -169,7 +172,7 @@ for (const state of ["READY", "UNAVAILABLE"] as const) {
     await expect(page.locator("iframe")).toBeVisible({ visible: !ready });
     await expect(page.locator("iframe")).toHaveAttribute(
       "src",
-      /^blob:.*#page=2$/,
+      /^blob:.*#page=2&view=FitH&navpanes=0$/,
     );
   });
 }

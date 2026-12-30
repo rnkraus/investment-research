@@ -105,7 +105,8 @@ export function SourceViewer({
             exactText: source.exact_text,
             page: source.locator.page,
             readFromImage: source.locator.kind === "PDF_IMAGE_REGION",
-            viewerUrl: `${objectUrl}#page=${source.locator.page}`,
+            // Fill the width and hide the thumbnails, so the text is as large as possible.
+            viewerUrl: `${objectUrl}#page=${source.locator.page}&view=FitH&navpanes=0`,
           });
           return;
         }
@@ -153,7 +154,7 @@ export function SourceViewer({
         embedded ? undefined : "min-h-screen px-5 py-6 sm:px-8 lg:px-12"
       }
     >
-      <div className="mx-auto max-w-6xl">
+      <div className={embedded ? undefined : "mx-auto max-w-7xl"}>
         {!embedded && (
           <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
             <div>
@@ -215,7 +216,7 @@ export function SourceViewer({
                   <p className="mt-5 text-xs font-bold tracking-wide text-subtle uppercase">
                     {archiveCopy.source.exactEvidence}
                   </p>
-                  <blockquote className="mt-2 border-l-2 border-accent-deep pl-4 text-sm leading-6 wrap-anywhere text-muted">
+                  <blockquote className="mt-2 border-l-2 border-accent-deep pl-4 text-base leading-7 wrap-anywhere text-muted">
                     {state.exactText}
                   </blockquote>
                 </article>
@@ -260,7 +261,7 @@ export function SourceViewer({
               {state.attribution && (
                 <p className="mt-2 text-sm text-muted">{state.attribution}</p>
               )}
-              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-ink">
+              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-base leading-8 whitespace-pre-wrap text-ink">
                 {state.anchor.before}
                 <mark
                   className="rounded-sm bg-amber-300 px-0.5 text-slate-950"

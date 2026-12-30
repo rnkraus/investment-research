@@ -47,7 +47,7 @@ export function PdfSource({
     return () => controller.abort();
   }, [evidenceSpanId, page]);
 
-  const height = embedded ? "h-[55vh]" : "h-[72vh]";
+  const height = embedded ? "h-[calc(100dvh-8rem)] min-h-96" : "h-[85vh]";
   const showImage = image !== undefined && showMarked;
   return (
     <div className="space-y-3">

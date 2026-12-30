@@ -371,7 +371,7 @@ test.describe("M1 visible browser journey", () => {
     ).toBeVisible();
     await expect(sourcePage.locator("iframe")).toHaveAttribute(
       "src",
-      /#page=2$/,
+      /#page=2&view=FitH&navpanes=0$/,
     );
 
     await page.reload();
