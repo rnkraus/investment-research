@@ -1,9 +1,9 @@
 # Activation plan for the PDFium path
 
 **Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
-implemented. On the same day the owner approved the paid check of block 4 for at most 3 USD. It is
-prepared and has not run yet. The application still reads PDFs with pypdf. The switch and the
-reprocessing need their own approval.
+implemented. The paid check of block 4 ran on the same day and **missed one of three goals**: 6 of 10
+amounts under a wrong earlier heading were shown. The application stays with pypdf. The fix, a new check
+of this goal, the switch and the reprocessing need their own approval.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -34,7 +34,8 @@ own and can follow later without reading the PDFs again for this path.
 - **Normal text questions:** no clear effect. Of 75 questions, 47 were fully right with the new path
   and 45 with the old one. The first round favored the new path, the second the old one. Both rounds
   came before the labels, the company search and the current table rules.
-- **Not measured:** answers to text questions with exactly the combination above.
+- **Final check with exactly the combination above:** 111 of 173 text questions right with either path.
+- **Not safe yet:** a table under a wrong earlier heading, see section 6.
 
 ## 3. What is missing in the code
 
@@ -60,11 +61,11 @@ own and can follow later without reading the PDFs again for this path.
 | ADR-0027, 1 dependency | Reviewed on 2026-12-27, versions unchanged | Look for new advisories before the switch |
 | ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v4` | Repeat it |
 | ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` adds positions and keeps the text | - |
-| ADR-0027, 5 retrieval | Open, needs an owner decision | Decision 1, block 4 |
-| ADR-0027, 6 answers | No unsupported claim on 25 unanswerable questions, but before later changes | Block 4 |
+| ADR-0027, 5 retrieval | Goal 1 of section 6 met. The original margin is not shown | Decision 1 |
+| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | Fix and new check |
 | ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
-| ADR-0030, step 1, no loss on other questions | Open | Block 4 |
-| ADR-0030, steps 2 and 3, wrong earlier heading | Open | Block 4 |
+| ADR-0030, step 1, no loss on other questions | Goal 1 of section 6 met on 2026-12-30 | - |
+| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed | Fix and new check |
 | ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
 
 ## 5. Work blocks
@@ -119,9 +120,9 @@ flowchart LR
   this, the update and the refreshed status.
 - The test browser does not draw PDFs. Block 5 checks the page itself with real documents.
 
-**Block 4, final check.** Prepared on 2026-12-30, not run yet. See section 6.
+**Block 4, final check.** Run on 2026-12-30. Goals 1 and 2 are met, goal 3 is missed. See section 6.
 
-**Block 5, activation.** Only after approval:
+**Block 5, activation.** Only after goal 3 is met and with approval:
 
 1. Back up database and object storage. Let waiting runs finish.
 2. One commit points `PDF_PROCESSING_PROFILE` to `PDF_SEARCH_CONTEXT_PROFILE`, turns on `table_headings`
@@ -160,6 +161,16 @@ Goals, fixed on 2026-12-30 before the run:
 The [evaluation](../eval/visual-evidence.md#final-check) names the questions, the grading and the
 commands of `compare_final_paths.py`.
 
+**Result.** Goals 1 and 2 are met: 111 of 173 right with either path, 2 wrong statements with `old` and 1
+with `new`, and no unsupported claim on the 30 questions. Goal 3 is missed: 6 of 10 amounts were shown for
+the wrong period. In all 6 the quote itself starts with the other heading, and the rule for checked columns
+does not tell the evidence check to look there. See the
+[result](../eval/visual-evidence.md#final-check-result).
+
+**Proposed next step, not approved.** Give the evidence check the lines above the row also when they are
+part of the quote, and name them in its rule. Then repeat goal 3 with new invented reports, and ask for
+some real pairs with harmless lines above the row to see that they still pass.
+
 **Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
 this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove
 that a loss of 3 points is ruled out, as gate 5 of ADR-0027 demands. After the run no unused catalog
@@ -171,7 +182,7 @@ question with an answer is left.
 | --- | --- | ---: |
 | Blocks 1 to 3 | No provider calls | 0 USD |
 | Block 4, answers and reranking | 0.0035 USD for a question in the fifth round. Text questions cost more: the grading of 477 selections cost 1.63 EUR | 2 to 2.5 USD |
-| Block 4, limit | 1.90 USD by the prices in the application, for both paths and all repetitions together | Below 3 USD on the bill |
+| Block 4, spent | 1.96 USD by the prices in the application. The limit was raised from 1.90 to 2.06 USD | Bill not known here |
 | Block 5, embeddings | 0.018 USD for 115 PDFs | about 0.02 USD |
 
 The first plan was a budget of 1.50 USD for each path. That would not have kept the bill below 3 USD:

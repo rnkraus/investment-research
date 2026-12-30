@@ -81,7 +81,9 @@ it. Every gate must pass before activation.
    deferred the control questions on 2026-12-27. The margin, the deciding set and
    the date of the run are open owner decisions. Fix them before the run.
 6. **Answers.** An approved, bounded sample through the production reranking and
-   evidence checks shows no new unsupported numeric claim.
+   evidence checks shows no new unsupported numeric claim. **Failed** on 2026-12-30 because of
+   the table pairs of ADR-0030, see the
+   [final check](../../eval/visual-evidence.md#final-check-result).
 7. **Citations.** Existing answers open the same stored passage and page after
    activation, reprocessing and rollback.
 

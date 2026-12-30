@@ -268,7 +268,8 @@ grade although it holds the answer.
 3. The PostgreSQL tests of the lookup and the pair pass. They cover deleted, stale and
    foreign-workspace sources.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
-   answer may pass.
+   answer may pass. **Failed** on 2026-12-30: 6 of 10 passed, see the
+   [final check](../../eval/visual-evidence.md#final-check-result). Needs a fix and a new run.
 5. A browser test opens both citations of a pair and shows the row and the heading. Done on 2026-12-30
    with a mocked API in `frontend/e2e/table-citations.spec.ts`.
 

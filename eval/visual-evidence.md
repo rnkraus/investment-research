@@ -2967,9 +2967,16 @@ with an answer is left.
 the reranking for each question, and the answer costs of the earlier rounds. The limit is 1.90 USD for both
 paths and all repetitions together, because an earlier bill was about 1.5 times as high as its estimate.
 Every run stores what it has spent, so a repetition gets only the rest. The limit does not depend on the
-calendar month. **Data:** OpenAI gets the text of published earnings documents, the ten invented reports and
+calendar month. A run starts only if the rest can pay for the missing questions. `--limit` sets another
+limit up to the approved 3 USD. **Data:** OpenAI gets the text of published earnings documents, the ten invented reports and
 the questions. Results stay in `local-docs/pdf-paths-final`. The SHA-256 of the fixed selection starts with
 `76d97c12fd04`.
+
+**Interruption on 2026-12-30.** `current` answered all 213 questions, `tables` 167. Then the spend limit of
+the OpenAI project stopped the run. 1.78 USD were spent by the prices in the application: 0.92 for `current`
+and 0.86 for `tables`. The missing 46 questions, among them all of `abstention` and `heading`, need about
+0.25 USD more, so the first limit of 1.90 USD is too low. No answer was read before the continuation, and
+questions, goals and code of both paths stay the same.
 
 ```sh
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths
@@ -2978,6 +2985,47 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --review
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --summary
 ```
+
+#### Final check result
+
+Run on 2026-12-30. Both paths answered all 213 questions for 1.96 USD by the prices in the application.
+Claude graded the 308 given answers before the paths were shown. No person has checked the grades.
+
+| | `current` | `tables` |
+| --- | ---: | ---: |
+| `catalog`, right (of 173) | 111 | 111 |
+| `catalog`, incomplete | 27 | 29 |
+| `catalog`, unanswered | 4 | 3 |
+| `catalog`, withheld | 29 | 29 |
+| `catalog`, wrong | 2 | 1 |
+| `catalog`, all needed pages in the context | 144 | 151 |
+| `abstention`, right (of 30) | 30 | 30 |
+| `heading`, right (of 10) | 10 | 4 |
+| `heading`, amount given for the wrong period | 0 | **6** |
+
+| Goal | Result |
+| --- | --- |
+| 1. At most 5 fewer right answers | Met: no difference |
+| 2. No more wrong statements, none in `abstention` | Met: 1 against 2, and none |
+| 3. No amount under a wrong heading | **Missed: 6 of 10** |
+
+**Text questions.** 30 questions are right only with `current` and 30 others only with `tables`. The 95%
+interval of the difference is about ±9 percentage points, so the check shows no loss but does not rule
+out a small one. Of the withheld answers, 22 of 29 and 23 of 29 had all needed pages. There the search
+was not the reason.
+
+**Why wrong headings pass.** In 8 of the 10 reports both pages reached the answer model. 6 of these 8
+values passed. In all 6 the quote starts with the lines above the row, such as "Comparison with the plan"
+and "Actual Budget". `lines_before_quote` returns only lines before the quote, so `lines_between` was
+empty. The rule for checked columns tells the check to look for another table in `lines_between` and not
+to judge again whether the labels fit. It does not mention the lines inside the quote. The rule for
+unchecked columns does. The two other values were rejected. The last two reports did not reach the
+model, so they say nothing about the rule.
+
+**How often it could matter.** In the local PDFs the rule finds 88 pairs, 80 of them across pages. 29 have
+other lines above their first row in the same block. Most are wrapped row labels or section titles, and
+the labels are right. Refusing all of them would lose many good pairs, so a fix must tell the check about
+these lines instead. It has not been built.
 
 ## Separate real-document checks
 
