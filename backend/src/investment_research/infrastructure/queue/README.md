@@ -153,6 +153,10 @@ command can republish eligible pending work after the 420-second grace period. F
 deletions, all deliveries share a durable ceiling of five automatic cleanup starts.
 Exhaustion leaves the document excluded and its receipt pending for explicit retry.
 
+After its other work, the repair tick also removes the vectors of replaced runs and failed
+replacements. It stores a receipt per run only after confirmed absence, so an interrupted tick
+is repeated.
+
 Processing and purge reuse the same lazy process-local container and storage/vector clients.
 Task definitions are registered on their own Celery application rather than shared between app
 instances. The deterministic acceptance index supports the same exact-ID, workspace-scoped

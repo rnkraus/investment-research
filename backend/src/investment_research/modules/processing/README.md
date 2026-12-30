@@ -466,5 +466,8 @@ confirmation pays for. A run with more text fails before any provider request. T
 application does not offer this yet, see the
 [activation plan](../../../../../docs/18-pdfium-activation-plan.md).
 
+One hour after a run finished without active text, the worker removes its vectors
+([`vector_cleanup.py`](../search/vector_cleanup.py)). Its blocks and chunks stay.
+
 The archive dialog can resume tracking while mounted. Closing it does not
 cancel processing. Missing members must never be treated as completed work.

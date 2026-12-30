@@ -483,8 +483,10 @@ def test_repair_tick_continues_the_runs(worker_module: ModuleType) -> None:
     executor.execute_repair()
     container.execute_outbox_repair_service.execute_repair.assert_called_once_with()
     container.read_image_text_service.continue_runs.assert_called_once_with()
+    container.remove_unused_vectors_service.remove.assert_called_once_with()
 
     container.read_image_text_service = None
+    container.remove_unused_vectors_service = None
     executor.execute_repair()
     with pytest.raises(RuntimeError, match="disabled"):
         executor.execute_image_text(JOB)

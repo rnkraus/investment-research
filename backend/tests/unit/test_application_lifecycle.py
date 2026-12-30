@@ -1355,6 +1355,10 @@ def test_worker_repair_enables_purge_with_existing_identity_and_processing_ceili
             enable_sec_delivery=False,
         )
         assert container.sec_executor is None
+        # Without a dense index there is nothing to clean.
+        cleanup = container.remove_unused_vectors_service
+        assert (cleanup is None) is regression
+        assert cleanup is None or cleanup.vectors is container.acceptance_dense_index
         publisher = service.repair_service.publisher
         assert isinstance(publisher, BoundedCeleryOutboxPublisher)
         assert publisher.settings.redis_url == settings.redis_url

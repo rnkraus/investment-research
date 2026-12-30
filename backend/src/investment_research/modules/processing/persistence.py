@@ -62,6 +62,10 @@ class ProcessingRunRow(Base):
     replaces_run_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), deferred=True, server_default=FetchedValue()
     )
+    # Receipt of the vector cleanup. Only it writes and reads this column.
+    vectors_removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), deferred=True, server_default=FetchedValue()
+    )
 
     __tablename__ = "processing_runs"
     __table_args__ = (
@@ -160,6 +164,10 @@ class ProcessingRunRow(Base):
         CheckConstraint(
             "state IN ('CAPTURED', 'PARSING', 'LEXICAL_READY', 'INDEXING', 'SEARCHABLE', 'FAILED')",
             name="processing_state",
+        ),
+        CheckConstraint(
+            "vectors_removed_at IS NULL OR state IN ('SEARCHABLE', 'FAILED')",
+            name="finished_before_vector_removal",
         ),
     )
 

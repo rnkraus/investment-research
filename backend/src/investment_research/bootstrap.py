@@ -79,6 +79,7 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_research_retrieval_unit_of_work_factory,
 )
 from investment_research.infrastructure.database.unused_companies import PostgresUnusedCompanies
+from investment_research.infrastructure.database.vector_cleanup import PostgresUnusedVectorStore
 from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
@@ -265,6 +266,7 @@ from investment_research.modules.search.ports import (
     EmbeddingProvider,
 )
 from investment_research.modules.search.query_embedding import AccountedQueryEmbedding
+from investment_research.modules.search.vector_cleanup import RemoveUnusedVectorsService
 from investment_research.modules.sec.application import SecCompanyService, SecFilingService
 from investment_research.modules.sec.confirmation import ConfirmSecImportService
 from investment_research.modules.sec.execution import ExecuteSecFilingService
@@ -477,6 +479,7 @@ class WorkerContainer:
     sec_delivery: SecDeliverySignal | None = None
     render_page_view_service: RenderPageViewService | None = None
     read_image_text_service: ReadImageTextService | None = None
+    remove_unused_vectors_service: RemoveUnusedVectorsService | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -1238,14 +1241,15 @@ def build_worker_container(
             ),
             profile=processing_profile,
         )
+        vector_purger = (
+            acceptance_dense_index if acceptance_dense_index is not None else dense_index_writer
+        )
         purge_document_service = PurgeDocumentService(
             unit_of_work_factory=create_document_deletion_unit_of_work_factory(
                 database.session_factory
             ),
             originals=object_storage.purger,
-            vectors=acceptance_dense_index
-            if acceptance_dense_index is not None
-            else dense_index_writer,
+            vectors=vector_purger,
         )
         sec_executor = None
         sec_delivery = None
@@ -1325,6 +1329,15 @@ def build_worker_container(
         return WorkerContainer(
             render_page_view_service=render_page_view_service,
             read_image_text_service=read_image_text_service,
+            remove_unused_vectors_service=(
+                RemoveUnusedVectorsService(
+                    identity_context_provider=identity_context_provider,
+                    store=PostgresUnusedVectorStore(database.session_factory),
+                    vectors=vector_purger,
+                )
+                if vector_purger is not None
+                else None
+            ),
             sec_executor=sec_executor,
             sec_delivery=sec_delivery,
             _resources=resources,

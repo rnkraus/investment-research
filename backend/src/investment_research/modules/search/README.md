@@ -11,6 +11,7 @@ This module owns reproducible retrieval records and ranked candidates from eligi
 | `contracts.py`   | Defines immutable lexical and provider-neutral retrieval boundary values.      |
 | `domain.py`      | Defines retrieval runs, filter snapshots, candidates, origins, and invariants. |
 | `indexing.py`    | Orchestrates bounded embedding, deterministic writes, and vector readiness.    |
+| `vector_cleanup.py` | Removes the vectors of replaced runs and failed replacements on each repair tick. |
 | `ports.py`       | Defines lexical, embedding, dense, reranking, and repository contracts.        |
 | `persistence.py` | Maps retrieval records and implements workspace-scoped repository behavior.    |
 | `selection.py`   | Applies deterministic lexical-first M1 context selection and deduplication.    |

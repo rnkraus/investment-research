@@ -79,6 +79,9 @@ class WorkerProcessingJobExecutor:
             container.sec_delivery.renew()
         if container.read_image_text_service is not None:
             container.read_image_text_service.continue_runs()
+        # Last, because a rejected cleanup must not hold back any other work.
+        if container.remove_unused_vectors_service is not None:
+            container.remove_unused_vectors_service.remove()
 
     def close(self) -> None:
         """Release this process's database and provider resources once."""
