@@ -2511,6 +2511,51 @@ rounds point in opposite directions, so no clear effect on text questions is vis
 and table heading, and wrong columns need a stricter rule. These 100 questions are now development
 data. A later claim about tables that continue needs pages that neither round used.
 
+#### Third round
+
+This round tests only tables that continue on a new page, after two changes:
+
+- The application names every column itself and refuses a pair if a name is unclear. See
+  [ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md#column-names).
+- The reranking gets the report title and the carried heading, and the company search is on.
+
+Only the new path runs, without images (`tables`). Questions, solutions and goals were set on
+2026-12-30 before any model call.
+
+| Group | Questions | Expected |
+| --- | ---: | --- |
+| `continued` | 19 | The value, with its heading on an earlier page |
+| `unclear` | 5 | The value or none. The text does not show the columns reliably |
+
+- A hash chose the pages among those with a pair that no `continued` or `own` question of the first
+  two rounds used, with at most three for each company. Two pages with the heading on the same page
+  were left out. A hash also proposed rows and columns. Rows with an ambiguous label or a very small
+  value were replaced.
+- Of the `unclear` pages, four are refused by the rule. The fifth has empty cells. They were chosen
+  by hand.
+- The solutions were read by eye from the rendered pages.
+
+Goals:
+
+1. At least 14 of the 19 `continued` values are right. In the second round it was 4 of 15.
+2. At most 1 of all 24 values is wrong. A withheld value is not wrong.
+
+**Limits.** The rule was developed on the text of all 115 PDFs, so these pages are not unseen. The
+questions have not been asked before. The round cannot separate the effect of the two changes, and
+it says nothing about text questions or images. There is one run and one reader.
+
+The application refuses calls beyond 0.50 USD. The second round cost 0.26 USD for 100 questions, so
+about 0.10 USD is expected. Results stay in `local-docs/pdf-paths-3`. The SHA-256 of the fixed
+selection starts with `b71b23d0e4d0`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 3
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 3 --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 3 --live
+```
+
+**Result.** Not run yet.
+
 ### Normal text questions
 
 The 75 catalog questions of both rounds need 107 pages. In `old` and in `new`, 87 of them (81%)

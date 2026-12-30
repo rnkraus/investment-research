@@ -2,9 +2,10 @@
 
 compare_pdf_paths and compare_company_search start it inside a disposable Compose project.
 "old" is the application as it runs today. "new" adds PDFium, search words, headings from earlier
-pages, and text and table rows from images. "text" is "new" without the images. The vectors stay
-in a local file, so no Pinecone index is used. The step "find" only searches and never calls Luna.
-"select" lets Luna grade the passages but answers nothing.
+pages, and text and table rows from images. "text" is "new" without the images. "tables"
+is "text" with labels for the reranking and the company search. The vectors stay in a local file, so
+no Pinecone index is used. The step "find" only searches and never calls Luna. "select" lets Luna
+grade the passages but answers nothing.
 """
 
 import argparse
@@ -98,6 +99,12 @@ ARMS = {
     "old": M1_PROCESSING_PROFILE,
     "new": PDF_SEARCH_CONTEXT_PROFILE,
     "text": PDF_SEARCH_CONTEXT_PROFILE,
+    "tables": PDF_SEARCH_CONTEXT_PROFILE,
+}
+ANSWER_OPTIONS: dict[str, dict[str, Any]] = {
+    "old": {},
+    "new": {"table_headings": True, "image_evidence": True},
+    "tables": {"table_headings": True, "passage_labels": True, "company_search": 40},
 }
 # Additional candidates per lane from the companies in the question. 0 is the search of today.
 COMPANY_CANDIDATES = (0, 20, 40)
@@ -369,7 +376,7 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
     waiting = [each for each in questions if each["id"] not in done]
     lock = Lock()
     failures = 0
-    options = ApiCompositionOptions(table_headings=arm == "new", image_evidence=arm == "new")
+    options = ApiCompositionOptions(**ANSWER_OPTIONS[arm])
     with composition(arm, rehearsal=rehearsal):
         api = bootstrap.build_api_container(load_api_settings(env_file=None), options=options)
     try:

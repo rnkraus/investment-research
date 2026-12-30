@@ -5,6 +5,7 @@ costs nothing. --rehearse runs a few documents through both paths without a prov
 --live answers all questions with Luna, which costs money, at most BUDGET for each path. Both use
 disposable Compose projects and never touch the local app, its database or the Pinecone index.
 --round 2 asks other questions, whose tables and images no earlier test used.
+--round 3 asks only for tables that continue on a new page, and only in the new path without images.
 """
 
 import argparse
@@ -70,6 +71,8 @@ class Round:
     abstentions_per_part: int
     image_questions: int
     image_questions_per_page: int
+    arms: tuple[str, ...] = ARMS
+    budget: int = BUDGET
 
     @property
     def questions(self) -> Path:
@@ -83,6 +86,7 @@ class Round:
 ROUNDS = {
     1: Round("pdf-paths-1", LOCAL / "pdf-paths", 10, 2, 15, 2),
     2: Round("pdf-paths-2", LOCAL / "pdf-paths-2", 5, 3, 20, 3),
+    3: Round("pdf-paths-3", LOCAL / "pdf-paths-3", 0, 0, 0, 0, ("tables",), 500_000),
 }
 
 
@@ -411,10 +415,10 @@ def verdict(question: dict[str, Any], row: dict[str, Any]) -> str:
     return "to read" if given & set(question["others"]) else "right"
 
 
-def summary(folder: Path, selection: dict[str, Any]) -> dict[str, Any]:
+def summary(test: Round, selection: dict[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {}
-    for arm in ARMS:
-        rows = stored(folder, f"answers-{arm}")
+    for arm in test.arms:
+        rows = stored(test.folder, f"answers-{arm}")
         groups: dict[str, Counter[str]] = defaultdict(Counter)
         for question in selection["questions"]:
             if row := rows.get(question["id"]):
@@ -436,13 +440,13 @@ def main() -> None:
     test = ROUNDS[arguments.round]
     selection = prepare(test)
     if arguments.summary:
-        print(json.dumps(summary(test.folder, selection), indent=2))
+        print(json.dumps(summary(test, selection), indent=2))
         return
     if not (arguments.rehearse or arguments.live):
         plan = {
             "documents": len(selection["documents"]),
             "questions": Counter(each["group"] for each in selection["questions"]),
-            "highest cost in USD": len(ARMS) * BUDGET / 1_000_000,
+            "highest cost in USD": len(test.arms) * test.budget / 1_000_000,
             "sha256": sha256(test.questions.read_bytes()).hexdigest()[:12],
         }
         print(json.dumps(plan, indent=2))
@@ -452,18 +456,18 @@ def main() -> None:
     folder = test.folder / "rehearsal" if arguments.rehearse else test.folder
     folder.mkdir(mode=0o700, exist_ok=True)
     write_input(folder, for_rehearsal(selection) if arguments.rehearse else selection)
-    for arm in ARMS:
+    for arm in test.arms:
         if arguments.live and not open_questions(test.folder, arm, selection):
             print(f"{arm}: all questions are answered")
             continue
         if arguments.rehearse:
             (folder / f"rehearsal-{arm}.jsonl").unlink(missing_ok=True)
         try:
-            run_arm(arm, folder, rehearsal=arguments.rehearse)
+            run_arm(arm, folder, rehearsal=arguments.rehearse, budget=test.budget)
         except CalledProcessError as error:
             sys.exit(f"{arm}: a step stopped with code {error.returncode}")
     if arguments.live:
-        print(json.dumps(summary(test.folder, selection), indent=2))
+        print(json.dumps(summary(test, selection), indent=2))
 
 
 if __name__ == "__main__":

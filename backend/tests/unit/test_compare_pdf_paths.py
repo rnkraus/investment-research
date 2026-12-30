@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from investment_research import bootstrap
+from investment_research.composition_options import ApiCompositionOptions
 from investment_research.infrastructure.search.deterministic_index import (
     DeterministicSqliteDenseIndex,
 )
@@ -203,6 +204,17 @@ def test_rounds_keep_their_files_apart_and_choose_differently() -> None:
     assert FIRST.folder not in SECOND.folder.parents
     assert FIRST.rank("a") != SECOND.rank("a")
     assert SECOND.rank("a") == SECOND.rank("a")
+
+
+def test_the_third_round_runs_only_the_table_path_and_its_reader_uses_the_new_parts() -> None:
+    third = compare.ROUNDS[3]
+    assert FIRST.arms == SECOND.arms == ("old", "new")
+    assert third.arms == ("tables",) and third.budget == 500_000
+    assert set(probe.ANSWER_OPTIONS) <= set(probe.ARMS)
+    options = ApiCompositionOptions(**probe.ANSWER_OPTIONS["tables"])
+    assert options.table_headings and options.passage_labels and options.company_search == 40
+    assert not options.image_evidence
+    assert ApiCompositionOptions(**probe.ANSWER_OPTIONS["old"]) == (ApiCompositionOptions())
 
 
 def test_a_new_table_question_uses_the_heading_and_value_of_its_column() -> None:
