@@ -276,6 +276,13 @@ still validates every claim. All four answer/support model pairs and the existin
 remain available. Existing `SEARCHABLE` sources need no upload, migration, or reindexing merely
 because the research profile changes. Worker and parser behavior is unchanged.
 
+`INVESTMENT_RESEARCH_COMPANY_SEARCH=true` in the owner-managed `.env` also searches the companies
+named in a question, as described in
+[ADR-0031](./adr/0031-search-companies-named-in-the-question.md). It is off by default and needs the
+`m1-5-citable-units` profile. Restart the API with the command above after changing it. Companies
+are recognized by their registered name and ticker. Reranking then usually takes four calls per
+question instead of two and uses more of the monthly budget and request limit.
+
 Use the existing website to ask one answerable question about an approved public/synthetic PDF and
 one about pasted text. Open each citation: the PDF must open at the correct physical page and the
 text viewer must highlight the exact original range, including repeated text. Normal provider

@@ -238,6 +238,7 @@ from investment_research.modules.search.archive import (
     SearchArchiveService,
 )
 from investment_research.modules.search.contracts import (
+    COMPANY_SEARCH_LIMIT,
     M1_LANE_CANDIDATE_LIMIT,
     DenseRetrievalProfile,
     LexicalSearchProfile,
@@ -831,6 +832,9 @@ def _assemble_api_container(
         else "websearch"
     )
     company_reader = PostgresCompanyPriorityReader(database.session_factory)
+    company_search = options.company_search
+    if company_search is None:
+        company_search = COMPANY_SEARCH_LIMIT if settings.company_search else 0
     html = settings.sec is not None and settings.sec.permits_html(settings)
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
@@ -850,7 +854,7 @@ def _assemble_api_container(
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
         expand_page_context=page_expansion,
         report_scope=options.report_scope,
-        company_search=options.company_search,
+        company_search=company_search,
         company_search_reader=company_reader,
         passage_labels=options.passage_labels,
         table_headings=table_headings,

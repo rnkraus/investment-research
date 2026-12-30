@@ -18,8 +18,9 @@ class ApiCompositionOptions:
     page_expansion: bool = True
     company_priority: bool = True
     report_scope: bool = False
-    # ADR-0031. Additional candidates per lane, 0 is off. Requires page expansion and RRF.
-    company_search: int = 0
+    # ADR-0031. Additional candidates per lane, 0 is off. None follows the settings.
+    # Requires page expansion and RRF.
+    company_search: int | None = None
     # ADR-0030, step 4. Pointwise grading also sees the report title and an earlier heading.
     passage_labels: bool = False
     # ADR-0030, steps 2 and 3. Requires citable units and page expansion.

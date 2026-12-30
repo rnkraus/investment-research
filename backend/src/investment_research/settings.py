@@ -574,6 +574,9 @@ def load_api_settings(
             file_values,
             "false",
         ),
+        "company_search": _configuration_value(
+            "INVESTMENT_RESEARCH_COMPANY_SEARCH", file_values, "false"
+        ),
         "pdf_page_view": _configuration_value(
             "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
         ),

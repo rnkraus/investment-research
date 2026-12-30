@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import pytest
+from pydantic import ValidationError
 
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.research.company_search import (
@@ -21,6 +22,7 @@ from investment_research.modules.search.contracts import (
     lane_limit,
 )
 from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
+from investment_research.settings import load_api_settings
 
 COMPANY = UUID(int=900)
 CUTOFF = datetime(2031, 5, 1, tzinfo=UTC)
@@ -130,3 +132,14 @@ def test_only_a_company_search_run_may_hold_longer_lanes() -> None:
     assert lane_limit(company_search_selector_version("selector-v1")) == (
         COMPANY_LANE_CANDIDATE_LIMIT
     )
+
+
+def test_the_setting_is_off_until_the_owner_turns_it_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    name = "INVESTMENT_RESEARCH_COMPANY_SEARCH"
+    monkeypatch.delenv(name, raising=False)
+    assert not load_api_settings(env_file=None).company_search
+    monkeypatch.setenv(name, "true")
+    assert load_api_settings(env_file=None).company_search
+    monkeypatch.setenv(name, "maybe")
+    with pytest.raises(ValidationError):
+        load_api_settings(env_file=None)

@@ -1694,6 +1694,29 @@ def test_sec_worker_composition_is_explicit(
         container.close()
 
 
+@pytest.mark.parametrize(
+    ("setting", "option", "places"), [(False, None, 0), (True, None, 40), (True, 0, 0)]
+)
+def test_the_company_search_follows_the_setting_unless_a_process_overrides_it(
+    setting: bool,
+    option: int | None,
+    places: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    settings = make_m1_api_settings(tmp_path / "objects", citable_units=True)
+    assert not settings.company_search
+    container = build_api_container(
+        settings.model_copy(update={"company_search": setting}),
+        options=ApiCompositionOptions(company_search=option),
+    )
+    try:
+        assert container.retrieve_research_service._company_search == places
+    finally:
+        container.close()
+
+
 def test_page_views_are_wired_only_when_enabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_grpc_index: Mock
 ) -> None:

@@ -267,7 +267,7 @@ selections directly before their rows. They displace only lower-ranked chunks th
 pair, and none if the question pins documents. The selector version then ends in
 `:pdf-table-heading-v1`, before an optional `:pdf-report-v1`.
 
-The process-local option `company_search` is off by default and implements
+The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` is off by default and implements
 [ADR-0031](../../../../../docs/adr/0031-search-companies-named-in-the-question.md). It adds up to
 40 candidates per lane from the companies named in the question. All archive candidates stay. A
 company, author or focus document that the user chose turns it off for that question. The selector

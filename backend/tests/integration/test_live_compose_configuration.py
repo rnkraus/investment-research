@@ -139,6 +139,18 @@ def test_compose_starts_ocr_only_on_request_and_shares_it_only_with_the_worker(
     assert [worker[name] for name in switches] == ["true", "true"]
 
 
+@pytest.mark.parametrize("value", [None, "true"])
+def test_compose_gives_the_company_search_switch_to_the_api_only(
+    tmp_path: Path, value: str | None
+) -> None:
+    name = "INVESTMENT_RESEARCH_COMPANY_SEARCH"
+    variables = {name: value} if value else None
+    config = render_configuration(tmp_path, live=True, profile=None, variables=variables)
+    found = {key: each.get("environment", {}).get(name) for key, each in config["services"].items()}
+    assert found.pop("api") == (value or "false")
+    assert not any(found.values())
+
+
 @pytest.mark.parametrize("langsmith", [False, True])
 def test_compose_langsmith_keeps_the_secret_api_only(tmp_path: Path, langsmith: bool) -> None:
     config = render_configuration(tmp_path, live=True, profile=None, langsmith=langsmith)

@@ -591,6 +591,7 @@ class ApiSettings(ObjectStorageSettings):
     acceptance_dense_index_path: Path | None = None
     local_model_failure_output: bool = False
     langsmith_api_key: SecretStr | None = None
+    company_search: bool = False
     pdf_page_view: bool = False
     pdf_image_text: bool = False
 
