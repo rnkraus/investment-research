@@ -2,7 +2,7 @@
 
 import json
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Annotated, ClassVar, Literal, NamedTuple
 from uuid import UUID
@@ -21,8 +21,9 @@ from investment_research.infrastructure.generation.openai import (
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
-from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, unclear_rows
-from investment_research.modules.processing.pdf_table_values import asked_rows
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, PdfTablePair
+from investment_research.modules.processing.pdf_table_values import shown_rows
+from investment_research.modules.processing.search_context import LINE_LIMIT
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
     CitableSourceUnit,
@@ -84,10 +85,13 @@ source in the same pdf. The units from first_label_unit to last_label_unit hold 
 This is the only exception to the same-page rule. columns names the columns from left to right, so
 the first value of a row belongs to the first name. Use a value only if the names agree with the
 labels. Withhold every value of a row in unclear_rows, because its columns are not certain.
-assigned_values pairs the values of the rows that the question seems to name with their columns.
-Take the value from there instead of counting. Ignore them if they are not the requested row. Cite
-the row and all of these label units in every statement. The labels supply no unit or scale.
-Labels that stand below a row never apply to it.
+assigned_values pairs the values of the rows that the question seems to name, and of rows with an
+empty cell, with their columns. Take the value from there instead of counting. A column that is
+left out has no value. Ignore rows that were not requested. Cite the row and all of these label
+units in every statement. The labels supply no unit or scale. But if unit is present, it stands at
+the head of the same table. It applies to the amounts and share counts of these rows, but not to
+percentages, and with its stated exceptions. Then also cite all unit_source_units and state the
+scale. Labels that stand below a row never apply to it.
 """
 
 # Added only for a source that was read from an image. The profile names it whenever they are
@@ -305,6 +309,32 @@ class _ContinuedTable(NamedTuple):
     columns: tuple[str, ...]
     unclear_rows: tuple[str, ...]
     assigned_values: tuple[str, ...]
+    unit: str
+    unit_source_units: tuple[str, ...]
+
+    def payload(self) -> dict[str, object]:
+        """Name the unit only if the application found one."""
+        fields = self._asdict()
+        if not self.unit:
+            del fields["unit"], fields["unit_source_units"]
+        return fields
+
+
+def _unit(
+    pair: PdfTablePair, heading_units: Iterable[CitableSourceUnit]
+) -> tuple[str, tuple[UUID, ...]]:
+    """Return the unit at the head of a table and the source units that hold it."""
+
+    if pair.unit_start is None or pair.unit_end is None:
+        return "", ()
+    start, end = pair.unit_start, pair.unit_end
+    parts, ids = [], []
+    for each in heading_units:
+        first = each.key.start_character
+        if first < end and start < each.key.end_character:
+            parts.append(each.text[max(0, start - first) : end - first])
+            ids.append(each.source_unit_id)
+    return " ".join(" ".join(parts).split()), tuple(ids)
 
 
 def _continued_tables(
@@ -330,14 +360,19 @@ def _continued_tables(
             unit for unit in by_block[item.block.id] if unit.key.start_character < pair.rows_end
         ]
         if labels and rows:
-            text = item.block.text[: pair.rows_end]
+            scale, scale_ids = _unit(pair, by_block[pair.heading_block_id])
+            assigned, unsure = shown_rows(pair.rows, pair.columns, question)
             tables[item.source.retrieval_candidate_id] = _ContinuedTable(
                 first_label_unit=alias_by_id[labels[0].source_unit_id],
                 last_label_unit=alias_by_id[labels[-1].source_unit_id],
                 last_row_unit=alias_by_id[rows[-1].source_unit_id],
                 columns=pair.columns,
-                unclear_rows=unclear_rows(text, len(pair.columns)),
-                assigned_values=asked_rows(text, pair.columns, question),
+                unclear_rows=tuple(
+                    item.block.text[row.start : row.end][:LINE_LIMIT] for row in unsure
+                ),
+                assigned_values=assigned,
+                unit=scale,
+                unit_source_units=tuple(alias_by_id[each] for each in scale_ids),
             )
     return tables
 
@@ -472,7 +507,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             if item.table_unit_header is not None:
                 source["table_unit_header"] = item.table_unit_header
             if (table := tables.get(item.source.retrieval_candidate_id)) is not None:
-                source["continued_table"] = table._asdict()
+                source["continued_table"] = table.payload()
             turns = []
             for turn in item.transcript_contexts:
                 handles = [

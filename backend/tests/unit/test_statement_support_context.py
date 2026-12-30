@@ -44,6 +44,7 @@ from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
     PdfTablePair,
 )
+from investment_research.modules.processing.pdf_table_values import read_rows
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.search.contracts import (
     M1_CONTEXT_CHARACTER_LIMIT,
@@ -352,7 +353,8 @@ def test_a_row_from_an_image_is_named_by_the_text_layer_and_keeps_its_scale() ->
 
 TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"
 TABLE_COLUMNS = ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
-TABLE_HEADING = f"Statements of Operations\n{TABLE_LABELS}\nGross sales 910 820"
+TABLE_TITLE = "Statements of Operations (in millions)"
+TABLE_HEADING = f"{TABLE_TITLE}\n{TABLE_LABELS}\nGross sales 910 820"
 TABLE_ROW = "Net other items (12) 35"
 ASSIGNED_ROW = f"Net other items | {TABLE_COLUMNS[0]}: (12) | {TABLE_COLUMNS[1]}: 35"
 SHORT_ROW = "Interest income 7"
@@ -369,6 +371,7 @@ def make_table_pair(
     row: str = TABLE_ROW,
     lines_between: str = "Halden Works Inc.",
     heading_changes: dict[str, object] | None = None,
+    checked: bool = False,
 ) -> TablePair:
     """Cite a row and labels that the application marked as a pair on two pages."""
 
@@ -397,6 +400,11 @@ def make_table_pair(
                 rows_end=TABLE_ROWS.index("Class A"),
                 lines_between=lines_between,
                 columns=TABLE_COLUMNS,
+                rows=read_rows(TABLE_ROWS[: TABLE_ROWS.index("Class A")], 2),
+                checked_columns=checked,
+                # Here the title takes the place of a unit.
+                unit_start=0 if checked else None,
+                unit_end=len(TABLE_TITLE) if checked else None,
             )
         }
     )
@@ -476,6 +484,56 @@ def test_a_row_stays_unmarked_without_all_of_its_labels(pair: TablePair) -> None
 
     assert request is not None
     assert all(item.continued_table is None for item in request.evidence)
+
+
+@pytest.mark.parametrize(
+    ("labels", "unit"),
+    [
+        ((TABLE_LABELS,), None),
+        ((TABLE_HEADING,), TABLE_TITLE),
+        ((TABLE_TITLE, TABLE_LABELS), TABLE_TITLE),
+    ],
+)
+def test_a_unit_of_the_earlier_page_counts_only_if_it_is_cited(
+    labels: tuple[str, ...], unit: str | None
+) -> None:
+    request = prepare_table_pair(make_table_pair(labels=labels, checked=True))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.checked_columns
+    assert table.unit == unit
+    assert ("unit" in table.model_dump()) is (unit is not None)
+
+
+@pytest.mark.parametrize(
+    ("quotes", "marked"),
+    [(("Net other", "items (12) 35"), True), (("Net other",), False), (("items (12) 35",), False)],
+)
+def test_a_row_counts_only_if_its_quotes_cover_it_completely(
+    quotes: tuple[str, ...], marked: bool
+) -> None:
+    (_, labels), sources = make_table_pair()
+    rows = [
+        make_source_and_reference(TABLE_ROWS, kind=SourceLocatorKind.PDF_PAGE, quote=quote)[1]
+        for quote in quotes
+    ]
+    request = prepare_table_pair(((*rows, labels), sources))
+
+    assert request is not None
+    tables = [item.continued_table for item in request.evidence[:-1]]
+    assert [table is not None for table in tables] == [marked] * len(quotes)
+    assert all(table.assigned_values == (ASSIGNED_ROW,) for table in tables if table)
+
+
+def test_a_unit_of_the_earlier_page_needs_checked_columns() -> None:
+    with pytest.raises(ValidationError, match="checked columns"):
+        ContinuedTableContext(
+            label_structure_block_id=UUID(int=1),
+            lines_between="",
+            columns=TABLE_COLUMNS,
+            unit="in millions",
+        )
 
 
 def test_a_quote_names_its_rows_whose_columns_are_unclear() -> None:

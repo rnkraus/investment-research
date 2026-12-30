@@ -29,6 +29,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
 from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
+from investment_research.modules.processing.pdf_table_values import read_rows
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
@@ -1150,7 +1151,11 @@ TABLE_ROWS = "Interest income 7\nNet other items (12) 35\n\nJune 30, 2031\n\nCas
 
 
 def make_table_input(
-    *, heading: bool = True, pair: bool = True, label_end: int | None = None
+    *,
+    heading: bool = True,
+    pair: bool = True,
+    label_end: int | None = None,
+    unit: tuple[int, int] | None = None,
 ) -> CitableAnswerGenerationInput:
     """Put a row and the earlier page with its labels into one catalog."""
 
@@ -1185,6 +1190,10 @@ def make_table_input(
                     rows_end=TABLE_ROWS.index("June"),
                     lines_between="Text between the pages",
                     columns=TABLE_COLUMNS,
+                    rows=read_rows(TABLE_ROWS[: TABLE_ROWS.index("June")], 2),
+                    checked_columns=unit is not None,
+                    unit_start=unit[0] if unit else None,
+                    unit_end=unit[1] if unit else None,
                 )
             }
         )
@@ -1228,6 +1237,20 @@ def test_a_continued_table_names_its_label_and_row_units() -> None:
     assert adapter._TABLE_PAIR_INSTRUCTIONS in generator._request_instructions(data)
 
 
+@pytest.mark.parametrize("words", ["of Operations", "Operations\n\nThree Months"])
+def test_a_continued_table_names_its_unit_and_where_to_cite_it(words: str) -> None:
+    start = TABLE_HEADING.index(words)
+    data = make_table_input(unit=(start, start + len(words)))
+    generator, _ = make_generator(data)
+    earlier, row = json.loads(generator._serialize_input(data))["sources"]
+    text_by_id = {unit["id"]: unit["text"] for unit in earlier["units"]}
+    table = row["continued_table"]
+
+    assert table["unit"] == " ".join(words.split())
+    cited = " ".join(text_by_id[each] for each in table["unit_source_units"])
+    assert table["unit"] in " ".join(cited.split())
+
+
 @pytest.mark.parametrize(("heading", "pair"), [(False, True), (True, False)])
 def test_an_incomplete_pair_changes_neither_input_nor_instructions(
     heading: bool, pair: bool
@@ -1247,8 +1270,8 @@ def test_the_table_pair_switch_has_its_own_profile_versions(model: ResearchModel
     paired = adapter.citable_answer_profile(model, table_pairs=True)
 
     assert paired.generator_version == plain.generator_version
-    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v3"
-    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v3"
+    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v4"
+    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v4"
 
 
 def test_only_a_source_from_an_image_is_marked_and_explained() -> None:

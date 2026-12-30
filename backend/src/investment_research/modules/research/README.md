@@ -263,10 +263,11 @@ The process-local option `table_headings` is off by default and implements step 
 [ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). After any Luna reranking,
 it adds the chunk with the column labels if the rows of a selected PDF chunk continue a table
 from up to two pages before. If a selected chunk holds the labels, it adds the chunk with a later
-row whose whole label stands in the question. A question gets at most two such chunks, stored as
+row whose whole label stands in the question. The part for the row that the question names best comes
+first. A question gets at most two such chunks, stored as
 structured selections next to their partner. They displace only lower-ranked chunks that belong to no
 pair, and none if the question pins documents. The selector version then ends in
-`:pdf-table-heading-v2`, before an optional `:pdf-report-v1`.
+`:pdf-table-heading-v3`, before an optional `:pdf-report-v1`.
 
 The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` is off by default and implements
 [ADR-0031](../../../../../docs/adr/0031-search-companies-named-in-the-question.md). It adds up to

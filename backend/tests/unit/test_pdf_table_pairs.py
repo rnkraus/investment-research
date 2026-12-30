@@ -16,15 +16,18 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.pdf_table_pairs import (
     PdfTablePair,
     TableMatch,
+    TablePart,
     closes_table,
     ends_with_open_table,
     has_table_row,
     lines_before_quote,
     match_table,
     names_columns,
-    unclear_rows,
+    read_table_pair,
 )
+from investment_research.modules.processing.pdf_table_values import read_rows
 from investment_research.modules.processing.persistence import StructureBlockRow
+from investment_research.modules.processing.value_positions import value_ends
 
 LABELS = "Three Months Ended June 30,\n2031 2030"
 HEADING = f"Statements of Operations\n{LABELS}\nGross sales 910 820\nOperating costs 432 401"
@@ -203,7 +206,12 @@ def test_a_chunk_shows_whether_its_labels_can_reach_later_rows(
 def test_rows_with_an_empty_cell_have_unclear_columns() -> None:
     text = f"Page 5\n{ROWS}\nInterest income 7\nMargin 4% \u2014%\nFees 1 2 3\nJune 30, 2031"
 
-    assert unclear_rows(text, 2) == ("Page 5", "Interest income 7", "Fees 1 2 3")
+    rows = [row for row in read_rows(text, 2) if not row.values]
+    assert [text[row.start : row.end] for row in rows] == [
+        "Page 5",
+        "Interest income 7",
+        "Fees 1 2 3",
+    ]
 
 
 def test_rows_below_a_following_heading_are_not_covered() -> None:
@@ -264,6 +272,102 @@ def test_a_pair_needs_an_ordered_label_range() -> None:
             PdfTablePair.model_validate({**values, "label_start": start, "label_end": end})
 
 
+HEAD = f"Statements of Operations\n(in millions)\n{LABELS}"
+UNIT = "(in millions)"
+
+
+def part(page: int, *rows: tuple[str, tuple[int, ...]]) -> TablePart:
+    text = "\n".join(line for line, _ in rows)
+    edges = tuple(edge for _, each in rows for edge in each)
+    assert len(edges) == len(value_ends(text))
+    return TablePart(UUID(int=page), page, text, edges)
+
+
+def heading_part(edges: tuple[int, int] = (6_000, 8_000), head: str = HEAD) -> TablePart:
+    return part(4, (head, (0,) * len(value_ends(head))), ("Gross sales 910 820", edges))
+
+
+OWN = part(5, ("Operating costs 432 401", (6_000, 8_000)), ("Taxes \u2014 7", (6_010, 8_000)))
+
+
+def test_columns_that_stand_below_each_other_make_a_checked_pair_with_its_unit() -> None:
+    middle = part(
+        4,
+        ("Halden Works Inc.", ()),
+        ("Impairment \u2014 (30)", (6_000, 8_000)),
+        ("\u2014% 3%", (6_000, 8_000)),
+    )
+    heading = heading_part()
+    pair = read_table_pair([heading, middle], OWN)
+
+    assert pair is not None and pair.checked_columns
+    assert pair.unit_start is not None
+    assert heading.text[pair.unit_start : pair.unit_end] == UNIT
+    # Lines whose values stand in the columns are rows, also with one amount or without a label.
+    assert pair.lines_between == "Halden Works Inc."
+    assert [(row.label, row.values) for row in pair.rows] == [
+        ("Operating costs", ("432", "401")),
+        ("Taxes", ("\u2014", "7")),
+    ]
+
+
+def test_other_columns_on_the_earlier_page_refuse_the_pair() -> None:
+    shifted = heading_part((6_500, 8_500))
+
+    assert read_table_pair([shifted], OWN) is None
+    # Without known positions the text rule alone decides, as before, and there is no unit.
+    unknown = read_table_pair([shifted._replace(edges=None)], OWN)
+    assert unknown is not None and not unknown.checked_columns
+    assert unknown.unit_start is None
+
+
+def test_labels_without_rows_of_their_own_cannot_be_checked() -> None:
+    pair = read_table_pair([part(4, (HEAD, (0,) * len(value_ends(HEAD))))], OWN)
+
+    assert pair is not None and not pair.checked_columns and pair.unit_start is None
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        f"Statements of Operations\n{LABELS}",
+        f"(in thousands)\n{HEAD}",
+        f"{UNIT}\nCash 1 2\nStatements of Operations\n{LABELS}",
+        f"{UNIT}\n{'Note\n' * 6}{LABELS}",
+        f"Amounts are stated in millions of dollars.\n{LABELS}",
+    ],
+)
+def test_a_unit_that_is_missing_doubled_or_far_away_does_not_count(head: str) -> None:
+    pair = read_table_pair([heading_part(head=head)], OWN)
+
+    assert pair is not None and pair.checked_columns and pair.unit_start is None
+
+
+@pytest.mark.parametrize(("above", "found"), [(True, False), (False, True)])
+def test_a_later_unit_replaces_the_one_at_the_head(above: bool, found: bool) -> None:
+    unit = ("(in thousands)", ())
+    row = ("Operating costs 432 401", (6_000, 8_000))
+    # Below the last row, the unit belongs to the next table.
+    pair = read_table_pair([heading_part()], part(5, *((unit, row) if above else (row, unit))))
+
+    assert pair is not None and (pair.unit_start is not None) is found
+
+
+def test_a_pair_needs_complete_rows_and_checked_columns_for_a_unit() -> None:
+    values = {
+        "heading_block_id": UUID(int=1),
+        "label_start": 0,
+        "label_end": 1,
+        "rows_end": 5,
+        "lines_between": "",
+        "columns": ("2031",),
+    }
+    row = {"start": 0, "end": 3, "label": "Cash", "values": ("1", "2")}
+    for change in ({"rows": (row,)}, {"unit_start": 0, "unit_end": 3}, {"unit_start": 0}):
+        with pytest.raises(ValidationError):
+            PdfTablePair.model_validate(values | change)
+
+
 def table_block(text: str, *, page: int | None = 5) -> StructureBlockRow:
     return cast(
         StructureBlockRow,
@@ -277,6 +381,8 @@ def table_block(text: str, *, page: int | None = 5) -> StructureBlockRow:
             page_number=page,
             ordinal=7,
             text=text,
+            id=UUID(int=13),
+            value_edges=None,
         ),
     )
 
@@ -284,9 +390,9 @@ def table_block(text: str, *, page: int | None = 5) -> StructureBlockRow:
 def test_the_reader_locates_the_labels_in_the_original_blocks() -> None:
     session = Mock()
     session.execute.return_value.tuples.return_value.all.return_value = [
-        (UUID(int=10), 3, PROSE),
-        (UUID(int=11), 4, HEADING),
-        (UUID(int=12), 5, "Halden Works Inc."),
+        (UUID(int=10), 3, PROSE, None),
+        (UUID(int=11), 4, HEADING, None),
+        (UUID(int=12), 5, "Halden Works Inc.", None),
     ]
     pair = PostgresCanonicalEvidenceSourceReader(session)._pdf_table_pair(table_block(ROWS))
 

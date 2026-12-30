@@ -1,5 +1,9 @@
 """Link rows of a PDF table to their column labels in an earlier chunk.
 
+The text decides which labels may belong to a row. If the printed positions are known, the columns
+of both parts must also stand exactly below each other. Positions alone are not enough, because
+other tables of a report often use the same columns.
+
 Search words may name the heading of another table because they only influence the ranking. A pair
 can support a claim. It is refused if the period of any column stays unclear, if the number of
 columns differs, if another period stands in between or if too much text stands in between. It can
@@ -14,9 +18,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .pdf_table_columns import is_label_part, is_sentence, name_columns, names_period
+from .pdf_table_units import continued_table_unit
+from .pdf_table_values import TableRow, read_rows, table_columns
 from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns, is_table_row
+from .value_positions import same_columns, value_ends
 
-TABLE_PAIR_VERSION = "table-pairs-v3"
+TABLE_PAIR_VERSION = "table-pairs-v4"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96
@@ -44,8 +51,21 @@ class TableMatch(NamedTuple):
     columns: tuple[str, ...]
 
 
+class TablePart(NamedTuple):
+    """One stored block of a PDF with the printed edges of its numbers, if they are known."""
+
+    block_id: UUID
+    page: int
+    text: str
+    edges: tuple[int, ...] | None
+
+
 class PdfTablePair(BaseModel):
-    """Canonical position of the labels for the rows of one block. It is no evidence itself."""
+    """Canonical position of the labels for the rows of one block. It is no evidence itself.
+
+    With `checked_columns`, the printed positions on both pages agree and decide the column of every
+    value. Only then `unit_start` and `unit_end` may name the unit at the head of the same table.
+    """
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
@@ -55,11 +75,21 @@ class PdfTablePair(BaseModel):
     rows_end: int = Field(gt=0, strict=True)
     lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
     columns: tuple[str, ...] = Field(min_length=1, repr=False)
+    checked_columns: bool = False
+    rows: tuple[TableRow, ...] = Field(default=(), repr=False)
+    unit_start: int | None = Field(default=None, ge=0, strict=True)
+    unit_end: int | None = Field(default=None, gt=0, strict=True)
 
     @model_validator(mode="after")
     def require_visible_labels(self) -> Self:
         if self.label_end <= self.label_start:
             raise ValueError("table labels must have an ordered range")
+        if any(len(row.values) not in (0, len(self.columns)) for row in self.rows):
+            raise ValueError("a table row must have one cell for every column")
+        if (self.unit_start is None) != (self.unit_end is None) or (
+            self.unit_start is not None and not self.checked_columns
+        ):
+            raise ValueError("a unit needs a complete range and checked columns")
         return self
 
 
@@ -200,31 +230,91 @@ def match_table(earlier: Sequence[tuple[int, str]], page: int, text: str) -> Tab
     return None
 
 
-def lines_before_quote(text: str, start: int) -> str:
-    """Return the lines above a quote in its own chunk that could start another table."""
-    return "\n".join(_other_lines(_read(text[:start]).texts))
+def read_table_pair(earlier: Sequence[TablePart], own: TablePart) -> PdfTablePair | None:
+    """Find the labels for the rows of a block and assign the values of these rows.
 
-
-def unclear_rows(text: str, columns: int) -> tuple[str, ...]:
-    """Return the rows whose values do not fit the columns, such as rows with an empty cell.
-
-    The text of a PDF does not say which cell is empty, so no value of such a row has a sure column.
+    Return nothing if the printed columns of both parts differ.
     """
+    match = match_table([(part.page, part.text) for part in earlier], own.page, own.text)
+    if match is None:
+        return None
+    count = len(match.columns)
+    heading = earlier[match.position]
+    before = [(heading, match.label_end), *((part, 0) for part in earlier[match.position + 1 :])]
+    columns = table_columns(own.text[: match.rows_end], count, _edges(own, 0, match.rows_end))
+    above = [
+        found
+        for part, start in before
+        if (found := table_columns(part.text[start:], count, _edges(part, start))) is not None
+    ]
+    checked = columns is not None and bool(above)
+    if columns is not None and not all(same_columns(columns, each) for each in above):
+        return None
+    rows = read_rows(
+        own.text[: match.rows_end],
+        count,
+        _edges(own, 0, match.rows_end),
+        columns if checked else None,
+    )
+    lines = match.lines_between
+    unit = None
+    if checked:
+        lines = "\n".join(
+            line
+            for part, start in before
+            for line in _lines_without_rows(
+                part.text[start:],
+                read_rows(part.text[start:], count, _edges(part, start), columns),
+            )
+        )
+        # Text behind the last row, such as the title of the next table, does not matter.
+        last_row = max((row.end for row in rows if row.values), default=0)
+        unit = continued_table_unit(
+            heading.text,
+            match.label_start,
+            match.label_end,
+            [lines, own.text[:last_row]],
+        )
+    return PdfTablePair(
+        heading_block_id=heading.block_id,
+        label_start=match.label_start,
+        label_end=match.label_end,
+        rows_end=match.rows_end,
+        lines_between=lines,
+        columns=match.columns,
+        checked_columns=checked,
+        rows=rows,
+        unit_start=unit[0] if unit else None,
+        unit_end=unit[1] if unit else None,
+    )
+
+
+def _edges(part: TablePart, start: int, end: int | None = None) -> tuple[int, ...] | None:
+    """Return the edges for a range that starts and ends between two lines."""
+    ends = value_ends(part.text)
+    if part.edges is None or len(ends) != len(part.edges):
+        return None
+    last = len(part.text) if end is None else end
     return tuple(
-        line[:LINE_LIMIT]
-        for line in _read(text).texts
-        if count_columns(line) not in (0, columns)
-        and any(letter.isalpha() for letter in line)
-        and not names_period(line)
+        edge for position, edge in zip(ends, part.edges, strict=True) if start < position <= last
     )
 
 
-def has_clear_row(text: str, columns: int) -> bool:
+def _lines_without_rows(text: str, rows: Sequence[TableRow]) -> list[str]:
+    assigned = {row.start for row in rows if row.values}
     lines = _read(text)
-    return any(
-        row and count_columns(line) == columns
-        for line, row in zip(lines.texts, lines.rows, strict=True)
+    return _other_lines(
+        [
+            line
+            for start, line in zip(lines.starts, lines.texts, strict=True)
+            if start not in assigned
+        ]
     )
+
+
+def lines_before_quote(text: str, start: int, rows: Sequence[TableRow] = ()) -> str:
+    """Return the lines above a quote in its own chunk that could start another table."""
+    return "\n".join(_lines_without_rows(text[:start], rows))
 
 
 def has_table_row(text: str) -> bool:

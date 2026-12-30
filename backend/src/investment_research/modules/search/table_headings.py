@@ -39,6 +39,15 @@ class TableSelection(NamedTuple):
     parts: frozenset[UUID]
 
 
+class _MissingPart(NamedTuple):
+    """A chunk to add next to its selected partner. `words` tells how well its row is asked."""
+
+    words: int
+    partner: UUID
+    hit: LexicalSearchHit
+    after: bool
+
+
 @dataclass(slots=True)
 class _Completion:
     """Insert parts while they fit and give up only lower-ranked chunks without a partner."""
@@ -97,36 +106,35 @@ def complete_tables(
 ) -> TableSelection:
     """Add continued rows after their column labels and missing column labels before their rows.
 
-    Rows are only added if the question names one of them, so they come first. A part is left out
-    if it does not fit.
+    The part for the row that the question names best comes first. Between equal ones, labels come
+    first, because their row is already selected. A part is left out if it does not fit.
     Chunks of a pair are never given up for another one.
     """
     completion = _Completion(list(selected), chunk_limit, character_limit, may_replace)
     known = {item.chunk_id for item in selected}
-    continuations: list[tuple[int, UUID, LexicalSearchHit]] = []
+    missing: list[_MissingPart] = []
+    for row in selected:
+        heading = _heading(
+            question, row, [each for each in earlier if each.anchor_id == row.chunk_id]
+        )
+        if heading is None:
+            continue
+        words, labels = heading
+        if labels.chunk_id in known:
+            completion.paired |= {row.chunk_id, labels.chunk_id}
+        else:
+            missing.append(_MissingPart(words, row.chunk_id, labels, after=False))
     for item in selected:
         nearby = [each for each in later if each.anchor_id == item.chunk_id]
         if (found := _continuation(question, item, nearby, known)) is not None:
             words, rows = found
-            continuations.append((words, item.chunk_id, rows))
-    # The row whose label the question names most completely comes first, then the better rank.
-    for _, heading_id, rows in sorted(continuations, key=lambda each: -each[0]):
-        if completion.is_full:
-            break
-        if completion.holds(heading_id) and not completion.holds(rows.chunk_id):
-            completion.insert(rows, heading_id, after=True)
-    for row in selected:
-        if not completion.holds(row.chunk_id):
-            continue
-        heading = _heading(row, [item for item in earlier if item.anchor_id == row.chunk_id])
-        if heading is None:
-            continue
-        if completion.holds(heading.chunk_id):
-            completion.paired |= {row.chunk_id, heading.chunk_id}
-            continue
-        if completion.is_full:
-            break
-        completion.insert(heading, row.chunk_id, after=False)
+            missing.append(_MissingPart(words, item.chunk_id, rows, after=True))
+    # The order of equal parts follows the rank of the selected chunk.
+    for part in sorted(missing, key=lambda each: -each.words):
+        if completion.holds(part.partner) and completion.holds(part.hit.chunk_id):
+            completion.paired |= {part.partner, part.hit.chunk_id}
+        elif completion.holds(part.partner) and not completion.is_full:
+            completion.insert(part.hit, part.partner, after=part.after)
     return TableSelection(
         tuple(
             item.model_copy(update={"selection_rank": rank})
@@ -163,11 +171,15 @@ def _in_order(
 
 
 def _heading(
-    row: SelectedRetrievalCandidate, earlier: Sequence[NearbyPdfChunk]
-) -> LexicalSearchHit | None:
+    question: str, row: SelectedRetrievalCandidate, earlier: Sequence[NearbyPdfChunk]
+) -> tuple[int, LexicalSearchHit] | None:
+    """Find the labels for the rows of a chunk and how well the question names one of them."""
     chunks = _in_order(row, earlier)[::-1]
     match = match_table([(page, hit.text) for page, hit in chunks], row.page_number or 0, row.text)
-    return None if match is None else chunks[match.position][1]
+    if match is None:
+        return None
+    words = asked_words(row.text[: match.rows_end], len(match.columns), question)
+    return words, chunks[match.position][1]
 
 
 def _continuation(
@@ -188,7 +200,7 @@ def _continuation(
         read.append((page, hit.text))
         if found is not None and found.position == 0:
             match = found
-            words = asked_words(hit.text[: found.rows_end], found.columns, question)
+            words = asked_words(hit.text[: found.rows_end], len(found.columns), question)
             longest = best[0] if best else 0
             # An equally good row that is already selected needs no second one.
             if words > longest or (0 < words == longest and hit.chunk_id in known):
@@ -197,6 +209,6 @@ def _continuation(
             break
     if best is None or match is None:
         return None
-    own = asked_words(heading.text[match.label_end :], match.columns, question)
+    own = asked_words(heading.text[match.label_end :], len(match.columns), question)
     # The same label in both parts is unclear, so the answer model needs to see both.
     return None if own > best[0] else best

@@ -185,8 +185,13 @@ of a PDF row in the original blocks of the same processing run. It stores their 
 `PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
 the complete labels. It then names the block with the labels and adds the text lines in
 between, up to 1,500 characters, the names of the columns and the values assigned to them. Without
-a row that has a value for every column, the quote gets no mark. The pair is a mark for the check
-and never evidence.
+a completely cited row with assigned values, the quote gets no mark. The pair is a mark for the
+check and never evidence.
+
+If the blocks have printed positions (`value_edges`), the columns on both pages must stand below
+each other. Otherwise there is no pair. The positions then assign every value, also in rows with an
+empty cell, and the mark carries `checked_columns`. Only such a mark can name the unit at the head of
+the table, and only if the statement cites it.
 The reader also returns the place of each PDF passage in its document. With it the support context
 marks cited column labels that stand below a cited row. See step 3 of
 [ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md).

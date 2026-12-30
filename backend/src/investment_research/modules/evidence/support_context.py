@@ -24,14 +24,13 @@ from investment_research.modules.evidence.contracts import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
-    has_clear_row,
     has_table_row,
     lines_before_quote,
     names_columns,
-    unclear_rows,
 )
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
 from investment_research.modules.processing.pdf_table_values import stated_rows
+from investment_research.modules.processing.search_context import LINE_LIMIT
 
 _PARAGRAPH_SEPARATOR = re.compile(r"\n[ \t]*\n")
 _FORWARD_LOOKING_DISCLOSURE = re.compile(
@@ -219,13 +218,19 @@ def _continued_table(
     """Mark a cited row only if the same statement also cites all of its column labels."""
 
     pair = source.table_pair
-    if (
-        pair is None
-        or source.html_binding is not None
-        or row.start_character >= pair.rows_end
-        # Without a value for every column nobody can tell which cell is empty.
-        or not has_clear_row(row.exact_text, len(pair.columns))
-    ):
+    if pair is None or source.html_binding is not None or row.start_character >= pair.rows_end:
+        return None
+    # Two neighboring quotes can share a row.
+    own = [each for each in references if each.structure_block_id == row.structure_block_id]
+    quoted = [
+        each
+        for each in pair.rows
+        if each.start < row.end_character
+        and each.end > row.start_character
+        and _is_cited(source.structure_block_text, own, each.start, each.end)
+    ]
+    # Nobody can tell the columns of a quote without any assigned row.
+    if not any(each.label and each.values for each in quoted):
         return None
     labels = [each for each in references if each.structure_block_id == pair.heading_block_id]
     heading = sources.get(labels[0].retrieval_candidate_id) if labels else None
@@ -237,30 +242,47 @@ def _continued_table(
         or not 0 <= pair.label_start < pair.label_end <= len(heading.structure_block_text)
     ):
         return None
-    # The quotes leave out only the space between them.
-    end = pair.label_start
-    for label in sorted(labels, key=lambda each: each.start_character):
-        if heading.structure_block_text[end : max(end, label.start_character)].strip():
-            break
-        end = max(end, label.end_character)
-    if heading.structure_block_text[end : max(end, pair.label_end)].strip():
+    text = heading.structure_block_text
+    if not _is_cited(text, labels, pair.label_start, pair.label_end):
         return None
-    above = lines_before_quote(source.structure_block_text, row.start_character)
+    unit = None
+    # The check sees the unit only if the statement also cites it.
+    if (
+        pair.unit_start is not None
+        and pair.unit_end is not None
+        and _is_cited(text, labels, pair.unit_start, pair.unit_end)
+    ):
+        unit = " ".join(text[pair.unit_start : pair.unit_end].split())
+    above = lines_before_quote(source.structure_block_text, row.start_character, pair.rows)
     lines = "\n".join(filter(None, (pair.lines_between, above)))
     if len(lines) > TABLE_PAIR_TEXT_LIMIT:
         return None
-    end = min(row.end_character, pair.rows_end)
     return ContinuedTableContext(
         label_structure_block_id=pair.heading_block_id,
         lines_between=lines,
         columns=pair.columns,
-        unclear_rows=unclear_rows(row.exact_text, len(pair.columns)),
-        assigned_values=stated_rows(
-            source.structure_block_text[row.start_character : end],
-            pair.columns,
-            statement,
+        unclear_rows=tuple(
+            source.structure_block_text[each.start : each.end][:LINE_LIMIT]
+            for each in quoted
+            if not each.values
         ),
+        assigned_values=stated_rows(quoted, pair.columns, statement),
+        checked_columns=pair.checked_columns,
+        unit=unit,
     )
+
+
+def _is_cited(
+    text: str, quotes: Sequence[ValidatedEvidenceReference], start: int, end: int
+) -> bool:
+    """Return whether quotes of one block cover a range. They may leave out only space."""
+
+    covered = start
+    for quote in sorted(quotes, key=lambda each: each.start_character):
+        if text[covered : max(covered, quote.start_character)].strip():
+            break
+        covered = max(covered, quote.end_character)
+    return not text[covered : max(covered, end)].strip()
 
 
 def _labels_below(

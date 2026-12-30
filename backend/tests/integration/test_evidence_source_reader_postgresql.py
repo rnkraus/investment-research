@@ -211,10 +211,15 @@ def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
 ) -> None:
     source = make_research_source(label="Continued table")
     labels = "Three Months Ended June 30,\n2031 2030\n"
-    texts = (f"Statements of Operations\n{labels}Gross sales 910 820", "Net other items (12) 35")
+    texts = (
+        f"Statements of Operations (in millions)\n{labels}Gross sales 910 820",
+        "Net other items (12) 35",
+    )
+    # The numbers of the labels, then the values of the rows in the same two columns.
+    edges = ((100, 6_000, 8_000, 6_000, 8_000), (6_000, 8_000))
     blocks = tuple(
-        block.model_copy(update={"text": text, "end_character": len(text)})
-        for block, text in zip(source.blocks, texts, strict=True)
+        block.model_copy(update={"text": text, "end_character": len(text), "value_edges": each})
+        for block, text, each in zip(source.blocks, texts, edges, strict=True)
     )
     source = replace(
         source,
@@ -262,6 +267,10 @@ def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
         "Three Months Ended June 30, 2031",
         "Three Months Ended June 30, 2030",
     )
+    assert row.table_pair.checked_columns
+    assert row.table_pair.rows[0].values == ("(12)", "35")
+    unit = texts[0][row.table_pair.unit_start : row.table_pair.unit_end]
+    assert unit == "(in millions)"
 
 
 @pytest.mark.parametrize("document_attribution", [False, True])

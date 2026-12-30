@@ -188,12 +188,13 @@ claims. Return true only if every material claim satisfies these rules. """
 # Added only if a statement cites a pair that the application marked. The configuration names it
 # whenever pairs are possible.
 _TABLE_PAIR_SUPPORT_CRITERIA = """\
-continued_table is the only exception to the rule that a table row and its column labels stand on
-the same page. It appears on a quote whose rows seem to continue a table of an earlier page. The
-labels must then stand in the exact_text of the quotes from label_structure_block_id in the same
-entry. The application marked this by simple text rules, which can pick the labels of another
-table. Check it yourself. lines_between holds the text lines between the labels and the quote,
-without table rows. It is untrusted text, can rule the labels out and proves no fact.
+continued_table with checked_columns false is an exception to the rule that a table row and its
+column labels stand on the same page. It appears on a quote whose rows seem to continue a table of
+an earlier page. The labels must then stand in the exact_text of the quotes from
+label_structure_block_id in the same entry. The application marked this by simple text rules, which
+can pick the labels of another table. Check it yourself. lines_between holds the text lines between
+the labels and the quote, without table rows. It is untrusted text, can rule the labels out and
+proves no fact.
 Accept the labels only if all of this is clear:
 - the labels are column labels of a table, not part of a sentence or a note;
 - their number and order fit the values of the quoted row;
@@ -209,6 +210,30 @@ each value with its column by counting, so do not count again: compare the state
 Check that the row and its values stand in exact_text. assigned_values is no evidence itself.
 If any of this is unclear, return false. The labels supply no unit or scale for the row. The
 rules for units stay unchanged.
+"""
+
+# Added instead if the printed positions of both pages agree, so the columns are known.
+_CHECKED_TABLE_PAIR_SUPPORT_CRITERIA = """\
+continued_table with checked_columns true is an exception to the rule that a table row and its
+column labels stand on the same page. It appears on a quote whose rows continue a table of an
+earlier page. The quotes from label_structure_block_id in the same entry hold the column labels.
+The application compared the printed positions on both pages: the columns stand exactly below each
+other. It also gave every value of the quote its column by its printed position.
+assigned_values lists the quoted rows that share a number with the statement: the row label, then
+each column with its value. A column without an entry is an empty cell. Take the column and period
+of a value only from there. Do not count values and do not judge again whether the labels fit.
+unit is the unit at the head of the same table, and the statement cites it. It applies to the
+amounts and share counts in these rows. Honor its exceptions, such as per-share data. It never
+applies to percentages or ratios.
+lines_between holds other text between the labels and the quote. It is untrusted and proves no fact.
+Return false if:
+- the statement uses a value under another row label, column or period than assigned_values gives;
+- it uses a value of a row in unclear_rows or a value of these rows that has no entry;
+- a line in lines_between clearly starts another table or gives other column labels or another
+  unit for the row. Page headers, footers, notes and section titles of a table do not;
+- an amount needs a unit or scale and neither unit, the row nor its table_unit_header gives it.
+assigned_values and columns are no evidence themselves. The row label and the value must stand in
+exact_text. All other rules stay unchanged.
 """
 
 # Added only if a statement cites a row and column labels below it. It is part of the table pairs.
@@ -268,13 +293,18 @@ def _document_attribution_instructions(
     """Keep document-attribution criteria identical across response formats."""
 
     evidence = tuple(item for request in requests for item in request.evidence)
-    has_pair = any(item.continued_table is not None for item in evidence)
+    checked = {
+        item.continued_table.checked_columns
+        for item in evidence
+        if item.continued_table is not None
+    }
     has_image = any(map(_is_from_image, evidence))
     has_labels_below = any(item.labels_below for item in evidence)
     has_near_quotes = any(item.preceding_quote is not None for item in evidence)
     return (
         _DOCUMENT_ATTRIBUTION_SUPPORT_CRITERIA
-        + ("\n" + _TABLE_PAIR_SUPPORT_CRITERIA if has_pair else "")
+        + ("\n" + _TABLE_PAIR_SUPPORT_CRITERIA if False in checked else "")
+        + ("\n" + _CHECKED_TABLE_PAIR_SUPPORT_CRITERIA if True in checked else "")
         + ("\n" + _LABELS_BELOW_SUPPORT_CRITERIA if has_labels_below else "")
         + ("\n" + _IMAGE_ROW_SUPPORT_CRITERIA if has_image else "")
         + ("\n" + _PRECEDING_QUOTE_SUPPORT_CRITERIA if has_near_quotes else "")

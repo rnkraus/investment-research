@@ -48,6 +48,7 @@ from tests.unit.test_statement_support_context import (
     ASSIGNED_ROW,
     SPEECH,
     TABLE_COLUMNS,
+    TABLE_HEADING,
     make_document_source_and_reference,
     make_image_row,
     make_source_and_reference,
@@ -337,12 +338,34 @@ def test_table_pair_rules_are_sent_only_for_a_marked_and_fully_cited_pair(
             "columns": list(TABLE_COLUMNS),
             "unclear_rows": [],
             "assigned_values": [ASSIGNED_ROW],
+            "checked_columns": False,
         }
         assert "continued_table" not in labels[0]
     else:
         assert "continued_table" not in row
         # Without a pair the recorded instructions stay byte for byte the same.
         assert instructions.startswith(openai_module._document_attribution_instructions(True))
+
+
+def test_checked_tables_have_their_own_rules() -> None:
+    plain, checked = (
+        prepare_table_pair(make_table_pair(labels=(TABLE_HEADING,), checked=checked))
+        for checked in (False, True)
+    )
+    assert plain is not None and checked is not None
+    rules = (
+        openai_module._TABLE_PAIR_SUPPORT_CRITERIA,
+        openai_module._CHECKED_TABLE_PAIR_SUPPORT_CRITERIA,
+    )
+    instructions = openai_module._document_attribution_instructions
+    assert [rule in instructions(True, (plain,)) for rule in rules] == [True, False]
+    assert [rule in instructions(True, (checked,)) for rule in rules] == [False, True]
+    assert all(rule in instructions(True, (plain, checked)) for rule in rules)
+    row, _ = cast(
+        list[dict[str, dict[str, object]]],
+        OpenAIStatementSupportEvaluator._input_fields(checked)["evidence"],
+    )
+    assert row["continued_table"]["unit"] == "Statements of Operations (in millions)"
 
 
 @pytest.mark.parametrize("below", [False, True])

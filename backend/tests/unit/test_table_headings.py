@@ -216,9 +216,13 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
         "selector-v1:pdf-table-heading-v1",
         "selector-v1:pdf-table-heading-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v2",
+        "selector-v1:pdf-table-heading-v3",
         "selector-v1:pdf-table-heading-v2:pdf-report-v1",
+        "selector-v1:pdf-table-heading-v3:pdf-report-v1",
         "selector-v1:pdf-table-heading-v2:pdf-image-evidence-v1",
+        "selector-v1:pdf-table-heading-v3:pdf-image-evidence-v1",
         "selector-v1:pdf-table-heading-v2:pdf-image-evidence-v1:pdf-report-v1",
+        "selector-v1:pdf-table-heading-v3:pdf-image-evidence-v1:pdf-report-v1",
         "selector-v1:pdf-image-evidence-v1",
         "selector-v1:pdf-image-evidence-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1",
@@ -346,7 +350,7 @@ def test_a_better_row_below_the_labels_needs_no_continuation_but_an_equal_one_do
     assert continue_tables((equal,), (later(equal, index=50, text=rows),)) == [1, 50]
 
 
-def test_named_rows_come_before_missing_headings_and_share_their_limit() -> None:
+def test_the_best_named_row_is_completed_first_and_all_parts_share_one_limit() -> None:
     headings = tuple(candidate(index, HEADING) for index in (2, 3))
     row = candidate(1, ROWS)
     selected = (row, *headings)
@@ -359,7 +363,17 @@ def test_named_rows_come_before_missing_headings_and_share_their_limit() -> None
         52,
         3,
     ]
+    # All rows are named equally well. The labels come first, because their row is already selected.
     assert continue_tables(selected, chunks, headings=(earlier(row, index=60),)) == [
+        60,
+        1,
+        2,
+        52,
+        3,
+    ]
+    # A row that the question does not name waits for the others.
+    other = candidate(1, "Interest income 7 8")
+    assert continue_tables((other, *headings), chunks, headings=(earlier(other, index=60),)) == [
         1,
         2,
         52,

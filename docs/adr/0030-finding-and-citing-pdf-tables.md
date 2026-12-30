@@ -3,7 +3,9 @@
 **Status:** Proposed on 2026-12-28. On the same day the owner approved building all three
 steps. They are built and inactive. No setting selects the profile of step 1, and no setting
 or request turns on steps 2 and 3. Activation, paid runs and reprocessing need separate
-approval. On 2026-12-30 the owner approved building step 4, which is inactive as well.
+approval. On 2026-12-30 the owner approved building step 4, which is inactive as well. On the same
+day the owner approved [printed positions](#printed-positions) and the use of a
+[unit on the earlier page](#units-on-the-earlier-page). Both are built and inactive.
 
 ## Context
 
@@ -55,6 +57,18 @@ a pair, if the answer cites both.
 2. **Copy the heading into the chunk of the row.** Rejected. The citation would show text
    that does not stand on that page.
 
+**Column of a value**
+
+1. **Let the evidence check judge labels, columns, unit and the text in between.** Used first. In the
+   third and fourth round it withheld 12 of 40 right values and gave different verdicts for the same
+   kind of table.
+2. **Assign the values by their printed position.** Proposed. It can be checked without a model, and
+   the citations stay the same.
+3. **Use Docling or a hosted service.** Rejected for now. In our test Docling often took the first row
+   of a continued table as its heading, and it needs more memory than the parser has. Microsoft also
+   [merges such tables with own rules](https://github.com/Azure-Samples/document-intelligence-code-samples)
+   after reading them.
+
 ## Proposed decision
 
 ```mermaid
@@ -103,6 +117,8 @@ flowchart LR
     "issued (as of July 3, 2026", is not a heading and does not count.
   - More than 1,500 characters of other text stand between them.
   - The heading stands more than two pages before the row.
+  - The printed columns of both parts do not stand below each other. See
+    [Printed positions](#printed-positions). This applies to the evidence, not to the selection.
 - Add it after reranking, directly before the chunk with the row. The limits of 8 chunks and
   24,000 characters stay. A question gets at most two added headings. Each can displace only
   lower-ranked chunks that belong to no pair. If the user pinned documents, a heading uses
@@ -114,7 +130,8 @@ flowchart LR
     not enough. The longest label wins.
   - The same pair rule and eligibility checks apply, up to two pages ahead.
   - Nothing is added if the labels stand above a better matching row in their own chunk.
-  - These chunks come first and share the limit of two additions with the headings.
+  - These chunks share the limit of two additions with the headings. The part for the row that the
+    question names best comes first. Between equal ones, the heading comes first.
 - Mark both sources as a pair in the model input. The application computes the mark from the
   original blocks. The model cannot create it.
 
@@ -139,14 +156,57 @@ flowchart LR
 - Both the answer model and the evidence check get the names from left to right. The names explain
   the labels and are no evidence. The statement must still cite the original labels.
 - A row with an empty cell has fewer values than columns. The text does not say which cell is empty.
-  Both models get these rows as unclear and must withhold their values. If no row of a quote has
-  a value for every column, the application gives the quote no mark.
+  If the printed positions do not show it either, both models get these rows as unclear and must
+  withhold their values. If no row of a quote has assigned values, the application gives the quote no
+  mark.
 - The application also pairs the values with the names, such as "Taxes | June 30, 2031: (12) | June
   30, 2030: 35", because a model can miscount columns. The answer model gets this for the row that
   the question names, unless several rows share that label. The evidence check gets it for quoted
   rows that share a number with the statement. It is no evidence.
+  The answer model also gets the rows with an empty cell, because counting misleads there.
 - Only the labels must be cited. Titles between them and the first row, such as "Assets", go to the
   evidence check as text in between.
+
+#### Printed positions
+
+Numbers of one column share their right edge, also on the next page. The PDFium parser therefore
+stores the right edge of every number and dash with its block, in parts of the page width
+(`structure_blocks.value_edges`, migration `0049_value_edges`, parser `layout-v4`). The text of the
+blocks does not change.
+
+```mermaid
+flowchart LR
+    T[Text rules find<br/>labels for a row] --> P{Columns of both pages<br/>below each other?}
+    P -->|no| W[No pair,<br/>value is withheld]
+    P -->|yes| A[Position decides<br/>the column of each value]
+    P -->|not known| O[Text rules only,<br/>no unit]
+    A --> C[Check compares the statement<br/>with the finished row]
+```
+
+- The usual edges of all columns may differ by at most 1% of the page width. A value must stand
+  within 2% of exactly one column, and the order must fit. Otherwise its row is unclear.
+- Positions never replace the text rules. In the local PDFs, 38 of 86 other tables with the same
+  number of columns in the same report use the same edges.
+- A number far left of the first column, such as "(1)", belongs to the label.
+- Lines whose values stand in the columns are rows and no longer count as text in between.
+- If the labels stand at the end of a page without a row below them, there is nothing to compare. The
+  text rules then decide alone, as before.
+- The check gets the mark `checked_columns` and other rules. It takes the column from the assigned
+  row and does not judge the labels again. It still rejects a statement if the text in between starts
+  another table.
+
+#### Units on the earlier page
+
+27 of 82 pairs name their unit, such as "in millions", only on the earlier page. On 2026-12-30 the
+owner accepted such a unit if all of this is true:
+
+- The printed positions confirm the pair.
+- It is the only unit in the labels or up to six lines beside them, with no table row in between.
+- No other unit stands between the labels and the last row.
+- The statement cites it, besides the row and the labels.
+
+It covers amounts and share counts, not percentages, and keeps its exceptions such as per-share data.
+In every other case the labels supply no unit.
 
 ### Step 3: evidence check
 
@@ -160,8 +220,8 @@ flowchart LR
   after it in the same document, the application gives the check their positions. The check must
   then reject a value that has no other cited labels. A PDF page whose text stores a heading after
   its rows therefore loses these values. This order comes from the text, not from the layout.
-- All other rules for tables stay, including the rule for units. A unit that stands only on the
-  earlier page does not count. See the open decision below.
+- All other rules for tables stay. For units see
+  [Units on the earlier page](#units-on-the-earlier-page).
 - The added rules reach a model only if its input contains a pair. All recorded versions of
   selection, prompts and checks get their own suffix while the switch is on.
 
@@ -185,13 +245,6 @@ grade although it holds the answer.
   then contains `:luna-labels-v1`, and the reranking configuration is
   `openai-gpt-6-luna-pointwise-labels-v1`.
 
-### Open decision: units on the earlier page
-
-Among the 82 pairs of the first rule in the local PDFs, 27 name their unit, such as "in millions", only on the
-earlier page. The unchanged unit rule withholds or rejects amounts from these tables. Allowing
-a unit that stands in the same cited heading would close this gap, but relaxes a second evidence
-rule. The owner decides this before activation.
-
 ## Gates
 
 **Before step 1 is active**
@@ -207,7 +260,7 @@ rule. The owner decides this before activation.
 **Before steps 2 and 3 are active**
 
 1. The owner accepts the changed evidence rule. Done on 2026-12-28.
-2. The owner decides whether a unit from the earlier page counts.
+2. The owner decides whether a unit from the earlier page counts. Done on 2026-12-30.
 3. The PostgreSQL tests of the lookup and the pair pass. They cover deleted, stale and
    foreign-workspace sources.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
@@ -237,6 +290,15 @@ were dropped because their labels do not fit. On the pages of 19 pairs, a reader
 column name each with the rendered page. All 19 agree. The pairs cover 1,158 rows with at
 least two values, and 52 rows are listed as unclear. The effect on answers is measured
 in the [third round](../../eval/visual-evidence.md#third-round).
+
+With printed positions, 74 of 82 pairs across pages are confirmed and none is refused. 65 of them have
+a certain unit at their head. 37 rows with an empty cell get their columns, and 35 rows stay unclear.
+The assignment now rests on the application. If it is wrong, the check will hardly notice, because it
+no longer judges the labels. That is why text rules and positions must both agree. All numbers come
+from the PDFs used to build the rules, and the effect on answers is not measured yet.
+
+Only documents that PDFium reads again get positions. Blocks from pypdf have none and keep the text
+rules.
 
 The half weight was chosen from three values on the same questions that measured it. The
 heading adds little beyond the title: 84% instead of 79% on 16 pages with continued tables.

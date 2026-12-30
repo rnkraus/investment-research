@@ -51,8 +51,9 @@ from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_CHUNK_LIMIT,
     TABLE_PAIR_PAGES,
     PdfTablePair,
+    TablePart,
     has_table_row,
-    match_table,
+    read_table_pair,
 )
 from investment_research.modules.processing.pdf_table_units import (
     PDF_TABLE_PAGE_BLOCK_LIMIT,
@@ -255,7 +256,12 @@ class PostgresCanonicalEvidenceSourceReader:
             return None
         earlier = (
             self._session.execute(
-                select(StructureBlockRow.id, StructureBlockRow.page_number, StructureBlockRow.text)
+                select(
+                    StructureBlockRow.id,
+                    StructureBlockRow.page_number,
+                    StructureBlockRow.text,
+                    StructureBlockRow.value_edges,
+                )
                 .where(
                     StructureBlockRow.workspace_id == block.workspace_id,
                     StructureBlockRow.document_version_id == block.document_version_id,
@@ -271,16 +277,9 @@ class PostgresCanonicalEvidenceSourceReader:
             .tuples()
             .all()
         )
-        match = match_table([(number or 0, text) for _, number, text in earlier], page, block.text)
-        if match is None:
-            return None
-        return PdfTablePair(
-            heading_block_id=earlier[match.position][0],
-            label_start=match.label_start,
-            label_end=match.label_end,
-            rows_end=match.rows_end,
-            lines_between=match.lines_between,
-            columns=match.columns,
+        return read_table_pair(
+            [TablePart(each, number or 0, text, edges) for each, number, text, edges in earlier],
+            TablePart(block.id, page, block.text, block.value_edges),
         )
 
     def _image_row(

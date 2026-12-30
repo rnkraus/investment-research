@@ -517,11 +517,23 @@ class ContinuedTableContext(ImmutableEvidenceContract):
     columns: tuple[str, ...] = Field(min_length=1, repr=False)
     unclear_rows: tuple[str, ...] = Field(default=(), repr=False)
     assigned_values: tuple[str, ...] = Field(default=(), repr=False)
+    # The printed positions on both pages agree and decided the column of every assigned value.
+    checked_columns: bool = False
+    # The cited unit at the head of the same table. It needs checked columns.
+    unit: PdfTableUnitHeader | None = Field(
+        default=None, repr=False, exclude_if=lambda unit: unit is None
+    )
+
+    @model_validator(mode="after")
+    def require_checked_columns_for_a_unit(self) -> Self:
+        if self.unit is not None and not self.checked_columns:
+            raise ValueError("a unit of an earlier page needs checked columns")
+        return self
 
     @property
     def character_count(self) -> int:
         texts = (self.lines_between, *self.columns, *self.unclear_rows, *self.assigned_values)
-        return sum(map(len, texts))
+        return sum(map(len, texts)) + len(self.unit or "")
 
 
 class PrecedingQuoteContext(ImmutableEvidenceContract):
