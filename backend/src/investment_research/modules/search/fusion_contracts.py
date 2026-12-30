@@ -6,9 +6,9 @@ from typing import Final, Literal
 from pydantic import Field, model_validator
 
 from investment_research.modules.search.contracts import (
+    COMPANY_LANE_CANDIDATE_LIMIT,
     M1_CONTEXT_CHARACTER_LIMIT,
     M1_CONTEXT_CHUNK_LIMIT,
-    M1_LANE_CANDIDATE_LIMIT,
     ImmutableSearchContract,
     LexicalSearchHit,
     QualifiedDenseHit,
@@ -29,7 +29,20 @@ LUNA_POINTWISE_SELECTORS: Final = (
     "m1-5-rrf-page-luna-pointwise-min3-v2",
 )
 LUNA_POINTWISE_SELECTOR_VERSION: Final = LUNA_POINTWISE_SELECTORS[DEFAULT_POINTWISE_MIN_SCORE]
-CURRENT_LUNA_SELECTORS = frozenset({LUNA_RERANK_SELECTOR_VERSION, *LUNA_POINTWISE_SELECTORS})
+
+
+def labeled_selector_version(base: str) -> str:
+    """Mark a pointwise selection whose passages were graded with their labels."""
+    return f"{base}:luna-labels-v1"
+
+
+CURRENT_LUNA_SELECTORS = frozenset(
+    {
+        LUNA_RERANK_SELECTOR_VERSION,
+        *LUNA_POINTWISE_SELECTORS,
+        *map(labeled_selector_version, LUNA_POINTWISE_SELECTORS),
+    }
+)
 LUNA_SELECTOR_VERSIONS = frozenset[str]().union(*map(selector_variants, CURRENT_LUNA_SELECTORS))
 LUNA_RERANK_SELECTOR_VERSIONS = frozenset(
     {
@@ -105,7 +118,7 @@ class RrfLaneContribution(ImmutableSearchContract):
     """Preserve one lane's rank and raw score without comparing score scales."""
 
     origin: RrfOrigin
-    rank: int = Field(ge=1, le=M1_LANE_CANDIDATE_LIMIT, strict=True)
+    rank: int = Field(ge=1, le=COMPANY_LANE_CANDIDATE_LIMIT, strict=True)
     raw_score: float = Field(allow_inf_nan=False)
 
 
@@ -123,7 +136,7 @@ class RrfFusedCandidate(ImmutableSearchContract):
 
     hit: LexicalSearchHit | QualifiedDenseHit
     contributions: tuple[RrfLaneContribution, ...] = Field(min_length=1, max_length=2)
-    fused_rank: int = Field(ge=1, le=2 * M1_LANE_CANDIDATE_LIMIT, strict=True)
+    fused_rank: int = Field(ge=1, le=2 * COMPANY_LANE_CANDIDATE_LIMIT, strict=True)
     fused_score: float = Field(gt=0, allow_inf_nan=False)
 
     @model_validator(mode="after")
@@ -151,7 +164,9 @@ class RrfSelectionResult(ImmutableSearchContract):
     """Bounded context output; this does not authorize any candidate as evidence."""
 
     profile: RrfSelectionProfile
-    ranked_candidates: tuple[RrfFusedCandidate, ...] = Field(max_length=2 * M1_LANE_CANDIDATE_LIMIT)
+    ranked_candidates: tuple[RrfFusedCandidate, ...] = Field(
+        max_length=2 * COMPANY_LANE_CANDIDATE_LIMIT
+    )
     candidates: tuple[RrfSelectedCandidate, ...] = Field(max_length=MAX_CONTEXT_CHUNKS)
 
     @model_validator(mode="after")

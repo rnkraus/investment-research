@@ -1,6 +1,7 @@
 """Verify scoped company links and their interaction with permanent deletion."""
 
 from concurrent.futures import ThreadPoolExecutor
+from uuid import UUID
 
 import pytest
 from sqlalchemy import Engine, select, text, update
@@ -17,6 +18,7 @@ from investment_research.modules.companies.persistence import (
 )
 from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
 from investment_research.modules.documents.persistence import DocumentCompanyRow
+from investment_research.modules.research.company_search import MAX_COMPANIES
 from investment_research.modules.research.follow_up import KNOWN_COMPANY_LIMIT
 from tests.integration.factories import ResearchSource
 from tests.integration.test_company_postgresql import make_company
@@ -124,6 +126,41 @@ def test_follow_up_company_mentions_are_workspace_scoped_and_fail_closed(
     with Session(engine) as session, session.begin():
         session.add_all(CompanyRow.from_domain(make_company(owner.context, name)) for name in names)
     assert reader.mentioned_companies(owner.context, [" and ".join(names)]) == ()
+
+
+def test_company_search_accepts_unambiguous_short_names(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine)
+    foreign = persist_unclaimed_source(engine)
+    halden, corvane, tarn, tarn_other = (
+        CompanyRow.from_domain(make_company(owner.context, name))
+        for name in ("Halden Freight, Inc.", "Corvane.example", "Tarn Mining", "Tarn Foods")
+    )
+    corvane.ticker = "CRVN"
+    hidden = CompanyRow.from_domain(make_company(foreign.context, "Osric Works"))
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        session.add_all([halden, corvane, tarn, tarn_other, hidden])
+    reader = PostgresCompanyPriorityReader(sessionmaker(engine))
+
+    def found(question: str) -> set[UUID]:
+        return set(reader.companies_to_search(owner.context, question))
+
+    assert found("Why did Halden\u2019s margin fall?") == {halden.id}
+    assert found("Compare Halden Freight and CRVN.") == {halden.id, corvane.id}
+    assert found("What does Corvane expect?") == {corvane.id}
+    # Two companies share this word, but only one the full name.
+    assert found("What does Tarn expect?") == set()
+    assert found("What does Tarn Mining expect?") == {tarn.id}
+    assert found("What did Osric say?") == set()
+    assert found("what did halden say?") == set()
+
+    names = [f"Issuer{index} Group" for index in range(MAX_COMPANIES + 1)]
+    with Session(engine) as session, session.begin():
+        session.add_all(CompanyRow.from_domain(make_company(owner.context, name)) for name in names)
+    assert len(found(" and ".join(names[:-1]))) == MAX_COMPANIES
+    assert found(" and ".join(names)) == set()
 
 
 def test_document_company_writes_and_permanent_deletion_serialize(

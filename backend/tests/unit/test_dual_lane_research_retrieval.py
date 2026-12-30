@@ -77,11 +77,13 @@ from investment_research.modules.search.contracts import (
     RerankRequest,
     RerankResponse,
     RerankResult,
+    SelectedRetrievalCandidate,
 )
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
     RetrievalOrigin,
+    SearchRelationshipError,
 )
 from investment_research.modules.search.fusion_contracts import (
     COMPANY_PAGE_RRF_SELECTOR_VERSION,
@@ -358,6 +360,9 @@ def make_service(
     provider_operation_executor: Mock | None = None,
     selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile | None = None,
     report_scope: bool = False,
+    company_search: int = 0,
+    companies: tuple[UUID, ...] = (),
+    passage_labels: bool = False,
     table_headings: bool = False,
     cited_images: CitedImageCheck | None = None,
     lexical_limit: int = 10,
@@ -409,6 +414,9 @@ def make_service(
         clock=clock_values.__next__,
         identifier_factory=identifier_values.__next__,
         report_scope=report_scope,
+        company_search=company_search,
+        passage_labels=passage_labels,
+        company_search_reader=Mock(companies_to_search=Mock(return_value=companies)),
         table_headings=table_headings,
         cited_images=cited_images,
         expand_text_neighbors=expand_text_neighbors,
@@ -2437,3 +2445,157 @@ def test_report_scope_is_internal_versioned_and_keeps_original_case(enabled: boo
     assert result.retrieval_run.selector_config_version == (
         PAGE_SELECTOR_VERSION + (":pdf-report-v1" if enabled else "")
     )
+
+
+def company_search_setup(
+    archive_size: int = 1,
+) -> tuple[RecordingUnitOfWork, UUID, LexicalSearchHit, QualifiedDenseHit]:
+    """Answer the archive and the company scope with different canonical passages."""
+
+    company = UUID(int=4_000)
+    archive = tuple(
+        make_lexical_hit().model_copy(update={"chunk_id": UUID(int=4_100 + index)})
+        for index in range(archive_size)
+    )
+    lexical = make_lexical_hit().model_copy(update={"chunk_id": UUID(int=4_500)})
+    dense = make_qualified_dense_hit(
+        chunk_id=UUID(int=4_600), page_number=3, text="company evidence", raw_score=0.4
+    )
+    uow = RecordingUnitOfWork()
+    uow.lexical_search_mock.search.side_effect = lambda _context, query: (
+        (lexical,) if query.filters.company_id == company else archive
+    )
+    uow.dense_qualifier_mock.qualify.side_effect = lambda _context, request: (
+        (dense,) if request.filters.company_id == company else ()
+    )
+    uow.lexical_search_mock.eligible_versions.return_value = (VERSION_ID,)
+    return uow, company, lexical, dense
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_company_search_adds_hits_from_both_lanes(enabled: bool) -> None:
+    uow, company, lexical, qualified = company_search_setup()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        lexical_limit=20,
+        dense_limit=20,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_search=30 if enabled else 0,
+        companies=(company,),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=4_700 + i) for i in range(5))),
+    )
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What did Halden say?")
+    )
+    found = {candidate.chunk_id for candidate in result.candidates}
+    run = result.retrieval_run
+    embedding.embed.assert_called_once()
+    # The company is a search scope of this run, not a filter the user chose.
+    assert run.filters.company_id is None
+    assert UUID(int=4_100) in found
+    if not enabled:
+        assert found == {UUID(int=4_100)}
+        assert dense.retrieve.call_count == 1
+        assert (run.lexical_candidate_limit, run.dense_candidate_limit) == (20, 20)
+        assert run.selector_config_version == PAGE_SELECTOR_VERSION
+        return
+    assert {lexical.chunk_id, qualified.chunk_id} <= found
+    scoped = dense.retrieve.call_args_list[1].args[1]
+    assert scoped.document_version_ids == (VERSION_ID,)
+    assert scoped.candidate_limit == 30
+    assert (run.lexical_candidate_limit, run.dense_candidate_limit) == (50, 50)
+    assert run.selector_config_version == PAGE_SELECTOR_VERSION + ":company-search-v1"
+    # The repository rebuilds the fusion ranks and accepts the longer lanes for this run only.
+    repository = SqlAlchemyRetrievalRepository(Mock())
+    repository.add_result(make_context(), run, result.candidates)
+    with pytest.raises(SearchRelationshipError, match="bounded dual-lane"):
+        repository.add_result(
+            make_context(),
+            run.model_copy(update={"selector_config_version": PAGE_SELECTOR_VERSION}),
+            result.candidates,
+        )
+
+
+@pytest.mark.parametrize("reason", ["no company", "no documents", "own filter"])
+def test_company_search_leaves_other_questions_unchanged(reason: str) -> None:
+    uow, company, _, _ = company_search_setup()
+    if reason == "no documents":
+        uow.lexical_search_mock.eligible_versions.return_value = ()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_search=40,
+        companies=() if reason == "no company" else (company,),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=4_700 + i) for i in range(5))),
+    )
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What did Halden say?",
+            company_id=UUID(int=4_001) if reason == "own filter" else None,
+        ),
+    )
+    assert dense.retrieve.call_count == 1
+    assert result.retrieval_run.lexical_candidate_limit == 10
+    assert "company-search" not in result.retrieval_run.selector_config_version
+
+
+def test_company_search_rejects_an_unbounded_limit() -> None:
+    embedding, dense = make_provider_mocks()
+    with pytest.raises(ValueError, match="at most 40"):
+        make_service(
+            RecordingUnitOfWork(),
+            embedding_provider=embedding,
+            dense_retriever=dense,
+            company_search=41,
+        )
+
+
+@pytest.mark.parametrize("company_search", [False, True])
+def test_pointwise_cuts_the_lowest_ranks_only_after_a_company_search(company_search: bool) -> None:
+    pool = tuple(
+        SelectedRetrievalCandidate(
+            **make_lexical_hit().model_copy(update={"chunk_id": UUID(int=5_000 + i)}).model_dump(),
+            origin=RetrievalOrigin.LEXICAL,
+            rank=i + 1,
+            selection_rank=1,
+        )
+        for i in range(130)
+    )
+    grade = Mock(
+        side_effect=lambda _payload, count: PointwiseGrades(
+            (0,) * (count - 1) + (3,), ProviderUsage(input_units=10, output_units=1)
+        )
+    )
+    reranker = AccountedLunaReranker(
+        Mock(),
+        make_provider_operation_executor(),
+        "gpt-6-luna",
+        ProviderCostPolicy(100000, 500000),
+        grade,
+    )
+    selected = reranker.pointwise(
+        make_context(),
+        REQUEST_ID,
+        "What did Halden say?",
+        pool,
+        chunk_limit=8,
+        character_limit=24_000,
+        minimum_score=1,
+        company_search=company_search,
+    )
+    if not company_search:
+        assert selected is None
+        grade.assert_not_called()
+        return
+    assert selected is not None
+    assert grade.call_count == 6
+    assert [item.rank for item in selected] == [20, 40, 60, 80, 100, 120]

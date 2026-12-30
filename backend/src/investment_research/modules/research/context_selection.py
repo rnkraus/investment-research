@@ -27,6 +27,7 @@ from investment_research.modules.search.company_metric_context import (
     reserve_company_metric_passages,
 )
 from investment_research.modules.search.contracts import (
+    M1_LANE_CANDIDATE_LIMIT,
     DenseQualificationRequest,
     LexicalSearchHit,
     LexicalSearchQuery,
@@ -116,6 +117,7 @@ class ResearchContextSelector:
     expand_page_context: bool
     tracer: OperationTracer | None
     focus_target: int = 5
+    lane_limit: int = M1_LANE_CANDIDATE_LIMIT
     table_headings: bool = False
     # Rows read from images are only used while their page images can be checked.
     cited_images: CitedImageCheck | None = None
@@ -783,7 +785,9 @@ class ResearchContextSelector:
         dense_hits: tuple[QualifiedDenseHit, ...],
     ) -> tuple[RrfFusedCandidate, ...]:
         with trace_operation(self.tracer, "search.rrf") as span:
-            candidates = fuse_rrf_hits(lexical_hits=lexical_hits, dense_hits=dense_hits)
+            candidates = fuse_rrf_hits(
+                lexical_hits=lexical_hits, dense_hits=dense_hits, lane_limit=self.lane_limit
+            )
             if span is not None:
                 span.set_attribute("candidate.count", len(candidates))
             return candidates

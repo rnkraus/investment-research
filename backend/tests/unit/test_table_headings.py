@@ -208,7 +208,7 @@ def test_chunks_are_ordered_by_distance_before_the_rule_reads_them() -> None:
 
 def test_every_current_selector_accepts_the_table_heading_step() -> None:
     base = "selector-v1"
-    assert selector_variants(base) == {
+    steps = {
         base,
         "selector-v1:pdf-report-v1",
         "selector-v1:pdf-table-heading-v1",
@@ -218,6 +218,7 @@ def test_every_current_selector_accepts_the_table_heading_step() -> None:
         "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1",
         "selector-v1:pdf-table-heading-v1:pdf-image-evidence-v1:pdf-report-v1",
     }
+    assert selector_variants(base) == steps | {f"{step}:company-search-v1" for step in steps}
     for current, known in (
         (COMPANY_PAGE_RRF_SELECTOR_VERSION, COMPANY_PAGE_RRF_SELECTOR_VERSIONS),
         (PAGE_SELECTOR_VERSION, PAGE_SELECTOR_VERSIONS),

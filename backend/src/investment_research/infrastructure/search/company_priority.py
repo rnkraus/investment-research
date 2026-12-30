@@ -14,10 +14,16 @@ from investment_research.modules.research.company_priority import (
     CompanyPriorityMatch,
     company_lookup_terms,
 )
+from investment_research.modules.research.company_search import MAX_COMPANIES, short_name_keys
 from investment_research.modules.research.follow_up import KNOWN_COMPANY_LIMIT, KnownCompany
 
 # "Halden's margins" names Halden; the lookup terms keep the possessive as part of the word.
 _POSSESSIVE = re.compile(r"(?<=\w)['\u2019]s(?!\w)", re.IGNORECASE)
+
+
+# A cut-off list could make an ambiguous short name look unique.
+_MAX_SHORT_NAME_ROWS = 100
+_NAME_ENDS = (" ", ",", ".")
 
 
 class PostgresCompanyPriorityReader:
@@ -158,3 +164,38 @@ class PostgresCompanyPriorityReader:
             # Too many candidates to tell which is meant: no name is copied.
             return ()
         return tuple(KnownCompany(company_id, name, ticker) for company_id, name, ticker in rows)
+
+    def companies_to_search(self, context: WorkspaceContext, question: str) -> tuple[UUID, ...]:
+        """Match names, tickers and unambiguous short names such as Acme for Acme Holdings."""
+
+        named = {company.company_id for company in self.mentioned_companies(context, (question,))}
+        short_names = short_name_keys(_POSSESSIVE.sub("", question))
+        if short_names:
+            with self._session_factory() as session:
+                rows = (
+                    session.execute(
+                        select(CompanyRow.id, CompanyRow.normalized_name)
+                        .where(
+                            CompanyRow.workspace_id == context.workspace_id,
+                            or_(
+                                *(
+                                    CompanyRow.normalized_name.startswith(
+                                        key + end, autoescape=True
+                                    )
+                                    for key in sorted(short_names)
+                                    for end in _NAME_ENDS
+                                )
+                            ),
+                        )
+                        .limit(_MAX_SHORT_NAME_ROWS + 1)
+                    )
+                    .tuples()
+                    .all()
+                )
+            if len(rows) <= _MAX_SHORT_NAME_ROWS:
+                for key in short_names:
+                    ends = tuple(key + end for end in _NAME_ENDS)
+                    matches = [company for company, name in rows if name.startswith(ends)]
+                    if len(matches) == 1:
+                        named.add(matches[0])
+        return tuple(sorted(named)) if len(named) <= MAX_COMPANIES else ()

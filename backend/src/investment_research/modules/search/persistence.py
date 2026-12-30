@@ -25,7 +25,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from investment_research.infrastructure.database.base import Base
 from investment_research.modules.identity.domain import WorkspaceContext
-from investment_research.modules.search.contracts import M1_LANE_CANDIDATE_LIMIT
+from investment_research.modules.search.contracts import lane_limit
 from investment_research.modules.search.domain import (
     RetrievalCandidate,
     RetrievalFilters,
@@ -408,10 +408,9 @@ class SqlAlchemyRetrievalRepository:
     ) -> None:
         """Reconstruct fusion and final ordering without trusting client/model ranks."""
 
-        if (
-            run.mode is not RetrievalMode.DUAL_LANE
-            or max(run.lexical_candidate_limit, run.dense_candidate_limit) > M1_LANE_CANDIDATE_LIMIT
-        ):
+        if run.mode is not RetrievalMode.DUAL_LANE or max(
+            run.lexical_candidate_limit, run.dense_candidate_limit
+        ) > lane_limit(run.selector_config_version):
             raise SearchRelationshipError("RRF requires bounded dual-lane retrieval")
         contributions: dict[UUID, list[RrfLaneContribution]] = {}
         for candidate in candidates:

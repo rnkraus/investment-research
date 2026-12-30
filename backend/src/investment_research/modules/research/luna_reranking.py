@@ -1,7 +1,7 @@
 """Budget and validate optional Luna reranking of canonical passages."""
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -20,7 +20,7 @@ from investment_research.modules.operations.domain import (
     ProviderUsage,
 )
 from investment_research.modules.research.focus_selection import FocusPolicy
-from investment_research.modules.search.contracts import SelectedRetrievalCandidate
+from investment_research.modules.search.contracts import PassageLabel, SelectedRetrievalCandidate
 
 LUNA_RERANK_CONFIG_VERSION = "openai-gpt-6-luna-listwise-v3"
 LUNA_RERANK_POOL_LIMIT = 24
@@ -72,8 +72,12 @@ def _fit_reranking_input(
 
 
 POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-v1"
+LABELED_POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-labels-v1"
+LABEL_CHARACTERS = 300
 MAX_GROUPS = 4
 GROUP_SIZE = 20
+# A company search yields more candidates. Its lowest ranks may go without a grade.
+COMPANY_SEARCH_GROUPS = 6
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,21 +86,36 @@ class PointwiseGrades:
     usage: ProviderUsage
 
 
+def _label(
+    candidate: SelectedRetrievalCandidate, labels: Mapping[UUID, PassageLabel] | None
+) -> dict[str, str]:
+    label = labels.get(candidate.chunk_id) if labels else None
+    if label is None:
+        return {}
+    named = {"report": label.report[:LABEL_CHARACTERS]}
+    return named | ({"earlier_heading": label.heading} if label.heading else {})
+
+
 def _groups(
-    question: str, candidates: tuple[SelectedRetrievalCandidate, ...]
+    question: str,
+    candidates: tuple[SelectedRetrievalCandidate, ...],
+    *,
+    limit: int = MAX_GROUPS,
+    drop_rest: bool = False,
+    labels: Mapping[UUID, PassageLabel] | None = None,
 ) -> list[tuple[str, int]]:
-    """Plan all calls before spending. Never silently omit a candidate."""
+    """Plan all calls before spending. Omit the lowest candidates only if the caller allows it."""
     groups: list[tuple[str, int]] = []
     start = 0
     while start < len(candidates):
-        if len(groups) == MAX_GROUPS:
-            return []
+        if len(groups) == limit:
+            return groups if drop_rest else []
         for end in range(min(start + GROUP_SIZE, len(candidates)), start, -1):
             payload = json.dumps(
                 {
                     "question": question,
                     "passages": [
-                        {"id": i, "page": c.page_number, "text": c.text}
+                        {"id": i, "page": c.page_number, **_label(c, labels), "text": c.text}
                         for i, c in enumerate(candidates[start:end])
                     ],
                 },
@@ -118,6 +137,7 @@ class AccountedLunaReranker:
     model: str
     cost_policy: ProviderCostPolicy
     grade_provider: Callable[[str, int], PointwiseGrades] | None = None
+    labeled_grade_provider: Callable[[str, int], PointwiseGrades] | None = None
 
     def select(
         self,
@@ -202,6 +222,8 @@ class AccountedLunaReranker:
         character_limit: int,
         focus: FocusPolicy | None = None,
         minimum_score: int = 0,
+        company_search: bool = False,
+        labels: Mapping[UUID, PassageLabel] | None = None,
     ) -> tuple[SelectedRetrievalCandidate, ...] | None:
         """Return None on fallback and an empty tuple when no graded passage qualifies.
 
@@ -210,11 +232,18 @@ class AccountedLunaReranker:
         """
         if type(minimum_score) is not int or not 0 <= minimum_score <= 3:
             raise ValueError("invalid pointwise minimum score")
-        provider = self.grade_provider
+        provider = self.grade_provider if labels is None else self.labeled_grade_provider
         if provider is None or len(candidates) < 2:
             return None
         scores: list[int] = []
-        for payload, count in _groups(question, candidates):
+        groups = _groups(
+            question,
+            candidates,
+            limit=COMPANY_SEARCH_GROUPS if company_search else MAX_GROUPS,
+            drop_rest=company_search,
+            labels=labels,
+        )
+        for payload, count in groups:
 
             def grade(data: str = payload, n: int = count) -> PointwiseGrades:
                 result = provider(data, n)
@@ -234,7 +263,9 @@ class AccountedLunaReranker:
                         operation=ProviderOperationKind.RERANKING,
                         provider="openai",
                         model=self.model,
-                        configuration_version=POINTWISE_CONFIG,
+                        configuration_version=(
+                            POINTWISE_CONFIG if labels is None else LABELED_POINTWISE_CONFIG
+                        ),
                         maximum_usage=ProviderUsage(
                             input_units=len(payload.encode()) + 4096, output_units=512
                         ),

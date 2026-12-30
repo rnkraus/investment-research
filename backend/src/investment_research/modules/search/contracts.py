@@ -37,6 +37,9 @@ M1_EMBEDDING_CHARACTER_LIMIT = 32_000
 M1_EMBEDDING_MODEL = "text-embedding-3-small"
 M1_EMBEDDING_DIMENSIONS = 1_536
 M1_LANE_CANDIDATE_LIMIT = 20
+# Additional candidates per lane from the documents of companies named in the question.
+COMPANY_SEARCH_LIMIT = 40
+COMPANY_LANE_CANDIDATE_LIMIT = M1_LANE_CANDIDATE_LIMIT + COMPANY_SEARCH_LIMIT
 M1_PROVIDER_MAX_ATTEMPTS = 2
 M1_PROVIDER_RETRY_DELAY_SECONDS = 0.25
 M1_SELECTOR_CONFIG_VERSION = "m1-lexical-first-round-robin-v1"
@@ -96,11 +99,26 @@ def selects_image_evidence(selector: str) -> bool:
     return _IMAGE_EVIDENCE_STEP in selector
 
 
+_COMPANY_SEARCH_STEP = ":company-search-v1"
+
+
+def company_search_selector_version(base: str) -> str:
+    return f"{base}{_COMPANY_SEARCH_STEP}"
+
+
+def lane_limit(selector: str) -> int:
+    """Only a run that also searched single companies may hold longer lanes."""
+    if selector.endswith(_COMPANY_SEARCH_STEP):
+        return COMPANY_LANE_CANDIDATE_LIMIT
+    return M1_LANE_CANDIDATE_LIMIT
+
+
 def selector_variants(base: str) -> frozenset[str]:
     """Return a selector with each combination of its optional steps."""
     versions = [base, table_heading_selector_version(base)]
     versions += map(image_evidence_selector_version, tuple(versions))
-    return frozenset((*versions, *map(report_selector_version, versions)))
+    versions += map(report_selector_version, tuple(versions))
+    return frozenset((*versions, *map(company_search_selector_version, versions)))
 
 
 class LexicalSearchHit(ImmutableSearchContract):
@@ -134,6 +152,16 @@ class LexicalSearchHit(ImmutableSearchContract):
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE search hit must not define page_number")
         return self
+
+
+class PassageLabel(ImmutableSearchContract):
+    """Words that place a passage. They help to rank it and are never evidence.
+
+    The heading was carried over from an earlier chunk and can belong to another table.
+    """
+
+    report: str = Field(min_length=1)
+    heading: str | None = Field(default=None, min_length=1)
 
 
 class EmbeddingInput(ImmutableSearchContract):

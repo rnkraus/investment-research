@@ -9,6 +9,7 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `application.py`            | Connects retrieval and answer validation and preserves existing application imports.      |
 | `retrieval.py`              | Runs lexical or dual-lane retrieval and persists qualified candidates.                    |
 | `context_selection.py`      | Selects qualified passages and expands context within the active retrieval limits.        |
+| `company_search.py`         | Searches the companies named in a question in addition to the archive. Off by default.    |
 | `query_planning.py`         | Detects explicit search goals and merges bounded, accounted lexical refinements.           |
 | `reranking.py`              | Reserves quota/cost, validates one reranking attempt, and finalizes usage outside retrieval transactions. |
 | `answer_validation.py`      | Accounts for generation and support, validates evidence, and saves terminal answers.      |
@@ -265,6 +266,17 @@ from up to two pages before. A question gets at most two such chunks, stored as 
 selections directly before their rows. They displace only lower-ranked chunks that belong to no
 pair, and none if the question pins documents. The selector version then ends in
 `:pdf-table-heading-v1`, before an optional `:pdf-report-v1`.
+
+The process-local option `company_search` is off by default and implements
+[ADR-0031](../../../../../docs/adr/0031-search-companies-named-in-the-question.md). It adds up to
+40 candidates per lane from the companies named in the question. All archive candidates stay. A
+company, author or focus document that the user chose turns it off for that question. The selector
+version then ends in `:company-search-v1`.
+
+The process-local option `passage_labels` is off by default and implements step 4 of
+[ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). The pointwise reranking
+then also gets the document title and any table heading carried from an earlier page. The answer
+model and the evidence check do not get them. The selector version contains `:luna-labels-v1`.
 
 When the question identifies exactly two reporting quarters and the scoped archive has eligible
 reports for both, a local lexical follow-up looks for evidence of the requested metric in each

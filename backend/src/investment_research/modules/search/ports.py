@@ -1,6 +1,6 @@
 """Application-owned persistence contracts for reproducible retrieval."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Protocol
 from uuid import UUID
@@ -17,6 +17,7 @@ from investment_research.modules.search.contracts import (
     EmbeddingResult,
     LexicalSearchHit,
     LexicalSearchQuery,
+    PassageLabel,
     QualifiedDenseHit,
     RerankRequest,
     RerankResponse,
@@ -65,12 +66,22 @@ class LexicalSearch(Protocol):
     ) -> tuple[FocusVersion, ...]:
         """Resolve eligible versions in document order without matching query terms."""
 
+    def eligible_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, limit: int
+    ) -> tuple[UUID, ...]:
+        """Return the newest document versions in the scope, without matching query terms."""
+
     def search(
         self,
         context: WorkspaceContext,
         query: LexicalSearchQuery,
     ) -> Sequence[LexicalSearchHit]:
         """Return eligible hits in deterministic descending relevance order."""
+
+    def passage_labels(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, chunk_ids: Sequence[UUID]
+    ) -> Mapping[UUID, PassageLabel]:
+        """Read the report title and a carried table heading of eligible chunks."""
 
     def text_neighbors(
         self,

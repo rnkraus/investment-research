@@ -707,6 +707,7 @@ def _build_research_planning(
     luna_reranker = AccountedLunaReranker(
         provider=luna_adapter,
         grade_provider=luna_adapter.grade,
+        labeled_grade_provider=luna_adapter.grade_labeled,
         executor=provider_operation_executor,
         model=ResearchModel.LUNA_6,
         cost_policy=luna_cost_policy,
@@ -849,6 +850,9 @@ def _assemble_api_container(
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
         expand_page_context=page_expansion,
         report_scope=options.report_scope,
+        company_search=options.company_search,
+        company_search_reader=company_reader,
+        passage_labels=options.passage_labels,
         table_headings=table_headings,
         cited_images=cited_images if image_evidence else None,
         tracer=operation_tracer,

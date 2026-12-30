@@ -86,6 +86,7 @@ from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     LexicalSearchQuery,
     LexicalSearchStrategy,
+    PassageLabel,
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
@@ -184,6 +185,42 @@ class PostgresLexicalSearch:
             FocusVersion(document_id=document_id, document_version_id=version_id)
             for document_id, version_id in self._session.execute(statement)
         )
+
+    def eligible_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, limit: int
+    ) -> tuple[UUID, ...]:
+        """Apply the same eligibility as the search, so the vector search gets a closed scope."""
+
+        eligible = (
+            self._eligible_chunks(context, query)
+            .with_only_columns(DocumentVersionRow.id, DocumentVersionRow.published_at)
+            .distinct()
+            .subquery()
+        )
+        return tuple(
+            self._session.scalars(
+                select(eligible.c.id)
+                .order_by(eligible.c.published_at.desc().nulls_last(), eligible.c.id)
+                .limit(limit)
+            )
+        )
+
+    def passage_labels(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, chunk_ids: Sequence[UUID]
+    ) -> dict[UUID, PassageLabel]:
+        """The search words of a chunk start with its title. Further lines are the heading."""
+
+        statement = (
+            self._eligible_chunks(context, query)
+            .with_only_columns(ChunkRow.id, display_title(), ChunkRow.search_context)
+            .where(ChunkRow.id.in_(chunk_ids))
+        )
+        return {
+            chunk_id: PassageLabel(
+                report=title, heading=(words or "").partition("\n")[2].strip() or None
+            )
+            for chunk_id, title, words in self._session.execute(statement)
+        }
 
     def search(
         self,
