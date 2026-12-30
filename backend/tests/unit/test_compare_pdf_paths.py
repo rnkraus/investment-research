@@ -110,7 +110,7 @@ def test_the_composition_is_replaced_only_for_the_run(
     before = wired("create_openai_embedding_provider")
     with probe.composition(arm, rehearsal=False):
         expected = PDF_SEARCH_CONTEXT_PROFILE if arm == "new" else M1_PROCESSING_PROFILE
-        assert wired("M1_PROCESSING_PROFILE") == expected
+        assert wired("PDF_PROCESSING_PROFILE") == expected
         assert wired("create_openai_embedding_provider") is before
         writer = wired("create_pinecone_dense_index_writer")(
             api_key="", index_host="", operation_timeout_seconds=1
@@ -118,7 +118,7 @@ def test_the_composition_is_replaced_only_for_the_run(
         assert isinstance(writer, DeterministicSqliteDenseIndex)
     with probe.composition(arm, rehearsal=True):
         assert wired("create_openai_embedding_provider") is not before
-    assert wired("M1_PROCESSING_PROFILE") is M1_PROCESSING_PROFILE
+    assert wired("PDF_PROCESSING_PROFILE") is M1_PROCESSING_PROFILE
     assert wired("create_openai_embedding_provider") is before
 
 

@@ -123,6 +123,13 @@ class ProcessingRepository(Protocol):
     ) -> Sequence[Chunk]:
         """Read chunks for the claimed indexing run, including its pending replacement."""
 
+    def get_reread_allowance(
+        self,
+        context: WorkspaceContext,
+        processing_run_id: UUID,
+    ) -> int | None:
+        """Return the confirmed text bytes of a PDF read again, or None for any other run."""
+
     def add_lexical_output(
         self,
         context: WorkspaceContext,

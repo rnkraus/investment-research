@@ -60,9 +60,11 @@ class PostgresDocumentCatalogReader:
         *,
         include_sec_html: bool = False,
         profile: ProcessingProfile = M1_PROCESSING_PROFILE,
+        pdf_profile: ProcessingProfile | None = None,
         review_notices: bool = False,
     ) -> None:
         self._profile = profile
+        self._pdf_profile = pdf_profile or profile
         self._review_notices = review_notices
         self._media_types = (
             (*OriginalMediaType, "text/html") if include_sec_html else tuple(OriginalMediaType)
@@ -143,7 +145,11 @@ class PostgresDocumentCatalogReader:
         versions = query.include_processing_versions or query.version_status is not None
         if versions:
             statement = with_versions(
-                statement, self._profile, self._review_notices, query.version_status
+                statement,
+                self._profile,
+                self._pdf_profile,
+                self._review_notices,
+                query.version_status,
             )
         if query.document_type is not None:
             statement = statement.where(DocumentRow.document_type == query.document_type)

@@ -52,6 +52,7 @@ from investment_research.modules.sec.html_extraction import (
     RUN_PARSER,
 )
 
+from .pdf_reread import text_bytes
 from .preview_layout import PREVIEW_CHUNKER
 from .search_context import build_search_contexts
 
@@ -110,7 +111,7 @@ M1_PROCESSING_PROFILE = ProcessingProfile(
     lease_duration=timedelta(seconds=360),
 )
 
-# Inactive until the ADR-0027 gates pass. No setting selects this profile.
+# Inactive until the ADR-0027 gates pass.
 # The parser cuts the blocks. The chunker still maps each block to one chunk.
 PDFIUM_PROCESSING_PROFILE = replace(
     M1_PROCESSING_PROFILE,
@@ -118,9 +119,18 @@ PDFIUM_PROCESSING_PROFILE = replace(
     parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
 )
 
-# Inactive until the ADR-0030 gates pass. No setting selects this profile.
+# Inactive until the ADR-0030 gates pass.
 PDF_SEARCH_CONTEXT_PROFILE = replace(
     PDFIUM_PROCESSING_PROFILE, chunking_config_version=M1_SOURCE_BLOCK_CONFIG_V3
+)
+
+# The profile of PDFs in the application. Pasted text and SEC HTML keep M1_PROCESSING_PROFILE.
+PDF_PROCESSING_PROFILE = M1_PROCESSING_PROFILE
+
+# A waiting run continues with the parser it recorded, also after the default changed.
+RUNNABLE_PARSERS = frozenset(
+    (profile.parser_version, profile.parser_config_version)
+    for profile in (M0_0_PROCESSING_PROFILE, M1_PROCESSING_PROFILE, PDFIUM_PROCESSING_PROFILE)
 )
 
 
@@ -130,6 +140,10 @@ class ProcessingRunNotActiveError(ValueError):
 
 class NoExtractableTextError(ValueError):
     """Raised when parsed pages contain no visible text to index."""
+
+
+class PdfRereadLimitError(ValueError):
+    """Raised when a PDF read again has more text than the confirmed cost covers."""
 
 
 class ProcessingRunUnavailableError(Exception):
@@ -395,6 +409,7 @@ class ProcessDocumentService:
         pdf_processor: Callable[[WorkspaceContext, ProcessingRun], ProcessingRun] | None = None,
         html_processor: Callable[[WorkspaceContext, ProcessingRun], ProcessingRun | None]
         | None = None,
+        parser_for_run: Callable[[ProcessingRun], DocumentParser | None] | None = None,
         profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
@@ -406,6 +421,7 @@ class ProcessDocumentService:
         self._parser_limits = parser_limits
         self._html_processor = html_processor
         self._pdf_processor = pdf_processor
+        self._parser_for_run = parser_for_run
         self._profile = profile
         self._clock = clock
         self._identifier_factory = identifier_factory
@@ -455,12 +471,12 @@ class ProcessDocumentService:
                     )
                     return ProcessingAttemptResult(failed, None)
                 return ProcessingAttemptResult(published, lease_id)
-            self._require_parser_version(parsing_run)
+            parser = self._require_parser(parsing_run)
             with self._original_provider.open_for_processing(
                 context,
                 parsing_run.document_version_id,
             ) as original:
-                parsed_document = self._parser.parse(
+                parsed_document = parser.parse(
                     original.content,
                     limits=self._parser_limits,
                     media_type=original.media_type,
@@ -598,10 +614,17 @@ class ProcessDocumentService:
                 parsing_run.id,
             )
             self._require_unchanged_active_run(current_run, parsing_run)
+            chunk_set = output.chunk_set
+            allowance = unit_of_work.processing.get_reread_allowance(context, parsing_run.id)
+            if allowance is not None:
+                if text_bytes(chunk.text for chunk in output.chunks) > allowance:
+                    raise PdfRereadLimitError("PDF text exceeds the confirmed limit")
+                # The stored output stays active until the new index is complete.
+                chunk_set = chunk_set.model_copy(update={"is_active": False})
             unit_of_work.processing.add_lexical_output(
                 context,
                 output.blocks,
-                output.chunk_set,
+                chunk_set,
                 output.chunks,
             )
             if not unit_of_work.processing.update_run(context, ready_run):
@@ -658,13 +681,15 @@ class ProcessDocumentService:
             if not unit_of_work.processing.update_run(context, retryable_run):
                 raise ProcessingRunUnavailableError("processing run is unavailable")
 
-    def _require_parser_version(self, run: ProcessingRun) -> None:
-        """Refuse processing when the installed parser differs from the run contract."""
+    def _require_parser(self, run: ProcessingRun) -> DocumentParser:
+        """Return the parser the run recorded. Never read it with another one."""
 
-        if self._parser.parser_version != run.parser_version:
+        parser = self._parser if self._parser_for_run is None else self._parser_for_run(run)
+        if parser is None or parser.parser_version != run.parser_version:
             raise ProcessingParserVersionError(
                 "configured parser version does not match the processing run"
             )
+        return parser
 
     @staticmethod
     def _require_unchanged_active_run(
@@ -688,6 +713,8 @@ class ProcessDocumentService:
             return "Processing memory limit exceeded"
         if isinstance(error, DocumentParserError):
             return "Document parsing failed safely"
+        if isinstance(error, PdfRereadLimitError):
+            return "PDF contains more text than the confirmed cost covers"
         if isinstance(error, NoExtractableTextError):
             return "Document contains no extractable text"
         if isinstance(error, ProcessingParserVersionError):

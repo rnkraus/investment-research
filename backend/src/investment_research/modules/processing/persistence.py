@@ -47,7 +47,10 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
+from investment_research.modules.processing.html_chunking import HTML_CHUNKER
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
+from investment_research.modules.processing.pdf_reread import reread_allowance
+from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 
 
 class ProcessingRunRow(Base):
@@ -759,6 +762,28 @@ class SqlAlchemyProcessingRepository:
         self, context: WorkspaceContext, processing_run_id: UUID
     ) -> Sequence[Chunk]:
         return self._chunks(context, processing_run_id, indexing=True)
+
+    def get_reread_allowance(
+        self, context: WorkspaceContext, processing_run_id: UUID
+    ) -> int | None:
+        """Recompute the confirmed limit from the immutable blocks of the replaced run."""
+        r, b = ProcessingRunRow, StructureBlockRow
+        replaced = self._session.scalar(
+            select(r.replaces_run_id).where(
+                r.workspace_id == context.workspace_id,
+                r.id == processing_run_id,
+                # These replacements have their own rules.
+                r.chunker_version.not_in((HTML_CHUNKER, PREVIEW_CHUNKER)),
+            )
+        )
+        if replaced is None:
+            return None
+        stored = self._session.scalar(
+            select(func.sum(func.octet_length(b.text))).where(
+                b.workspace_id == context.workspace_id, b.processing_run_id == replaced
+            )
+        )
+        return reread_allowance(stored or 0)
 
     def _chunks(
         self, context: WorkspaceContext, processing_run_id: UUID, *, indexing: bool

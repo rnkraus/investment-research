@@ -140,6 +140,9 @@ class InMemoryProcessingRepository:
             return ()
         return tuple(sorted(self.chunks, key=lambda chunk: (chunk.ordinal, chunk.id)))
 
+    def get_reread_allowance(self, context: WorkspaceContext, processing_run_id: UUID) -> None:
+        return None
+
     def add_lexical_output(
         self,
         context: WorkspaceContext,

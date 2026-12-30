@@ -62,7 +62,10 @@ export function PdfCostPreview({
           className="space-y-2 rounded-lg bg-surface-raised p-3"
         >
           <h3 className="font-semibold text-ink">
-            Shared chunking · Free preview
+            {view.action === "reread"
+              ? "Read the original PDF again"
+              : "Shared chunking"}{" "}
+            · Free preview
           </h3>
           <p className="break-all">
             Embedding version · {view.embedding_config_version}
@@ -71,7 +74,8 @@ export function PdfCostPreview({
             <dt>Chunks now → projected</dt>
             <dd>
               {view.current_chunks.toLocaleString("en-US")} →{" "}
-              {view.projected_chunks.toLocaleString("en-US")}
+              {view.projected_chunks?.toLocaleString("en-US") ??
+                "known after reading"}
             </dd>
             <dt>Embedding batches</dt>
             <dd>{view.batches.toLocaleString("en-US")}</dd>
@@ -90,6 +94,8 @@ export function PdfCostPreview({
           <p>
             Based on saved PDF text and the current embedding rate. The preview
             reserves no funds and excludes vector database charges.
+            {view.action === "reread" &&
+              " The update stops before any charge if the PDF has more text than this estimate allows."}
           </p>
           <PdfUpgrade quote={view} />
         </div>

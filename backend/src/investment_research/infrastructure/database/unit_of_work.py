@@ -57,6 +57,7 @@ from investment_research.modules.operations.ports import (
     ProviderOperationUnitOfWork,
     ProviderOperationUnitOfWorkFactory,
 )
+from investment_research.modules.processing.domain import ProcessingRun
 from investment_research.modules.processing.persistence import SqlAlchemyProcessingRepository
 from investment_research.modules.processing.ports import (
     ProcessingReadUnitOfWork,
@@ -279,22 +280,26 @@ def sqlalchemy_processing_unit_of_work(
     with transactional_session(session_factory) as session:
         from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 
+        from .pdf_reread import pdf_original
         from .pdf_upgrade import lock_current_pdf
         from .sec_extraction import html_original
+
+        def lock_current(run: ProcessingRun) -> bool:
+            if run.chunker_version == PREVIEW_CHUNKER:
+                return lock_current_pdf(session, run)
+            # Each statement returns only its own media type.
+            return any(
+                session.scalar(
+                    original(run.workspace_id, run.document_version_id).with_for_update(nowait=True)
+                )
+                is not None
+                for original in (html_original, pdf_original)
+            )
 
         yield SqlAlchemyProcessingRepositories(
             processing=SqlAlchemyProcessingRepository(
                 session,
-                lock_current=lambda run: (
-                    lock_current_pdf(session, run)
-                    if run.chunker_version == PREVIEW_CHUNKER
-                    else session.scalar(
-                        html_original(run.workspace_id, run.document_version_id).with_for_update(
-                            nowait=True
-                        )
-                    )
-                    is not None
-                ),
+                lock_current=lock_current,
             ),
         )
 

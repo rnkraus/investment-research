@@ -27,6 +27,7 @@ from investment_research.modules.operations.persistence import (
 )
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessingProfile,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
     create_captured_processing_run,
@@ -215,6 +216,13 @@ class PostgresProcessingRecovery:
 
     previous_pdf_spaces: PreviousSpaces = frozenset()
 
+    # Offers to read outdated PDFs again with this profile. None keeps it off (ADR-0027).
+    pdf_profile: ProcessingProfile | None = None
+
+    @property
+    def _pdf_updates(self) -> bool:
+        return self.enable_pdf_upgrade or self.pdf_profile is not None
+
     def preview_pdf_batch(
         self, context: WorkspaceContext, selection: PdfSelection, budget: ProviderBudgetPolicy
     ) -> PdfBatchPreview:
@@ -227,17 +235,20 @@ class PostgresProcessingRecovery:
                 context,
                 selection,
                 budget,
-                enabled=self.enable_pdf_upgrade,
+                enabled=self._pdf_updates,
                 previous_spaces=self.previous_pdf_spaces,
+                reread=self.pdf_profile,
             )
 
     def queue_pdf_batch(
         self, context: WorkspaceContext, command: ConfirmPdfBatch, budget: ProviderBudgetPolicy
     ) -> PdfBatchResult:
-        if not self.enabled or not self.enable_pdf_upgrade:
+        if not self.enabled or not self._pdf_updates:
             raise ProcessingRunUnavailableError
         with self.sessions.begin() as db:
-            return queue_batch(db, context, command, budget, self.previous_pdf_spaces)
+            return queue_batch(
+                db, context, command, budget, self.previous_pdf_spaces, self.pdf_profile
+            )
 
     def pdf_batch_status(self, context: WorkspaceContext, request_id: UUID) -> PdfBatchResult:
         if not self.enabled:
@@ -252,10 +263,10 @@ class PostgresProcessingRecovery:
         budget: ProviderBudgetPolicy,
         command: ConfirmPdfUpgrade,
     ) -> UUID:
-        if not self.enabled or not self.enable_pdf_upgrade:
+        if not self.enabled or not self._pdf_updates:
             raise ProcessingRunUnavailableError
         with self.sessions.begin() as db:
-            return queue_pdf(db, context, version, budget, command)
+            return queue_pdf(db, context, version, budget, command, self.pdf_profile)
 
     def preview_pdf(
         self,
@@ -269,7 +280,13 @@ class PostgresProcessingRecovery:
         with self.sessions.begin() as db:
             db.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
             return preview_pdf(
-                db, context, version, expected_run, budget, enabled=self.enable_pdf_upgrade
+                db,
+                context,
+                version,
+                expected_run,
+                budget,
+                enabled=self._pdf_updates,
+                reread=self.pdf_profile,
             )
 
     def preview_html(

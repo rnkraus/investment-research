@@ -55,6 +55,7 @@ from investment_research.modules.evidence.support_context import (
 from investment_research.modules.operations.application import ProviderBudgetPolicy
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
     ProcessDocumentService,
 )
 from investment_research.modules.processing.contracts import (
@@ -91,7 +92,7 @@ from tests.integration.test_sec_confirmation_postgresql import workspace
 from tests.unit.test_openai_citable_unit_answer_generator import make_generator
 
 
-@pytest.mark.parametrize("kind", ["report", "transcript", "table"])
+@pytest.mark.parametrize("kind", ["report", "transcript", "table", "reread"])
 def test_retrieve_cite_replace_reopen_and_purge(
     integration_database_engine: Engine, tmp_path: Path, kind: str
 ) -> None:
@@ -168,7 +169,9 @@ def test_retrieve_cite_replace_reopen_and_purge(
         )
         return service.retrieve(ctx, ResearchRetrievalInput(question="revenue"))
 
-    def answer(result: ResearchRetrievalResult, offset: int) -> ValidatedAnswerResult:
+    def answer(
+        result: ResearchRetrievalResult, offset: int, start: int = len(prefix)
+    ) -> ValidatedAnswerResult:
         request = builder.build(ctx, result)
         (unit,) = [u for u in request.catalog.units if u.text == quote]
         assert unit.member_offset == offset
@@ -232,14 +235,17 @@ def test_retrieve_cite_replace_reopen_and_purge(
         (span,) = generated.evidence_spans
         assert span.exact_text == quote and span.page_number == 1
         assert span.structure_block_id == unit.key.structure_block_id
-        assert (span.start_character, span.end_character) == (len(prefix), len(prefix) + len(quote))
+        assert (span.start_character, span.end_character) == (start, start + len(quote))
         assert resolver.resolve(ctx, span.id).span == span
         return generated
 
     _, stale = chunks(old)
     original = retrieve(stale)
     before = answer(original, 0)
-    service = PostgresProcessingRecovery(sessions, True, False, enable_pdf_upgrade=True)
+    reread = PDF_SEARCH_CONTEXT_PROFILE if kind == "reread" else None
+    service = PostgresProcessingRecovery(
+        sessions, True, False, enable_pdf_upgrade=reread is None, pdf_profile=reread
+    )
     budget = ProviderBudgetPolicy(100000)
     selection = PdfSelection(items=(PdfTarget(document_version_id=version, expected_run=old),))
     preview = service.preview_pdf_batch(ctx, selection, budget)
@@ -260,6 +266,32 @@ def test_retrieve_cite_replace_reopen_and_purge(
         pdf_processor=partial(process_claimed_pdf, sessions),
         profile=profile,
     )
+    if reread is not None:
+        # The new parser returns the same page as one block.
+        text = f"{first}\n{quote}"
+        parser = Mock(parser_version=reread.parser_version)
+        parser.parse.return_value = ParsedPdfDocument(
+            physical_page_count=1,
+            blocks=(
+                ParsedBlockV2(
+                    ordinal=0,
+                    source_locator_kind=SourceLocatorKind.PDF_PAGE,
+                    page_number=1,
+                    block_type=StructureBlockType.PARAGRAPH,
+                    text=text,
+                    start_character=0,
+                    end_character=len(text),
+                ),
+            ),
+        )
+        worker = make_processing_service(
+            engine,
+            store,
+            limits=limits,
+            parser=parser,
+            timestamps=iter((datetime.now(UTC), datetime.now(UTC))),
+            profile=reread,
+        )
     attempt = worker.process_attempt(ctx, key)
     (packed,) = chunks(key)
     assert [s.chunk_id for s in retrieve(packed, stale).sources] == [stale]
@@ -271,7 +303,11 @@ def test_retrieve_cite_replace_reopen_and_purge(
         builder.build(ctx, original)
     current = retrieve(stale, packed)
     assert [s.chunk_id for s in current.sources] == [packed]
-    after = answer(current, len(first) + 1)
+    after = (
+        answer(current, 0, len(first) + 1)
+        if reread is not None
+        else answer(current, len(first) + 1)
+    )
     assert before.evidence_spans[0].structure_block_id != after.evidence_spans[0].structure_block_id
     for saved in (before, after):
         (span,) = saved.evidence_spans

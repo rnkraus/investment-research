@@ -191,7 +191,7 @@ def composition(arm: str, *, rehearsal: bool) -> ExitStack:
     """Replace only the profile, the vector store and, in a rehearsal, the embeddings."""
     path = index_path(arm)
     changes: dict[str, Any] = {
-        "M1_PROCESSING_PROFILE": ARMS[arm],
+        "PDF_PROCESSING_PROFILE": ARMS[arm],
         "create_pinecone_dense_index_writer": lambda **_: DeterministicSqliteDenseIndex(path),
         "create_pinecone_dense_retriever": lambda **_: LocalDenseRetriever(path),
     }

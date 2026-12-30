@@ -254,11 +254,10 @@ function BatchDialog({
                 item && (
                   <div className="mt-1 pl-5 text-xs text-muted">
                     <p>
-                      {item.action === "embedding"
-                        ? "Reuse chunks"
-                        : "Shared chunking"}{" "}
-                      · {item.current_chunks} → {item.projected_chunks} chunks ·
-                      up to {formatCost(item.with_retries_micro_usd)}
+                      {item.projected_chunks === null
+                        ? "Read the original PDF again"
+                        : `${item.action === "embedding" ? "Reuse chunks" : "Shared chunking"} · ${item.current_chunks} → ${item.projected_chunks} chunks`}{" "}
+                      · up to {formatCost(item.with_retries_micro_usd)}
                     </p>
                     <p className="wrap-anywhere">
                       Embedding · {item.embedding_config_version}

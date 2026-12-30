@@ -266,6 +266,7 @@ class CaptureDocumentService:
         max_upload_bytes: int,
         processing_dispatcher: ProcessingDispatcher,
         processing_profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
+        pdf_profile: ProcessingProfile | None = None,
         review_sec_notices: bool = False,
         clock: Clock = lambda: datetime.now(UTC),
         identifier_factory: IdentifierFactory = uuid4,
@@ -277,6 +278,7 @@ class CaptureDocumentService:
         self._max_upload_bytes = max_upload_bytes
         self._processing_dispatcher = processing_dispatcher
         self._processing_profile = processing_profile
+        self._pdf_profile = pdf_profile or processing_profile
         self._review_sec_notices = review_sec_notices
         self._clock = clock
         self._identifier_factory = identifier_factory
@@ -508,16 +510,17 @@ class CaptureDocumentService:
             checksum_sha256=checksum,
             captured_at=captured_at,
         )
+        profile = self._processing_profile
+        if media_type == "text/html":
+            profile = html_processing_profile(profile, review_notices=self._review_sec_notices)
+        elif media_type == OriginalMediaType.PDF:
+            profile = self._pdf_profile
         processing_run = create_captured_processing_run(
             context=context,
             document_version_id=document_version_id,
             processing_run_id=processing_run_id,
             created_at=captured_at,
-            profile=html_processing_profile(
-                self._processing_profile, review_notices=self._review_sec_notices
-            )
-            if media_type == "text/html"
-            else self._processing_profile,
+            profile=profile,
         )
 
         result = CaptureDocumentResult(

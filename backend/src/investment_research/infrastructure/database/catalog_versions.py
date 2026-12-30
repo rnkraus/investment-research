@@ -48,6 +48,7 @@ _FIELDS = tuple(field for fields in _STAGES.values() for field in fields)
 def with_versions(
     statement: Select[Any],
     profile: ProcessingProfile,
+    pdf_profile: ProcessingProfile,
     review_notices: bool,
     status: VersionStatus | None,
 ) -> Select[Any]:
@@ -96,7 +97,12 @@ def with_versions(
         .lateral("active_profile")
     )
     return _project_versions(
-        statement.outerjoin_from(v, active, true()), active, profile, review_notices, status
+        statement.outerjoin_from(v, active, true()),
+        active,
+        profile,
+        pdf_profile,
+        review_notices,
+        status,
     )
 
 
@@ -104,6 +110,7 @@ def _project_versions(
     statement: Select[Any],
     active: FromClause,
     profile: ProcessingProfile,
+    pdf_profile: ProcessingProfile,
     review_notices: bool,
     status: VersionStatus | None,
 ) -> Select[Any]:
@@ -112,7 +119,11 @@ def _project_versions(
     html = html_processing_profile(profile, review_notices=review_notices)
     media = OriginalArtifactRow.media_type
     target = {
-        name: case((media == "text/html", getattr(html, name)), else_=getattr(profile, name))
+        name: case(
+            (media == "text/html", getattr(html, name)),
+            (media == OriginalMediaType.PDF, getattr(pdf_profile, name)),
+            else_=getattr(profile, name),
+        )
         for name in _FIELDS
     }
     changed = {

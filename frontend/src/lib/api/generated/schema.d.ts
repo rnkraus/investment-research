@@ -2086,7 +2086,7 @@ export interface components {
              * @default layout
              * @enum {string}
              */
-            readonly action: "layout" | "embedding";
+            readonly action: "layout" | "embedding" | "reread";
             /**
              * Active Run Id
              * Format: uuid
@@ -2128,7 +2128,7 @@ export interface components {
              */
             readonly preview_cost_micro_usd: 0;
             /** Projected Chunks */
-            readonly projected_chunks: number;
+            readonly projected_chunks: number | null;
             /** Remaining Micro Usd */
             readonly remaining_micro_usd: number;
             /** Single Pass Micro Usd */

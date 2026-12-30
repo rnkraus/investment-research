@@ -36,11 +36,14 @@ export function isPdfQuote(
       (key) => typeof key === "string" && key.length > 0,
     ) &&
     count(v.current_chunks) &&
-    count(v.projected_chunks) &&
-    v.projected_chunks <= v.current_chunks &&
     count(v.batches) &&
     v.batches > 0 &&
-    v.batches <= v.projected_chunks &&
+    // The new text of a PDF is unknown until it is read again.
+    (v.action === "reread"
+      ? v.projected_chunks === null
+      : count(v.projected_chunks) &&
+        v.projected_chunks <= v.current_chunks &&
+        v.batches <= v.projected_chunks) &&
     count(v.embedding_bytes) &&
     v.embedding_bytes > 0 &&
     count(v.single_pass_micro_usd) &&
@@ -82,7 +85,7 @@ function isQuote(v: unknown, targets: readonly PdfTarget[]): v is BatchPreview {
     const item: unknown = v.items[index];
     if (
       !isPdfQuote(item, target.document_version_id, target.expected_run) ||
-      !["layout", "embedding"].includes(item.action) ||
+      !["layout", "embedding", "reread"].includes(item.action) ||
       typeof item.dense_index_config_version !== "string" ||
       !item.dense_index_config_version ||
       item.remaining_micro_usd !== v.remaining_micro_usd ||

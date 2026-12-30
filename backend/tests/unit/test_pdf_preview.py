@@ -13,8 +13,16 @@ from investment_research.modules.operations.application import (
     ProviderBudgetPolicy,
     ProviderCostPolicy,
 )
-from investment_research.modules.processing.application import ProcessingRunUnavailableError
-from investment_research.modules.processing.pdf_preview import PdfLayoutPreview, estimate_pdf_layout
+from investment_research.modules.processing.application import (
+    PDF_SEARCH_CONTEXT_PROFILE,
+    ProcessingRunUnavailableError,
+)
+from investment_research.modules.processing.pdf_preview import (
+    ConfirmPdfUpgrade,
+    PdfLayoutPreview,
+    estimate_pdf_layout,
+    estimate_reread,
+)
 from investment_research.settings import ApiSettings
 from tests.unit.test_chunk_layout import item
 from tests.unit.test_processing_routes import make_context
@@ -45,6 +53,36 @@ def test_quote_rounds_up_per_batch_and_respects_both_limits() -> None:
     assert result.batches == 2 and result.single_pass_micro_usd == 641
     with pytest.raises(ValueError):
         quote([])
+
+
+def test_quote_for_reading_again_covers_more_text_than_is_stored() -> None:
+    version, run = uuid4(), uuid4()
+    result = estimate_reread(
+        version=version,
+        active_run=run,
+        profile=PDF_SEARCH_CONTEXT_PROFILE,
+        stored_bytes=100_000,
+        current_chunks=40,
+        remaining_micro_usd=9_999,
+        cost_policy=ProviderCostPolicy(20_000, 0),
+    )
+    assert (result.document_version_id, result.active_run_id) == (version, run)
+    assert result.action == "reread" and result.projected_chunks is None
+    assert result.embedding_bytes == 126_000 and result.batches == 4
+    assert result.single_pass_micro_usd == 2_520 + 4
+    assert result.with_retries_micro_usd == 2 * result.single_pass_micro_usd
+    assert not result.can_submit
+    # The confirmation must be able to name the complete target.
+    ConfirmPdfUpgrade(
+        request_id=uuid4(),
+        expected_run=run,
+        preview_config=result.preview_config,
+        embedding_config_version=result.embedding_config_version,
+        with_retries_micro_usd=result.with_retries_micro_usd,
+        confirmed=True,
+    )
+    for part in ("parser_version", "parser_config_version", "chunking_config_version"):
+        assert getattr(PDF_SEARCH_CONTEXT_PROFILE, part) in result.preview_config
 
 
 def test_quote_route_is_free_scoped_and_bound_to_the_active_run() -> None:

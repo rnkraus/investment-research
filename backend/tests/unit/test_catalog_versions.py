@@ -14,6 +14,7 @@ from investment_research.modules.documents.persistence import OriginalArtifactRo
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
     ProcessingProfile,
     html_processing_profile,
 )
@@ -27,6 +28,7 @@ def compare(
     review: bool = False,
     consistent: bool = True,
     status: VersionStatus | None = None,
+    pdf_profile: ProcessingProfile = M1_PROCESSING_PROFILE,
 ) -> VersionComparison | None:
     values = asdict(stored or M1_PROCESSING_PROFILE)
     active = select(
@@ -43,6 +45,7 @@ def compare(
         select().select_from(OriginalArtifactRow).join(active, true()),
         active,
         M1_PROCESSING_PROFILE,
+        pdf_profile,
         review,
         status,
     )
@@ -82,6 +85,19 @@ def test_pdf_dependency_change_does_not_invalidate_pasted_text() -> None:
     assert compare(
         replace(old, parser_config_version="legacy"), media="text/plain", status="OUTDATED"
     )
+
+
+def test_new_pdf_profile_marks_only_pdfs_as_outdated() -> None:
+    new = PDF_SEARCH_CONTEXT_PROFILE
+    result = compare(M1_PROCESSING_PROFILE, pdf_profile=new, status="OUTDATED")
+    assert result and result.changed_stages == ("parser", "chunking")
+    assert result.target.parser_version == new.parser_version
+    assert compare(new, pdf_profile=new, status="CURRENT")
+    # The way back works the same way.
+    assert compare(new, status="OUTDATED")
+    html = html_processing_profile(M1_PROCESSING_PROFILE)
+    for media, stored in (("text/plain", M1_PROCESSING_PROFILE), ("text/html", html)):
+        assert compare(stored, media=media, pdf_profile=new, status="CURRENT")
 
 
 def test_active_m0_profile_does_not_claim_embeddings() -> None:

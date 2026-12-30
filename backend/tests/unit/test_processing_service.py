@@ -1,6 +1,6 @@
 """Unit tests for the single-document processing application service."""
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
@@ -15,6 +15,8 @@ from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
     M1_SOURCE_BLOCK_CONFIG_V3,
+    PDFIUM_PROCESSING_PROFILE,
+    PdfRereadLimitError,
     ProcessDocumentService,
     ProcessingParserVersionError,
     ProcessingProfile,
@@ -106,6 +108,7 @@ class InMemoryProcessingRepository:
 
     def __init__(self, run: ProcessingRun | None) -> None:
         self.run = run
+        self.reread_allowance: int | None = None
         self.updates: list[ProcessingRun] = []
         self.lexical_outputs: list[
             tuple[tuple[StructureBlock, ...], ChunkSet, tuple[Chunk, ...]]
@@ -146,6 +149,11 @@ class InMemoryProcessingRepository:
             if chunk_set.processing_run_id == processing_run_id and chunk_set.is_active:
                 return tuple(sorted(chunks, key=lambda chunk: (chunk.ordinal, chunk.id)))
         return ()
+
+    def get_reread_allowance(
+        self, context: WorkspaceContext, processing_run_id: UUID
+    ) -> int | None:
+        return self.reread_allowance if self._scoped_run(context, processing_run_id) else None
 
     def add_lexical_output(
         self,
@@ -259,6 +267,7 @@ def make_service(
     clock_values: tuple[datetime, ...] = (STARTED_AT, COMPLETED_AT),
     maximum_attempts: int = 3,
     profile: ProcessingProfile = M0_0_PROCESSING_PROFILE,
+    parser_for_run: Callable[[ProcessingRun], RecordingParser | None] | None = None,
 ) -> tuple[ProcessDocumentService, RecordingUnitOfWorkFactory]:
     """Build one deterministic service and expose its transaction recorder."""
 
@@ -271,6 +280,7 @@ def make_service(
             original_provider=original_provider,
             unit_of_work_factory=unit_of_work_factory.open,
             parser_limits=PARSER_LIMITS,
+            parser_for_run=parser_for_run,
             profile=replace(
                 profile,
                 maximum_attempts=maximum_attempts,
@@ -372,6 +382,68 @@ def test_search_context_profile_gets_the_title_of_the_original() -> None:
 
     ((_, _, (chunk,)),) = repository.lexical_outputs
     assert (chunk.text, chunk.search_context) == ("Revenue rose.", "Halden Q2 Release")
+
+
+def test_waiting_run_is_read_with_the_parser_it_recorded() -> None:
+    run = make_m1_run().model_copy(
+        update={
+            "parser_version": PDFIUM_PROCESSING_PROFILE.parser_version,
+            "parser_config_version": PDFIUM_PROCESSING_PROFILE.parser_config_version,
+        }
+    )
+    document = ParsedDocument(pages=(ParsedPage(page_number=1, text="Revenue rose."),))
+    configured = RecordingParser(
+        parsed_document=document, parser_version=M1_PROCESSING_PROFILE.parser_version
+    )
+    recorded = RecordingParser(parsed_document=document, parser_version=run.parser_version)
+    choices: list[RecordingParser | None] = [recorded, configured, None]
+    for choice in choices:
+        repository = InMemoryProcessingRepository(run)
+        service, _ = make_service(
+            repository,
+            configured,
+            RecordingOriginalProvider(),
+            profile=M1_PROCESSING_PROFILE,
+            parser_for_run=lambda _, choice=choice: choice,  # type: ignore[misc]
+        )
+        if choice is recorded:
+            assert service.process(make_context(), run.id).state is ProcessingState.LEXICAL_READY
+            continue
+        with pytest.raises(ProcessingParserVersionError):
+            service.process(make_context(), run.id)
+        assert repository.run and repository.run.state is ProcessingState.FAILED
+        assert not repository.lexical_outputs
+    assert len(recorded.calls) == 1 and not configured.calls
+
+
+@pytest.mark.parametrize("allowance", [14, 13])
+def test_pdf_read_again_stays_inactive_and_within_the_confirmed_text(allowance: int) -> None:
+    run = make_m1_run()
+    repository = InMemoryProcessingRepository(run)
+    repository.reread_allowance = allowance
+    parser = RecordingParser(
+        # 14 bytes of UTF-8, but only 12 characters.
+        parsed_document=ParsedDocument(pages=(ParsedPage(page_number=1, text="Revenue €12."),)),
+        parser_version=run.parser_version,
+    )
+    service, _ = make_service(
+        repository,
+        parser,
+        RecordingOriginalProvider(),
+        clock_values=(STARTED_AT, COMPLETED_AT, COMPLETED_AT),
+        profile=M1_PROCESSING_PROFILE,
+    )
+
+    if allowance == 14:
+        assert service.process(make_context(), run.id).state is ProcessingState.LEXICAL_READY
+        ((_, chunk_set, _),) = repository.lexical_outputs
+        assert not chunk_set.is_active
+        return
+    with pytest.raises(PdfRereadLimitError):
+        service.process(make_context(), run.id)
+    assert repository.run and repository.run.state is ProcessingState.FAILED
+    assert repository.run.error_summary == "PDF contains more text than the confirmed cost covers"
+    assert not repository.lexical_outputs
 
 
 def test_preexisting_m1_dense_stage_does_not_grant_lease_ownership() -> None:

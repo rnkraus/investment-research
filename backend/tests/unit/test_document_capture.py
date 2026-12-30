@@ -39,6 +39,10 @@ from investment_research.modules.documents.ports import (
     ObjectNotFoundError,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
+from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
+)
 from investment_research.modules.processing.contracts import ProcessingJobV1
 from investment_research.modules.processing.domain import ProcessingState
 from investment_research.modules.processing.ports import (
@@ -490,6 +494,28 @@ def test_capture_text_rejects_noncanonical_content_before_storage(
 def test_capture_text_contract_rejects_invalid_unicode() -> None:
     with pytest.raises(ValidationError, match="valid string"):
         make_text_input(text="\ud800")
+
+
+def test_only_pdfs_get_the_pdf_profile(tmp_path: Path) -> None:
+    for text in (False, True):
+        unit_of_work = RecordingUnitOfWork()
+        service = CaptureDocumentService(
+            object_storage=LocalObjectStorage(tmp_path / str(text)),
+            unit_of_work_factory=unit_of_work.open,
+            max_upload_bytes=1024,
+            processing_dispatcher=RecordingProcessingDispatcher(unit_of_work),
+            processing_profile=M1_PROCESSING_PROFILE,
+            pdf_profile=PDF_SEARCH_CONTEXT_PROFILE,
+        )
+        if text:
+            service.capture_text(make_context(), make_text_input())
+        else:
+            service.capture_pdf(make_context(), make_input(), BytesIO(PDF_CONTENT))
+        _, run = unit_of_work.processing_mock.add_run.call_args.args
+        expected = M1_PROCESSING_PROFILE if text else PDF_SEARCH_CONTEXT_PROFILE
+        assert run.parser_version == expected.parser_version
+        assert run.parser_config_version == expected.parser_config_version
+        assert run.chunking_config_version == expected.chunking_config_version
 
 
 def test_capture_text_rejects_encoded_bytes_over_limit(tmp_path: Path) -> None:

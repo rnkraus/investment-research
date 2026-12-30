@@ -211,12 +211,15 @@ from investment_research.modules.operations.application import (
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    PDF_PROCESSING_PROFILE,
+    RUNNABLE_PARSERS,
     ExecuteProcessingJobService,
     GetProcessingRunService,
     ProcessDocumentService,
     ProcessingProfile,
 )
 from investment_research.modules.processing.contracts import ParserLimits
+from investment_research.modules.processing.domain import ProcessingRun
 from investment_research.modules.processing.image_reading import DocumentImageReader
 from investment_research.modules.processing.image_text_runs import ReadImageTextService
 from investment_research.modules.processing.indexing import IndexProcessingRunService
@@ -765,6 +768,11 @@ def _assemble_api_container(
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
     )
+    pdf_profile = (
+        PDF_PROCESSING_PROFILE
+        if processing_profile is M1_PROCESSING_PROFILE
+        else processing_profile
+    )
     database = _build_database_resources(settings, resources)
     queue_application = create_celery_app(settings)
     resources.callback(queue_application.close)
@@ -954,6 +962,7 @@ def _assemble_api_container(
             max_upload_bytes=settings.max_upload_bytes,
             processing_dispatcher=processing_dispatcher,
             processing_profile=processing_profile,
+            pdf_profile=pdf_profile,
         ),
         open_original_service=open_original_service,
         document_company_service=create_document_company_service(database.session_factory),
@@ -974,6 +983,7 @@ def _assemble_api_container(
                 database.session_factory,
                 include_sec_html=html,
                 profile=processing_profile,
+                pdf_profile=pdf_profile,
                 review_notices=bool(settings.sec and settings.sec.review_notices),
             ),
         ),
@@ -1062,6 +1072,18 @@ class SecWorkerOptions:
     upload_limit: int
 
 
+def _recorded_parser(service: HttpDocumentParser, run: ProcessingRun) -> HttpDocumentParser | None:
+    """Address the same isolated service with the parser this run recorded."""
+
+    if (run.parser_version, run.parser_config_version) not in RUNNABLE_PARSERS:
+        return None
+    return replace(
+        service,
+        parser_version=run.parser_version,
+        parser_config_version=run.parser_config_version,
+    )
+
+
 def build_worker_container(
     settings: WorkerSettings,
     *,
@@ -1075,6 +1097,11 @@ def build_worker_container(
         M0_0_PROCESSING_PROFILE
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
+    )
+    pdf_profile = (
+        PDF_PROCESSING_PROFILE
+        if processing_profile is M1_PROCESSING_PROFILE
+        else processing_profile
     )
     with _startup_resources() as resources:
         database = _build_database_resources(settings, resources)
@@ -1198,6 +1225,11 @@ def build_worker_container(
         process_document_service = ProcessDocumentService(
             html_processor=partial(process_claimed_html, extraction) if extraction else None,
             parser=active_parser,
+            parser_for_run=(
+                partial(_recorded_parser, active_parser)
+                if isinstance(active_parser, HttpDocumentParser)
+                else None
+            ),
             original_provider=open_original_service,
             unit_of_work_factory=create_processing_unit_of_work_factory(database.session_factory),
             parser_limits=ParserLimits(
@@ -1234,6 +1266,7 @@ def build_worker_container(
                     sessions, settings, processing_profile, identity_context_provider
                 ),
                 processing_profile=processing_profile,
+                pdf_profile=pdf_profile,
                 review_sec_notices=bool(settings.sec and settings.sec.review_notices),
             )
             sec_executor = ExecuteSecFilingService(

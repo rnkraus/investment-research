@@ -10,6 +10,7 @@ from investment_research.modules.documents.persistence import DocumentRow
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import ProviderBudgetPolicy
 from investment_research.modules.processing.application import (
+    ProcessingProfile,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
@@ -36,6 +37,7 @@ def preview_batch(
     *,
     enabled: bool,
     previous_spaces: PreviousSpaces,
+    reread: ProcessingProfile | None = None,
 ) -> PdfBatchPreview:
     remaining = pdf_balance(db, context, budget)
     return summarize_batch(
@@ -49,6 +51,7 @@ def preview_batch(
                 enabled=enabled,
                 previous_spaces=previous_spaces,
                 balance=remaining,
+                reread=reread,
             )
             for item in selection.items
         )
@@ -91,6 +94,7 @@ def queue_batch(
     command: ConfirmPdfBatch,
     budget: ProviderBudgetPolicy,
     previous_spaces: PreviousSpaces,
+    reread: ProcessingProfile | None = None,
 ) -> PdfBatchResult:
     scope = context.workspace_id
     lock_source_workspace(db, scope)
@@ -130,7 +134,13 @@ def queue_batch(
         raise ProcessingRunUnavailableError
     try:
         quote = preview_batch(
-            db, context, command, budget, enabled=True, previous_spaces=previous_spaces
+            db,
+            context,
+            command,
+            budget,
+            enabled=True,
+            previous_spaces=previous_spaces,
+            reread=reread,
         )
     except ProcessingRunUnavailableError:
         raise ProcessingRunConflictError from None
@@ -143,7 +153,7 @@ def queue_batch(
     for pos, item in enumerate(quote.items):
         version = item.document_version_id
         key = uuid5(scope, f"pdf-batch:{command.request_id}:{version}")
-        enqueue_pdf(db, context, runs[version], item, key)
+        enqueue_pdf(db, context, runs[version], item, key, reread)
         db.add(
             m(
                 workspace_id=scope,

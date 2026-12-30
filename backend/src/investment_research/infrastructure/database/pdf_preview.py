@@ -29,6 +29,7 @@ from investment_research.modules.operations.application import (
 from investment_research.modules.operations.persistence import SqlAlchemyProviderOperationRepository
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessingProfile,
     ProcessingRunUnavailableError,
 )
 from investment_research.modules.processing.chunk_layout import MEMBERS, Member, PackedChunk
@@ -53,6 +54,7 @@ from investment_research.modules.processing.persistence import (
 from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER, preview_config
 
 from .chunk_membership import verify_layout
+from .pdf_reread import quote_reread
 
 # Bound ORM allocation even for documents packed with single-character blocks.
 _MAX_PREVIEW_BLOCKS = 20_000
@@ -221,8 +223,9 @@ def preview_pdf(
     enabled: bool = False,
     previous_spaces: PreviousSpaces = frozenset(),
     balance: int | None = None,
+    reread: ProcessingProfile | None = None,
 ) -> PdfLayoutPreview:
-    inputs = read_pdf_blocks(db, context, version, expected_run, previous_spaces)
+    """Estimate one update. With a profile, read the original again instead of regrouping text."""
     pending = db.scalar(
         select(ProcessingRunRow.id).where(
             ProcessingRunRow.workspace_id == context.workspace_id,
@@ -237,26 +240,19 @@ def preview_pdf(
         input_micro_usd_per_million_units=OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS,
         output_micro_usd_per_million_units=0,
     )
-    try:
-        if inputs.existing is not None:
-            quote = estimate_pdf_chunks(
-                inputs.blocks[0],
-                inputs.existing,
-                current_chunks=len(inputs.existing),
-                config=preview_config(inputs.category),
-                remaining_micro_usd=remaining,
-                cost_policy=policy,
-                embedding_only=True,
-            )
-        else:
-            quote = estimate_pdf_layout(
-                inputs.blocks,
-                document_type=inputs.category,
-                remaining_micro_usd=remaining,
-                cost_policy=policy,
-            )
-    except ValueError:
-        raise ProcessingRunUnavailableError from None
+    if reread is not None:
+        quote = quote_reread(
+            db,
+            context,
+            version,
+            expected_run,
+            reread,
+            remaining_micro_usd=remaining,
+            cost_policy=policy,
+        )
+    else:
+        inputs = read_pdf_blocks(db, context, version, expected_run, previous_spaces)
+        quote = _quote_layout(inputs, remaining, policy)
     return quote.model_copy(
         update={
             "can_submit": enabled
@@ -265,6 +261,30 @@ def preview_pdf(
             "pending_run_id": pending,
         }
     )
+
+
+def _quote_layout(
+    inputs: PdfInputs, remaining: int, policy: ProviderCostPolicy
+) -> PdfLayoutPreview:
+    try:
+        if inputs.existing is not None:
+            return estimate_pdf_chunks(
+                inputs.blocks[0],
+                inputs.existing,
+                current_chunks=len(inputs.existing),
+                config=preview_config(inputs.category),
+                remaining_micro_usd=remaining,
+                cost_policy=policy,
+                embedding_only=True,
+            )
+        return estimate_pdf_layout(
+            inputs.blocks,
+            document_type=inputs.category,
+            remaining_micro_usd=remaining,
+            cost_policy=policy,
+        )
+    except ValueError:
+        raise ProcessingRunUnavailableError from None
 
 
 def pdf_balance(db: Session, context: WorkspaceContext, budget: ProviderBudgetPolicy) -> int:

@@ -22,6 +22,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import ProviderBudgetPolicy
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessingProfile,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
     create_captured_processing_run,
@@ -32,7 +33,11 @@ from investment_research.modules.processing.domain import (
     ProcessingState,
     StructureBlock,
 )
-from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
+from investment_research.modules.processing.pdf_preview import (
+    ConfirmPdfUpgrade,
+    PdfLayoutPreview,
+    reread_target,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -75,6 +80,7 @@ def queue_pdf(
     version: UUID,
     budget: ProviderBudgetPolicy,
     command: ConfirmPdfUpgrade,
+    reread: ProcessingProfile | None = None,
 ) -> UUID:
     scope = context.workspace_id
     _lock_current(db, scope, version)
@@ -85,8 +91,7 @@ def queue_pdf(
         if (
             prior.document_version_id != version
             or prior.replaces_run_id != command.expected_run
-            or prior.chunker_version != PREVIEW_CHUNKER
-            or prior.chunking_config_version != command.preview_config
+            or _confirmed_config(prior) != command.preview_config
             or prior.embedding_config_version != command.embedding_config_version
         ):
             raise ProcessingRunConflictError
@@ -101,7 +106,7 @@ def queue_pdf(
     if old is None:
         raise ProcessingRunUnavailableError
     try:
-        quote = preview_pdf(db, context, version, old.id, budget, enabled=True)
+        quote = preview_pdf(db, context, version, old.id, budget, enabled=True, reread=reread)
     except ProcessingRunUnavailableError:
         # The document and expected run exist in this workspace but the old
         # active set may have changed since the user reviewed the estimate.
@@ -113,7 +118,13 @@ def queue_pdf(
         or command.with_retries_micro_usd != quote.with_retries_micro_usd
     ):
         raise ProcessingRunConflictError
-    return enqueue_pdf(db, context, old, quote, key)
+    return enqueue_pdf(db, context, old, quote, key, reread)
+
+
+def _confirmed_config(run: ProcessingRunRow) -> str:
+    if run.chunker_version == PREVIEW_CHUNKER:
+        return run.chunking_config_version
+    return reread_target(run.parser_version, run.parser_config_version, run.chunking_config_version)
 
 
 def enqueue_pdf(
@@ -122,12 +133,16 @@ def enqueue_pdf(
     old: ProcessingRunRow,
     quote: PdfLayoutPreview,
     key: UUID,
+    reread: ProcessingProfile | None = None,
 ) -> UUID:
     """Persist one previously locked and verified quote in the caller's transaction."""
     version = quote.document_version_id
     scope = context.workspace_id
     now = datetime.now(UTC)
-    profile = replace(
+    if old.created_at >= now:
+        # The catalog shows the newest searchable run.
+        raise ProcessingRunConflictError
+    profile = reread or replace(
         M1_PROCESSING_PROFILE,
         parser_version=old.parser_version,
         parser_config_version=old.parser_config_version,

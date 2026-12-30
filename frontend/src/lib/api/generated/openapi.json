@@ -3297,7 +3297,8 @@
             "default": "layout",
             "enum": [
               "layout",
-              "embedding"
+              "embedding",
+              "reread"
             ],
             "title": "Action",
             "type": "string"
@@ -3368,9 +3369,16 @@
             "type": "integer"
           },
           "projected_chunks": {
-            "exclusiveMinimum": 0.0,
-            "title": "Projected Chunks",
-            "type": "integer"
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Chunks"
           },
           "remaining_micro_usd": {
             "minimum": 0.0,

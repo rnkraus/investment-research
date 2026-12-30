@@ -204,8 +204,8 @@ The capture use case asks this module's `create_captured_processing_run` factory
 initial durable intent. The caller supplies the active versioned profile and trusted workspace
 context, so the documents module does not duplicate processing configuration knowledge. API
 captures now use the M1 media-aware profile; historical tests and records retain the explicit M0.0
-profile. The processing service requires its configured parser version to match the recorded
-profile rather than silently substituting different parsing semantics.
+profile. The worker asks the parser service for the parser that a run recorded. It refuses a run
+whose parser is not available rather than silently substituting different parsing semantics.
 
 M1 runs with `m1-source-block-config-v2` replace NUL characters in derived PDF blocks with
 spaces before PostgreSQL persistence. This preserves page-relative character offsets and
@@ -459,5 +459,12 @@ ordered items plus `request_id`, `quote_digest`, `with_retries_micro_usd`
 and `confirmed=true`. The 202 response and `GET /{request_id}` return progress
 in selection order for accessible current members. Reuse the same request ID
 and body after ambiguous submission. Refresh the selection on conflict.
+
+With the action `reread` the worker reads the immutable original again with another
+profile. `projected_chunks` is then `null`, and `embedding_bytes` is the most text the
+confirmation pays for. A run with more text fails before any provider request. The
+application does not offer this yet, see the
+[activation plan](../../../../../docs/18-pdfium-activation-plan.md).
+
 The archive dialog can resume tracking while mounted. Closing it does not
 cancel processing. Missing members must never be treated as completed work.

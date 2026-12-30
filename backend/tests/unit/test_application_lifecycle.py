@@ -4,9 +4,10 @@ import json
 from collections.abc import Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, create_autospec
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from celery import Celery  # type: ignore[import-untyped]
@@ -69,6 +70,7 @@ from investment_research.infrastructure.openai_models import (
 from investment_research.infrastructure.operations.opentelemetry import (
     OpenTelemetryOperationTracer,
 )
+from investment_research.infrastructure.parsing.client import HttpDocumentParser
 from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
 )
@@ -104,9 +106,11 @@ from investment_research.modules.evidence.support_context import (
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
     ExecuteProcessingJobService,
     GetProcessingRunService,
     ProcessDocumentService,
+    create_captured_processing_run,
 )
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.research.application import (
@@ -1210,6 +1214,34 @@ def test_build_worker_container_wires_only_processing_resources(
             assert not storage_root.exists()
         finally:
             session.close()
+    finally:
+        container.close()
+
+
+def test_worker_asks_the_isolated_service_for_the_recorded_parser(
+    tmp_path: Path, worker_grpc_index: Mock
+) -> None:
+    container = build_worker_container(make_worker_settings(tmp_path / "objects"))
+    try:
+        choose = container.process_document_service._parser_for_run
+        assert choose is not None
+        for profile in (M0_0_PROCESSING_PROFILE, M1_PROCESSING_PROFILE, PDF_SEARCH_CONTEXT_PROFILE):
+            run = create_captured_processing_run(
+                context=container.identity_context_provider.resolve(),
+                document_version_id=uuid4(),
+                processing_run_id=uuid4(),
+                created_at=datetime.now(UTC),
+                profile=profile,
+            )
+            parser = choose(run)
+            assert isinstance(parser, HttpDocumentParser)
+            assert (parser.parser_version, parser.parser_config_version) == (
+                profile.parser_version,
+                profile.parser_config_version,
+            )
+            assert parser.endpoint_url == "http://127.0.0.1:8100"
+        for unknown in ({"parser_version": "pypdf-0"}, {"parser_config_version": "unknown"}):
+            assert choose(run.model_copy(update=unknown)) is None
     finally:
         container.close()
 

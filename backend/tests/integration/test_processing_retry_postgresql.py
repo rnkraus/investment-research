@@ -43,6 +43,7 @@ from investment_research.modules.operations.domain import ProviderOperationError
 from investment_research.modules.operations.persistence import ProviderOperationRow
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessingProfile,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
@@ -229,6 +230,7 @@ def test_failed_embedding_retry(
     if kind == "pdf":
         estimate = recovery.preview_pdf(context, version, run, budget)
         assert estimate.document_version_id == version and estimate.active_run_id == run
+        assert estimate.projected_chunks
         assert 0 < estimate.projected_chunks <= estimate.current_chunks
         assert 0 < estimate.single_pass_micro_usd <= estimate.with_retries_micro_usd
         assert estimate.preview_cost_micro_usd == 0
@@ -789,10 +791,11 @@ def test_pdf_batch_atomic_confirmation_and_independent_progress(
             old: ProcessingRunRow,
             quote: PdfLayoutPreview,
             key: UUID,
+            reread: ProcessingProfile | None = None,
         ) -> UUID:
             if old.id == items[1].expected_run:
                 raise ProcessingRunConflictError
-            return enqueue(db, ctx, old, quote, key)
+            return enqueue(db, ctx, old, quote, key, reread)
 
         patch.setattr(pdf_batch, "enqueue_pdf", fail_after_one)
         with pytest.raises(ProcessingRunConflictError):

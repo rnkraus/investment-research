@@ -1500,6 +1500,18 @@ test("PDF cost preview only accepts a free read for the requested version and ac
     reply = { ...view, ...changes };
     await assert.rejects(preview(), ApiProtocolError);
   }
+  // Only a PDF that is read again has an unknown number of new chunks.
+  const reread = { ...view, action: "reread", projected_chunks: null };
+  reply = reread;
+  assert.deepEqual(await preview(), reread);
+  for (const changes of [
+    { projected_chunks: 20 },
+    { batches: 0 },
+    { action: "layout" },
+  ]) {
+    reply = { ...reread, ...changes };
+    await assert.rejects(preview(), ApiProtocolError);
+  }
   await assert.rejects(
     client.previewPdfLayout(VERSION_ID, "../run"),
     ApiProtocolError,
@@ -1550,6 +1562,12 @@ test("PDF batch totals, source runs and progress stay bound to the reviewed docu
     ApiProtocolError,
   );
   assert.equal(calls, 0);
+  reply = {
+    ...quote,
+    items: [{ ...item, action: "reread", projected_chunks: null }],
+  };
+  assert.deepEqual(await api.preview(targets), reply);
+  reply = quote;
   assert.deepEqual(await api.preview(targets), quote);
   for (const changes of [
     { items: [{ ...item, projected_chunks: 1 }] },

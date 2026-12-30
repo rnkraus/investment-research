@@ -53,6 +53,7 @@ class IndexingClaim:
     run: ProcessingRun
     chunks: tuple[Chunk, ...]
     claimed: bool
+    single_pass: bool = False
 
 
 class IndexProcessingRunService:
@@ -94,10 +95,7 @@ class IndexProcessingRunService:
         try:
             self._indexing_service.index(context, indexing_run, claim.chunks)
         except SearchProviderTransientError as error:
-            if (
-                indexing_run.chunker_version == PREVIEW_CHUNKER
-                or indexing_run.attempt_count >= self._profile.maximum_attempts
-            ):
+            if claim.single_pass or indexing_run.attempt_count >= self._profile.maximum_attempts:
                 try:
                     self._mark_failed(
                         context,
@@ -160,6 +158,13 @@ class IndexProcessingRunService:
             }:
                 raise ProcessingRunConflictError("processing run is not ready for dense indexing")
 
+            # The confirmed PDF estimate includes provider retries within one pass.
+            # A second paid pass requires fresh consent.
+            single_pass = (
+                current_run.chunker_version == PREVIEW_CHUNKER
+                or unit_of_work.processing.get_reread_allowance(context, processing_run_id)
+                is not None
+            )
             claimed_at = self._aware_utc_now()
             lease_expires_at = current_run.lease_expires_at
             if lease_expires_at is not None and lease_expires_at > claimed_at:
@@ -172,13 +177,7 @@ class IndexProcessingRunService:
                         lease_id=self._lease_identifier_factory(),
                         claimed_at=claimed_at,
                         lease_expires_at=claimed_at + self._profile.lease_duration,
-                        # The confirmed PDF estimate includes provider retries within
-                        # one pass. A second paid pass requires fresh consent.
-                        maximum_attempts=(
-                            1
-                            if current_run.chunker_version == PREVIEW_CHUNKER
-                            else self._profile.maximum_attempts
-                        ),
+                        maximum_attempts=1 if single_pass else self._profile.maximum_attempts,
                     )
                 except ProcessingLeaseActiveError as error:
                     lease_expires_at = current_run.lease_expires_at
@@ -208,7 +207,7 @@ class IndexProcessingRunService:
             ):
                 raise ProcessingRunUnavailableError("processing run is unavailable")
             chunks = tuple(unit_of_work.processing.list_indexing_chunks(context, processing_run_id))
-        return IndexingClaim(run=indexing_run, chunks=chunks, claimed=True)
+        return IndexingClaim(run=indexing_run, chunks=chunks, claimed=True, single_pass=single_pass)
 
     def _mark_searchable(
         self,
