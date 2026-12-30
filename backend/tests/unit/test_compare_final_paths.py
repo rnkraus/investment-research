@@ -144,17 +144,47 @@ def test_a_repeated_run_gets_only_the_rest_of_the_limit(
 
     def run_arm(arm: str, folder: Path, *, rehearsal: bool, budget: int) -> None:
         budgets.append(budget)
-        row = {"project": f"{arm}-{len(budgets)}", "micro_usd": 910_000}
+        row = {"project": f"{arm}-{len(budgets)}", "micro_usd": 940_000}
         with (folder / f"spent-{arm}.jsonl").open("a") as ledger:
             ledger.write(json.dumps(row) + "\n")
 
     monkeypatch.setattr(paths, "run_arm", run_arm)
     with pytest.raises(SystemExit, match="Answers are missing"):
         final.run(selection, rehearsal=False)
-    assert budgets == [final.LIMIT, final.LIMIT - 910_000]
-    with pytest.raises(SystemExit, match="the cost limit for both paths is reached"):
+    assert budgets == [final.LIMIT, final.LIMIT - 940_000]
+    # The rest cannot pay for the import and the question, so nothing starts.
+    with pytest.raises(SystemExit, match=r"limit leaves 0\.02 USD\. Nothing was started"):
         final.run(selection, rehearsal=False)
     assert len(budgets) == 2
+    with pytest.raises(SystemExit, match="Answers are missing"):
+        final.run(selection, rehearsal=False, limit=final.HIGHEST_LIMIT)
+    assert budgets[2] == final.HIGHEST_LIMIT - 1_880_000
+
+
+def test_a_repeated_run_leaves_a_complete_path_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(final, "FOLDER", tmp_path)
+    started: list[str] = []
+
+    def run_arm(arm: str, folder: Path, **_: Any) -> None:
+        started.append(arm)
+        with (folder / f"answers-{arm}.jsonl").open("a") as journal:
+            journal.write(json.dumps(answer("b")) + "\n")
+
+    monkeypatch.setattr(paths, "run_arm", run_arm)
+    for arm, last in ((final.OLD, answer("b")), (final.NEW, answer("b", "FAILED"))):
+        rows = "".join(json.dumps(row) + "\n" for row in (answer("a"), last))
+        (tmp_path / f"answers-{arm}.jsonl").write_text(rows)
+    final.run({"documents": [], "questions": [question("a"), question("b")]}, rehearsal=False)
+    assert started == [final.NEW]
+
+
+def test_the_owner_can_choose_a_limit_up_to_the_approved_one() -> None:
+    assert final.usd("2.06") == 2_060_000
+    for text in ("0", "-1", "3.01", "nan"):
+        with pytest.raises(ValueError):
+            final.usd(text)
 
 
 def test_the_reader_does_not_see_the_path() -> None:

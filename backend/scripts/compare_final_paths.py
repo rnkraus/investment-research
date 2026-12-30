@@ -3,8 +3,9 @@
 Without an option, the script selects the questions and prints the plan. It needs no Docker and
 costs nothing. --rehearse runs one question of each group through both paths without a provider key.
 --live answers all questions with Luna, which costs money, at most LIMIT for both paths and all
-repetitions together. Repeating it asks only for missing answers. Both use disposable Compose
-projects and never touch the local app, its database or the Pinecone index.
+repetitions together. The owner can choose another limit with --limit. Repeating it asks only for
+missing answers. Both use disposable Compose projects and never touch the local app, its database or
+the Pinecone index.
 --review writes the answers for reading in a random order and without their path. --summary counts
 them with the grades of the reader.
 """
@@ -34,8 +35,11 @@ UNANSWERABLE = 30
 # Micro-USD by the prices in the application. The bill of an earlier run was about 1.5 times as
 # high as its estimate with these prices, so this keeps the bill below the approved 3 USD.
 LIMIT = 1_900_000
-# A path with less than this cannot import the documents and answer a useful number of questions.
-SMALLEST_BUDGET = 100_000
+# The owner approved 3 USD, so no option may allow more.
+HIGHEST_LIMIT = 3_000_000
+# Costs of the import and of one question, rounded up from the first run of the new path. The
+# application refuses a call before the limit is reached, so a run needs some room.
+IMPORT_COST, QUESTION_COST = 20_000, 5_500
 # Goals, set before the run.
 MAX_LOST = 5
 GRADES = ("right", "incomplete", "unanswered", "wrong")
@@ -228,19 +232,34 @@ def require_pages(questions: Sequence[Mapping[str, Any]], folder: Path) -> None:
             sys.exit(f"{each['id']}: the pages with the row and the heading did not arrive.")
 
 
-def run(selection: dict[str, Any], *, rehearsal: bool) -> None:
+def usd(text: str) -> int:
+    """Read a limit in USD and return micro-USD."""
+    limit = round(float(text) * 1_000_000)
+    if not 0 < limit <= HIGHEST_LIMIT:
+        raise ValueError
+    return limit
+
+
+def run(selection: dict[str, Any], *, rehearsal: bool, limit: int = LIMIT) -> None:
     folder = FOLDER / "rehearsal" if rehearsal else FOLDER
     folder.mkdir(mode=0o700, exist_ok=True)
     chosen = paths.for_rehearsal(selection) if rehearsal else selection
     paths.write_input(folder, chosen)
     write_reports(folder)
     for arm in ARMS:
-        if not rehearsal and not paths.open_questions(folder, arm, selection):
-            print(f"{arm}: all questions are answered")
-            continue
-        budget = LIMIT if rehearsal else LIMIT - spent(folder)
-        if budget < SMALLEST_BUDGET:
-            sys.exit(f"{arm}: the cost limit for both paths is reached.")
+        budget = limit
+        if not rehearsal:
+            left = paths.open_questions(folder, arm, selection)
+            if not left:
+                print(f"{arm}: all questions are answered")
+                continue
+            budget -= spent(folder)
+            needed = IMPORT_COST + left * QUESTION_COST
+            if budget < needed:
+                sys.exit(
+                    f"{arm}: {left} questions need about {needed / 1_000_000:.2f} USD, but the "
+                    f"limit leaves {max(budget, 0) / 1_000_000:.2f} USD. Nothing was started."
+                )
         if rehearsal:
             (folder / f"rehearsal-{arm}.jsonl").unlink(missing_ok=True)
         try:
@@ -265,12 +284,13 @@ def main() -> None:
     mode.add_argument("--live", action="store_true", help="answer with Luna, which costs money")
     mode.add_argument("--review", action="store_true", help="write the answers for reading")
     mode.add_argument("--summary", action="store_true", help="count the grades")
+    parser.add_argument("--limit", type=usd, default=LIMIT, help="USD for all runs together")
     arguments = parser.parse_args()
     selection = prepare()
     if arguments.rehearse or arguments.live:
         if find_docker_executable() is None:
             sys.exit("Docker is required.")
-        run(selection, rehearsal=arguments.rehearse)
+        run(selection, rehearsal=arguments.rehearse, limit=arguments.limit)
         return
     if arguments.review or arguments.summary:
         rows = {arm: paths.stored(FOLDER, f"answers-{arm}") for arm in ARMS}
@@ -286,7 +306,7 @@ def main() -> None:
     plan = {
         "documents": len(selection["documents"]),
         "questions": Counter(each["group"] for each in selection["questions"]),
-        "cost limit in USD for both paths": LIMIT / 1_000_000,
+        "cost limit in USD for both paths": arguments.limit / 1_000_000,
         "spent in USD": spent(FOLDER) / 1_000_000,
         "sha256": sha256((FOLDER / "questions.json").read_bytes()).hexdigest()[:12],
     }
