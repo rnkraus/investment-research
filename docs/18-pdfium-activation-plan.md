@@ -1,6 +1,6 @@
 # Activation plan for the PDFium path
 
-**Status:** The owner approved blocks 1 and 2 without a permanent setting on 2026-12-30. Both are
+**Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
 implemented. The application still reads PDFs with pypdf. Every paid run, the switch and the reprocessing
 need their own approval.
 
@@ -64,7 +64,7 @@ own and can follow later without reading the PDFs again for this path.
 | ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
 | ADR-0030, step 1, no loss on other questions | Open | Block 4 |
 | ADR-0030, steps 2 and 3, wrong earlier heading | Open | Block 4 |
-| ADR-0030, steps 2 and 3, browser test with both citations | Open | Block 3 |
+| ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
 
 ## 5. Work blocks
 
@@ -107,8 +107,16 @@ flowchart LR
   removed after the next rebuild.
 - PostgreSQL tests cover interruption, repetition, a deletion at the same time and foreign workspaces.
 
-**Block 3, browser.** With synthetic data and a mocked API, open both citations of a table value and
-see the row and the heading. Offer only outdated PDFs in the selection and check its update.
+**Block 3, browser.** Implemented on 2026-12-30 with synthetic data and a mocked API.
+
+- `table-citations.spec.ts` opens both citations of a table value. The row on page 3 and the heading on
+  page 2 stay two sources, although their blocks follow each other. It checks the cited text and the page
+  of the original PDF, and the marks of the optional page view.
+- If the heading is deleted, outdated or foreign, the answer names the missing source and the row still
+  opens.
+- The PDF selection offers only PDFs with the status "Update available". `document-versions.spec.ts` checks
+  this, the update and the refreshed status.
+- The test browser does not draw PDFs. Block 5 checks the page itself with real documents.
 
 **Block 4, final check.** See section 6.
 

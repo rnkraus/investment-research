@@ -269,7 +269,8 @@ grade although it holds the answer.
    foreign-workspace sources.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
    answer may pass.
-5. A browser test opens both citations of a pair and shows the row and the heading.
+5. A browser test opens both citations of a pair and shows the row and the heading. Done on 2026-12-30
+   with a mocked API in `frontend/e2e/table-citations.spec.ts`.
 
 **Before step 4 is active**
 

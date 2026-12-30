@@ -1,38 +1,15 @@
 import { expect, type Page, test } from "@playwright/test";
+import { drawPage } from "./page-image";
 
 const span = "10000000-0000-4000-8000-000000000001";
 const doc = "10000000-0000-4000-8000-000000000002";
 const version = "10000000-0000-4000-8000-000000000003";
 const exact = "Revenue rose 12% to $184.2 million.";
 
-/** Draw a synthetic page and return its image with the measured passage. */
-async function drawPage(page: Page) {
-  await page.setViewportSize({ width: 800, height: 1100 });
-  await page.setContent(
-    `<body style="margin:0;padding:60px;background:#fff;color:#111;font:18px/1.8 serif">
-      <h1>Synthetic quarterly release</h1>
-      ${"<p>Neutral filler text without any figures.</p>".repeat(12)}
-      <p><span id="passage">${exact}</span> Margins were stable.</p>
-      ${"<p>More neutral filler text.</p>".repeat(3)}</body>`,
-  );
-  const box = (await page.locator("#passage").boundingBox())!;
-  const image = await page.screenshot();
-  return {
-    page: 2,
-    width: 800,
-    height: 1100,
-    passage: "LOCATED",
-    regions: [
-      {
-        left: box.x / 800,
-        top: box.y / 1100,
-        right: (box.x + box.width) / 800,
-        bottom: (box.y + box.height) / 1100,
-      },
-    ],
-    png_base64: image.toString("base64"),
-  };
-}
+const content = `<h1>Synthetic quarterly release</h1>
+  ${"<p>Neutral filler text without any figures.</p>".repeat(12)}
+  <p><span id="passage">${exact}</span> Margins were stable.</p>
+  ${"<p>More neutral filler text.</p>".repeat(3)}`;
 
 async function mockSource(page: Page, kind = "PDF_PAGE") {
   await page.route("**/api/**", (route) => route.abort());
@@ -62,7 +39,7 @@ async function mockSource(page: Page, kind = "PDF_PAGE") {
 test("a marked page replaces the PDF once it is ready and can be switched back", async ({
   page,
 }) => {
-  const image = await drawPage(page);
+  const image = await drawPage(page, 2, content);
   await page.setViewportSize({ width: 1280, height: 800 });
   await mockSource(page);
   let ready = false;
@@ -148,7 +125,7 @@ for (const state of ["READY", "UNAVAILABLE"] as const) {
   test(`a citation read from an image keeps its label when the page view is ${state}`, async ({
     page,
   }) => {
-    const image = await drawPage(page);
+    const image = await drawPage(page, 2, content);
     await page.setViewportSize({ width: 1280, height: 800 });
     await mockSource(page, "PDF_IMAGE_REGION");
     await page.route(`**/api/v1/evidence-spans/${span}/page-view`, (route) =>
