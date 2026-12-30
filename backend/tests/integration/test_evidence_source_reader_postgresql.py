@@ -273,6 +273,48 @@ def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
     assert unit == "(in millions)"
 
 
+def test_reader_refuses_a_heading_if_stored_words_name_other_columns(
+    integration_database_engine: Engine,
+) -> None:
+    source = make_research_source(label="Other columns")
+    texts = (
+        "Three Months Ended June 30,\n2031 2030\nGross sales 910 820",
+        "Group Parent\nNet other items (12) 35",
+    )
+    edges = ((100, 6_000, 8_000, 6_000, 8_000), (6_000, 8_000))
+    names = (None, ((0, 5_500, 6_000), (6, 7_400, 8_000)))
+    source = replace(
+        source,
+        blocks=tuple(
+            block.model_copy(
+                update={
+                    "text": text,
+                    "end_character": len(text),
+                    "value_edges": each,
+                    "word_spans": spans,
+                }
+            )
+            for block, text, each, spans in zip(source.blocks, texts, edges, names, strict=True)
+        ),
+        chunks=tuple(
+            chunk.model_copy(update={"text": text})
+            for chunk, text in zip(source.chunks, texts, strict=True)
+        ),
+    )
+    retrieval = make_retrieval_result(source)
+    persist_research_source(integration_database_engine, source)
+    persist_retrieval_result(integration_database_engine, source, retrieval)
+    session_factory = create_session_factory(integration_database_engine)
+    with session_factory() as session:
+        stored = session.get_one(StructureBlockRow, source.blocks[1].id)
+        assert stored.word_spans == names[1]
+        row = PostgresCanonicalEvidenceSourceReader(session, include_table_pairs=True).get_source(
+            source.context, retrieval.run.id, retrieval.candidates[1].id
+        )
+
+    assert row is not None and row.table_pair is None
+
+
 @pytest.mark.parametrize("document_attribution", [False, True])
 def test_reader_hides_wrong_run_unknown_and_cross_workspace_candidates(
     integration_database_engine: Engine,

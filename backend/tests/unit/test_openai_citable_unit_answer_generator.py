@@ -1270,8 +1270,8 @@ def test_the_table_pair_switch_has_its_own_profile_versions(model: ResearchModel
     paired = adapter.citable_answer_profile(model, table_pairs=True)
 
     assert paired.generator_version == plain.generator_version
-    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v6"
-    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v6"
+    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v7"
+    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v7"
 
 
 def test_only_a_source_from_an_image_is_marked_and_explained() -> None:

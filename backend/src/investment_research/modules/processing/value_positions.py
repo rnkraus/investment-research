@@ -1,7 +1,8 @@
-"""Where the numbers of a PDF page end on the printed page.
+"""Where the numbers of a PDF page end on the printed page, and where words stand beside them.
 
 Numbers of one table column share their right edge, also if the table continues on the next page.
-The positions only show which column a value belongs to. They are no evidence.
+Words over several columns name them, so they show where another table starts. The positions only
+show which column a value belongs to. They are no evidence.
 """
 
 import re
@@ -16,6 +17,9 @@ UNKNOWN_EDGE = -1
 _TABLE_TOLERANCE = 100
 # A percent sign or bracket can move a value a little within its column.
 _VALUE_TOLERANCE = 200
+
+# A column name can reach a little beyond the values below it.
+_NAME_TOLERANCE = 300
 
 # A number without signs and brackets, which may hang over the edge, or a dash for an empty value.
 _NUMBER = re.compile(
@@ -44,6 +48,24 @@ def same_columns(first: Sequence[int], second: Sequence[int]) -> bool:
     return len(first) == len(second) and all(
         abs(a - b) <= _TABLE_TOLERANCE for a, b in zip(first, second, strict=True)
     )
+
+
+def column_of_words(left: int, right: int, columns: Sequence[int]) -> int | None:
+    """Return the column that words stand over, or nothing for a title or a label on the left.
+
+    Names of neighboring columns stand side by side, so words much wider than a column are a title.
+    """
+    if len(columns) < 2:
+        return None
+    start = 2 * columns[0] - columns[1]
+    if left < start - _TABLE_TOLERANCE:
+        return None
+    middle = (left + right) // 2
+    for index, edge in enumerate(columns):
+        if start < middle <= edge + _NAME_TOLERANCE:
+            return index if right - left <= edge - start + _NAME_TOLERANCE else None
+        start = edge
+    return None
 
 
 def assign_columns(edges: Sequence[int], columns: Sequence[int]) -> tuple[int, ...] | None:

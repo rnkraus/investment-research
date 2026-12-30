@@ -10,6 +10,7 @@ from investment_research.infrastructure.parsing.pdfium_text import (
     PageText,
     extract_page,
     value_edges,
+    word_spans,
 )
 from investment_research.modules.processing.contracts import (
     ParsedDocument,
@@ -24,7 +25,7 @@ from investment_research.modules.processing.ports import (
 )
 
 PDFIUM_LIBRARY_VERSION = "5.16.1"
-PDFIUM_PARSER_VERSION = f"pypdfium2-{PDFIUM_LIBRARY_VERSION}-layout-v4"
+PDFIUM_PARSER_VERSION = f"pypdfium2-{PDFIUM_LIBRARY_VERSION}-layout-v5"
 _UNENCRYPTED = -1
 
 
@@ -107,7 +108,10 @@ class PdfiumDocumentParser:
                     )
                 pages.append(
                     ParsedPage(
-                        page_number=index + 1, text=value.text, value_edges=value_edges(value)
+                        page_number=index + 1,
+                        text=value.text,
+                        value_edges=value_edges(value),
+                        word_spans=word_spans(value) or None,
                     )
                 )
         return ParsedDocument(pages=tuple(pages))

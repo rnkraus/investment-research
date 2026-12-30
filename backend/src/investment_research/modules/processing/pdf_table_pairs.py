@@ -6,10 +6,11 @@ other tables of a report often use the same columns.
 
 Search words may name the heading of another table because they only influence the ranking. A pair
 can support a claim. It is refused if the period of any column stays unclear, if the number of
-columns differs, if another period stands in between or if too much text stands in between. It can
-still be wrong, so it never proves a value.
+columns differs, if another period or other column names stand in between or if too much text stands
+in between. It can still be wrong, so it never proves a value.
 """
 
+import re
 from collections import Counter
 from collections.abc import Sequence
 from typing import NamedTuple, Self
@@ -21,9 +22,9 @@ from .pdf_table_columns import is_label_part, is_sentence, name_columns, names_p
 from .pdf_table_units import continued_table_unit
 from .pdf_table_values import TableRow, is_value_row, read_rows, table_columns
 from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns
-from .value_positions import same_columns, value_ends
+from .value_positions import column_of_words, same_columns, value_ends
 
-TABLE_PAIR_VERSION = "table-pairs-v6"
+TABLE_PAIR_VERSION = "table-pairs-v7"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96
@@ -32,6 +33,13 @@ TABLE_PAIR_TEXT_LIMIT = 1_500
 _LABEL_LINES = 12
 # Titles such as "Assets" that may stand between the labels and the first row.
 _TITLE_LINES = 3
+# A cell without an amount, or an amount with its unit. Both are values and no column names.
+_VALUE_IN_WORDS = re.compile(
+    r"(?:n\.?/?[ma]\.?|nil|none|[^A-Za-z\d]*\d[\d,.]*\)?\s?"
+    r"(?:bps|basis points?|percentage points?|pts?|pp|x|thousand|million|billion|trillion))"
+    r"[^A-Za-z]*",
+    re.IGNORECASE,
+)
 # A row label that names a date can take two lines before its values.
 _WRAPPED_LINES = 2
 
@@ -52,12 +60,17 @@ class TableMatch(NamedTuple):
 
 
 class TablePart(NamedTuple):
-    """One stored block of a PDF with the printed edges of its numbers, if they are known."""
+    """One stored block of a PDF with its printed positions, if they are known.
+
+    `words` holds the position in the text and both edges of every group of words that does not
+    start on the left side of the page.
+    """
 
     block_id: UUID
     page: int
     text: str
     edges: tuple[int, ...] | None
+    words: tuple[tuple[int, int, int], ...] | None = None
 
 
 class PdfTablePair(BaseModel):
@@ -233,7 +246,8 @@ def match_table(earlier: Sequence[tuple[int, str]], page: int, text: str) -> Tab
 def read_table_pair(earlier: Sequence[TablePart], own: TablePart) -> PdfTablePair | None:
     """Find the labels for the rows of a block and assign the values of these rows.
 
-    Return nothing if the printed columns of both parts differ.
+    Return nothing if the printed columns of both parts differ. The rows end above a line that names
+    other columns by its printed position.
     """
     match = match_table([(part.page, part.text) for part in earlier], own.page, own.text)
     if match is None:
@@ -242,6 +256,15 @@ def read_table_pair(earlier: Sequence[TablePart], own: TablePart) -> PdfTablePai
     heading = earlier[match.position]
     before = [(heading, match.label_end), *((part, 0) for part in earlier[match.position + 1 :])]
     columns = table_columns(own.text[: match.rows_end], count, _edges(own, 0, match.rows_end))
+    if columns is not None:
+        if any(_other_names(part, columns, start) is not None for part, start in before):
+            return None
+        end = _other_names(own, columns, 0, match.rows_end)
+        if end is not None:
+            if not has_table_row(own.text[:end]):
+                return None
+            match = match._replace(rows_end=end)
+            columns = table_columns(own.text[:end], count, _edges(own, 0, end)) or columns
     above = [
         found
         for part, start in before
@@ -287,6 +310,42 @@ def read_table_pair(earlier: Sequence[TablePart], own: TablePart) -> PdfTablePai
         unit_start=unit[0] if unit else None,
         unit_end=unit[1] if unit else None,
     )
+
+
+def _other_names(
+    part: TablePart, columns: Sequence[int], start: int, end: int | None = None
+) -> int | None:
+    """Return the position of the first line whose words stand over several value columns.
+
+    Names on lines directly below each other count together.
+    """
+    words = part.words or ()
+    found: set[int] = set()
+    first = offset = passed = 0
+    for line in part.text.splitlines(keepends=True):
+        begin, offset = offset, offset + len(line)
+        own = set()
+        while passed < len(words) and words[passed][0] < offset:
+            position, left, right = words[passed]
+            passed += 1
+            stop = words[passed][0] if passed < len(words) else offset
+            text = " ".join(part.text[position : min(stop, offset)].split())
+            column = column_of_words(left, right, columns)
+            if column is not None and _VALUE_IN_WORDS.fullmatch(text) is None:
+                own.add(column)
+        if begin < start or not line.strip():
+            continue
+        if end is not None and begin >= end:
+            return None
+        if not own:
+            found = set()
+            continue
+        if not found:
+            first = begin
+        found |= own
+        if len(found) > 1:
+            return first
+    return None
 
 
 def _edges(part: TablePart, start: int, end: int | None = None) -> tuple[int, ...] | None:

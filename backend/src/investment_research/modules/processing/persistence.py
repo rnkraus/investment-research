@@ -323,6 +323,12 @@ class StructureBlockRow(Base):
             "AND cardinality(value_edges) > 0)",
             name="valid_value_edges",
         ),
+        CheckConstraint(
+            "word_spans IS NULL OR (source_locator_kind = 'PDF_PAGE' "
+            "AND cardinality(word_spans) > 0 AND array_ndims(word_spans) = 2 "
+            "AND array_length(word_spans, 2) = 3)",
+            name="valid_word_spans",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -359,6 +365,10 @@ class StructureBlockRow(Base):
     # Printed position of every number, only from PDFium. Older blocks have none.
     value_edges: Mapped[tuple[int, ...] | None] = mapped_column(
         ARRAY(Integer, as_tuple=True), server_default=FetchedValue()
+    )
+    # Printed groups of words that can name table columns: position in the text, left, right.
+    word_spans: Mapped[tuple[tuple[int, int, int], ...] | None] = mapped_column(
+        ARRAY(Integer, as_tuple=True, dimensions=2), server_default=FetchedValue()
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 

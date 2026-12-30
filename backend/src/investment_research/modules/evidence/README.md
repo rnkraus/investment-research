@@ -190,7 +190,8 @@ a completely cited row with assigned values, the quote gets no mark. The pair is
 check and never evidence.
 
 If the blocks have printed positions (`value_edges`), the columns on both pages must stand below
-each other. Otherwise there is no pair. The positions then assign every value, also in rows with an
+each other. Otherwise there is no pair. There is also none if words above the row (`word_spans`) name
+other columns. The positions then assign every value, also in rows with an
 empty cell, and the mark carries `checked_columns`. Only such a mark can name the unit at the head of
 the table, and only if the statement cites it.
 The reader also returns the place of each PDF passage in its document. With it the support context

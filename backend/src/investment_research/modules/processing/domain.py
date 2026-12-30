@@ -461,6 +461,21 @@ def require_edge_per_value(text: str, edges: tuple[int, ...] | None) -> None:
         raise ValueError("value_edges must hold one position for every number of the text")
 
 
+type _Edge = Annotated[int, Field(ge=0, le=EDGE_SCALE)]
+# Position in the text, left and right edge of every group of words beside the left side.
+type WordSpans = tuple[tuple[Annotated[int, Field(ge=0)], _Edge, _Edge], ...]
+
+
+def require_ordered_spans(text: str, spans: WordSpans | None) -> None:
+    """Keep the printed groups of words in step with their text."""
+
+    last = -1
+    for start, left, right in spans or ():
+        if not last < start < len(text) or right < left:
+            raise ValueError("word_spans must follow the order of the text")
+        last = start
+
+
 class StructureBlock(ImmutableProcessingModel):
     """Canonical parsed text anchored to one media-appropriate source range."""
 
@@ -476,6 +491,7 @@ class StructureBlock(ImmutableProcessingModel):
     start_character: int = Field(ge=0)
     end_character: int = Field(gt=0)
     value_edges: ValueEdges | None = Field(default=None, repr=False)
+    word_spans: WordSpans | None = Field(default=None, repr=False)
     created_at: AwareDatetime
 
     @field_validator("text")
@@ -507,9 +523,12 @@ class StructureBlock(ImmutableProcessingModel):
                 raise ValueError(f"{self.source_locator_kind} block requires page_number")
         elif self.page_number is not None:
             raise ValueError(f"{self.source_locator_kind} block must not define page_number")
-        if self.source_locator_kind is not SourceLocatorKind.PDF_PAGE and self.value_edges:
-            raise ValueError("only a PDF_PAGE block has value_edges")
+        if self.source_locator_kind is not SourceLocatorKind.PDF_PAGE and (
+            self.value_edges or self.word_spans
+        ):
+            raise ValueError("only a PDF_PAGE block has printed positions")
         require_edge_per_value(self.text, self.value_edges)
+        require_ordered_spans(self.text, self.word_spans)
         return self
 
 

@@ -85,7 +85,7 @@ class MediaAwareDocumentParser:
         blocks: list[ParsedBlockV2] = []
         for page in document.pages:
             blocks.extend(
-                _with_value_edges(block, page)
+                _with_positions(block, page)
                 for block in _split_visible_source(
                     page.text,
                     first_ordinal=len(blocks),
@@ -234,14 +234,19 @@ def _split_visible_source(
     ]
 
 
-def _with_value_edges(block: ParsedBlockV2, page: ParsedPage) -> ParsedBlockV2:
-    """Give a block the positions of its own numbers. A cut number has none."""
+def _with_positions(block: ParsedBlockV2, page: ParsedPage) -> ParsedBlockV2:
+    """Give a block the positions of its own numbers and words. A cut number has none."""
 
     if page.value_edges is None:
         return block
+    words = tuple(
+        (start - block.start_character, left, right)
+        for start, left, right in page.word_spans or ()
+        if block.start_character <= start < block.end_character
+    )
     edges = dict(zip(value_ends(page.text), page.value_edges, strict=True))
     own = [edges.get(block.start_character + end, UNKNOWN_EDGE) for end in value_ends(block.text)]
-    return block.model_copy(update={"value_edges": tuple(own) or None})
+    return block.model_copy(update={"value_edges": tuple(own) or None, "word_spans": words or None})
 
 
 def _visible_range(source: str, start: int, end: int) -> tuple[int, int] | None:

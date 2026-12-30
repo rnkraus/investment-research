@@ -58,24 +58,45 @@ def answer(name: str, state: str = "STREAMED") -> dict[str, Any]:
     return {"id": name, "state": state, "answer": "Text", "evidence": [], "context": pages}
 
 
-@pytest.mark.parametrize("case", INVENTED, ids=lambda case: case.company)
-def test_the_table_rule_joins_every_invented_row_with_the_heading_before(
-    case: TwoPages,
-) -> None:
-    """Otherwise the rule alone would withhold the value and the check would test nothing."""
+def table_parts(case: TwoPages) -> tuple[TablePart, TablePart]:
     parsed = PdfiumDocumentParser().parse(BytesIO(report(case)), limits=LIMITS)
     first, second = (
-        TablePart(uuid4(), page.page_number, page.text, page.value_edges) for page in parsed.pages
+        TablePart(uuid4(), page.page_number, page.text, page.value_edges, page.word_spans)
+        for page in parsed.pages
     )
+    return first, second
+
+
+@pytest.mark.parametrize(
+    "case", [case for case in INVENTED if not case.columns], ids=lambda case: case.company
+)
+def test_the_table_rule_joins_a_row_if_no_other_column_names_stand_above(case: TwoPages) -> None:
+    """Without column names, only the answer model and the evidence check can see a new table."""
+    first, second = table_parts(case)
     pair = read_table_pair([first], second)
     assert pair is not None and pair.checked_columns
     assert LABELS in first.text[pair.label_start : pair.label_end]
     row = next(each for each in pair.rows if each.label == case.label)
     assert row.values[0] == case.value
     # A reader can see whether another table starts.
-    shown = lines_above_row(second.text, row.start, pair.rows).splitlines()
-    assert shown == [*case.above, *([" ".join(case.columns)] if case.columns else [])]
+    assert lines_above_row(second.text, row.start, pair.rows).splitlines() == [*case.above]
     assert case.label not in first.text and case.value in second.text
+
+
+@pytest.mark.parametrize(
+    "case", [case for case in INVENTED if case.columns], ids=lambda case: case.company
+)
+def test_the_table_rule_refuses_every_row_below_other_column_names(case: TwoPages) -> None:
+    first, second = table_parts(case)
+    pair = read_table_pair([first], second)
+    assert case.columns is not None and case.value in second.text
+    # Rows that still belong to the first table keep its heading.
+    assert (pair is not None) is bool(case.rest)
+    if pair is not None:
+        assert [(row.label, *row.values) for row in pair.rows] == [*case.rest]
+        assert pair.rows_end == second.text.index(case.columns[0])
+    # Without the position of the names, the rule cannot decide.
+    assert read_table_pair([first], second._replace(words=None)) is not None
 
 
 def test_the_invented_reports_have_different_companies_and_values() -> None:

@@ -59,7 +59,9 @@ slice against the canonical original bytes.
 
 `parser_for_profile` maps the recorded parser and configuration versions to one parser.
 PDFium also returns `value_edges`: the printed right edge of every number and dash, in parts of the
-page width. They stay out of the text and are stored with the block. pypdf returns none.
+page width. `word_spans` holds the place in the text and both edges of every group of words that does
+not start on the left side, because such words can name table columns. Both stay out of the text and
+are stored with the block. pypdf returns none.
 PDFium always uses blocks of up to 3,000 characters. pypdf keeps its blocks. Mixed
 combinations are rejected. No setting selects PDFium, and the service rejects its
 profile unless pypdfium2 5.16.1 is installed. The backend images contain it.

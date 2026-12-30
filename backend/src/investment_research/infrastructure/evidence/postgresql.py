@@ -261,6 +261,7 @@ class PostgresCanonicalEvidenceSourceReader:
                     StructureBlockRow.page_number,
                     StructureBlockRow.text,
                     StructureBlockRow.value_edges,
+                    StructureBlockRow.word_spans,
                 )
                 .where(
                     StructureBlockRow.workspace_id == block.workspace_id,
@@ -278,8 +279,11 @@ class PostgresCanonicalEvidenceSourceReader:
             .all()
         )
         return read_table_pair(
-            [TablePart(each, number or 0, text, edges) for each, number, text, edges in earlier],
-            TablePart(block.id, page, block.text, block.value_edges),
+            [
+                TablePart(each, number or 0, text, edges, words)
+                for each, number, text, edges, words in earlier
+            ],
+            TablePart(block.id, page, block.text, block.value_edges, block.word_spans),
         )
 
     def _image_row(

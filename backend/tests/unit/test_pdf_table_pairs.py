@@ -333,6 +333,76 @@ def test_other_columns_on_the_earlier_page_refuse_the_pair() -> None:
     assert unknown.unit_start is None
 
 
+def words(own: TablePart, *placed: tuple[str, int, int]) -> TablePart:
+    return own._replace(words=tuple((own.text.index(text), a, b) for text, a, b in placed))
+
+
+ROW = ("Operating costs 432 401", (6_000, 8_000))
+NEXT = ("Rent 21 19", (6_000, 8_000))
+NAMES = (("Group", 5_500, 6_000), ("Parent", 7_400, 8_000))
+
+
+def test_other_column_names_above_the_first_row_refuse_the_pair() -> None:
+    own = part(5, ("Results by entity", ()), ("Group Parent", ()), ROW)
+
+    assert read_table_pair([heading_part()], words(own, *NAMES)) is None
+    # Without the printed position of the words, only a later check can see the other table.
+    assert read_table_pair([heading_part()], own) is not None
+
+
+def test_other_column_names_on_two_lines_or_beside_a_label_count_too() -> None:
+    lines = part(5, ("Group", ()), ("Parent", ()), ROW)
+    label = part(5, ("Entity Group Parent", ()), ROW)
+
+    assert read_table_pair([heading_part()], words(lines, *NAMES)) is None
+    assert read_table_pair([heading_part()], words(label, *NAMES)) is None
+
+
+def test_rows_above_other_column_names_keep_the_heading() -> None:
+    own = words(part(5, ROW, ("Results by entity", ()), ("Group Parent", ()), NEXT), *NAMES)
+    pair = read_table_pair([heading_part()], own)
+
+    assert pair is not None and pair.checked_columns
+    assert own.text[pair.rows_end :].startswith("Group Parent")
+    assert [row.label for row in pair.rows] == ["Operating costs"]
+
+
+def test_the_columns_of_the_next_table_do_not_hide_the_rows_above_its_names() -> None:
+    later = [(f"Rent {letter} 21 19", (5_800, 7_700)) for letter in "abc"]
+    own = words(part(5, ROW, ("Group Parent", ()), *later), *NAMES)
+    pair = read_table_pair([heading_part()], own)
+
+    assert pair is not None and pair.checked_columns
+    assert [row.values for row in pair.rows] == [("432", "401")]
+
+
+@pytest.mark.parametrize("behind", [True, False])
+def test_other_column_names_between_heading_and_rows_refuse_the_pair(behind: bool) -> None:
+    names = part(4, ("Group Parent", ()))
+    if behind:
+        assert read_table_pair([heading_part(), words(names, *NAMES)], part(5, ROW)) is None
+    heading = heading_part(head=f"Group Parent\n{HEAD}")
+    # Names above the labels belong to an earlier table.
+    assert read_table_pair([words(heading, *NAMES)], part(5, ROW)) is not None
+
+
+@pytest.mark.parametrize(
+    ("line", "placed"),
+    [
+        ("Results by entity", (("Results", 1_000, 2_500),)),
+        ("Notes Page", (("Notes", 5_500, 6_000), ("Page", 9_000, 9_400))),
+        ("Growth NM n/a", (("NM", 5_700, 6_000), ("n/a", 7_700, 8_000))),
+        ("Margin (12) bps 3 bps", (("(12)", 5_400, 6_000), ("3 bps", 7_400, 8_000))),
+    ],
+)
+def test_titles_and_values_in_words_are_no_column_names(
+    line: str, placed: tuple[tuple[str, int, int], ...]
+) -> None:
+    own = part(5, (line, (5_700, 7_700) if "bps" in line else ()), ROW)
+
+    assert read_table_pair([heading_part()], words(own, *placed)) is not None
+
+
 def test_labels_without_rows_of_their_own_cannot_be_checked() -> None:
     pair = read_table_pair([part(4, (HEAD, (0,) * len(value_ends(HEAD))))], OWN)
 
@@ -395,6 +465,7 @@ def table_block(text: str, *, page: int | None = 5) -> StructureBlockRow:
             text=text,
             id=UUID(int=13),
             value_edges=None,
+            word_spans=None,
         ),
     )
 
@@ -402,9 +473,9 @@ def table_block(text: str, *, page: int | None = 5) -> StructureBlockRow:
 def test_the_reader_locates_the_labels_in_the_original_blocks() -> None:
     session = Mock()
     session.execute.return_value.tuples.return_value.all.return_value = [
-        (UUID(int=10), 3, PROSE, None),
-        (UUID(int=11), 4, HEADING, None),
-        (UUID(int=12), 5, "Halden Works Inc.", None),
+        (UUID(int=10), 3, PROSE, None, None),
+        (UUID(int=11), 4, HEADING, None, None),
+        (UUID(int=12), 5, "Halden Works Inc.", None, None),
     ]
     pair = PostgresCanonicalEvidenceSourceReader(session)._pdf_table_pair(table_block(ROWS))
 

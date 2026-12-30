@@ -10,7 +10,9 @@ from investment_research.modules.processing.domain import (
     ConfigurationVersion,
     StructureBlockType,
     ValueEdges,
+    WordSpans,
     require_edge_per_value,
+    require_ordered_spans,
 )
 
 MAX_CONFIGURABLE_PDF_PAGES = 1_000
@@ -137,12 +139,16 @@ class ParsedPage(ImmutableProcessingContract):
     value_edges: ValueEdges | None = Field(
         default=None, repr=False, exclude_if=lambda edges: edges is None
     )
+    word_spans: WordSpans | None = Field(
+        default=None, repr=False, exclude_if=lambda spans: spans is None
+    )
 
     @model_validator(mode="after")
     def require_matching_edges(self) -> Self:
-        """Reject positions that do not fit the numbers of the text."""
+        """Reject positions that do not fit the text."""
 
         require_edge_per_value(self.text, self.value_edges)
+        require_ordered_spans(self.text, self.word_spans)
         return self
 
 
@@ -229,6 +235,9 @@ class ParsedBlockV2(ImmutableProcessingContract):
     value_edges: ValueEdges | None = Field(
         default=None, repr=False, exclude_if=lambda edges: edges is None
     )
+    word_spans: WordSpans | None = Field(
+        default=None, repr=False, exclude_if=lambda spans: spans is None
+    )
 
     @model_validator(mode="after")
     def require_exact_locator_shape(self) -> Self:
@@ -245,9 +254,10 @@ class ParsedBlockV2(ImmutableProcessingContract):
                 raise ValueError("PDF_PAGE block requires page_number")
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE block must not define page_number")
-        elif self.value_edges is not None:
-            raise ValueError("TEXT_PASSAGE block must not define value_edges")
+        elif self.value_edges is not None or self.word_spans is not None:
+            raise ValueError("TEXT_PASSAGE block must not define printed positions")
         require_edge_per_value(self.text, self.value_edges)
+        require_ordered_spans(self.text, self.word_spans)
         return self
 
 

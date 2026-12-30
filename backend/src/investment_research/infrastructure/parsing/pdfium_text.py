@@ -11,6 +11,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
+from statistics import median
 from typing import Any, NamedTuple
 
 from investment_research.modules.processing.value_positions import (
@@ -52,6 +53,22 @@ class Region(NamedTuple):
     top: float
     right: float
     bottom: float
+
+
+# Text that starts within this part of the page width beside the leftmost text is no column name.
+_LEFT_SIDE = 0.05
+# More groups than one per this many characters of a page are no table. They would only fill the
+# bounded answer of the parser, so such a page keeps no groups.
+_GROUP_CHARACTERS = 8
+# A gap between two groups of words, in usual character widths of their line.
+_WORD_GAP = 1.5
+
+
+class _WordGroup(NamedTuple):
+    start: int
+    left: float
+    right: float
+    letters: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -339,6 +356,47 @@ def value_edges(page: PageText) -> tuple[int, ...]:
         box = page.regions.get(origin) if origin is not None else None
         edges.append(UNKNOWN_EDGE if box is None else round(box.right * EDGE_SCALE))
     return tuple(edges)
+
+
+def word_spans(page: PageText) -> tuple[tuple[int, int, int], ...]:
+    """Return the position in the text and both edges of every group of words beside the left side.
+
+    A gap wider than between two words of the line separates groups. Column names form such groups,
+    while titles and row labels usually start on the left.
+    """
+    if not page.regions:
+        return ()
+    margin = min(box.left for box in page.regions.values()) + _LEFT_SIDE
+    groups: list[_WordGroup] = []
+    offset = 0
+    for line in page.text.splitlines(keepends=True):
+        placed = [
+            (index, box)
+            for index in range(offset, offset + len(line))
+            if (origin := page.origins[index]) is not None
+            and (box := page.regions.get(origin)) is not None
+        ]
+        offset += len(line)
+        if not placed:
+            continue
+        gap = _WORD_GAP * median(box.right - box.left for _, box in placed)
+        first = len(groups)
+        for index, box in placed:
+            letter = page.text[index].isalpha()
+            last = groups[-1] if len(groups) > first else None
+            if last is not None and last.left <= box.left <= last.right + gap:
+                groups[-1] = _WordGroup(
+                    last.start, last.left, max(last.right, box.right), last.letters or letter
+                )
+            else:
+                groups.append(_WordGroup(index, box.left, box.right, letter))
+    beside = [each for each in groups if each.letters and each.left >= margin]
+    if len(beside) * _GROUP_CHARACTERS > len(page.text):
+        return ()
+    return tuple(
+        (each.start, round(each.left * EDGE_SCALE), round(each.right * EDGE_SCALE))
+        for each in beside
+    )
 
 
 def highlight(page: PageText, start: int, end: int) -> list[Region]:
