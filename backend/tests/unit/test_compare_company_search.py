@@ -138,8 +138,18 @@ def test_the_rehearsal_checks_the_labels(labels: bool) -> None:
         wrong(payload, 1)
 
 
+def test_pypdf_results_stay_apart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(company, "FOLDER", tmp_path)
+    for arm in (company.ARM, company.PYPDF_ARM):
+        (tmp_path / f"found-{arm}.jsonl").write_text(json.dumps({"arm": arm}))
+        assert company.read_rows(False, arm=arm) == [{"arm": arm}]
+    assert probe.ARMS[company.PYPDF_ARM] != probe.ARMS[company.ARM]
+
+
 def test_a_search_run_gets_no_key_for_answers(tmp_path: Path) -> None:
     environment = paths.compose_environment("text", {}, tmp_path, rehearsal=False, answers=False)
     assert environment[paths.GENERATION_KEY] == str(tmp_path / "placeholder")
     assert environment["INVESTMENT_RESEARCH_PDF_IMAGE_TEXT"] == "false"
+    # The switch of the owner must not change the variant without a company search.
+    assert environment["INVESTMENT_RESEARCH_COMPANY_SEARCH"] == "false"
     assert environment["COMPOSE_PROFILES"] == "tools"

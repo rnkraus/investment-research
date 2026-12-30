@@ -3,8 +3,9 @@
 Without an option, the script selects the questions and prints the plan. It needs no Docker and
 costs nothing. --rehearse runs two questions without a provider key. --live embeds the archive and
 the questions with OpenAI. With --luna, both also let Luna choose the passages, which costs more, at
-most LUNA_BUDGET. No step answers a question. Both use a disposable Compose project and never touch
-the local app, its database or the Pinecone index.
+most LUNA_BUDGET. --pypdf reads the PDFs like the application does today. No step
+answers a question. Both use a disposable Compose project and never touch the local app, its
+database or the Pinecone index.
 Half of the catalog questions that no earlier test used stay out of the selection for a final check.
 """
 
@@ -27,7 +28,7 @@ from scripts.verify_postgres import find_docker_executable
 
 FOLDER = LOCAL / "company-search"
 QUESTIONS = FOLDER / "questions.json"
-ARM = "text"
+ARM, PYPDF_ARM = "text", "old"
 # Micro-USD for the import and all variants. The application refuses a call beyond it.
 LUNA_BUDGET = 2_000_000
 # Common names and tickers, as an owner would register them.
@@ -236,9 +237,9 @@ def for_luna(selection: Mapping[str, Any]) -> dict[str, Any]:
     return {"documents": selection["documents"], "questions": questions}
 
 
-def read_rows(rehearsal: bool, luna: bool = False) -> list[dict[str, Any]]:
+def read_rows(rehearsal: bool, luna: bool = False, arm: str = ARM) -> list[dict[str, Any]]:
     folder = FOLDER / "rehearsal" if rehearsal else FOLDER
-    path = folder / f"{'selected' if luna else 'found'}-{ARM}.jsonl"
+    path = folder / f"{'selected' if luna else 'found'}-{arm}.jsonl"
     if not path.exists():
         sys.exit("There is no result yet.")
     return [json.loads(line) for line in path.read_text().splitlines()]
@@ -251,7 +252,9 @@ def main() -> None:
     mode.add_argument("--live", action="store_true", help="embed with OpenAI, about 0.02 USD")
     mode.add_argument("--summary", action="store_true", help="count the stored results")
     parser.add_argument("--luna", action="store_true", help="let Luna choose the passages too")
+    parser.add_argument("--pypdf", action="store_true", help="read the PDFs with pypdf")
     arguments = parser.parse_args()
+    arm = PYPDF_ARM if arguments.pypdf else ARM
     selection = for_luna(prepare()) if arguments.luna else prepare()
     if arguments.rehearse or arguments.live:
         if find_docker_executable() is None:
@@ -261,10 +264,10 @@ def main() -> None:
         chosen = paths.for_rehearsal(selection) if arguments.rehearse else selection
         paths.write_input(folder, chosen)
         if arguments.rehearse:
-            (folder / f"selected-{ARM}.jsonl").unlink(missing_ok=True)
+            (folder / f"selected-{arm}.jsonl").unlink(missing_ok=True)
         try:
             paths.run_arm(
-                ARM,
+                arm,
                 folder,
                 rehearsal=arguments.rehearse,
                 use="select" if arguments.luna else "find",
@@ -282,7 +285,7 @@ def main() -> None:
         }
         print(json.dumps(plan, indent=2))
         return
-    rows = read_rows(arguments.rehearse, arguments.luna)
+    rows = read_rows(arguments.rehearse, arguments.luna, arm)
     questions = with_equal_pages(selection["questions"])
     if arguments.luna:
         print(json.dumps(selection_summary(questions, rows), indent=2))

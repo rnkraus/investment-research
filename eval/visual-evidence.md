@@ -2568,6 +2568,33 @@ The live run embeds the archive and the questions, at an estimated 0.02 USD.
   many of the new pages have low ranks. It says nothing about answers. The vectors were ranked
   exactly in a local file, not by Pinecone.
 
+**Same search with pypdf.** The run above used the PDFium path. The application still reads PDFs
+with pypdf and stores no added search words. `--pypdf` repeats the search test with that text, the
+same questions and no Luna call. Its results stay in a separate file.
+
+- **Goal, set on 2026-12-30 before the run.** The company search suits the current application if 40
+  places cover all needed facts for at least 5 percentage points more of the 159 questions than 0
+  places.
+- The estimated cost is again 0.02 USD.
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --pypdf --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --pypdf --live
+```
+
+**Result of 2026-12-30.** The goal is met with 16.4 percentage points more.
+
+| All needed facts offered to the reranking | +0 | +20 | +40 |
+| --- | ---: | ---: | ---: |
+| 159 unused questions, pypdf | 125 (79%) | 140 (88%) | 151 (95%) |
+| 159 unused questions, PDFium path | 140 (88%) | 145 (91%) | 155 (97%) |
+| 75 asked questions, pypdf | 63 (84%) | 72 (96%) | 73 (97%) |
+
+- With pypdf and 40 places, 26 of the 159 questions became complete and none was lost.
+- The text to grade grows by 74% on average, the search time from 0.5 to 0.6 seconds.
+- Without the company search, the PDFium path with its added search words finds more than pypdf.
+- What Luna selects from the pypdf passages and how good the answers are was not measured.
+
 #### Selection by Luna
 
 `compare_company_search.py --luna` lets Luna grade the

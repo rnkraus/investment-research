@@ -102,7 +102,7 @@ ARMS = {
 # Additional candidates per lane from the companies in the question. 0 is the search of today.
 COMPANY_CANDIDATES = (0, 20, 40)
 SELECTION_VARIANTS: dict[str, dict[str, Any]] = {
-    "today": {},
+    "today": {"company_search": 0},
     "companies": {"company_search": 40},
     "companies and labels": {"company_search": 40, "passage_labels": True},
 }

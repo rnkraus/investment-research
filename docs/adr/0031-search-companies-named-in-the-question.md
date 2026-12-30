@@ -1,7 +1,8 @@
 # ADR-0031 — Search the companies named in the question
 
 **Status:** Proposed on 2026-12-30. The owner approved building it on the same day. It is built
-and inactive. No setting or request turns it on. Activation needs separate approval.
+and inactive. The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` turns it on for the API and is off
+by default. No request can change it. Activation needs separate approval.
 
 ## Context
 
@@ -24,7 +25,8 @@ The replay leaves out the vector search and the reranking. The
 [measurement](../../eval/visual-evidence.md#company-search) with both lanes offered all needed pages
 to the reranking for 96% of the 159 questions instead of 84%. The effect on the passages that Luna
 selects was measured [later](../../eval/visual-evidence.md#selection-by-luna). The effect on the
-answers is not measured yet.
+answers is not measured yet. With the pypdf text that the application uses today, the same search
+covers all needed facts for 95% of these questions instead of 79%.
 
 ## Decision drivers
 
@@ -69,7 +71,9 @@ flowchart LR
 - **Record.** The selector version ends in `:company-search-v1`, and the run stores the longer
   lanes. The recognized company is not stored as a filter, because the user did not choose it.
 
-The process-local option is `ApiCompositionOptions(company_search=40)`. 0 turns it off.
+The setting adds 40 places. The process-local option `ApiCompositionOptions(company_search=...)`
+takes precedence, so a measurement does not depend on the setting. 0 turns the search off. The
+search needs no new import, migration or index and can be turned off again at any time.
 
 ## Consequences
 

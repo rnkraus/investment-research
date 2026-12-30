@@ -306,6 +306,7 @@ def compose_environment(
             "POSTGRES_USER": "investment_research",
             "INVESTMENT_RESEARCH_S3_BUCKET": "pdf-path-comparison",
             "INVESTMENT_RESEARCH_WORKER_TMPFS_SIZE": "128m",
+            "INVESTMENT_RESEARCH_COMPANY_SEARCH": "false",
             "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT": new,
             "INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE": new,
             "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": "unused.pinecone.io",
