@@ -2554,7 +2554,47 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 3 --live
 ```
 
-**Result.** Not run yet.
+**Result of 2026-12-30.** Goal 1 is missed by one, goal 2 is met. The run cost 0.10 USD.
+
+| Group | Right | Withheld | Wrong |
+| --- | ---: | ---: | ---: |
+| `continued`, 19 | 13 (68%) | 6 | 0 |
+| `unclear`, 5 | 2 | 3 | 0 |
+
+In the second round, 4 of 15 `continued` values were right and 2 wrong. The questions differ, so this
+is no exact comparison. All answers were read. The value of `continued-15` comes from another page of
+the same report that prints it with its own heading.
+
+Why the six `continued` values are missing:
+
+- **Page not selected, 3** (`continued-5`, `6`, `12`). The page with the row did not reach the answer
+  model, but the page with its heading did.
+- **Rejected by the evidence check, 3** (`continued-1`, `2`, `16`). The reasons repeat the right value,
+  but Luna assigned it to a wrong column or did not accept the labels. The application had named the
+  columns of all three correctly. For `continued-1` the label range also covers the title "Current
+  assets:", which falls into a second citable unit. If the answer cited only the first unit, the check
+  got no column names. The run does not store the rejected citations, so this cannot be confirmed.
+
+**Right value with a wrong label.** `unclear-2` gives the right value, but cites the heading of the
+next table, which stands below the row on the same page. The evidence check accepted it. It should
+have been withheld. The column names cover only pairs across chunks, not labels on the same page.
+
+**Changes after this round** (`table-pairs-v3`, see
+[ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md#column-names)). They were checked offline
+with the stored passages and answers. No model call was made, so their effect on answers is open.
+
+| Change | Offline check | Result |
+| --- | --- | --- |
+| Values are assigned to their columns | 19 `continued` values read by hand | 19 in the right column |
+| Rows on a later page are added | Pages that were missing in this round | 2 of 3 (`continued-5`, `6`) |
+| Same | `continued` pages that were missing in rounds 1 and 2 | 7 more pages found |
+| Same | Needed pages displaced in all 224 questions | 0 |
+| Labels below the row are marked | 165 answers of all three rounds | 1 without other labels, `unclear-2` |
+
+`continued-12` still misses its page. A report of another quarter has the same table and ranks higher.
+
+The changes were made with these questions in view, so a new round needs new questions. The PDFium
+path stays off.
 
 ### Normal text questions
 
