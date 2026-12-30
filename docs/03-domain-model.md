@@ -394,7 +394,9 @@ candidates cannot displace the active catalog status. After dense visibility
 checks, recheck source, lease and predecessor, then switch the two sets and
 mark the successor searchable in one transaction. Failure preserves the
 old set. Historical citations retain their original run and block IDs.
-Inactive vectors remain subject to canonical filtering and document purge.
+Inactive vectors remain subject to canonical filtering until the repair tick
+removes them. `processing_runs.vectors_removed_at` is the receipt that their
+absence was confirmed. Blocks, chunks and evidence spans of the run stay.
 
 The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
 The block ID identifies its immutable processing run. Evidence must match

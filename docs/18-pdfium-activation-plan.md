@@ -1,7 +1,7 @@
 # Activation plan for the PDFium path
 
-**Status:** The owner approved block 1 without a permanent setting on 2026-12-30. It is implemented.
-The application still reads PDFs with pypdf. Every paid run, the switch and the reprocessing
+**Status:** The owner approved blocks 1 and 2 without a permanent setting on 2026-12-30. Both are
+implemented. The application still reads PDFs with pypdf. Every paid run, the switch and the reprocessing
 need their own approval.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
@@ -48,8 +48,7 @@ own and can follow later without reading the PDFs again for this path.
    block 1, but not offered yet.*
 4. **Old vectors stay.** The vector search filters by embedding and index version, not by active run.
    PostgreSQL drops outdated hits only afterwards. The 5,176 old vectors of the test archive would
-   therefore take places among the 20 candidates of the 2,281 new ones. Today only the permanent
-   deletion of a document removes vectors.
+   therefore take places among the 20 candidates of the 2,281 new ones. *Solved in block 2.*
 5. **Pasted text would look outdated.** The catalog compares the parser configuration of every
    document with the one profile of the application. *Solved in block 1.*
 
@@ -94,9 +93,19 @@ flowchart LR
 - One confirmation pays for one pass. After a failure in the index the owner has to confirm again.
 - `PostgresProcessingRecovery` offers it only when it gets a `pdf_profile`. The application passes none.
 
-**Block 2, old vectors.** A repeatable job removes the vectors of replaced runs and of replacements that
-failed. *Done when* PostgreSQL tests cover interruption, repetition, a deletion at the same time and
-foreign workspaces.
+**Block 2, old vectors.** Implemented on 2026-12-30.
+
+- The repair tick of the worker, every 30 seconds, removes the vectors of finished runs without active
+  text. These are replaced runs and failed replacements. Waiting and running replacements keep theirs.
+- Only vectors go. Blocks, chunks and evidence spans stay, so saved citations open as before.
+- The work follows from PostgreSQL. Only when the index confirms that the vectors are gone does the run get
+  the receipt `vectors_removed_at` (migration `0050_removed_vectors`). Without it, the next tick repeats the
+  removal. A pass takes up to 20 runs and starts none after 20 seconds.
+- A run is due one hour after it finished. By then no worker that lost its lease can still write.
+- A requested deletion of the document takes precedence and removes the vectors of all its runs itself.
+- It needs no PDFium and also covers SEC HTML documents that were replaced earlier. Their old vectors are
+  removed after the next rebuild.
+- PostgreSQL tests cover interruption, repetition, a deletion at the same time and foreign workspaces.
 
 **Block 3, browser.** With synthetic data and a mocked API, open both citations of a table value and
 see the row and the heading. Offer only outdated PDFs in the selection and check its update.
@@ -114,9 +123,12 @@ see the row and the heading. Offer only outdated PDFs in the selection and check
 
 **Way back.** Point `PDF_PROCESSING_PROFILE` back to `M1_PROCESSING_PROFILE`, turn off the two options and
 rebuild. Keep the reading again enabled. Documents already read with PDFium stay usable, and the same
-selection can read them again with pypdf. This needs new embeddings, because their old vectors are gone.
-This takes a rebuild, where a setting would have needed a restart. In return no second path has to be
-maintained.
+selection can read them again with pypdf. This needs new embeddings, because every reading creates new
+chunks. The removal of the old vectors does not make it more expensive. The way back takes a rebuild,
+where a setting would have needed a restart. In return no second path has to be maintained.
+
+A database backup from before the switch is no quick way back. Its active runs would have lost their
+vectors, and only the keyword search would find them until they are embedded again.
 
 ## 6. Final check
 
