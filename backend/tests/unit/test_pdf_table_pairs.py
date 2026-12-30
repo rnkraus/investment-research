@@ -20,7 +20,7 @@ from investment_research.modules.processing.pdf_table_pairs import (
     closes_table,
     ends_with_open_table,
     has_table_row,
-    lines_before_quote,
+    lines_above_row,
     match_table,
     names_columns,
     read_table_pair,
@@ -245,8 +245,8 @@ def test_a_wrong_heading_can_pass_the_rule_and_therefore_shows_the_lines_between
 def test_lines_before_a_quote_leave_out_rows_and_later_text() -> None:
     text = f"Page 5\n{ROWS}\nExpenses:\nRent 4 5\nNotes"
 
-    assert lines_before_quote(text, text.index("Rent")) == "Page 5\nExpenses:"
-    assert lines_before_quote(text, 0) == ""
+    assert lines_above_row(text, text.index("Rent")) == "Page 5\nExpenses:"
+    assert lines_above_row(text, 0) == ""
     assert has_table_row(text)
     assert not has_table_row(PROSE)
 

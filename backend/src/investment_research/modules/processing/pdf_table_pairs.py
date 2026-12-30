@@ -23,7 +23,7 @@ from .pdf_table_values import TableRow, is_value_row, read_rows, table_columns
 from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns
 from .value_positions import same_columns, value_ends
 
-TABLE_PAIR_VERSION = "table-pairs-v5"
+TABLE_PAIR_VERSION = "table-pairs-v6"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96
@@ -40,7 +40,7 @@ class TableMatch(NamedTuple):
     """Labels in an earlier chunk and the end of the rows they apply to in the later one.
 
     `columns` names every column from left to right. `lines_between` ends with the last chunk before
-    the rows. See `lines_before_quote`.
+    the rows. See `lines_above_row`.
     """
 
     position: int
@@ -312,8 +312,8 @@ def _lines_without_rows(text: str, rows: Sequence[TableRow]) -> list[str]:
     )
 
 
-def lines_before_quote(text: str, start: int, rows: Sequence[TableRow] = ()) -> str:
-    """Return the lines above a quote in its own chunk that could start another table."""
+def lines_above_row(text: str, start: int, rows: Sequence[TableRow] = ()) -> str:
+    """Return the lines above a cited row in its own chunk that could start another table."""
     return "\n".join(_lines_without_rows(text[:start], rows))
 
 

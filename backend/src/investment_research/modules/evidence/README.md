@@ -183,8 +183,9 @@ answer and validation findings without creating usable statements or citations.
 With the inactive option `table_headings`, the canonical source reader looks for the column labels
 of a PDF row in the original blocks of the same processing run. It stores their position as a
 `PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
-the complete labels. It then names the block with the labels and adds the text lines in
-between, up to 1,500 characters, the names of the columns and the values assigned to them. Without
+the complete labels. It then names the block with the labels and adds the text lines between
+them and the row, also those inside the quote, up to 1,500 characters. It also adds the names of
+the columns and the values assigned to them. Without
 a completely cited row with assigned values, the quote gets no mark. The pair is a mark for the
 check and never evidence.
 

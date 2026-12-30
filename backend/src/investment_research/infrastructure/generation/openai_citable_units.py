@@ -91,7 +91,9 @@ left out has no value. Ignore rows that were not requested. Cite the row and all
 units in every statement. The labels supply no unit or scale. But if unit is present, it stands at
 the head of the same table. It applies to the amounts and share counts of these rows, but not to
 percentages, and with its stated exceptions. Then also cite all unit_source_units and state the
-scale. Labels that stand below a row never apply to it.
+scale. Labels that stand below a row never apply to it. If a line above the row in its own source
+starts another table or gives other column labels or another period, continued_table does not apply
+to the row. Then use only what stands there, and withhold the value if its period is not stated.
 """
 
 # Added only for a source that was read from an image. The profile names it whenever they are

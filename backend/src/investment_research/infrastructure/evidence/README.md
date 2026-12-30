@@ -129,7 +129,8 @@ thousand, million, billion and trillion. This hint comes from the claim. The che
 separately establish both values, periods, metric and units from the cited passages.
 
 With the inactive option `table_headings`, a quote can carry `continued_table`. It names the cited
-block with the column labels on an earlier page and lists the text lines in between. `columns` names
+block with the column labels on an earlier page and lists the text lines between them and the row, also
+if the quote contains them. `columns` names
 the columns from left to right, and `unclear_rows` lists rows with more or fewer values than columns.
 Only then does the checker get rules that allow labels from another page. It must reject the claim if
 the columns do not fit, the value stands in an unclear row or another table starts in between.
@@ -137,11 +138,12 @@ the columns do not fit, the value stands in an unclear row or another table star
 the statement with their columns, so the checker need not count. It is no evidence.
 
 With `checked_columns`, the printed positions on both pages agree. The checker then gets other rules:
-it takes the column from `assigned_values`, does not judge the labels again and may use `unit`, the
+it takes the column from `assigned_values`, looks for another table only in these lines
+and may use `unit`, the
 cited unit at the head of the same table. Without it, the labels supply no unit. A quote with rows
 can also carry `labels_below`, the positions of cited column labels that stand after these rows in the
 document. They never apply to the rows. The validation and accounting versions get the suffix
-`-table-pairs-v5` while the option is on.
+`-table-pairs-v6` while the option is on.
 
 If a claim cites several quotes of one original block with at most 300 characters between them, the
 later quote carries `preceding_quote` with the original text in between. Only then does the checker

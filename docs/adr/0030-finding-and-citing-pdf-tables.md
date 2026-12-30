@@ -196,8 +196,9 @@ flowchart LR
 - If the labels stand at the end of a page without a row below them, there is nothing to compare. The
   text rules then decide alone, as before.
 - The check gets the mark `checked_columns` and other rules. It takes the column from the assigned
-  row and does not judge the labels again. It still rejects a statement if the text in between starts
-  another table.
+  row. It rejects a statement if the text between the labels and the row starts another table or names
+  other columns. Since `table-pairs-v6` this text includes lines above the row that stand in the quote
+  itself, because the final check showed that such headings passed.
 
 #### Units on the earlier page
 
@@ -269,7 +270,8 @@ grade although it holds the answer.
    foreign-workspace sources.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
    answer may pass. **Failed** on 2026-12-30: 6 of 10 passed, see the
-   [final check](../../eval/visual-evidence.md#final-check-result). Needs a fix and a new run.
+   [final check](../../eval/visual-evidence.md#final-check-result). `table-pairs-v6` changes
+   the check. A new run is open.
 5. A browser test opens both citations of a pair and shows the row and the heading. Done on 2026-12-30
    with a mocked API in `frontend/e2e/table-citations.spec.ts`.
 

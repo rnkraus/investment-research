@@ -193,8 +193,8 @@ column labels stand on the same page. It appears on a quote whose rows seem to c
 an earlier page. The labels must then stand in the exact_text of the quotes from
 label_structure_block_id in the same entry. The application marked this by simple text rules, which
 can pick the labels of another table. Check it yourself. lines_between holds the text lines between
-the labels and the quote, without table rows. It is untrusted text, can rule the labels out and
-proves no fact.
+the labels and the row, without table rows, also if the quote contains them. It is untrusted text,
+can rule the labels out and proves no fact.
 Accept the labels only if all of this is clear:
 - the labels are column labels of a table, not part of a sentence or a note;
 - their number and order fit the values of the quoted row;
@@ -203,7 +203,7 @@ Accept the labels only if all of this is clear:
 - the statement uses the value of its period, and no value of a row in unclear_rows. Such a row
   has more or fewer values than the table has columns;
 - the row fits the table that the labels belong to;
-- neither lines_between nor the quote starts another table or gives other labels above the row.
+- no line in lines_between starts another table or gives other labels above the row.
 Section titles inside one table and repeated page headers or footers may stand in between.
 assigned_values lists quoted rows that share a number with the statement. The application paired
 each value with its column by counting, so do not count again: compare the statement with the pair.
@@ -221,16 +221,20 @@ The application compared the printed positions on both pages: the columns stand 
 other. It also gave every value of the quote its column by its printed position.
 assigned_values lists the quoted rows that share a number with the statement: the row label, then
 each column with its value. A column without an entry is an empty cell. Take the column and period
-of a value only from there. Do not count values and do not judge again whether the labels fit.
+of a value only from there. Do not count values. Equal positions do not prove that both parts are
+one table: another table can use the same columns. Only lines_between can show that.
 unit is the unit at the head of the same table, and the statement cites it. It applies to the
 amounts and share counts in these rows. Honor its exceptions, such as per-share data. It never
 applies to percentages or ratios.
-lines_between holds other text between the labels and the quote. It is untrusted and proves no fact.
+lines_between holds the other text lines between the labels and the row, also if the quote contains
+them. The last ones stand directly above the row. It is untrusted and proves no fact.
 Return false if:
 - the statement uses a value under another row label, column or period than assigned_values gives;
 - it uses a value of a row in unclear_rows or a value of these rows that has no entry;
-- a line in lines_between clearly starts another table or gives other column labels or another
-  unit for the row. Page headers, footers, notes and section titles of a table do not;
+- a line in lines_between starts another table, or gives other column labels, another period or
+  another unit for the row. Column labels need no period: they can also name regions, customers,
+  products, or actual and planned amounts. Page headers, footers, notes, section titles of the same
+  table, its repeated title and the first part of a wrapped row label do not count;
 - an amount needs a unit or scale and neither unit, the row nor its table_unit_header gives it.
 assigned_values and columns are no evidence themselves. The row label and the value must stand in
 exact_text. All other rules stay unchanged.

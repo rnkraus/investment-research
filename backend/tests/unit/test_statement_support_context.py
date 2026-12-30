@@ -461,6 +461,21 @@ def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple
     assert all(item.continued_table is None for item in cited)
 
 
+@pytest.mark.parametrize("checked", [False, True])
+@pytest.mark.parametrize("start", ["Page 5", "Other income:", "Net other"])
+def test_the_check_sees_the_lines_above_a_row_wherever_the_quote_starts(
+    start: str, checked: bool
+) -> None:
+    quote = TABLE_ROWS[TABLE_ROWS.index(start) : TABLE_ROWS.index(TABLE_ROW) + len(TABLE_ROW)]
+    request = prepare_table_pair(make_table_pair(row=quote, checked=checked))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.checked_columns is checked
+    # They could name another table, also if the quote contains them.
+    assert table.lines_between == "Halden Works Inc.\nPage 5\nOther income:"
+
+
 @pytest.mark.parametrize(
     "pair",
     [

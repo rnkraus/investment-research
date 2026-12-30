@@ -25,7 +25,7 @@ from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
     has_table_row,
-    lines_before_quote,
+    lines_above_row,
     names_columns,
 )
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
@@ -253,7 +253,10 @@ def _continued_table(
         and _is_cited(text, labels, pair.unit_start, pair.unit_end)
     ):
         unit = " ".join(text[pair.unit_start : pair.unit_end].split())
-    above = lines_before_quote(source.structure_block_text, row.start_character, pair.rows)
+    # A quote can begin with the heading of another table, so its own lines above the row count too.
+    stated = [each for each in quoted if stated_rows([each], pair.columns, statement)] or quoted
+    start = max(row.start_character, stated[-1].start)
+    above = lines_above_row(source.structure_block_text, start, pair.rows)
     lines = "\n".join(filter(None, (pair.lines_between, above)))
     if len(lines) > TABLE_PAIR_TEXT_LIMIT:
         return None
