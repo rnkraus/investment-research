@@ -350,3 +350,158 @@ test("selected PDF updates bind the total to the selection and resume progress w
   await expect(panel).not.toBeVisible();
   expect(confirmations).toBe(1);
 });
+
+test("only outdated PDFs are offered and a repeated reading ends up to date", async ({
+  page,
+  context,
+}) => {
+  const path = "/api/v1/processing-runs/pdf-batches";
+  const next = "10000000-0000-4000-8000-000000000020";
+  const copy = (n: number, title: string) => {
+    const [document_id, document_version_id, processing_run_id] = [0, 1, 2].map(
+      (part) => `10000000-0000-4000-8000-0000000001${n}${part}`,
+    );
+    return {
+      ...structuredClone(doc),
+      title,
+      document_id,
+      document_version_id,
+      original_url: `/api/v1/documents/${document_id}/versions/${document_version_id}/original`,
+      processing: {
+        document_version_id,
+        processing_run_id,
+        state: "SEARCHABLE",
+      },
+      processing_versions: {
+        ...structuredClone(doc.processing_versions),
+        active_run_id: processing_run_id,
+      },
+    };
+  };
+  const current = {
+    active: target,
+    changed_stages: [],
+    status: "CURRENT",
+  };
+  const upToDate = copy(1, "Current PDF");
+  Object.assign(upToDate.processing_versions, current);
+  const pasted = { ...copy(2, "Pasted note"), media_type: "text/plain" };
+  let updated = false;
+  let submissions = 0;
+  const items = [
+    {
+      document_version_id: version,
+      expected_run: doc.processing.processing_run_id,
+    },
+  ];
+  const result = (request_id: string, state: string) => ({
+    request_id,
+    items: [{ document_version_id: version, processing_run_id: next, state }],
+  });
+  await context.route("**/api/**", (route) => {
+    const request = route.request();
+    const url = new URL(request.url()).pathname;
+    if (url === path + "/preview") {
+      expect(request.postDataJSON()).toEqual({ items });
+      const cost = {
+        single_pass_micro_usd: 1000,
+        with_retries_micro_usd: 1000,
+        remaining_micro_usd: 5000,
+        can_submit: true,
+      };
+      return route.fulfill({
+        json: {
+          ...cost,
+          quote_digest: "a".repeat(64),
+          items: [
+            {
+              ...cost,
+              document_version_id: version,
+              active_run_id: doc.processing.processing_run_id,
+              action: "reread",
+              preview_chunker: "blocks-1",
+              preview_config: "layout-v2",
+              embedding_config_version: "embedding-v1",
+              dense_index_config_version: "dense-v1",
+              current_chunks: 10,
+              projected_chunks: null,
+              batches: 1,
+              embedding_bytes: 1000,
+              preview_cost_micro_usd: 0,
+              pending_run_id: null,
+            },
+          ],
+        },
+      });
+    }
+    if (url === path) {
+      submissions++;
+      return route.fulfill({
+        status: 202,
+        json: result(request.postDataJSON().request_id, "CAPTURED"),
+      });
+    }
+    if (url.startsWith(path + "/")) {
+      updated = true;
+      return route.fulfill({
+        json: result(url.slice(path.length + 1), "SEARCHABLE"),
+      });
+    }
+    if (url === "/api/v1/research-requests/models")
+      return route.fulfill({
+        json: {
+          provider_enabled: false,
+          generation_models: [],
+          support_models: [],
+        },
+      });
+    const reread = {
+      ...doc,
+      processing: { ...doc.processing, processing_run_id: next },
+      processing_versions: {
+        ...doc.processing_versions,
+        ...current,
+        active_run_id: next,
+      },
+    };
+    return route.fulfill({
+      json: {
+        items:
+          url === "/api/v1/documents"
+            ? [updated ? reread : doc, upToDate, pasted]
+            : [],
+        next_cursor: null,
+      },
+    });
+  });
+  await page.goto("/");
+  await expandDocumentGroup(page);
+  const select = (name: string) =>
+    page.getByRole("checkbox", { name: "Select document: " + name });
+  const update = page.getByRole("button", { name: "Update selected PDFs" });
+  await select(upToDate.title).check();
+  await select(pasted.title).check();
+  await expect(update).toBeDisabled();
+  await expect(update).toHaveAttribute(
+    "title",
+    "No selected PDF needs an update",
+  );
+  await select(doc.title).check();
+  await update.click();
+
+  const panel = page.getByRole("dialog", { name: "PDF updates" });
+  const button = (name: string) =>
+    panel.getByRole("button", { name, exact: true });
+  await expect(panel.getByRole("listitem")).toHaveText([doc.title]);
+  await button("Preview costs").click();
+  await expect(panel.getByText(/Read the original PDF again/)).toBeVisible();
+  await panel.getByRole("checkbox", { name: /Update 1 selected PDF / }).check();
+  await button("Confirm updates").click();
+  await expect(panel.getByText(/0 \/ 1 finished/)).toBeVisible();
+  await button("Check progress").click();
+  await expect(panel.getByText(/1 updated · 0 failed/)).toBeVisible();
+  await button("Close").click();
+  // The refreshed list shows the PDF as current, so nothing is left to update.
+  await expect(update).toBeDisabled();
+  expect(submissions).toBe(1);
+});

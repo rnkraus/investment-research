@@ -39,9 +39,9 @@ export function PdfBatchUpdates({ documents, disabled, refresh }: Props) {
   const candidates = documents.flatMap((d) => {
     const current = d.processing_versions;
     return d.media_type === "application/pdf" &&
-      current?.active_run_id &&
-      current.active_state === "SEARCHABLE" &&
-      !current.review_reason
+      current?.status === "OUTDATED" &&
+      current.active_run_id &&
+      current.active_state === "SEARCHABLE"
       ? [
           {
             title: d.title,
@@ -61,7 +61,11 @@ export function PdfBatchUpdates({ documents, disabled, refresh }: Props) {
         className={documentToolbarButton + " " + inactiveSelection}
         disabled={disabled || (!snapshot && !candidates.length)}
         aria-label={label}
-        title={label}
+        title={
+          !snapshot && documents.length && !candidates.length
+            ? "No selected PDF needs an update"
+            : label
+        }
         onClick={() => {
           if (!snapshot) setSnapshot(candidates);
           setOpen(true);
@@ -204,8 +208,8 @@ function BatchDialog({
       </div>
       {!requestId && (
         <p className="mt-2 text-muted">
-          Choose up to {PDF_BATCH_LIMIT} searchable PDFs. Other formats are
-          excluded. Your archive selection stays unchanged.
+          Choose up to {PDF_BATCH_LIMIT} PDFs with an available update. Other
+          documents are excluded. Your archive selection stays unchanged.
         </p>
       )}
       {result && (
