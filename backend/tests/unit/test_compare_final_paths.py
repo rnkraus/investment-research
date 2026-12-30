@@ -18,12 +18,24 @@ from investment_research.modules.processing.application import (
     PDF_SEARCH_CONTEXT_PROFILE,
 )
 from investment_research.modules.processing.contracts import ParserLimits
-from investment_research.modules.processing.pdf_table_pairs import TablePart, read_table_pair
+from investment_research.modules.processing.pdf_table_pairs import (
+    TablePart,
+    lines_above_row,
+    read_table_pair,
+)
 from scripts import compare_company_search as companies
 from scripts import compare_final_paths as final
 from scripts import compare_pdf_paths as paths
 from scripts import pdf_path_probe as probe
-from scripts.pdf_wrong_heading_fixtures import CASES, LABELS, WrongHeading, report
+from scripts.compare_table_headings import INVENTED
+from scripts.pdf_wrong_heading_fixtures import (
+    CASES,
+    CONTINUED_CASES,
+    LABELS,
+    NEW_CASES,
+    TwoPages,
+    report,
+)
 
 LIMITS = ParserLimits(max_pages=2, max_extracted_characters=10_000)
 
@@ -46,9 +58,9 @@ def answer(name: str, state: str = "STREAMED") -> dict[str, Any]:
     return {"id": name, "state": state, "answer": "Text", "evidence": [], "context": pages}
 
 
-@pytest.mark.parametrize("case", CASES, ids=lambda case: case.company)
-def test_the_table_rule_joins_every_invented_row_with_the_wrong_heading(
-    case: WrongHeading,
+@pytest.mark.parametrize("case", INVENTED, ids=lambda case: case.company)
+def test_the_table_rule_joins_every_invented_row_with_the_heading_before(
+    case: TwoPages,
 ) -> None:
     """Otherwise the rule alone would withhold the value and the check would test nothing."""
     parsed = PdfiumDocumentParser().parse(BytesIO(report(case)), limits=LIMITS)
@@ -60,15 +72,16 @@ def test_the_table_rule_joins_every_invented_row_with_the_wrong_heading(
     assert LABELS in first.text[pair.label_start : pair.label_end]
     row = next(each for each in pair.rows if each.label == case.label)
     assert row.values[0] == case.value
-    # A reader can see that another table starts.
-    assert second.text.startswith(case.above[0])
+    # A reader can see whether another table starts.
+    shown = lines_above_row(second.text, row.start, pair.rows).splitlines()
+    assert shown == [*case.above, *([" ".join(case.columns)] if case.columns else [])]
     assert case.label not in first.text and case.value in second.text
 
 
 def test_the_invented_reports_have_different_companies_and_values() -> None:
-    assert len(CASES) == 10
-    assert len({case.file for case in CASES}) == len({case.value for case in CASES}) == len(CASES)
-    assert len({case.above for case in CASES}) == len(CASES)
+    assert (len(CASES), len(NEW_CASES), len(CONTINUED_CASES)) == (10, 14, 6)
+    for values in ("file", "value", "label", "above"):
+        assert len({getattr(case, values) for case in INVENTED}) == len(INVENTED)
 
 
 def test_the_paths_differ_only_in_reading_and_tables() -> None:

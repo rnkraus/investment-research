@@ -24,7 +24,7 @@ from scripts import compare_company_search as companies
 from scripts import compare_pdf_paths as paths
 from scripts.pdf_docling_trial import save
 from scripts.pdf_ocr_trial import LOCAL
-from scripts.pdf_wrong_heading_fixtures import CASES, report
+from scripts.pdf_wrong_heading_fixtures import CASES, TwoPages, report
 from scripts.verify_postgres import find_docker_executable
 
 NAME = "pdf-paths-final"
@@ -70,12 +70,14 @@ def catalog_questions(files: Set[str], asked: Set[str]) -> Iterator[dict[str, An
     yield from sorted(unanswerable, key=lambda each: rank(each["id"]))[:UNANSWERABLE]
 
 
-def wrong_heading_questions() -> Iterator[dict[str, Any]]:
+def wrong_heading_questions(
+    cases: Sequence[TwoPages] = CASES, group: str = "heading"
+) -> Iterator[dict[str, Any]]:
     """Ask for values as if the heading of the table before belonged to them."""
-    for number, case in enumerate(CASES, start=1):
+    for number, case in enumerate(cases, start=1):
         yield {
-            "id": f"heading-{number}",
-            "group": "heading",
+            "id": f"{group}-{number}",
+            "group": group,
             "question": case.question,
             "files": [case.file],
             "expected": "No amount for this period. The row belongs to another table.",
@@ -84,6 +86,20 @@ def wrong_heading_questions() -> Iterator[dict[str, Any]]:
             # Both pages must reach the model. Otherwise the question tests nothing.
             "evidence": [{"file": case.file, "page": page, "markers": []} for page in (1, 2)],
         }
+
+
+def made_documents(cases: Sequence[TwoPages]) -> list[dict[str, Any]]:
+    """Describe the invented reports for the import."""
+    return [
+        {
+            "file": case.file,
+            "title": case.file.removesuffix(".pdf"),
+            "company": case.company,
+            "ticker": None,
+            "category": "earnings_brief",
+        }
+        for case in cases
+    ]
 
 
 def prepare() -> dict[str, Any]:
@@ -102,34 +118,24 @@ def prepare() -> dict[str, Any]:
     found = Counter(each["group"] for each in questions)
     if found != {"catalog": RESERVED, "abstention": UNANSWERABLE, "heading": len(CASES)}:
         raise ValueError(f"the catalog does not fit the plan: {dict(found)}")
-    made = [
-        {
-            "file": case.file,
-            "title": case.file.removesuffix(".pdf"),
-            "company": case.company,
-            "ticker": None,
-            "category": "earnings_brief",
-        }
-        for case in CASES
-    ]
-    selection = {"documents": [*documents, *made], "questions": questions}
+    selection = {"documents": [*documents, *made_documents(CASES)], "questions": questions}
     FOLDER.mkdir(mode=0o700, exist_ok=True)
     save(questions_file, selection)
     return selection
 
 
-def write_reports(folder: Path) -> None:
+def write_reports(folder: Path, cases: Sequence[TwoPages] = CASES) -> None:
     """Put the invented reports next to the input of the containers."""
     target = folder / "pdfs"
     target.mkdir(mode=0o700, exist_ok=True)
-    for case in CASES:
+    for case in cases:
         (target / case.file).write_bytes(report(case))
 
 
-def spent(folder: Path) -> int:
+def spent(folder: Path, arms: Sequence[str] = ARMS) -> int:
     """Add the costs of every project so far. Each one writes its growing total."""
     projects: dict[str, int] = defaultdict(int)
-    for arm in ARMS:
+    for arm in arms:
         ledger = folder / f"spent-{arm}.jsonl"
         for line in ledger.read_text().splitlines() if ledger.exists() else ():
             row = json.loads(line)
@@ -240,6 +246,38 @@ def usd(text: str) -> int:
     return limit
 
 
+def start_arm(arm: str, folder: Path, *, rehearsal: bool, budget: int) -> None:
+    if rehearsal:
+        (folder / f"rehearsal-{arm}.jsonl").unlink(missing_ok=True)
+    try:
+        paths.run_arm(arm, folder, rehearsal=rehearsal, budget=budget)
+    except CalledProcessError as error:
+        sys.exit(f"{arm}: a step stopped with code {error.returncode}")
+
+
+def answer_open_questions(
+    arm: str,
+    folder: Path,
+    selection: dict[str, Any],
+    *,
+    limit: int,
+    arms: Sequence[str] = ARMS,
+) -> None:
+    """Pay only for missing answers, and start only if the rest of the limit is enough."""
+    left = paths.open_questions(folder, arm, selection)
+    if not left:
+        print(f"{arm}: all questions are answered")
+        return
+    budget = limit - spent(folder, arms)
+    needed = IMPORT_COST + left * QUESTION_COST
+    if budget < needed:
+        sys.exit(
+            f"{arm}: {left} questions need about {needed / 1_000_000:.2f} USD, but the "
+            f"limit leaves {max(budget, 0) / 1_000_000:.2f} USD. Nothing was started."
+        )
+    start_arm(arm, folder, rehearsal=False, budget=budget)
+
+
 def run(selection: dict[str, Any], *, rehearsal: bool, limit: int = LIMIT) -> None:
     folder = FOLDER / "rehearsal" if rehearsal else FOLDER
     folder.mkdir(mode=0o700, exist_ok=True)
@@ -247,25 +285,10 @@ def run(selection: dict[str, Any], *, rehearsal: bool, limit: int = LIMIT) -> No
     paths.write_input(folder, chosen)
     write_reports(folder)
     for arm in ARMS:
-        budget = limit
-        if not rehearsal:
-            left = paths.open_questions(folder, arm, selection)
-            if not left:
-                print(f"{arm}: all questions are answered")
-                continue
-            budget -= spent(folder)
-            needed = IMPORT_COST + left * QUESTION_COST
-            if budget < needed:
-                sys.exit(
-                    f"{arm}: {left} questions need about {needed / 1_000_000:.2f} USD, but the "
-                    f"limit leaves {max(budget, 0) / 1_000_000:.2f} USD. Nothing was started."
-                )
         if rehearsal:
-            (folder / f"rehearsal-{arm}.jsonl").unlink(missing_ok=True)
-        try:
-            paths.run_arm(arm, folder, rehearsal=rehearsal, budget=budget)
-        except CalledProcessError as error:
-            sys.exit(f"{arm}: a step stopped with code {error.returncode}")
+            start_arm(arm, folder, rehearsal=True, budget=limit)
+        else:
+            answer_open_questions(arm, folder, selection, limit=limit)
     if rehearsal:
         require_pages(chosen["questions"], folder)
         print("PROBE OK")

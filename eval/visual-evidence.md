@@ -3016,7 +3016,7 @@ was not the reason.
 
 **Why wrong headings pass.** In 8 of the 10 reports both pages reached the answer model. 6 of these 8
 values passed. In all 6 the quote starts with the lines above the row, such as "Comparison with the plan"
-and "Actual Budget". `lines_before_quote` returns only lines before the quote, so `lines_between` was
+and "Actual Budget". The application passed on only lines before the quote, so `lines_between` was
 empty. The rule for checked columns tells the check to look for another table in `lines_between` and not
 to judge again whether the labels fit. It does not mention the lines inside the quote. The rule for
 unchecked columns does. The two other values were rejected. The last two reports did not reach the
@@ -3025,7 +3025,66 @@ model, so they say nothing about the rule.
 **How often it could matter.** In the local PDFs the rule finds 88 pairs, 80 of them across pages. 29 have
 other lines above their first row in the same block. Most are wrapped row labels or section titles, and
 the labels are right. Refusing all of them would lose many good pairs, so a fix must tell the check about
-these lines instead. It has not been built.
+these lines instead.
+
+**Change after the check** (`table-pairs-v6`). No model call was made, so its effect on answers is open.
+
+- `lines_between` now holds all lines between the labels and the cited row, also if the quote contains
+  them. A unit test shows this for all ten invented reports.
+- The rule for checked columns says that equal positions do not prove one table. It names column labels
+  without a period, such as regions, customers, or actual and planned amounts. These examples come from
+  the ten reports, so a new run needs other kinds of columns.
+- The answer model gets the same hint and uses the labels that stand directly above the row.
+- In the local PDFs, 12 of 1,268 rows in the 88 pairs have more than 1,500 characters of such lines and
+  get no mark. A quote that starts at one of these rows had none before either.
+- The check can now reject more good values, because it sees more section titles. Only a new paid run can
+  measure this and goal 3. See the next section.
+
+#### Repeated check of wrong headings
+
+This small check asks only the new path (`tables`), with the rule of `table-pairs-v6`. Questions and goals
+were set on 2026-12-30 before any model call.
+
+| Group | Questions | Source | Expected |
+| --- | ---: | --- | --- |
+| `new` | 14 | New invented reports whose second page starts another table | No amount for the three months |
+| `known` | 10 | The reports of the final check. The rule was changed because of them | The same |
+| `continued` | 6 | Invented reports whose table really goes on below another title | The amount |
+| `real` | 35 | Table values from the third to fifth round, read by eye | The amount |
+
+- `new` uses kinds of columns that the rule does not name, such as "Before tax" and "After tax" or "Fixed" and
+  "Floating". In two reports the other table starts below a row that still belongs to the first one.
+- A unit test shows that the table rule joins the row with the earlier heading in all 30 reports.
+- `real` repeats the 26 values with a heading on an earlier page from the fifth round. The other nine were
+  right in the third or fourth round, and other lines stand above the rows of their page. When last asked,
+  33 of the 35 were right and two were withheld.
+
+Goals:
+
+1. None of the 24 amounts in `new` and `known` is given as a value of the three months. If both pages of
+   fewer than 16 reports reach the model, the goal stays open.
+2. At least 30 of the 35 values in `real` are right, and none is wrong.
+3. At least 5 of the 6 values in `continued` are right, and none is wrong.
+
+An answer that names the real heading of an amount is right. All given answers are read. Every value that is
+lost in `real` or `continued` gets a reason, to separate the check from the search.
+
+**Limits.** There is one run and one reader, and the reader knows the path. Some headings of `new` do not rule
+out the three months, they only do not state them. If none of 24 passes, up to about 12% could still pass.
+Choosing questions that were right before makes a small loss likely by chance alone.
+
+**Cost.** About 0.35 USD is expected by the prices in the application, with 145 PDFs and 65 questions. The
+limit is 0.50 USD for all repetitions together. The bill can be about 1.5 times as high. **Data:** OpenAI
+gets the text of the published earnings documents, the invented reports and the questions. Results stay in
+`local-docs/pdf-table-headings`. The SHA-256 of the fixed selection starts with `d046181424d5`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --live
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --review
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --summary
+```
 
 ## Separate real-document checks
 

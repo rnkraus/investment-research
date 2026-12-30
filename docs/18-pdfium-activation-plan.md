@@ -2,8 +2,9 @@
 
 **Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
 implemented. The paid check of block 4 ran on the same day and **missed one of three goals**: 6 of 10
-amounts under a wrong earlier heading were shown. The application stays with pypdf. The fix, a new check
-of this goal, the switch and the reprocessing need their own approval.
+amounts under a wrong earlier heading were shown. A fix is built but not measured with a model. The
+application stays with pypdf. A new check of this goal, the switch and the reprocessing need their own
+approval.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -62,10 +63,10 @@ own and can follow later without reading the PDFs again for this path.
 | ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v4` | Repeat it |
 | ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` adds positions and keeps the text | - |
 | ADR-0027, 5 retrieval | Goal 1 of section 6 met. The original margin is not shown | Decision 1 |
-| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | Fix and new check |
+| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | New check of the fix |
 | ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
 | ADR-0030, step 1, no loss on other questions | Goal 1 of section 6 met on 2026-12-30 | - |
-| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed | Fix and new check |
+| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed | New check of the fix |
 | ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
 
 ## 5. Work blocks
@@ -167,9 +168,12 @@ the wrong period. In all 6 the quote itself starts with the other heading, and t
 does not tell the evidence check to look there. See the
 [result](../eval/visual-evidence.md#final-check-result).
 
-**Proposed next step, not approved.** Give the evidence check the lines above the row also when they are
-part of the quote, and name them in its rule. Then repeat goal 3 with new invented reports, and ask for
-some real pairs with harmless lines above the row to see that they still pass.
+**Fix, built on 2026-12-30** (`table-pairs-v6`). The evidence check gets the lines above the row also when
+they are part of the quote, and its rule names them.
+
+**Next step, prepared but not run.** A small [paid check](../eval/visual-evidence.md#repeated-check-of-wrong-headings)
+repeats goal 3 with 14 new and the 10 known reports. It also asks for 41 values of tables that do continue,
+to see that they still pass. Its limit is 0.50 USD by the prices in the application.
 
 **Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
 this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove
