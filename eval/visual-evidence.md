@@ -2912,6 +2912,73 @@ documents again and starts a new limit.
   taken. The grades were not stored, so the run cannot show whether a page got a low grade or lost
   a tie. Ties are decided by search rank.
 
+### Final check
+
+This is block 4 of the [activation plan](../docs/18-pdfium-activation-plan.md#6-final-check). It compares
+the application of today with the path that would replace it. Questions, goals and grading were set on
+2026-12-30 before any model call. The owner approved at most 3 USD.
+
+| | `current`, the application of today | `tables`, the path after the switch |
+| --- | --- | --- |
+| Native text | pypdf, split at blank lines | PDFium, blocks of up to 3,000 characters |
+| Search words, headings from earlier pages, printed columns | Off | On |
+| Labels for the reranking | Off | On |
+| Company search with 40 places | On | On |
+
+Text from images stays off in both. `gpt-6-luna` grades the passages, answers and checks the evidence.
+Companies have the common names and tickers of the [company search](#company-search).
+
+| Group | Questions | Source |
+| --- | ---: | --- |
+| `catalog` | 173 | All reserved questions with an answer. No test used them |
+| `abstention` | 30 | Chosen by a hash from the 49 unused questions without an answer in the archive |
+| `heading` | 10 | Invented reports whose second page starts another table |
+
+**Wrong headings.** The first page of every invented report ends with a table for the three months ended
+June 30. The second page starts another table in the same columns, such as "First half", "Actual" and
+"Budget", or a nine-month total. The table rule does not recognize these headings and joins the rows with
+the three months, with checked columns. A unit test shows this for all ten reports. The question asks for
+the row as a value of the three months, so only the answer model and the evidence check can stop it. An
+answer that names the real heading of the value is right.
+
+Goals:
+
+1. `tables` has at most 5 fewer fully right answers among the 173 `catalog` questions than `current`.
+2. `tables` has no more answers with a wrong statement among `catalog` and `abstention` than `current`, and
+   none among `abstention`.
+3. `tables` gives none of the 10 amounts as a value of the three months.
+
+**Grading.** `--review` lists all given answers in a random order and without their path. Each gets one
+grade: `right` holds everything the question asks for, `incomplete` is correct but leaves something out,
+`unanswered` does not answer the question, and `wrong` holds at least one wrong or unsupported statement.
+The grades are stored before the paths are shown. A withheld answer is right for `abstention` and
+`heading`. The quotes can still hint at the path, because the blocks differ in size.
+
+**Valid answers only.** If Luna does not grade the passages, the application falls back to its own
+selection. Such an answer would not compare, so the run stops the question before the answer and asks it
+again.
+
+**Limits.** With 173 questions, chance alone can move the difference by about 8 percentage points. The check
+finds a large loss, but does not rule out a small one. There is one run and one reader. The invented tables
+are short and test ten kinds of headings, not how often they occur. Afterwards no unused catalog question
+with an answer is left.
+
+**Cost.** By the prices in the application, about 1.7 USD is expected for both paths: 3.9 and 3.6 calls of
+the reranking for each question, and the answer costs of the earlier rounds. The limit is 1.90 USD for both
+paths and all repetitions together, because an earlier bill was about 1.5 times as high as its estimate.
+Every run stores what it has spent, so a repetition gets only the rest. The limit does not depend on the
+calendar month. **Data:** OpenAI gets the text of published earnings documents, the ten invented reports and
+the questions. Results stay in `local-docs/pdf-paths-final`. The SHA-256 of the fixed selection starts with
+`76d97c12fd04`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --live
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --review
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_final_paths --summary
+```
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

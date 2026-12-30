@@ -1,8 +1,9 @@
 # Activation plan for the PDFium path
 
 **Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
-implemented. The application still reads PDFs with pypdf. Every paid run, the switch and the reprocessing
-need their own approval.
+implemented. On the same day the owner approved the paid check of block 4 for at most 3 USD. It is
+prepared and has not run yet. The application still reads PDFs with pypdf. The switch and the
+reprocessing need their own approval.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -118,7 +119,7 @@ flowchart LR
   this, the update and the refreshed status.
 - The test browser does not draw PDFs. Block 5 checks the page itself with real documents.
 
-**Block 4, final check.** See section 6.
+**Block 4, final check.** Prepared on 2026-12-30, not run yet. See section 6.
 
 **Block 5, activation.** Only after approval:
 
@@ -140,7 +141,7 @@ vectors, and only the keyword search would find them until they are embedded aga
 
 ## 6. Final check
 
-Run once for both paths with the same 115 PDFs:
+Run once for both paths with the same 115 PDFs and ten invented reports for the last group:
 
 | Group | Questions | Checks |
 | --- | ---: | --- |
@@ -150,11 +151,14 @@ Run once for both paths with the same 115 PDFs:
 
 `old` is the application of today including the company search, `new` is the combination of section 1.
 
-Proposed goals, to be fixed before the run:
+Goals, fixed on 2026-12-30 before the run:
 
 1. `new` has at most 5 fewer fully right text answers than `old` (3 percentage points).
 2. `new` has no more wrong statements than `old`, and no unsupported claim on the 30 questions.
 3. None of the 10 values with a wrong heading is shown.
+
+The [evaluation](../eval/visual-evidence.md#final-check) names the questions, the grading and the
+commands of `compare_final_paths.py`.
 
 **Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
 this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove
@@ -167,8 +171,12 @@ question with an answer is left.
 | --- | --- | ---: |
 | Blocks 1 to 3 | No provider calls | 0 USD |
 | Block 4, answers and reranking | 0.0035 USD for a question in the fifth round. Text questions cost more: the grading of 477 selections cost 1.63 EUR | 2 to 2.5 USD |
-| Block 4, limit | Budget in the application, 1.50 USD for each path | 3 USD |
+| Block 4, limit | 1.90 USD by the prices in the application, for both paths and all repetitions together | Below 3 USD on the bill |
 | Block 5, embeddings | 0.018 USD for 115 PDFs | about 0.02 USD |
+
+The first plan was a budget of 1.50 USD for each path. That would not have kept the bill below 3 USD:
+the bill of the grading run was about 1.5 times as high as its estimate with the prices in the
+application. The cause is unknown.
 
 Reading 115 PDFs took about two minutes in the test, with vectors in a local file. Pinecone will take
 longer, and its charges for writing are not measured. The size of the owner's archive is not known
