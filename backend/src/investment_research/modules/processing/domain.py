@@ -16,6 +16,11 @@ from pydantic import (
 )
 
 from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
+from investment_research.modules.processing.value_positions import (
+    EDGE_SCALE,
+    UNKNOWN_EDGE,
+    value_ends,
+)
 
 ConfigurationVersion = Annotated[
     str,
@@ -446,6 +451,16 @@ class ProcessingRun(ImmutableProcessingModel):
         return value.astimezone(UTC)
 
 
+type ValueEdges = tuple[Annotated[int, Field(ge=UNKNOWN_EDGE, le=EDGE_SCALE)], ...]
+
+
+def require_edge_per_value(text: str, edges: tuple[int, ...] | None) -> None:
+    """Keep the printed positions in step with the numbers of their text."""
+
+    if edges is not None and len(edges) != len(value_ends(text)):
+        raise ValueError("value_edges must hold one position for every number of the text")
+
+
 class StructureBlock(ImmutableProcessingModel):
     """Canonical parsed text anchored to one media-appropriate source range."""
 
@@ -460,6 +475,7 @@ class StructureBlock(ImmutableProcessingModel):
     text: ProcessingText
     start_character: int = Field(ge=0)
     end_character: int = Field(gt=0)
+    value_edges: ValueEdges | None = Field(default=None, repr=False)
     created_at: AwareDatetime
 
     @field_validator("text")
@@ -491,6 +507,9 @@ class StructureBlock(ImmutableProcessingModel):
                 raise ValueError(f"{self.source_locator_kind} block requires page_number")
         elif self.page_number is not None:
             raise ValueError(f"{self.source_locator_kind} block must not define page_number")
+        if self.source_locator_kind is not SourceLocatorKind.PDF_PAGE and self.value_edges:
+            raise ValueError("only a PDF_PAGE block has value_edges")
+        require_edge_per_value(self.text, self.value_edges)
         return self
 
 

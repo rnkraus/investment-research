@@ -13,6 +13,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any, NamedTuple
 
+from investment_research.modules.processing.value_positions import (
+    EDGE_SCALE,
+    UNKNOWN_EDGE,
+    value_ends,
+)
+
 # PDFium maps page points to integers. A large virtual page keeps the fractions precise.
 _GRID = 1_000_000
 _MARKER = re.compile(r"(?<!\S)\(\d{1,2}\)(?!\S)")
@@ -323,6 +329,16 @@ def extract_page(raw: Any, page: Any, text: Any) -> PageText:
     if moved:
         counts["marker"] += moved
     return PageText(output, origins, regions, len(raised or ()), int(raised is None), counts)
+
+
+def value_edges(page: PageText) -> tuple[int, ...]:
+    """Return the right edge of every number of the page text, in the order of `value_ends`."""
+    edges = []
+    for end in value_ends(page.text):
+        origin = page.origins[end - 1]
+        box = page.regions.get(origin) if origin is not None else None
+        edges.append(UNKNOWN_EDGE if box is None else round(box.right * EDGE_SCALE))
+    return tuple(edges)
 
 
 def highlight(page: PageText, start: int, end: int) -> list[Region]:

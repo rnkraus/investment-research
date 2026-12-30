@@ -114,7 +114,7 @@ M1_PROCESSING_PROFILE = ProcessingProfile(
 # The parser cuts the blocks. The chunker still maps each block to one chunk.
 PDFIUM_PROCESSING_PROFILE = replace(
     M1_PROCESSING_PROFILE,
-    parser_version="pypdfium2-5.16.1-layout-v3",
+    parser_version="pypdfium2-5.16.1-layout-v4",
     parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
 )
 
@@ -281,6 +281,7 @@ def build_lexical_output(
             str,
             int,
             int,
+            tuple[int, ...] | None,
         ],
         ...,
     ]
@@ -294,6 +295,7 @@ def build_lexical_output(
                 page.text,
                 0,
                 len(page.text),
+                page.value_edges,
             )
             for page in visible_pages
         )
@@ -306,6 +308,7 @@ def build_lexical_output(
                 block.text,
                 block.start_character,
                 block.end_character,
+                block.value_edges,
             )
             for block in parsed_document.blocks
         )
@@ -318,6 +321,7 @@ def build_lexical_output(
         text,
         start_character,
         end_character,
+        value_edges,
     ) in source_blocks:
         if (
             normalize_pdf_text
@@ -341,6 +345,7 @@ def build_lexical_output(
             text=text,
             start_character=start_character,
             end_character=end_character,
+            value_edges=value_edges or None,
             created_at=created_at,
         )
         blocks.append(block)

@@ -6,7 +6,12 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from investment_research.modules.documents.domain import SourceLocatorKind
-from investment_research.modules.processing.domain import ConfigurationVersion, StructureBlockType
+from investment_research.modules.processing.domain import (
+    ConfigurationVersion,
+    StructureBlockType,
+    ValueEdges,
+    require_edge_per_value,
+)
 
 MAX_CONFIGURABLE_PDF_PAGES = 1_000
 MAX_CONFIGURABLE_EXTRACTED_CHARACTERS = 10_000_000
@@ -129,6 +134,16 @@ class ParsedPage(ImmutableProcessingContract):
 
     page_number: int = Field(ge=1)
     text: str
+    value_edges: ValueEdges | None = Field(
+        default=None, repr=False, exclude_if=lambda edges: edges is None
+    )
+
+    @model_validator(mode="after")
+    def require_matching_edges(self) -> Self:
+        """Reject positions that do not fit the numbers of the text."""
+
+        require_edge_per_value(self.text, self.value_edges)
+        return self
 
 
 class ParsedDocument(ImmutableProcessingContract):
@@ -211,6 +226,9 @@ class ParsedBlockV2(ImmutableProcessingContract):
     text: str = Field(min_length=1)
     start_character: int = Field(ge=0)
     end_character: int = Field(gt=0)
+    value_edges: ValueEdges | None = Field(
+        default=None, repr=False, exclude_if=lambda edges: edges is None
+    )
 
     @model_validator(mode="after")
     def require_exact_locator_shape(self) -> Self:
@@ -227,6 +245,9 @@ class ParsedBlockV2(ImmutableProcessingContract):
                 raise ValueError("PDF_PAGE block requires page_number")
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE block must not define page_number")
+        elif self.value_edges is not None:
+            raise ValueError("TEXT_PASSAGE block must not define value_edges")
+        require_edge_per_value(self.text, self.value_edges)
         return self
 
 

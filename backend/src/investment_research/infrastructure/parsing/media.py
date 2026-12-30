@@ -17,6 +17,7 @@ from investment_research.modules.processing.contracts import (
     M1_PARSER_CONFIG_VERSION,
     PDFIUM_PARSER_CONFIG_VERSION,
     ParsedBlockV2,
+    ParsedPage,
     ParsedPdfDocument,
     ParsedTextDocument,
     ParserLimits,
@@ -30,6 +31,7 @@ from investment_research.modules.processing.ports import (
     DocumentParserError,
     ParserLimitExceededError,
 )
+from investment_research.modules.processing.value_positions import UNKNOWN_EDGE, value_ends
 
 BLANK_LINE_PATTERN = compile_pattern(r"\n[^\S\n]*\n(?:[^\S\n]*\n)*")
 SENTENCE_BREAK_PATTERN = compile_pattern(r"[.!?][\"\u201d)]?\s*\n")
@@ -83,7 +85,8 @@ class MediaAwareDocumentParser:
         blocks: list[ParsedBlockV2] = []
         for page in document.pages:
             blocks.extend(
-                _split_visible_source(
+                _with_value_edges(block, page)
+                for block in _split_visible_source(
                     page.text,
                     first_ordinal=len(blocks),
                     source_locator_kind=SourceLocatorKind.PDF_PAGE,
@@ -229,6 +232,16 @@ def _split_visible_source(
         )
         for ordinal, (start, end) in enumerate(ranges(source), start=first_ordinal)
     ]
+
+
+def _with_value_edges(block: ParsedBlockV2, page: ParsedPage) -> ParsedBlockV2:
+    """Give a block the positions of its own numbers. A cut number has none."""
+
+    if page.value_edges is None:
+        return block
+    edges = dict(zip(value_ends(page.text), page.value_edges, strict=True))
+    own = [edges.get(block.start_character + end, UNKNOWN_EDGE) for end in value_ends(block.text)]
+    return block.model_copy(update={"value_edges": tuple(own) or None})
 
 
 def _visible_range(source: str, start: int, end: int) -> tuple[int, int] | None:

@@ -26,7 +26,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Enum as SqlEnum
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -263,6 +263,9 @@ class StructureBlockRow(Base):
     """Persisted canonical parsed block anchored to source offsets."""
 
     __tablename__ = "structure_blocks"
+    # Migration tests fill older schemas through this mapping. Without positions, an insert must
+    # not name the column of revision 0049.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     __table_args__ = (
         UniqueConstraint("id", "source_locator_kind", name="uq_structure_blocks_id_locator"),
         UniqueConstraint("workspace_id", "id"),
@@ -304,6 +307,11 @@ class StructureBlockRow(Base):
             "block_type IN ('HEADING', 'PARAGRAPH', 'LIST_ITEM', 'TABLE')",
             name="structure_block_type",
         ),
+        CheckConstraint(
+            "value_edges IS NULL OR (source_locator_kind = 'PDF_PAGE' "
+            "AND cardinality(value_edges) > 0)",
+            name="valid_value_edges",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -337,6 +345,10 @@ class StructureBlockRow(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     start_character: Mapped[int] = mapped_column(Integer, nullable=False)
     end_character: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Printed position of every number, only from PDFium. Older blocks have none.
+    value_edges: Mapped[tuple[int, ...] | None] = mapped_column(
+        ARRAY(Integer, as_tuple=True), server_default=FetchedValue()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     @classmethod

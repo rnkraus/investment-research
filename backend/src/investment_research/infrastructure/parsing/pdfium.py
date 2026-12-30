@@ -6,7 +6,11 @@ from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
 from typing import Any, BinaryIO
 
-from investment_research.infrastructure.parsing.pdfium_text import PageText, extract_page
+from investment_research.infrastructure.parsing.pdfium_text import (
+    PageText,
+    extract_page,
+    value_edges,
+)
 from investment_research.modules.processing.contracts import (
     ParsedDocument,
     ParsedPage,
@@ -20,7 +24,7 @@ from investment_research.modules.processing.ports import (
 )
 
 PDFIUM_LIBRARY_VERSION = "5.16.1"
-PDFIUM_PARSER_VERSION = f"pypdfium2-{PDFIUM_LIBRARY_VERSION}-layout-v3"
+PDFIUM_PARSER_VERSION = f"pypdfium2-{PDFIUM_LIBRARY_VERSION}-layout-v4"
 _UNENCRYPTED = -1
 
 
@@ -93,13 +97,17 @@ class PdfiumDocumentParser:
             for index in range(len(pdf)):
                 page = pdf[index]
                 try:
-                    value = read_page(raw, page, max_characters=remaining).text
+                    value = read_page(raw, page, max_characters=remaining)
                 finally:
                     page.close()
-                remaining -= len(value)
+                remaining -= len(value.text)
                 if remaining < 0:
                     raise ParserLimitExceededError(
                         "PDF exceeds the configured extracted-character limit"
                     )
-                pages.append(ParsedPage(page_number=index + 1, text=value))
+                pages.append(
+                    ParsedPage(
+                        page_number=index + 1, text=value.text, value_edges=value_edges(value)
+                    )
+                )
         return ParsedDocument(pages=tuple(pages))
