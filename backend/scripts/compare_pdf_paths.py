@@ -6,6 +6,7 @@ costs nothing. --rehearse runs a few documents through both paths without a prov
 disposable Compose projects and never touch the local app, its database or the Pinecone index.
 --round 2 asks other questions, whose tables and images no earlier test used.
 --round 3 asks only for tables that continue on a new page, and only in the new path without images.
+--round 4 repeats this with other questions, after values got fixed columns.
 """
 
 import argparse
@@ -87,6 +88,7 @@ ROUNDS = {
     1: Round("pdf-paths-1", LOCAL / "pdf-paths", 10, 2, 15, 2),
     2: Round("pdf-paths-2", LOCAL / "pdf-paths-2", 5, 3, 20, 3),
     3: Round("pdf-paths-3", LOCAL / "pdf-paths-3", 0, 0, 0, 0, ("tables",), 500_000),
+    4: Round("pdf-paths-4", LOCAL / "pdf-paths-4", 0, 0, 0, 0, ("tables",), 500_000),
 }
 
 

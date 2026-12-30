@@ -2596,6 +2596,49 @@ with the stored passages and answers. No model call was made, so their effect on
 The changes were made with these questions in view, so a new round needs new questions. The PDFium
 path stays off.
 
+#### Fourth round
+
+This round tests the changes after the third round with other questions. The path is the same
+(`tables`). Questions, solutions and goals were set on 2026-12-30 before any model call.
+
+| Group | Questions | Expected |
+| --- | ---: | --- |
+| `continued` | 21 | The value, with its heading on an earlier page |
+| `unclear` | 5 | The value or none. The text does not show the columns reliably |
+
+- A hash chose the pages among those whose heading stands on an earlier page and that no table
+  question of the first three rounds used, with at most five for each company. It also proposed rows
+  and columns. One page was left out because the image shows its own heading. Three rows were
+  replaced by hand because their label also stands in another part of the table.
+- The `unclear` questions were chosen by hand. For three the rule refuses the page, two have a row
+  whose number of values does not fit the columns.
+- The solutions were read by eye from the rendered pages. The columns that the application names
+  agree with the reading for all 21 `continued` values.
+
+Goals:
+
+1. At least 16 of the 21 `continued` values are right (76%). In the third round it was 13 of 19 (68%).
+2. At most 1 of all 26 values is wrong. A withheld value is not wrong.
+
+All answers are read, because short values such as "80" can match by chance. A right value with a
+heading below its row is reported separately.
+
+**Limits.** The rules were developed on the text of all 115 PDFs, so these pages are not unseen. Some
+come from reports that earlier rounds also asked about. The round cannot separate the effect of the
+three changes and says nothing about text questions or images. There is one run and one reader.
+
+The application refuses calls beyond 0.50 USD. The third round cost 0.10 USD for 24 questions, so
+about the same is expected. Results stay in `local-docs/pdf-paths-4`. The SHA-256 of the fixed
+selection starts with `7911e13361eb`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 4
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 4 --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 4 --live
+```
+
+**Result.** Not run yet.
+
 ### Normal text questions
 
 The 75 catalog questions of both rounds need 107 pages. In `old` and in `new`, 87 of them (81%)

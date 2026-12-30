@@ -204,12 +204,17 @@ def test_rounds_keep_their_files_apart_and_choose_differently() -> None:
     assert FIRST.folder not in SECOND.folder.parents
     assert FIRST.rank("a") != SECOND.rank("a")
     assert SECOND.rank("a") == SECOND.rank("a")
+    assert len({each.folder for each in compare.ROUNDS.values()}) == len(compare.ROUNDS)
+    assert len({each.name for each in compare.ROUNDS.values()}) == len(compare.ROUNDS)
 
 
-def test_the_third_round_runs_only_the_table_path_and_its_reader_uses_the_new_parts() -> None:
-    third = compare.ROUNDS[3]
+@pytest.mark.parametrize("number", [3, 4])
+def test_a_table_round_runs_only_the_table_path_and_its_reader_uses_the_new_parts(
+    number: int,
+) -> None:
+    tables = compare.ROUNDS[number]
     assert FIRST.arms == SECOND.arms == ("old", "new")
-    assert third.arms == ("tables",) and third.budget == 500_000
+    assert tables.arms == ("tables",) and tables.budget == 500_000
     assert set(probe.ANSWER_OPTIONS) <= set(probe.ARMS)
     options = ApiCompositionOptions(**probe.ANSWER_OPTIONS["tables"])
     assert options.table_headings and options.passage_labels and options.company_search == 40
