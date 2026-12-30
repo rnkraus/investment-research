@@ -2687,6 +2687,58 @@ five needs a new round with unused pages.
 
 The PDFium path stays off.
 
+#### Fifth round
+
+This round tests `table-pairs-v4` with other questions. The path is the same (`tables`). Questions,
+solutions and goals were set on 2026-12-30 before any model call.
+
+| Group | Questions | Expected |
+| --- | ---: | --- |
+| `continued` | 9 | The value, with its heading on an earlier page. No earlier table question used the page |
+| `known` | 11 | The same, for another row of a page that an earlier question used |
+| `unclear` | 3 | The value or none. One row has empty cells, two questions are about a range |
+| `repeated` | 6 | The values that were missing in the fourth round |
+
+- Only 13 pages were left. Two show their own heading in the image and two hold no table across pages
+  but a forecast. The other nine are the group `continued`. Because nine are few, `known` was added.
+- A hash chose the pages of `known`, with at most two for each company, and proposed rows and columns
+  for both groups. Three rows were chosen by hand: two in `continued`, because no row on their page
+  passed the rules for a unique label and value, and one in `known`, because the label of the proposed
+  row said nothing without the row above. One page of `known` was replaced because its image shows its own heading.
+- The solutions were read by eye from the rendered pages. The columns that the application names agree
+  with the reading for all 20 values of `continued` and `known` and for all 6 of `repeated`.
+
+Goals:
+
+1. At least 16 of the 20 values in `continued` and `known` are right (80%). In the fourth round it was
+   15 of 21 (71%).
+2. None of the 29 values is wrong. A withheld value is not wrong.
+
+`repeated` does not count for goal 1, because the changes were made with these questions in view. Both
+groups of goal 1 are also reported separately. All answers are read.
+
+**Known fault before the run.** Page 3 of two Bloom Energy releases gives a forecast as a range, such
+as "$1.85 - $2.25". The application reads it as a row with three values and assigns them to the three
+quarters of the table on the page before. The positions do not confirm this pair, but it is still
+shown. `unclear-2` and `unclear-3` test whether a wrong answer follows. No other table across pages in
+the local PDFs has such a range.
+
+**Limits.** The rules were developed on the text of all 115 PDFs, so no page is unseen, and the pages of
+`known` were part of earlier rounds. There is one run and one reader. After this round no unused page
+is left, so a further test needs new PDFs.
+
+The application refuses calls beyond 0.50 USD. The fourth round cost 0.11 USD for 26 questions, so
+about 0.12 USD is expected for 29. Results stay in `local-docs/pdf-paths-5`. The SHA-256 of the fixed
+selection starts with `3835aebfbd32`.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 5
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 5 --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 5 --live
+```
+
+**Result.** Not run yet.
+
 ### Normal text questions
 
 The 75 catalog questions of both rounds need 107 pages. In `old` and in `new`, 87 of them (81%)

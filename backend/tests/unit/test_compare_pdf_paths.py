@@ -208,7 +208,7 @@ def test_rounds_keep_their_files_apart_and_choose_differently() -> None:
     assert len({each.name for each in compare.ROUNDS.values()}) == len(compare.ROUNDS)
 
 
-@pytest.mark.parametrize("number", [3, 4])
+@pytest.mark.parametrize("number", [3, 4, 5])
 def test_a_table_round_runs_only_the_table_path_and_its_reader_uses_the_new_parts(
     number: int,
 ) -> None:
