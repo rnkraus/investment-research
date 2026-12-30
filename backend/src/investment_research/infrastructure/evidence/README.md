@@ -112,7 +112,7 @@ and releases content only when the complete aggregate passes.
 The M1.5 source-ID API uses `evaluate_contextual_batch` for all eligible statements in one
 request, with their own exact quotes and document context. It requires one judgment and
 bounded reason per submitted ordinal. Missing, repeated, or unexpected ordinals invalidate
-the batch. The same-document context can identify the company, report, or date. The v11 checker also receives
+the batch. The same-document context can identify the company, report, or date. The v13 checker also receives
 the canonical archive title for the cited version when available. It can identify a
 named document, including the company label, reporting period and document type.
 It cannot establish authorship, publication date or factual claims. Conflicts and
@@ -121,7 +121,7 @@ for claims about a specific speaker, and ambiguous pronouns still need evidence.
 factual detail requires exact quoted support. Standalone M1.5 evaluation retains individual
 `attribution` and `document_attribution` options.
 
-The v12 batch validation profile includes physical PDF page numbers with the quotes.
+The v14 batch validation profile includes physical PDF page numbers with the quotes.
 The checker must reject unclear column alignment, conflicting reporting bases and ambiguous
 chart labels. For a single `from $X million ... to $Y million` pair with matching scales,
 `claim_arithmetic` provides the signed decimal result of Y minus X. Supported scales are
@@ -133,6 +133,13 @@ block with the column labels on an earlier page and lists the text lines in betw
 does the checker get rules that allow labels from another page. It must reject the claim if the
 columns do not fit or another table starts in between. The unit rule does not change. The
 validation and accounting versions get the suffix `-table-pairs-v1` while the option is on.
+
+If a claim cites several quotes of one original block with at most 300 characters between them, the
+later quote carries `preceding_quote` with the original text in between. Only then does the checker
+get rules for it. The text shows who is speaking and what a reference points to. It is no evidence.
+
+The checker rejects a written-out metric with several meanings, such as ARR, unless the evidence
+states that meaning. The bare abbreviation passes.
 
 For recognized observation-date questions, the API also supplies the original bounded question.
 Document-support prompt v2 rejects a merely related historical value as an answer to another

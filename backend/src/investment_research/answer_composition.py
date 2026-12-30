@@ -194,7 +194,7 @@ def _validation_profile(
     if citable:
         return EvidenceValidationProfile(
             validation_config_version=(
-                f"m1-5-document-attribution-batch-validation-v12-{model.value}{table_suffix}"
+                f"m1-5-document-attribution-batch-validation-v14-{model.value}{table_suffix}"
             )
         )
     if model is ResearchModel.TERRA:

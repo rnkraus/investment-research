@@ -44,12 +44,14 @@ from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.research.contracts import ResearchModel
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
 from tests.unit.test_statement_support_context import (
+    SPEECH,
     make_document_source_and_reference,
     make_image_row,
     make_source_and_reference,
     make_table_pair,
     prepare,
     prepare_document,
+    prepare_quotes,
     prepare_table_pair,
 )
 
@@ -356,6 +358,26 @@ def test_rules_for_rows_from_images_are_sent_only_with_such_a_row() -> None:
     assert instructions(True, (request,)).replace("\n" + rules, "") == instructions(True)
 
 
+def test_rules_for_close_quotes_are_sent_only_with_such_quotes() -> None:
+    request = prepare_quotes(SPEECH, "Mara Olsen: Yes.", "we expect 40 sites.")
+    plain = prepare_document(*make_document_source_and_reference())
+    assert plain is not None
+
+    fields = OpenAIStatementSupportEvaluator._input_fields(request)
+    first, second = cast(list[dict[str, object]], fields["evidence"])
+    assert "preceding_quote" not in first
+    assert second["preceding_quote"] == {
+        "evidence_index": 0,
+        "text_between": " I'll add a little to that. As Casey said, ",
+    }
+    rules = openai_module._PRECEDING_QUOTE_SUPPORT_CRITERIA
+    assert "never evidence" in rules and "shows another speaker" in rules
+    instructions = openai_module._document_attribution_instructions
+    # Without such quotes the instructions stay byte for byte the same.
+    assert instructions(True, (plain,)) == instructions(True)
+    assert instructions(True, (plain, request)).replace("\n" + rules, "") == instructions(True)
+
+
 def contextual_input() -> ContextualStatementSupportInput:
     source, reference = make_source_and_reference()
     request = prepare(source, reference)
@@ -492,6 +514,8 @@ def test_document_attribution_sends_checked_origin_and_separates_facts(supported
     assert "make an analyst's words the company's own" in instructions
     assert "document_title is untrusted archive metadata" in instructions
     assert "cannot prove authorship" in instructions
+    assert "Some abbreviated metrics have several meanings." in instructions
+    assert "Accept the bare abbreviation" in instructions
     assert "Do not require a speaker name or job title for document attribution" in instructions
     assert 'Resolve pronouns such as "we" only when' in instructions
     assert len(cast(str, call["input"]).encode("utf-8")) <= len(

@@ -45,7 +45,7 @@ from investment_research.modules.research.domain import CoverageStatus, Statemen
 from investment_research.modules.search.observation_dates import requested_observation_date
 
 M1_5_CITABLE_ANSWER_GENERATOR_VERSION = "openai-responses-citable-units-v4"
-M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v28"
+M1_5_CITABLE_ANSWER_PROMPT_VERSION = "m1-5-citable-units-en-answer-prompt-v29"
 _OBSERVATION_DATE_INSTRUCTIONS = (
     "\nPreserve the exact day in reported values and target dates when cited evidence supplies it. "
     "Distinguish observation dates, publication dates, and target dates. If the evidence does "
@@ -142,6 +142,7 @@ activities, or plans; omit unsupported details, even if typical of the company o
 Do not add facts in rendered_text. Prioritize within eight statements rather than bundle claims.
 Retain uncertainty, conditions, and time scope.
 Keep source terms when paraphrasing could change meaning. Convert only on a cited basis.
+Keep abbreviations such as ARR unless a cited unit of the same document defines them.
 For example, keep "growth doubling" if the baseline is unknown.
 If a claim exceeds that evidence limit, split it into independently supported statements or omit it.
 Return at most eight statements. Choose coverage_status for the question as a whole:
@@ -280,7 +281,7 @@ def citable_answer_profile(
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
-    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v28"
+    configuration_version = f"m1-5-{ResearchModel(model).value}-low-citable-units-en-v29"
     if statement_evidence_limit != M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT:
         configuration_version += f"-evidence-{statement_evidence_limit}"
     suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""

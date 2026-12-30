@@ -188,6 +188,7 @@ M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT = 800
 PDF_ATTRIBUTION_BLOCK_LIMIT = 3
 M1_5_SUPPORT_CONTEXT_POLICY_VERSION: Final = "m1-5-same-block-attribution-v1"
 M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-opening-attribution-v4"
+TEXT_BETWEEN_QUOTES_LIMIT: Final = 300
 
 
 class OriginalSupportRange(ImmutableEvidenceContract):
@@ -513,6 +514,15 @@ class ContinuedTableContext(ImmutableEvidenceContract):
     lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
 
 
+class PrecedingQuoteContext(ImmutableEvidenceContract):
+    """Tell the evidence check which cited quote comes shortly before this one in the original."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    evidence_index: int = Field(ge=0, lt=M1_5_STATEMENT_EVIDENCE_LIMIT)
+    text_between: str = Field(max_length=TEXT_BETWEEN_QUOTES_LIMIT, repr=False)
+
+
 class ContextualStatementEvidence(ImmutableEvidenceContract):
     """Pair a citation with context under an explicitly versioned original-source policy."""
 
@@ -524,6 +534,9 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     continued_table: ContinuedTableContext | None = Field(
+        default=None, repr=False, exclude_if=lambda context: context is None
+    )
+    preceding_quote: PrecedingQuoteContext | None = Field(
         default=None, repr=False, exclude_if=lambda context: context is None
     )
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
@@ -564,6 +577,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
         ):
             raise ValueError("continued table context requires a cited PDF page")
+        if self.preceding_quote is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+        ):
+            raise ValueError("preceding quote context requires original document text")
         if self.text_source_author is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or reference.source_locator_kind is not SourceLocatorKind.TEXT_PASSAGE
@@ -606,6 +624,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 + len(item.attribution_context.support_text)
                 + len(item.table_unit_header or "")
                 + len(item.continued_table.lines_between if item.continued_table else "")
+                + len(item.preceding_quote.text_between if item.preceding_quote else "")
                 + (
                     item.transcript_context.context_character_count
                     if item.transcript_context is not None
@@ -638,6 +657,21 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
             for item in self.evidence
         ):
             raise ValueError("a continued table requires its column labels among the citations")
+        for item in self.evidence:
+            if (near := item.preceding_quote) is None:
+                continue
+            earlier = (
+                self.evidence[near.evidence_index].reference
+                if near.evidence_index < len(self.evidence)
+                else None
+            )
+            if (
+                earlier is None
+                or earlier.document_version_id != item.reference.document_version_id
+                or earlier.structure_block_id != item.reference.structure_block_id
+                or earlier.end_character + len(near.text_between) != item.reference.start_character
+            ):
+                raise ValueError("a preceding quote must be cited from the same original block")
         return self
 
 

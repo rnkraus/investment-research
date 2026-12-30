@@ -5,16 +5,20 @@ from collections.abc import Mapping, Sequence
 from hashlib import sha256
 from uuid import UUID
 
+from pydantic import ValidationError
+
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.application import ValidateGeneratedAnswerService
 from investment_research.modules.evidence.contracts import (
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
     M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT,
+    TEXT_BETWEEN_QUOTES_LIMIT,
     CanonicalEvidenceSource,
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
     ContinuedTableContext,
     OriginalSupportContext,
+    PrecedingQuoteContext,
     ValidatedEvidenceReference,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -100,6 +104,7 @@ def build_document_contextual_support_input(
     """
 
     evidence = []
+    cited = []
     for reference in references:
         source = sources.get(reference.retrieval_candidate_id)
         if (
@@ -131,6 +136,7 @@ def build_document_contextual_support_input(
             ),
             None,
         )
+        cited.append(source)
         evidence.append(
             ContextualStatementEvidence(
                 reference=reference,
@@ -147,7 +153,55 @@ def build_document_contextual_support_input(
                 continued_table=_continued_table(reference, source, references, sources),
             )
         )
-    return ContextualStatementSupportInput(statement=statement, evidence=tuple(evidence))
+    plain = tuple(evidence)
+    connected = tuple(
+        item.model_copy(
+            update={"preceding_quote": _preceding_quote(item.reference, source, references)}
+        )
+        for item, source in zip(plain, cited, strict=True)
+    )
+    try:
+        return ContextualStatementSupportInput(statement=statement, evidence=connected)
+    except ValidationError:
+        # The connecting text is optional. It must not push a valid statement over the limit.
+        return ContextualStatementSupportInput(statement=statement, evidence=plain)
+
+
+def _preceding_quote(
+    quote: ValidatedEvidenceReference,
+    source: CanonicalEvidenceSource,
+    references: Sequence[ValidatedEvidenceReference],
+) -> PrecedingQuoteContext | None:
+    """Connect a quote with the nearest cited one before it, if little original text is between."""
+
+    if quote.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION:
+        return None
+    before = [
+        (each.end_character, index)
+        for index, each in enumerate(references)
+        if each.document_version_id == quote.document_version_id
+        and each.structure_block_id == quote.structure_block_id
+        and each.start_character < quote.start_character
+    ]
+    if not before:
+        return None
+    end, index = max(before)
+    if not 0 <= quote.start_character - end <= TEXT_BETWEEN_QUOTES_LIMIT:
+        return None
+    text = _original_block_text(source, quote.structure_block_id)
+    return PrecedingQuoteContext(
+        evidence_index=index, text_between=text[end : quote.start_character]
+    )
+
+
+def _original_block_text(source: CanonicalEvidenceSource, block_id: UUID) -> str:
+    """Return the text that the offsets of a checked reference count in."""
+
+    if source.html_binding is not None:
+        for member in source.html_binding.members:
+            if member.block.id == block_id:
+                return member.block.text
+    return source.structure_block_text
 
 
 def _continued_table(

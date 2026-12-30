@@ -20,6 +20,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.evidence.contracts import (
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
     M1_5_SUPPORT_CONTEXT_POLICY_VERSION,
+    TEXT_BETWEEN_QUOTES_LIMIT,
     CanonicalEvidenceSource,
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
@@ -27,6 +28,7 @@ from investment_research.modules.evidence.contracts import (
     ImageRowSource,
     OriginalSupportContext,
     OriginalSupportRange,
+    PrecedingQuoteContext,
     StatementSupportInput,
     ValidatedEvidenceReference,
 )
@@ -43,7 +45,10 @@ from investment_research.modules.processing.pdf_table_pairs import (
     PdfTablePair,
 )
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
-from investment_research.modules.search.contracts import image_evidence_selector_version
+from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    image_evidence_selector_version,
+)
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
@@ -524,6 +529,108 @@ def test_an_unmarked_quote_keeps_its_recorded_shape() -> None:
     request = prepare_document(*make_document_source_and_reference())
     assert request is not None
     assert "continued_table" not in request.model_dump(mode="json")["evidence"][0]
+
+
+SPEECH = (
+    "Mara Olsen: Yes. I'll add a little to that. As Casey said, we expect 40 sites.\n"
+    "Casey Lin: We also hired."
+)
+
+
+def prepare_quotes(
+    text: str, *quotes: str, kind: SourceLocatorKind = SourceLocatorKind.PDF_PAGE
+) -> ContextualStatementSupportInput:
+    """Cite several exact quotes of one original block in the given order."""
+
+    source, reference = make_document_source_and_reference(kind=kind, quote=text)
+    references = tuple(
+        reference.model_copy(
+            update={
+                "start_character": text.index(quote),
+                "end_character": text.index(quote) + len(quote),
+                "exact_text": quote,
+                "text_sha256": sha256(quote.encode()).hexdigest(),
+            }
+        )
+        for quote in quotes
+    )
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement="Mara Olsen expects 40 sites.",
+        references=references,
+        sources={reference.retrieval_candidate_id: source},
+    )
+    assert request is not None
+    return request
+
+
+def test_close_quotes_carry_the_original_text_between_them() -> None:
+    label, claim = "Mara Olsen: Yes.", "As Casey said, we expect 40 sites."
+    between = PrecedingQuoteContext(evidence_index=0, text_between=" I'll add a little to that. ")
+    first, second = prepare_quotes(SPEECH, label, claim).evidence
+    assert first.preceding_quote is None
+    assert second.preceding_quote == between
+    assert (first.reference.exact_text, second.reference.exact_text) == (label, claim)
+
+    # The order of the citations does not change which quote comes first in the original.
+    second, first = prepare_quotes(SPEECH, claim, label).evidence
+    assert first.preceding_quote is None
+    assert second.preceding_quote == between.model_copy(update={"evidence_index": 1})
+
+
+def test_quotes_are_connected_with_the_nearest_one_and_show_a_change_of_speaker() -> None:
+    request = prepare_quotes(
+        SPEECH, "Mara Olsen: Yes.", "I'll add a little to that.", "As Casey said", "We also hired."
+    )
+    assert [
+        item.preceding_quote
+        and (item.preceding_quote.evidence_index, item.preceding_quote.text_between)
+        for item in request.evidence
+    ] == [None, (0, " "), (1, " "), (2, ", we expect 40 sites.\nCasey Lin: ")]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_distant_quotes_stay_unconnected(extra: int) -> None:
+    text = "Start." + "x" * (TEXT_BETWEEN_QUOTES_LIMIT + extra) + "End."
+    _, last = prepare_quotes(text, "Start.", "End.").evidence
+    assert (last.preceding_quote is None) is bool(extra)
+    assert ("preceding_quote" in last.model_dump(mode="json")) is not bool(extra)
+
+
+def test_overlapping_quotes_and_quotes_of_other_blocks_stay_unconnected() -> None:
+    _, overlapping = prepare_quotes(SPEECH, "Mara Olsen: Yes. I'll", "I'll add").evidence
+    assert overlapping.preceding_quote is None
+
+    pairs = [make_document_source_and_reference(index=index) for index in (1, 2)]
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement=STATEMENT,
+        references=[reference for _, reference in pairs],
+        sources={reference.retrieval_candidate_id: source for source, reference in pairs},
+    )
+    assert request is not None
+    assert all(item.preceding_quote is None for item in request.evidence)
+
+
+def test_the_text_between_quotes_never_pushes_a_valid_statement_over_the_limit() -> None:
+    header = len(prepare_quotes(SPEECH, "Mara").evidence[0].attribution_context.support_text)
+    first = "a" * (M1_CONTEXT_CHARACTER_LIMIT - 2 * header - 1)
+    fits = prepare_quotes(f"{first}b", first, "b")
+    assert fits.evidence[1].preceding_quote is not None
+    full = prepare_quotes(f"{first} - b", first, "b")
+    assert full.evidence[1].preceding_quote is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"evidence_index": 1}, {"evidence_index": 4}, {"text_between": "short"}]
+)
+def test_a_connection_must_match_the_cited_original_ranges(change: dict[str, object]) -> None:
+    data = prepare_quotes(SPEECH, "Mara Olsen: Yes.", "we expect 40 sites.").model_dump()
+    data["evidence"][1]["preceding_quote"].update(change)
+    with pytest.raises(ValidationError, match="same original block"):
+        ContextualStatementSupportInput.model_validate(data)
 
 
 def test_document_context_does_not_attribute_a_quote_crossing_transcript_turns() -> None:
