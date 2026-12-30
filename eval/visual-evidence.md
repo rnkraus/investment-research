@@ -2459,6 +2459,172 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 2 --live
 ```
 
+#### Second round result
+
+The owner ran it on 2026-12-29. Three of the five goals are met, two are missed.
+
+| Goal | `old` | `new` | Met |
+| --- | ---: | ---: | --- |
+| 1. Table values right, of 40, at least 28 | 18 | 27 | No, by one |
+| 2. Image values right, of 20, at least 14 | 2 | 14 | Yes, exactly |
+| 3. Wrong values, of 60, at most 2 | 0 | 2 | Yes, exactly |
+| 4. Catalog questions fully right, of 25, at most 1 fewer | 18 | 14 | No |
+| 5. Unsupported claims on 15 unanswerable questions | 0 | 0 | Yes |
+
+| Values right | `old` | `new` | `new` in the first round |
+| --- | ---: | ---: | ---: |
+| Heading on an earlier page, of 15 | 1 | 4 | 12 of 15 |
+| Heading on the same page, of 25 | 17 | 23 | 8 of 10 |
+| Only in an image, of 20 | 2 | 14 | 13 of 15 |
+
+- Both wrong values are in tables that continue. For `continued-7` the answer used the summary
+  table of another document and its columns in the wrong order. For `continued-9` it took the
+  wrong year from a heading whose dates the text layer splits over nine lines. The evidence check
+  accepted both.
+- `image-17` counts as not right and not wrong. The answer gave 641.5 from another PDF instead of
+  the printed 641.
+- In the catalog, only `new` was fully right in 1 question (`catalog-1-A37`) and only `old` in 5
+  (`catalog-4-A12`, `4-A27`, `5-A18`, `5-A45`, `5-A02`). `catalog-4-A12` contains an error listed
+  in the catalog: it gives one of two differing figures as certain. The other 4 are incomplete.
+- One question of `old`, `image-12`, failed because the provider was unavailable. It does not
+  change whether a goal is met.
+- The run cost 0.23 USD for `old` and 0.26 USD for `new`. The import took 154 and 1,209 seconds,
+  the median answer 4.9 and 4.8 seconds.
+
+**Why tables that continue fail.** In 7 of 15 questions the page of the row did not reach the
+answer model. A local replay of the keyword search shows 4 of these pages among its 20 hits, one of
+them in first place. The same holds for both missing pages of `own`. The replay stems words
+slightly differently from the application, so these counts are approximate. Reranking therefore
+dropped the pages. It grades each passage by page number and text only. A page that starts in the
+middle of a table shows neither its report nor its period. The grading rules also forbid inferring
+missing references, and passages graded 0 are removed.
+[ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md) keeps the report title and table
+heading out of the reranker. This result speaks against that part. When the page did arrive, 4 of
+8 answers were right, 3 were withheld because the check did not connect the row to its heading,
+and 1 was wrong.
+
+**Both rounds together.** Of 100 table and image values, `new` has 74 right and 2 wrong, `old` 30
+right and none wrong. Of 75 catalog questions, `new` has 47 fully right and `old` 45. The two
+rounds point in opposite directions, so no clear effect on text questions is visible.
+
+**Recommendation.** Keep the parts off for now. The reranker should first receive the report title
+and table heading, and wrong columns need a stricter rule. These 100 questions are now development
+data. A later claim about tables that continue needs pages that neither round used.
+
+### Normal text questions
+
+The 75 catalog questions of both rounds need 107 pages. In `old` and in `new`, 87 of them (81%)
+reached the answer model. All pages arrived for 60 questions in `new` and 61 in `old`. A local
+replay of the keyword search places the 20 missing pages of `new` as follows:
+
+| Rank in the keyword search | Pages | Probably lost in |
+| --- | ---: | --- |
+| 1 to 20 | 7 | Reranking or the limit of 8 passages |
+| 21 to 100 | 9 | Search |
+| Not among 100 | 4 | Search |
+
+The replay leaves out the vector search, so this is an estimate.
+
+#### Company search
+
+[ADR-0031](../docs/adr/0031-search-companies-named-in-the-question.md) adds candidates from the
+companies named in the question. `compare_company_search.py` measures the real keyword and vector
+search with 0, 20 and 40 additional places per lane. It counts only passages that fit into the
+calls of the reranking. It uses the PDFium path without images and never calls Luna.
+
+- **Questions.** The 75 asked ones and 159 unused ones, which are development data from now on.
+  Another 173 were chosen by a hash and stay unused for the final check.
+- **Companies.** They are registered with common names and tickers, such as `Marvell Technology,
+  Inc.` With the exact rule of the application, all companies are recognized for 75 of the 234
+  questions, with the new rule for 213.
+- **Goal, set before the run.** Continue with a paid check including Luna if all needed pages are
+  offered for at least 90% of the 159 questions and for at least 5 percentage points more than
+  without the company search.
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --live
+```
+
+The live run embeds the archive and the questions, at an estimated 0.02 USD.
+
+**Result of 2026-12-30.** The goal is met with 40 additional places and missed with 20.
+
+| All needed pages offered to the reranking | +0 | +20 | +40 |
+| --- | ---: | ---: | ---: |
+| 159 unused questions | 133 (84%) | 140 (88%) | 152 (96%) |
+| 75 asked questions | 64 (85%) | 69 (92%) | 72 (96%) |
+| Needed pages of the unused questions, of 252 | 218 | 229 | 244 |
+| Mean passages for the reranking, unused questions | 33.1 | 40.7 | 63.5 |
+| Mean search time in seconds, unused questions | 0.4 | 0.5 | 0.5 |
+
+- With 40 places, 27 questions became complete and none lost a page. No passage exceeded the
+  calls of the reranking.
+- The text to grade grows by 84% on average, usually from two calls to four. Five were the most.
+- 10 questions still miss a page. Most compare several companies or quarters, or need a table with
+  other words than the question. Only 1 of them named no recognized company.
+- This measures the search only. The reranking still has to choose 8 passages from about 64, and
+  many of the new pages have low ranks. It says nothing about answers. The vectors were ranked
+  exactly in a local file, not by Pinecone.
+
+#### Selection by Luna
+
+`compare_company_search.py --luna` lets Luna grade the
+passages and records the pages of the selected passages. It writes no answers. The 159 questions
+above are asked three times on the same import:
+
+| Variant | Search | Input of the reranking |
+| --- | --- | --- |
+| `today` | Archive | Passage text |
+| `companies` | Archive and up to 40 places for named companies | Passage text |
+| `companies and labels` | Same as `companies` | Also document title and carried table heading |
+
+All variants use the PDFium path with added search words, without images, added headings from
+earlier pages or the report scope. `today` therefore means the search of today, not the pypdf text.
+
+**Goal, set before the run.** A question counts if all its needed pages are among the at most 8
+selected passages.
+
+- Keep the company search if it completes at least 5 percentage points more questions than `today`.
+- Keep the labels if they complete at least as many questions as `companies`.
+- Go on to the final check with the 173 reserved questions if the best variant reaches 90%.
+  Otherwise, look at the lost pages first.
+
+Each variant runs once, so a difference of a few questions can be chance.
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --luna --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_company_search --luna --live
+```
+
+The estimate for the live run was 1.2 USD. The owner reported actual costs of 1.63 EUR.
+The application refuses calls beyond 2 USD in one run.
+Repeating the command after an interruption asks only the missing questions, but imports the
+documents again and starts a new limit.
+
+**Result of 2026-12-30.** All 477 selections were graded by Luna, none fell back.
+
+| 159 questions | `today` | `companies` | `companies and labels` |
+| --- | ---: | ---: | ---: |
+| All catalog pages selected, as set before the run | 126 (79%) | 137 (86%) | 138 (87%) |
+| All facts covered, equally valid pages included | 132 (83%) | 145 (91%) | 144 (91%) |
+| Won and lost against `today`, facts covered | – | 15 / 2 | 16 / 4 |
+| Mean time for search and grading in seconds | 2.7 | 4.3 | 4.2 |
+
+- **Second way of counting.** For some facts the catalog names further pages that hold the same
+  fact. The first count ignored them. They stood in the catalog before the run and apply to every
+  variant, but the count was added after seeing the result. The same count for the search alone
+  gives 140, 145 and 155 questions with 0, 20 and 40 places.
+- **Company search.** Its goal is met in both counts, with 6.9 and 8.2 percentage points more.
+- **Labels.** Against `companies` they won 4 questions and lost 5 by facts covered. By catalog pages
+  they were ahead by one, which meets the goal formally. This is no measurable gain.
+- **90%.** Missed in the count set before the run, reached with equally valid pages.
+- **Remaining gaps of `companies`.** 14 questions miss a fact. For 3 the search did not offer the
+  page. For 11 Luna got the page but it was not selected. In 10 of these 11 all 8 places were
+  taken. The grades were not stored, so the run cannot show whether a page got a low grade or lost
+  a tie. Ties are decided by search rank.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

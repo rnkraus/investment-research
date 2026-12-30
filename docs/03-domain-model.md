@@ -277,7 +277,9 @@ substitutions:
 Company names are recognized only through the workspace's registered companies (exact
 normalized name or ticker), never from capitalization; tickers shorter than three characters
 need a `$` prefix. A recognized name only lets a rule copy it into the search question. It never
-becomes a company filter, so third-party sources about the company stay eligible. Typographic
+becomes a company filter, so third-party sources about the company stay eligible. The inactive
+[search of named companies](adr/0031-search-companies-named-in-the-question.md) has its own rule,
+which also accepts short names, and only adds candidates. Typographic
 apostrophes, hyphens, and spaces are read as plain characters. Questions that point back through
 continuation words, demonstratives such as "this" (but not "this year") or "that", "the other
 one", pronouns without an earlier antecedent, a singular reference to a referent with several

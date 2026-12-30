@@ -47,6 +47,11 @@ are resolved as follows:
 - Answer accuracy and abstention are measured in package P4.2, not in another retrieval study.
 - BM25 is dropped from the roadmap.
 
+**Reopened in part on 2026-12-30.** The owner made retrieval for normal text questions the first
+priority, because the end-to-end comparison lost 19% of the needed pages. The work covers the
+[search of named companies](adr/0031-search-companies-named-in-the-question.md) and the input of
+the [reranker](adr/0030-finding-and-citing-pdf-tables.md#step-4-labels-for-the-reranking). BM25, decomposition and neighbor experiments stay closed.
+
 ### Frozen Gold v1
 
 Gold v1 (`eval/local/retrieval-gold-v1.json`, 50 cases) is frozen as the retrieval regression
@@ -390,8 +395,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   its isolation test. An answer test is open.
 - [Finding table rows](../eval/visual-evidence.md#finding-table-rows).
   [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) proposes search words for PDF chunks,
-  headings from earlier pages as context and an adapted evidence check. All three are built
-  and inactive. A paid run and the decision on units are open.
+  headings from earlier pages as context, an adapted evidence check and labels for the
+  reranking. All four are built and inactive. A paid run and the decision on units are open.
 - B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

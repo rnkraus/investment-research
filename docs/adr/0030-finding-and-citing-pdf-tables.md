@@ -3,7 +3,7 @@
 **Status:** Proposed on 2026-12-28. On the same day the owner approved building all three
 steps. They are built and inactive. No setting selects the profile of step 1, and no setting
 or request turns on steps 2 and 3. Activation, paid runs and reprocessing need separate
-approval.
+approval. On 2026-12-30 the owner approved building step 4, which is inactive as well.
 
 ## Context
 
@@ -30,7 +30,7 @@ a pair, if the answer cites both.
 ## Decision drivers
 
 - find table rows without making other questions worse;
-- keep added words out of source text, citations and model input;
+- keep added words out of source text, citations, answers and the evidence check;
 - never let the heading of another table prove a value;
 - no change for existing chunks until they are reprocessed;
 - no further service, model or dependency.
@@ -83,7 +83,8 @@ flowchart LR
 - In Weighted OR, a word that stands only in the added words counts half. Only the chunk
   text decides how rare a word is. Websearch and Simple OR ignore the added words.
 - The heading rule can pick the heading of another table. The words may therefore only
-  influence the ranking. No API response, prompt, reranker or evidence check receives them.
+  influence the ranking. No API response, answer prompt or evidence check receives them. Only
+  the reranking can, with step 4.
 - A new chunking configuration fixes the rule. Chunks of other configurations have no added
   words and keep their ranking. Pasted text and SEC HTML are not covered.
 - Embeddings still use the chunk text alone. Adding the words there needs its own paid
@@ -122,6 +123,23 @@ flowchart LR
 Steps 2 and 3 share the switch `table_headings` in the process-local composition options. It
 is off by default and has no effect without citable units and page expansion.
 
+### Step 4: labels for the reranking
+
+Luna grades each passage alone. A row without company, period or heading can therefore get a low
+grade although it holds the answer.
+
+- Send the document title and the heading that step 1 carried from an earlier page as separate
+  fields next to the passage, each cut to 300 characters. The passage text does not change.
+- The instructions treat both as untrusted data. The evidence must stand in the text. A fitting
+  title or heading alone gets the lowest grade.
+- Labels affect only which passages are selected. A wrong heading can cost a place, but it cannot
+  support a claim.
+- Read the labels under the eligibility rules of the search. The title is available for every
+  document, the heading only for chunks with added words.
+- The switch is `passage_labels` in the composition options, off by default. The selector version
+  then contains `:luna-labels-v1`, and the reranking configuration is
+  `openai-gpt-6-luna-pointwise-labels-v1`.
+
 ### Open decision: units on the earlier page
 
 Among the 82 pairs in the local PDFs, 27 name their unit, such as "in millions", only on the
@@ -150,6 +168,13 @@ rule. The owner decides this before activation.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
    answer may pass.
 5. A browser test opens both citations of a pair and shows the row and the heading.
+
+**Before step 4 is active**
+
+1. The PostgreSQL test of the labels passes.
+2. The approved [selection test](../../eval/visual-evidence.md#selection-by-luna) shows that labels
+   do not select fewer complete sets of pages than the same search without them. Run on
+   2026-12-30: no measurable gain. Keep the labels off unless a later test shows one.
 
 ## Consequences
 
