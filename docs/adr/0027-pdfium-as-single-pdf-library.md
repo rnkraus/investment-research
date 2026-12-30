@@ -96,17 +96,18 @@ This exception covers no other version. The manifest has pinned it since
 2026-12-29. No profile selects it. The parser isolation check now also parses,
 surveys, renders and marks the synthetic PDF with the real library and rejects a
 damaged one. It passed on 2026-12-29. It must pass again before activation.
-Also stop the catalog from marking pasted text as outdated when only the PDF
-profile changes.
+Since 2026-12-30 the catalog compares pasted text with its own profile, so a new
+PDF profile does not mark it as outdated.
 
-Each activation step needs explicit approval:
+The proposed [activation plan](../18-pdfium-activation-plan.md) lists the open gates, the missing
+code and the costs. Each activation step needs explicit approval:
 
-1. Drain pending parse runs, because a run cannot continue under another parser.
-2. Activate the new profile for new PDFs. Keep the previous image for rollback.
-3. Reprocess existing PDFs in bounded batches under a separate budget. Promote
+1. Change the default profile for new PDFs in one commit. There is no setting. Waiting
+   runs keep the parser they recorded. Keep the previous image for rollback.
+2. Reprocess existing PDFs in bounded batches under a separate budget. Promote
    each document only when its new index is complete. Keep the period with mixed
    block sizes short, since mixed retrieval was not evaluated.
-4. Move pypdf to the development dependencies after the rollback period.
+3. Move pypdf to the development dependencies after the rollback period.
 
 ## Consequences
 

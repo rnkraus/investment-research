@@ -1,0 +1,164 @@
+# Activation plan for the PDFium path
+
+**Status:** The owner approved block 1 without a permanent setting on 2026-12-30. It is implemented.
+The application still reads PDFs with pypdf. Every paid run, the switch and the reprocessing
+need their own approval.
+
+**Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
+page. Existing answers keep opening the same passage. The switch can be undone.
+
+**Related:** [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) (parser),
+[ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) (tables),
+[ADR-0031](adr/0031-search-companies-named-in-the-question.md) (company search),
+[evaluation](../eval/visual-evidence.md#whole-path-old-against-new)
+
+## 1. Scope
+
+| Part | Today | After the switch |
+| --- | --- | --- |
+| PDF text | pypdf, split at blank lines | PDFium, blocks of up to 3,000 characters |
+| Search words from report title and table heading | Off | On |
+| Headings from earlier pages, columns by printed position | Off | On |
+| Labels for the reranking | Off | On, see decision 2 |
+| Company search | On in the local application | Unchanged |
+| Pasted text and SEC HTML | Own profiles | Unchanged |
+
+Text from images (ADR-0029) and the marked page (ADR-0028) stay off. Both have open gates of their
+own and can follow later without reading the PDFs again for this path.
+
+## 2. What the evaluation supports
+
+- **Tables across pages:** 19 of 20 right and none wrong in the fifth round. With pypdf it was 4 of
+  15 and 1 of 15 in the first two rounds, with other questions.
+- **Normal text questions:** no clear effect. Of 75 questions, 47 were fully right with the new path
+  and 45 with the old one. The first round favored the new path, the second the old one. Both rounds
+  came before the labels, the company search and the current table rules.
+- **Not measured:** answers to text questions with exactly the combination above.
+
+## 3. What is missing in the code
+
+1. **No path to the new profile.** `PDF_SEARCH_CONTEXT_PROFILE` and the options `table_headings` and
+   `passage_labels` exist, but only test scripts select them. *Block 1 adds one constant,
+   `PDF_PROCESSING_PROFILE`, for the PDFs of API and worker.*
+2. **One parser for each worker.** The worker asks for one parser version and refuses runs recorded
+   with another. Runs that wait during the switch or a rollback would fail. The parser container
+   already supports both. *Solved in block 1.*
+3. **PDFs are never read again.** The prepared PDF update keeps the parser version of the old run and
+   only regroups its stored blocks. It cannot produce PDFium text or printed positions. *Solved in
+   block 1, but not offered yet.*
+4. **Old vectors stay.** The vector search filters by embedding and index version, not by active run.
+   PostgreSQL drops outdated hits only afterwards. The 5,176 old vectors of the test archive would
+   therefore take places among the 20 candidates of the 2,281 new ones. Today only the permanent
+   deletion of a document removes vectors.
+5. **Pasted text would look outdated.** The catalog compares the parser configuration of every
+   document with the one profile of the application. *Solved in block 1.*
+
+## 4. Open gates
+
+| Gate | State | Closed by |
+| --- | --- | --- |
+| ADR-0027, 1 dependency | Reviewed on 2026-12-27, versions unchanged | Look for new advisories before the switch |
+| ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v4` | Repeat it |
+| ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` adds positions and keeps the text | - |
+| ADR-0027, 5 retrieval | Open, needs an owner decision | Decision 1, block 4 |
+| ADR-0027, 6 answers | No unsupported claim on 25 unanswerable questions, but before later changes | Block 4 |
+| ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
+| ADR-0030, step 1, no loss on other questions | Open | Block 4 |
+| ADR-0030, steps 2 and 3, wrong earlier heading | Open | Block 4 |
+| ADR-0030, steps 2 and 3, browser test with both citations | Open | Block 3 |
+
+## 5. Work blocks
+
+There is no setting for the parser. The missing parts are built and tested while the application stays
+with pypdf. The last commit then changes the default.
+
+```mermaid
+flowchart LR
+    B1[1 Read PDFs again] --> B2[2 Remove old vectors] --> B3[3 Browser test]
+    B3 --> B4{4 Final check<br/>paid}
+    B4 -->|goals met| B5[5 Change the default<br/>and read again]
+    B4 -->|missed| S[Stay with pypdf,<br/>look at the losses]
+```
+
+**Block 1, reading again.** Implemented on 2026-12-30.
+
+- The worker uses the parser that a run recorded, so both parsers can have waiting runs.
+- `PDF_PROCESSING_PROFILE` sets the profile for new PDFs. Pasted text and SEC HTML keep theirs, and the
+  catalog compares each document with the profile of its type.
+- The existing selection of up to 20 PDFs can read the immutable originals again. The old run stays
+  active until the new index is complete. Its blocks and evidence spans stay afterwards.
+- **Cost limit.** The new text is unknown when the owner confirms. The estimate therefore uses the stored
+  text plus 25 percent and 1,000 bytes. If the new text is larger, the run fails before the first paid
+  request. Of 131 local PDFs, 127 could be read by both parsers. PDFium returned at most 9 percent more
+  bytes than pypdf, and fewer for most of them.
+- One confirmation pays for one pass. After a failure in the index the owner has to confirm again.
+- `PostgresProcessingRecovery` offers it only when it gets a `pdf_profile`. The application passes none.
+
+**Block 2, old vectors.** A repeatable job removes the vectors of replaced runs and of replacements that
+failed. *Done when* PostgreSQL tests cover interruption, repetition, a deletion at the same time and
+foreign workspaces.
+
+**Block 3, browser.** With synthetic data and a mocked API, open both citations of a table value and
+see the row and the heading. Offer only outdated PDFs in the selection and check its update.
+
+**Block 4, final check.** See section 6.
+
+**Block 5, activation.** Only after approval:
+
+1. Back up database and object storage. Let waiting runs finish.
+2. One commit points `PDF_PROCESSING_PROFILE` to `PDF_SEARCH_CONTEXT_PROFILE`, turns on `table_headings`
+   and `passage_labels`, and offers the reading again. Rebuild, import one new PDF and check its citations.
+3. Read three existing PDFs again and compare known questions.
+4. Read the others again in groups of 20. Keep the mixed period short, because it was never measured.
+5. Keep pypdf in the image until the owner ends the rollback period.
+
+**Way back.** Point `PDF_PROCESSING_PROFILE` back to `M1_PROCESSING_PROFILE`, turn off the two options and
+rebuild. Keep the reading again enabled. Documents already read with PDFium stay usable, and the same
+selection can read them again with pypdf. This needs new embeddings, because their old vectors are gone.
+This takes a rebuild, where a setting would have needed a restart. In return no second path has to be
+maintained.
+
+## 6. Final check
+
+Run once for both paths with the same 115 PDFs:
+
+| Group | Questions | Checks |
+| --- | ---: | --- |
+| Reserved text questions, never used | 173 | No loss on normal text |
+| Unused questions without an answer in the archive | 30 of 49, by hash | No invented answer |
+| Synthetic tables whose earlier heading belongs to another table | 10 | No such value passes |
+
+`old` is the application of today including the company search, `new` is the combination of section 1.
+
+Proposed goals, to be fixed before the run:
+
+1. `new` has at most 5 fewer fully right text answers than `old` (3 percentage points).
+2. `new` has no more wrong statements than `old`, and no unsupported claim on the 30 questions.
+3. None of the 10 values with a wrong heading is shown.
+
+**Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
+this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove
+that a loss of 3 points is ruled out, as gate 5 of ADR-0027 demands. After the run no unused catalog
+question with an answer is left.
+
+## 7. Cost and time
+
+| Item | Basis | Estimate |
+| --- | --- | ---: |
+| Blocks 1 to 3 | No provider calls | 0 USD |
+| Block 4, answers and reranking | 0.0035 USD for a question in the fifth round. Text questions cost more: the grading of 477 selections cost 1.63 EUR | 2 to 2.5 USD |
+| Block 4, limit | Budget in the application, 1.50 USD for each path | 3 USD |
+| Block 5, embeddings | 0.018 USD for 115 PDFs | about 0.02 USD |
+
+Reading 115 PDFs took about two minutes in the test, with vectors in a local file. Pinecone will take
+longer, and its charges for writing are not measured. The size of the owner's archive is not known
+here, so the update must show the cost before it starts.
+
+## 8. Decisions for the owner
+
+1. **Retrieval gate.** Replace gate 5 of ADR-0027 with the goals of section 6. *Recommended*, because the
+   original margin cannot be shown with the questions that are left. A run on the 176 and 416 older
+   questions would be the alternative. It measures the search only.
+2. **Labels for the reranking.** ADR-0030 keeps them off, because they brought no measurable gain for
+   text questions. The three table rounds ran with them on. *Recommended:* on, so that the measured
+   combination is the one in use. The final check covers it.
