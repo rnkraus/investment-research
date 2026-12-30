@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from sqlalchemy.exc import SQLAlchemyError
 
 from investment_research.api.company_contracts import (
@@ -16,6 +16,7 @@ from investment_research.api.company_contracts import (
 from investment_research.api.contracts import ErrorCode, ErrorResponse
 from investment_research.api.dependencies import (
     CompanyServiceDependency,
+    UnusedCompanyStoreDependency,
     WorkspaceContextDependency,
 )
 from investment_research.api.errors import ApiError
@@ -24,6 +25,7 @@ from investment_research.modules.companies.contracts import (
     CompanyListQuery,
     CompanySummary,
     CreateCompanyCommand,
+    UnusedCompanies,
     UpdateCompanyDetailsCommand,
     UpdateCompanyTickerCommand,
 )
@@ -33,6 +35,7 @@ from investment_research.modules.companies.domain import (
 )
 from investment_research.modules.companies.ports import (
     CompanyCommitUncertainError,
+    CompanyInUseError,
     CompanyNameConflictError,
     InvalidCompanyCursorError,
 )
@@ -41,7 +44,7 @@ from investment_research.modules.companies.ports import (
 def require_single_query_parameters(request: Request) -> None:
     """Reject repeated scalar query fields instead of choosing an ambiguous last value."""
 
-    if (request.method in {"POST", "PATCH"} and request.query_params) or any(
+    if (request.method in {"POST", "PATCH", "DELETE"} and request.query_params) or any(
         len(request.query_params.getlist(key)) != 1 for key in request.query_params
     ):
         raise ApiError(
@@ -90,7 +93,7 @@ def create_company(
 
 @router.patch(
     "/{company_id}/ticker",
-    responses={code: {"model": ErrorResponse} for code in (404, 413, 422, 500)},
+    responses={code: {"model": ErrorResponse} for code in (404, 409, 413, 422, 500)},
 )
 def update_company_ticker(
     company_id: UUID,
@@ -115,7 +118,7 @@ def update_company_details(
     service: CompanyServiceDependency,
     context: WorkspaceContextDependency,
 ) -> CompanySummary:
-    """Update the supplied display fields of a company in the active workspace."""
+    """Update the supplied names and symbols of a company in the active workspace."""
 
     try:
         return service.update_details(context, company_id, payload)
@@ -165,3 +168,43 @@ def list_companies(
         items=page.items,
         next_cursor=None if page.next_cursor is None else encode_company_cursor(page.next_cursor),
     )
+
+
+@router.get("/unused", responses={code: {"model": ErrorResponse} for code in (422, 500)})
+def list_unused_companies(
+    store: UnusedCompanyStoreDependency, context: WorkspaceContextDependency
+) -> UnusedCompanies:
+    """List companies that no document uses."""
+
+    try:
+        return store.list_unused(context)
+    except SQLAlchemyError, CompanyNameIntegrityError:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="company list could not be read"
+        ) from None
+
+
+@router.delete(
+    "/{company_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    responses={code: {"model": ErrorResponse} for code in (404, 409, 422, 500)},
+)
+def delete_unused_company(
+    company_id: UUID, store: UnusedCompanyStoreDependency, context: WorkspaceContextDependency
+) -> Response:
+    """Delete one company. A company with documents is refused."""
+
+    try:
+        deleted = store.delete(context, company_id)
+    except CompanyInUseError:
+        raise ApiError(
+            status_code=409, code=ErrorCode.CONFLICT, message="company has documents"
+        ) from None
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="company could not be deleted"
+        ) from None
+    if not deleted:
+        raise ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="company is unavailable")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

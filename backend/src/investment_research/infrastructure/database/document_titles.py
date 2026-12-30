@@ -1,9 +1,14 @@
 """Shared archive presentation for immutable document versions."""
 
-from sqlalchemy import ColumnElement, String, case, func, literal, select
+from sqlalchemy import ColumnElement, ScalarSelect, String, case, func, literal, select
+from sqlalchemy.orm import aliased
 
 from investment_research.modules.companies.persistence import CompanyRow
-from investment_research.modules.documents.persistence import DocumentCompanyRow, DocumentVersionRow
+from investment_research.modules.documents.persistence import (
+    DocumentCompanyRow,
+    DocumentRow,
+    DocumentVersionRow,
+)
 from investment_research.modules.sec.persistence import (
     SecCompanyGroupRow,
     SecDocumentSourceRow,
@@ -19,7 +24,24 @@ _REPORTS = {
 }
 
 
+def _owner_name() -> ScalarSelect[str | None]:
+    """Read the name the owner gave the document, in any query that selects a version."""
+    version, document = DocumentVersionRow, aliased(DocumentRow)
+    return (
+        select(document.display_name)
+        .where(document.workspace_id == version.workspace_id, document.id == version.document_id)
+        .correlate(version)
+        .scalar_subquery()
+    )
+
+
 def display_title() -> ColumnElement[str]:
+    """Show the owner's name for a document, or its original title without one."""
+    title: ColumnElement[str] = func.coalesce(_owner_name(), original_title(), type_=String())
+    return title.label("title")
+
+
+def original_title() -> ColumnElement[str]:
     """Name only verified, linked filings. Preserve captured titles for ambiguous sources."""
     version = DocumentVersionRow
     source = SecDocumentSourceRow
@@ -69,7 +91,7 @@ def display_title() -> ColumnElement[str]:
         .correlate(version)
         .scalar_subquery()
     )
-    return func.coalesce(named, version.title).label("title")
+    return func.coalesce(named, version.title).label("original_title")
 
 
 def sec_sidebar_title() -> ColumnElement[str]:
@@ -100,6 +122,8 @@ def sec_sidebar_title() -> ColumnElement[str]:
             source.document_id == version.document_id,
             source.document_version_id == version.id,
         )
+        # A document with an own name is listed under that name.
+        .where(_owner_name().is_(None))
         .having(func.min(title) == func.max(title))
         .correlate(version)
         .scalar_subquery()

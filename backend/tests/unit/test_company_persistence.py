@@ -39,6 +39,7 @@ def make_company() -> Company:
 
 def test_company_repository_stages_without_committing_or_flushing() -> None:
     session = create_autospec(Session, instance=True)
+    session.scalar.return_value = False  # No other company uses the name.
     repository: CompanyRepository = SqlAlchemyCompanyRepository(session)
     company = make_company()
 

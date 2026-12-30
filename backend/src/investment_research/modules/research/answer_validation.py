@@ -612,7 +612,7 @@ class GenerateValidatedAnswerService:
                         source_locator_kind=source.source_locator_kind,
                         page_number=source.page_number,
                         text=source.text,
-                        document_title=canonical.document_title,
+                        document_title=canonical.shown_title or canonical.document_title,
                         published_at=canonical.version_published_at,
                         origin=canonical.origin,
                         scope=(

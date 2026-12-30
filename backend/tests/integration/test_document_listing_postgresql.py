@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from investment_research.api.dependencies import get_workspace_context
@@ -128,6 +128,63 @@ def make_service(engine: Engine) -> ListDocumentsService:
     return ListDocumentsService(
         catalog=PostgresDocumentCatalogReader(create_session_factory(engine))
     )
+
+
+def test_document_name_is_scoped_and_never_changes_the_captured_title(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    factory = create_session_factory(integration_database_engine)
+    with transactional_session(factory) as session:
+        owner = add_workspace(session)
+        foreign = add_workspace(session)
+        document = add_document(session, owner, media_type=OriginalMediaType.PLAIN_TEXT)
+        foreign_document = add_document(session, foreign)
+        pending = add_document(session, owner)
+        session.flush()
+        session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == pending.id)
+            .values(lifecycle_state=DocumentLifecycleState.PURGE_PENDING)
+        )
+
+    def captured() -> str | None:
+        with factory() as session:
+            return session.scalar(
+                select(DocumentVersionRow.title).where(
+                    DocumentVersionRow.document_id == document.id
+                )
+            )
+
+    original = captured()
+    application = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    application.dependency_overrides[get_workspace_context] = lambda: owner
+    with TestClient(application) as client:
+
+        def shown() -> str:
+            (entry,) = client.get("/api/v1/documents").json()["items"]
+            return str(entry["title"])
+
+        path = f"/api/v1/documents/{document.id}/title"
+        for unavailable_id in (foreign_document.id, pending.id, uuid4()):
+            response = client.put(
+                f"/api/v1/documents/{unavailable_id}/title", json={"title": "Own name"}
+            )
+            assert response.status_code == 404
+        for invalid in ({}, {"title": " "}, {"title": "x" * 301}, {"title": "a\nb"}):
+            assert client.put(path, json=invalid).status_code == 422
+        response = client.put(path, json={"title": " Quarter notes "})
+        assert response.json() == {"document_id": str(document.id), "title": "Quarter notes"}
+        assert shown() == "Quarter notes"
+        for term in ("quarter notes", original):
+            hits = client.post("/api/v1/archive-search", json={"query": term})
+            assert [hit["title"] for hit in hits.json()["documents"]] == ["Quarter notes"]
+        assert captured() == original
+        assert client.put(path, json={"title": None}).json()["title"] == original
+        assert shown() == original
 
 
 def test_document_category_edit_and_list_filter_are_workspace_scoped(

@@ -46,9 +46,9 @@ def sqlalchemy_company_write_unit_of_work(
             yield SqlAlchemyCompanyRepositories(companies=SqlAlchemyCompanyRepository(session))
             body_completed = True
     except IntegrityError as error:
-        if (
-            isinstance(error.orig, UniqueViolation)
-            and error.orig.diag.constraint_name == "uq_companies_workspace_id_normalized_name"
+        if isinstance(error.orig, UniqueViolation) and error.orig.diag.constraint_name in (
+            "uq_companies_workspace_id_normalized_name",
+            "pk_company_aliases",
         ):
             raise CompanyNameConflictError("company name already exists") from None
         raise

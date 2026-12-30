@@ -17,6 +17,8 @@ from investment_research.api.contracts import (
     DocumentCategoryInput,
     DocumentCategoryResult,
     DocumentMetadataInput,
+    DocumentNameInput,
+    DocumentNameResult,
     ErrorCode,
     ErrorResponse,
     LanguageCode,
@@ -27,6 +29,7 @@ from investment_research.api.dependencies import (
     CaptureDocumentServiceDependency,
     ContainerDependency,
     DocumentCategoryWriterDependency,
+    DocumentNameWriterDependency,
     ListDocumentsServiceDependency,
     OpenOriginalServiceDependency,
     SourceAttributionWriterDependency,
@@ -234,6 +237,31 @@ def find_source_attributions(
         ) from None
     response.headers["cache-control"] = "private, no-store"
     return page
+
+
+@router.put(
+    "/{document_id}/title",
+    responses={code: {"model": ErrorResponse} for code in (404, 413, 422, 500)},
+)
+def rename_document(
+    document_id: UUID,
+    payload: DocumentNameInput,
+    writer: DocumentNameWriterDependency,
+    context: WorkspaceContextDependency,
+) -> DocumentNameResult:
+    """Change the shown name of one active document. The captured original stays unchanged."""
+
+    try:
+        title = writer.rename(context, document_id, payload.title)
+    except SQLAlchemyError:
+        raise ApiError(
+            status_code=500,
+            code=ErrorCode.INTERNAL_ERROR,
+            message="document name could not be saved",
+        ) from None
+    if title is None:
+        raise ApiError(status_code=404, code=ErrorCode.NOT_FOUND, message="document is unavailable")
+    return DocumentNameResult(document_id=document_id, title=title)
 
 
 @router.put(

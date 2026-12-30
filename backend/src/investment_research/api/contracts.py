@@ -189,6 +189,19 @@ class DocumentCategoryResult(DocumentCategoryInput):
     document_id: UUID
 
 
+class DocumentNameInput(StrictContract):
+    """An own name for a document. Null restores the original title."""
+
+    title: Annotated[TrimmedTitle, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]+$")] | None
+
+
+class DocumentNameResult(StrictContract):
+    """The title that the archive now shows for the document."""
+
+    document_id: UUID
+    title: TrimmedTitle
+
+
 class DocumentCatalogEntry(DocumentListEntry):
     """Current metadata with a safe status snapshot and authorized original route."""
 

@@ -11,6 +11,7 @@ EXPECTED_TABLE_NAMES = {
     "pdf_batch_members",
     "chunks",
     "companies",
+    "company_aliases",
     "conversation_turns",
     "conversations",
     "document_companies",

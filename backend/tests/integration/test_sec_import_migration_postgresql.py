@@ -108,6 +108,7 @@ def test_upgrade_preserves_archive_and_empty_rollback(
         "image_text_runs",
         "image_text_pages",
         "image_evidence",
+        "company_aliases",
     }
     command.downgrade(config, PREVIOUS)
     assert set(inspect(engine).get_table_names()) == before

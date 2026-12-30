@@ -17,6 +17,7 @@ from investment_research.modules.documents.contracts import (
 from investment_research.modules.documents.domain import (
     Document,
     DocumentCategory,
+    DocumentTitle,
     DocumentVersion,
     OriginalArtifact,
     Sha256Hex,
@@ -111,6 +112,18 @@ class DocumentCategoryWriter(Protocol):
         self, context: WorkspaceContext, document_id: UUID, category: DocumentCategory
     ) -> bool:
         """Return whether the scoped active document accepted the category."""
+
+
+class DocumentNameWriter(Protocol):
+    """Give one active document a display name inside its workspace."""
+
+    def rename(
+        self, context: WorkspaceContext, document_id: UUID, name: DocumentTitle | None
+    ) -> str | None:
+        """Return the title that is now shown, or none when the document is unavailable.
+
+        Without a name, the document shows its original title again.
+        """
 
 
 class DocumentRepository(Protocol):

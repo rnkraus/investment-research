@@ -6,11 +6,16 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from investment_research.modules.companies.contracts import CompanySummary, CreateCompanyCommand
+from investment_research.modules.companies.contracts import (
+    CompanySummary,
+    CreateCompanyCommand,
+    UpdateCompanyDetailsCommand,
+)
 from investment_research.modules.companies.domain import (
     COMPANY_NAME_KEY_MAX_LENGTH,
     COMPANY_NAME_MAX_LENGTH,
     Company,
+    alias_is_written,
     company_name_key,
     normalize_company_name,
 )
@@ -215,3 +220,41 @@ def test_company_validation_errors_do_not_render_submitted_name() -> None:
         CreateCompanyCommand(name=submitted)
 
     assert "untrusted-company-marker" not in str(error.value)
+
+
+def test_further_names_are_cleaned_bounded_and_listed_once() -> None:
+    command = UpdateCompanyDetailsCommand(also_known_as=("  NSGA ", "North  Star", "north star"))
+
+    assert command.also_known_as == ("NSGA", "North Star")
+    assert UpdateCompanyDetailsCommand(also_known_as=()).also_known_as == ()
+    for invalid in (None, ("N",), ("2026",), ("one two three four five six seven eight nine",)):
+        with pytest.raises(ValidationError):
+            UpdateCompanyDetailsCommand.model_validate({"also_known_as": invalid})
+    with pytest.raises(ValidationError):
+        UpdateCompanyDetailsCommand(also_known_as=tuple(f"Name {index}" for index in range(21)))
+
+
+@pytest.mark.parametrize(
+    ("alias", "phrase", "written"),
+    [
+        ("NSGA", "NSGA", True),
+        ("NSGA", "Nsga", False),
+        ("NSGA", "nsga", False),
+        ("Metric", "Metric", True),
+        ("Metric", "METRIC", True),
+        ("Metric", "metric", False),
+        ("iNorth", "iNorth", True),
+        ("iNorth", "inorth", False),
+    ],
+)
+def test_further_name_must_be_written_like_a_ticker_or_a_name(
+    alias: str, phrase: str, written: bool
+) -> None:
+    assert alias_is_written(alias, phrase) is written
+
+
+def test_summary_omits_an_empty_list_of_further_names() -> None:
+    company = Company.model_validate(company_payload())
+    assert "also_known_as" not in CompanySummary.from_company(company).model_dump()
+    named = company.model_copy(update={"also_known_as": ("NSGA",)})
+    assert CompanySummary.from_company(named).model_dump()["also_known_as"] == ("NSGA",)

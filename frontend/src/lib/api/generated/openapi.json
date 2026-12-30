@@ -812,6 +812,15 @@
         "additionalProperties": false,
         "description": "Expose company identity and display metadata without internal comparison keys.",
         "properties": {
+          "also_known_as": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 2,
+              "type": "string"
+            },
+            "title": "Also Known As",
+            "type": "array"
+          },
           "company_id": {
             "format": "uuid",
             "title": "Company Id",
@@ -2144,6 +2153,54 @@
           "title"
         ],
         "title": "DocumentMetadataInput",
+        "type": "object"
+      },
+      "DocumentNameInput": {
+        "additionalProperties": false,
+        "description": "An own name for a document. Null restores the original title.",
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "DocumentNameInput",
+        "type": "object"
+      },
+      "DocumentNameResult": {
+        "additionalProperties": false,
+        "description": "The title that the archive now shows for the document.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "title"
+        ],
+        "title": "DocumentNameResult",
         "type": "object"
       },
       "DocumentSourceAttribution": {
@@ -5774,10 +5831,44 @@
         "title": "TemporalMode",
         "type": "string"
       },
+      "UnusedCompanies": {
+        "additionalProperties": false,
+        "description": "Companies without any linked document. A long list is cut and says so.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanySummary"
+            },
+            "maxItems": 100,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "UnusedCompanies",
+        "type": "object"
+      },
       "UpdateCompanyDetailsCommand": {
         "additionalProperties": false,
-        "description": "Change supplied fields only. A null ticker clears the symbol.",
+        "description": "Change supplied fields only. A null ticker or an empty list of names clears the field.",
         "properties": {
+          "also_known_as": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 2,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Also Known As",
+            "type": "array"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -6272,9 +6363,116 @@
         ]
       }
     },
+    "/api/v1/companies/unused": {
+      "get": {
+        "description": "List companies that no document uses.",
+        "operationId": "list_unused_companies_api_v1_companies_unused_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnusedCompanies"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "List Unused Companies",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
     "/api/v1/companies/{company_id}": {
+      "delete": {
+        "description": "Delete one company. A company with documents is refused.",
+        "operationId": "delete_unused_company_api_v1_companies__company_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Delete Unused Company",
+        "tags": [
+          "companies"
+        ]
+      },
       "patch": {
-        "description": "Update the supplied display fields of a company in the active workspace.",
+        "description": "Update the supplied names and symbols of a company in the active workspace.",
         "operationId": "update_company_details_api_v1_companies__company_id__patch",
         "parameters": [
           {
@@ -6412,6 +6610,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "413": {
             "content": {
@@ -7955,6 +8163,90 @@
           }
         },
         "summary": "Replace Source Attribution",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
+    "/api/v1/documents/{document_id}/title": {
+      "put": {
+        "description": "Change the shown name of one active document. The captured original stays unchanged.",
+        "operationId": "rename_document_api_v1_documents__document_id__title_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentNameInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentNameResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Rename Document",
         "tags": [
           "documents"
         ]

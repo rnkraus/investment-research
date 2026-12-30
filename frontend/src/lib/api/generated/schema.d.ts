@@ -48,6 +48,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/companies/unused": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List Unused Companies
+         * @description List companies that no document uses.
+         */
+        readonly get: operations["list_unused_companies_api_v1_companies_unused_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/companies/{company_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -58,12 +78,16 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /**
+         * Delete Unused Company
+         * @description Delete one company. A company with documents is refused.
+         */
+        readonly delete: operations["delete_unused_company_api_v1_companies__company_id__delete"];
         readonly options?: never;
         readonly head?: never;
         /**
          * Update Company Details
-         * @description Update the supplied display fields of a company in the active workspace.
+         * @description Update the supplied names and symbols of a company in the active workspace.
          */
         readonly patch: operations["update_company_details_api_v1_companies__company_id__patch"];
         readonly trace?: never;
@@ -357,6 +381,26 @@ export interface paths {
          * @description Save corrected display metadata for an active document's current version.
          */
         readonly put: operations["replace_source_attribution_api_v1_documents__document_id__source_attribution_put"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/documents/{document_id}/title": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Rename Document
+         * @description Change the shown name of one active document. The captured original stays unchanged.
+         */
+        readonly put: operations["rename_document_api_v1_documents__document_id__title_put"];
         readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
@@ -1012,6 +1056,8 @@ export interface components {
          * @description Expose company identity and display metadata without internal comparison keys.
          */
         readonly CompanySummary: {
+            /** Also Known As */
+            readonly also_known_as?: readonly string[];
             /**
              * Company Id
              * Format: uuid
@@ -1597,6 +1643,27 @@ export interface components {
              * @default null
              */
             readonly username: string | null;
+        };
+        /**
+         * DocumentNameInput
+         * @description An own name for a document. Null restores the original title.
+         */
+        readonly DocumentNameInput: {
+            /** Title */
+            readonly title: string | null;
+        };
+        /**
+         * DocumentNameResult
+         * @description The title that the archive now shows for the document.
+         */
+        readonly DocumentNameResult: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /** Title */
+            readonly title: string;
         };
         /**
          * DocumentSourceAttribution
@@ -3058,10 +3125,22 @@ export interface components {
          */
         readonly TemporalMode: "CURRENT" | "PUBLIC_KNOWLEDGE" | "PERSONAL_ARCHIVE";
         /**
+         * UnusedCompanies
+         * @description Companies without any linked document. A long list is cut and says so.
+         */
+        readonly UnusedCompanies: {
+            /** Has More */
+            readonly has_more: boolean;
+            /** Items */
+            readonly items: readonly components["schemas"]["CompanySummary"][];
+        };
+        /**
          * UpdateCompanyDetailsCommand
-         * @description Change supplied fields only. A null ticker clears the symbol.
+         * @description Change supplied fields only. A null ticker or an empty list of names clears the field.
          */
         readonly UpdateCompanyDetailsCommand: {
+            /** Also Known As */
+            readonly also_known_as?: readonly string[];
             /** Name */
             readonly name?: string;
             /** Ticker */
@@ -3301,6 +3380,100 @@ export interface operations {
             };
         };
     };
+    readonly list_unused_companies_api_v1_companies_unused_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnusedCompanies"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly delete_unused_company_api_v1_companies__company_id__delete: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly company_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     readonly update_company_details_api_v1_companies__company_id__patch: {
         readonly parameters: {
             readonly query?: never;
@@ -3398,6 +3571,15 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -4366,6 +4548,68 @@ export interface operations {
             };
             /** @description Conflict */
             readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly rename_document_api_v1_documents__document_id__title_put: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly document_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DocumentNameInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DocumentNameResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
                 headers: {
                     readonly [name: string]: unknown;
                 };

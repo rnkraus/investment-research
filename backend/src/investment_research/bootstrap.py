@@ -42,6 +42,7 @@ from investment_research.infrastructure.database.document_companies import (
 from investment_research.infrastructure.database.document_deletion import (
     create_document_deletion_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.document_name import PostgresDocumentNameWriter
 from investment_research.infrastructure.database.document_source_attribution import (
     PostgresDocumentSourceAttributionWriter,
 )
@@ -77,6 +78,7 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_provider_operation_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.unused_companies import PostgresUnusedCompanies
 from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
@@ -160,6 +162,7 @@ from investment_research.infrastructure.sec_continuations import RedisSecContinu
 from investment_research.infrastructure.sec_download import SecOriginalDownloader
 from investment_research.infrastructure.sec_readiness import SecDeliverySignal
 from investment_research.modules.companies.application import CompanyService
+from investment_research.modules.companies.ports import UnusedCompanyStore
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.delivery.dispatch import DispatchCapturedProcessingService
 from investment_research.modules.delivery.repair import (
@@ -181,7 +184,11 @@ from investment_research.modules.documents.deletion import (
 from investment_research.modules.documents.deletion_ports import OriginalPurger
 from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.listing import ListDocumentsService
-from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
+from investment_research.modules.documents.ports import (
+    DocumentCategoryWriter,
+    DocumentNameWriter,
+    ObjectStorage,
+)
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.evidence.page_view import (
@@ -406,6 +413,8 @@ class ApiContainer:
     capture_document_service: CaptureDocumentService
     open_original_service: OpenOriginalService
     document_category_writer: DocumentCategoryWriter
+    document_name_writer: DocumentNameWriter
+    unused_company_store: UnusedCompanyStore
     source_attribution_writer: DocumentSourceAttributionWriter
     list_documents_service: ListDocumentsService
     search_archive_service: SearchArchiveService
@@ -958,6 +967,8 @@ def _assemble_api_container(
         ),
         source_attribution_writer=PostgresDocumentSourceAttributionWriter(database.session_factory),
         document_category_writer=PostgresDocumentCategoryWriter(database.session_factory),
+        document_name_writer=PostgresDocumentNameWriter(database.session_factory),
+        unused_company_store=PostgresUnusedCompanies(database.session_factory),
         list_documents_service=ListDocumentsService(
             catalog=PostgresDocumentCatalogReader(
                 database.session_factory,

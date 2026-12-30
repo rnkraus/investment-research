@@ -10,6 +10,7 @@ from sqlalchemy import (
     CheckConstraint,
     ColumnElement,
     DateTime,
+    FetchedValue,
     ForeignKeyConstraint,
     Index,
     Integer,
@@ -51,6 +52,9 @@ class DocumentRow(Base):
     """Persisted logical archive item and current-version pointer."""
 
     __tablename__ = "documents"
+    # Migration tests fill older schemas through this mapping. Without a display name, an insert
+    # or read must not name the column of revision 0048.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     __table_args__ = (
         UniqueConstraint("workspace_id", "id"),
         ForeignKeyConstraint(["workspace_id"], ["workspaces.id"], ondelete="RESTRICT"),
@@ -74,6 +78,10 @@ class DocumentRow(Base):
         CheckConstraint(
             "lifecycle_state IN ('ACTIVE', 'PURGE_PENDING')", name="document_lifecycle_state"
         ),
+        CheckConstraint(
+            "char_length(display_name) > 0 AND display_name = btrim(display_name)",
+            name="valid_display_name",
+        ),
     )
 
     id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True, default=uuid4)
@@ -92,6 +100,10 @@ class DocumentRow(Base):
         nullable=False,
     )
     current_version_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    # Shown instead of the captured title, which stays the reference for models and rules.
+    display_name: Mapped[str | None] = mapped_column(
+        String(300), deferred=True, server_default=FetchedValue()
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,

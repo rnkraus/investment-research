@@ -327,6 +327,8 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     chunk_text: str = Field(min_length=1, max_length=100_000)
     html_binding: BoundCandidate | None = Field(default=None, exclude=True, repr=False)
     image_row: ImageRowSource | None = Field(default=None, exclude=True, repr=False)
+    # The owner's own name for the document. Models and rules use the original title instead.
+    shown_title: DocumentTitle | None = Field(default=None, exclude=True, repr=False)
     chunk_set_is_active: bool
     chunk_set_lexical_config_version: ConfigurationVersion
     processing_state: ProcessingState

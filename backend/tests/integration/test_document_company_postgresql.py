@@ -8,18 +8,34 @@ from sqlalchemy import Engine, select, text, update
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from investment_research.infrastructure.database.company_unit_of_work import (
+    create_company_read_unit_of_work_factory,
+    create_company_write_unit_of_work_factory,
+)
 from investment_research.infrastructure.database.document_deletion import (
     PostgresDocumentDeletionRepository,
 )
+from investment_research.infrastructure.database.unused_companies import PostgresUnusedCompanies
 from investment_research.infrastructure.search.company_priority import PostgresCompanyPriorityReader
+from investment_research.modules.companies.application import (
+    CompanyService,
+    CompanyUnavailableError,
+)
+from investment_research.modules.companies.contracts import (
+    CompanyListQuery,
+    CreateCompanyCommand,
+    UpdateCompanyDetailsCommand,
+)
 from investment_research.modules.companies.persistence import (
     CompanyRow,
     SqlAlchemyCompanyRepository,
 )
+from investment_research.modules.companies.ports import CompanyInUseError, CompanyNameConflictError
 from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
 from investment_research.modules.documents.persistence import DocumentCompanyRow
 from investment_research.modules.research.company_search import MAX_COMPANIES
 from investment_research.modules.research.follow_up import KNOWN_COMPANY_LIMIT
+from investment_research.modules.sec.persistence import SecCompanyGroupRow
 from tests.integration.factories import ResearchSource
 from tests.integration.test_company_postgresql import make_company
 from tests.integration.test_document_deletion_postgresql import PURGE_TIME, persist_unclaimed_source
@@ -161,6 +177,137 @@ def test_company_search_accepts_unambiguous_short_names(
         session.add_all(CompanyRow.from_domain(make_company(owner.context, name)) for name in names)
     assert len(found(" and ".join(names[:-1]))) == MAX_COMPANIES
     assert found(" and ".join(names)) == set()
+
+
+def test_further_names_find_the_company_and_belong_to_one_only(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine)
+    foreign = persist_unclaimed_source(engine)
+    halden, corvane = (
+        CompanyRow.from_domain(make_company(owner.context, name))
+        for name in ("Halden Freight, Inc.", "Corvane")
+    )
+    corvane.ticker = "CRVN"
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        session.add_all([halden, corvane])
+        session.flush()
+        # Both companies are in use, so neither gives up a name.
+        session.add_all([make_link(owner, halden), make_link(owner, corvane)])
+    factory = sessionmaker(engine)
+    service = CompanyService(
+        write_unit_of_work_factory=create_company_write_unit_of_work_factory(factory),
+        read_unit_of_work_factory=create_company_read_unit_of_work_factory(factory),
+    )
+    names = UpdateCompanyDetailsCommand(also_known_as=("HFRT", "Quillmap"))
+    assert service.update_details(owner.context, halden.id, names).also_known_as == (
+        "HFRT",
+        "Quillmap",
+    )
+    # Changing another field keeps the names.
+    renamed = UpdateCompanyDetailsCommand(name="Halden Freight Group")
+    assert service.update_details(owner.context, halden.id, renamed).also_known_as == (
+        "HFRT",
+        "Quillmap",
+    )
+    listed = service.list_companies(owner.context, CompanyListQuery(q="quill"))
+    assert [item.company_id for item in listed.items] == [halden.id]
+
+    reader = PostgresCompanyPriorityReader(factory)
+
+    def found(question: str) -> set[UUID]:
+        return set(reader.companies_to_search(owner.context, question))
+
+    assert found("How did HFRT and CRVN grow?") == {halden.id, corvane.id}
+    assert found("What are Quillmap\u2019s sales?") == {halden.id}
+    assert found("open the quillmap of hfrt") == set()
+    assert reader.companies_to_search(foreign.context, "How did HFRT grow?") == ()
+    documents = {owner.document.id}
+    assert reader.resolve(owner.context, "Quillmap sales?", documents).document_ids == documents
+
+    for company, command in (
+        (corvane, {"also_known_as": ["hfrt"]}),
+        (corvane, {"also_known_as": ["Halden Freight Group"]}),
+        (corvane, {"name": "QUILLMAP"}),
+        (corvane, {"ticker": "HFRT"}),
+        (halden, {"also_known_as": ["Crvn"]}),
+    ):
+        with pytest.raises(CompanyNameConflictError):
+            service.update_details(
+                owner.context, company.id, UpdateCompanyDetailsCommand.model_validate(command)
+            )
+    with pytest.raises(CompanyNameConflictError):
+        service.create(owner.context, CreateCompanyCommand(name="Quillmap"))
+    with pytest.raises(CompanyUnavailableError):
+        service.update_details(foreign.context, halden.id, names)
+
+    swapped = UpdateCompanyDetailsCommand(also_known_as=("Quillmap", "HFRT"))
+    assert service.update_details(owner.context, halden.id, swapped).also_known_as == (
+        "Quillmap",
+        "HFRT",
+    )
+    cleared = UpdateCompanyDetailsCommand(also_known_as=())
+    assert service.update_details(owner.context, halden.id, cleared).also_known_as == ()
+    assert found("How did HFRT grow?") == set()
+
+
+def test_only_unused_companies_are_listed_and_deleted(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    owner = persist_unclaimed_source(engine)
+    foreign = persist_unclaimed_source(engine)
+    halden, leftover, reviewed = (
+        CompanyRow.from_domain(make_company(owner.context, name))
+        for name in ("Halden Freight", "HFRT", "Osric")
+    )
+    hidden = CompanyRow.from_domain(make_company(foreign.context, "HFRT"))
+    with Session(engine, expire_on_commit=False) as session, session.begin():
+        session.add_all([halden, leftover, reviewed, hidden])
+        session.flush()
+        session.add_all(
+            [
+                make_link(owner, halden),
+                SecCompanyGroupRow(
+                    workspace_id=owner.context.workspace_id,
+                    cik="0000000042",
+                    company_id=reviewed.id,
+                    reviewed_by=owner.context.user_id,
+                    reviewed_at=halden.created_at,
+                ),
+            ]
+        )
+    factory = sessionmaker(engine)
+    store = PostgresUnusedCompanies(factory)
+    service = CompanyService(
+        write_unit_of_work_factory=create_company_write_unit_of_work_factory(factory),
+        read_unit_of_work_factory=create_company_read_unit_of_work_factory(factory),
+    )
+
+    def unused() -> list[UUID]:
+        return [company.company_id for company in store.list_unused(owner.context).items]
+
+    assert unused() == [leftover.id, reviewed.id]
+    names = UpdateCompanyDetailsCommand(also_known_as=("HFRT",))
+    with pytest.raises(CompanyNameConflictError):
+        service.update_details(owner.context, halden.id, names)
+
+    with pytest.raises(CompanyInUseError):
+        store.delete(owner.context, halden.id)
+    assert not store.delete(owner.context, hidden.id)
+    assert store.delete(owner.context, leftover.id)
+    assert not store.delete(owner.context, leftover.id)
+    assert store.delete(owner.context, reviewed.id)
+    assert unused() == []
+    assert [item.company_id for item in store.list_unused(foreign.context).items] == [hidden.id]
+
+    # The freed name is available, and a company with further names can be deleted too.
+    assert service.update_details(owner.context, halden.id, names).also_known_as == ("HFRT",)
+    service.update_details(
+        foreign.context, hidden.id, UpdateCompanyDetailsCommand(also_known_as=("Quillmap",))
+    )
+    assert store.delete(foreign.context, hidden.id)
 
 
 def test_document_company_writes_and_permanent_deletion_serialize(

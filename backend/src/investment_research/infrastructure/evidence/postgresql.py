@@ -7,7 +7,10 @@ from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
-from investment_research.infrastructure.database.document_titles import display_title
+from investment_research.infrastructure.database.document_titles import (
+    display_title,
+    original_title,
+)
 from investment_research.infrastructure.evidence.sec_members import selected_members
 from investment_research.modules.documents.domain import (
     PAGE_LOCATORS,
@@ -451,6 +454,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 ProcessingRunRow,
                 StructureBlockRow,
                 DocumentVersionRow,
+                original_title(),
                 display_title(),
                 DocumentRow,
                 document_source_attribution_columns()[0],
@@ -544,6 +548,7 @@ class PostgresCanonicalEvidenceSourceReader:
             structure_block,
             document_version,
             title,
+            shown_title,
             document,
             author_name,
         ) = row
@@ -649,6 +654,7 @@ class PostgresCanonicalEvidenceSourceReader:
             document_current_version_id=document.current_version_id,
             document_version_id=document_version.id,
             document_title=title,
+            shown_title=shown_title,
             document_category=document.document_type,
             text_source_author=(
                 author_name

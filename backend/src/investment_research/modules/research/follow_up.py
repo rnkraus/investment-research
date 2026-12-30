@@ -27,7 +27,7 @@ from enum import StrEnum
 from types import MappingProxyType
 from uuid import UUID
 
-from investment_research.modules.companies.domain import COMPANY_NAME_MAX_LENGTH
+from investment_research.modules.companies.domain import COMPANY_NAME_MAX_LENGTH, alias_is_written
 from investment_research.modules.documents.domain import SourceAttributionKind
 from investment_research.modules.research.conversation_history import (
     ConversationTurnOutcome,
@@ -210,6 +210,7 @@ class KnownCompany:
     company_id: UUID
     name: str
     ticker: str | None = None
+    also_known_as: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if not self.name.strip() or len(self.name) > COMPANY_NAME_MAX_LENGTH:
@@ -500,6 +501,13 @@ def _mentions(text: str, companies: tuple[KnownCompany, ...]) -> tuple[tuple[_Me
         for pattern in patterns:
             found.extend(
                 _Mention(company, match.start(), match.end()) for match in pattern.finditer(text)
+            )
+        for alias in map(_plain, company.also_known_as):
+            words = r"\s+".join(re.escape(part) for part in alias.split())
+            found.extend(
+                _Mention(company, match.start(), match.end())
+                for match in re.finditer(rf"(?<!\w){words}(?!\w)", text, re.IGNORECASE)
+                if alias_is_written(alias, " ".join(match[0].split()))
             )
     chosen: list[_Mention] = []
     ambiguous = False

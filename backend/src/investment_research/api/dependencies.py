@@ -6,6 +6,7 @@ from fastapi import Depends, Request
 
 from investment_research.bootstrap import ApiContainer, SecApiServices
 from investment_research.modules.companies.application import CompanyService
+from investment_research.modules.companies.ports import UnusedCompanyStore
 from investment_research.modules.documents.application import (
     CaptureDocumentService,
     OpenOriginalService,
@@ -16,7 +17,7 @@ from investment_research.modules.documents.deletion import (
     SubmitDocumentDeletionService,
 )
 from investment_research.modules.documents.listing import ListDocumentsService
-from investment_research.modules.documents.ports import DocumentCategoryWriter
+from investment_research.modules.documents.ports import DocumentCategoryWriter, DocumentNameWriter
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
 from investment_research.modules.evidence.page_view import RequestPageViewService
@@ -115,6 +116,18 @@ def get_document_category_writer(container: ContainerDependency) -> DocumentCate
     return container.document_category_writer
 
 
+def get_unused_company_store(container: ContainerDependency) -> UnusedCompanyStore:
+    return container.unused_company_store
+
+
+UnusedCompanyStoreDependency = Annotated[UnusedCompanyStore, Depends(get_unused_company_store)]
+
+
+def get_document_name_writer(container: ContainerDependency) -> DocumentNameWriter:
+    return container.document_name_writer
+
+
+DocumentNameWriterDependency = Annotated[DocumentNameWriter, Depends(get_document_name_writer)]
 DocumentCategoryWriterDependency = Annotated[
     DocumentCategoryWriter, Depends(get_document_category_writer)
 ]
