@@ -50,7 +50,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0028](./0028-pdf-page-citation-view.md) | Marked PDF citations on an isolated page image | Proposed |
 | [ADR-0029](./0029-ocr-for-images-in-pdfs.md) | OCR for images in PDFs, for search first and as labeled evidence later | Proposed. Building approved. Reading, search and labeled evidence built, inactive |
 | [ADR-0030](./0030-finding-and-citing-pdf-tables.md) | Search words for PDF tables, headings on earlier pages as cited pairs, and labels for the reranking | Proposed. Built, inactive |
-| [ADR-0031](./0031-search-companies-named-in-the-question.md) | Additional search of the companies named in the question | Proposed. Built, inactive |
+| [ADR-0031](./0031-search-companies-named-in-the-question.md) | Additional search of the companies named in the question | Proposed. Off by default, on in the local application |
 
 No open SEC proposals.
 

@@ -1,8 +1,9 @@
 # ADR-0031 — Search the companies named in the question
 
-**Status:** Proposed on 2026-12-30. The owner approved building it on the same day. It is built
-and inactive. The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` turns it on for the API and is off
-by default. No request can change it. Activation needs separate approval.
+**Status:** Proposed on 2026-12-30. The owner approved building it on the same day. The
+setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` turns it on for the API and stays off by default. No
+request can change it. After the measurement with pypdf, the owner turned it on in the local
+application on 2026-12-30. The effect on answers is still open.
 
 ## Context
 
@@ -61,6 +62,14 @@ flowchart LR
   name, ticker, or a capitalized short name of at least four characters that starts the name of
   exactly one company. `Marvell` finds `Marvell Technology, Inc.` This rule applies to this search
   only. Follow-up questions keep their exact rule.
+- **Further names.** The owner can enter up to 20 further names for each company, such as `TSMC` for
+  a company registered with the ticker `TSM`. An entry in capitals matches only in capitals, like a
+  ticker. Any other entry matches as entered or capitalized. Follow-up questions and the company
+  priority in the ranking use them too, also while this search is off. A name belongs to one
+  company only and may not be the name or ticker of another. It is never evidence and does not
+  affect SEC matching, which uses the registered name and ticker. A company without documents can
+  still hold a name, so the owner can list these companies and delete them one by one. They are
+  not deleted automatically, because a company is often created shortly before its first document.
 - **Scope.** Every other filter stays in force. A company, author or focus document that the user
   chose turns the additional search off.
 - **Merging.** Take the best hit of the archive and of each company in turn, separately for
@@ -73,7 +82,7 @@ flowchart LR
 
 The setting adds 40 places. The process-local option `ApiCompositionOptions(company_search=...)`
 takes precedence, so a measurement does not depend on the setting. 0 turns the search off. The
-search needs no new import, migration or index and can be turned off again at any time.
+search needs no new import or index and can be turned off again at any time.
 
 ## Consequences
 
@@ -82,11 +91,10 @@ search needs no new import, migration or index and can be turned off again at an
   which raises the cost and uses more of the monthly quota.
 - A vector query accepts 100 document versions. For a company with more, it covers the newest 100.
   The keyword search has no such limit.
-- Other names are not recognized: products (`Azure`), people, and names that differ from the
-  registered one (`Google` for Alphabet). These questions are searched as before.
-  Later idea of the owner, not scheduled: further names for each company, such as `Google` and
-  `Gemini` for Alphabet or `Starlink` for SpaceX. Luna could propose them on request, and the
-  owner would confirm each one.
+- Other names, such as products (`Azure`), are only recognized after the owner enters them as
+  further names. People are not recognized. These questions are searched as before.
+  Later idea of the owner, not scheduled: Luna proposes further names on request, and the owner
+  confirms each one.
 
 ## Verification
 

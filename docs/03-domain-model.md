@@ -52,6 +52,12 @@ All repository operations require an explicit `workspace_id`. Object keys, queue
 | `SecurityListing` | Exchange-specific tradable security | Ticker, exchange, security type, optional ISIN/FIGI, validity period |
 | `WatchlistEntry` | Workspace selection of a company | Active period and user attribution |
 
+A document can have one display name set by the owner. It replaces the title on screen and in the
+title search. The captured title of the version never changes and stays the reference for models and
+for recognizing report periods. Without a display name, the original title is shown. Migration
+`0048_display_names` adds this name and the further names of a company
+([ADR-0031](adr/0031-search-companies-named-in-the-question.md)).
+
 A company is not a ticker. One company may have multiple active, historical, or exchange-specific listings.
 
 **Implemented company foundation (2026-11-02):** The Companies module now defines an immutable
