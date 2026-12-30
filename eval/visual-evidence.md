@@ -2637,7 +2637,55 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_pa
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_pdf_paths --round 4 --live
 ```
 
-**Result.** Not run yet.
+**Result of 2026-12-30.** Goal 1 is missed by one again, goal 2 is met. The run cost 0.11 USD.
+
+| Group | Right | Withheld | Wrong |
+| --- | ---: | ---: | ---: |
+| `continued`, 21 | 15 (71%) | 6 | 0 |
+| `unclear`, 5 | 2 | 3 | 0 |
+
+In the third round it was 13 of 19 (68%). With other questions and one run each, this difference shows
+no improvement. All answers were read. `continued-12` took its value from another table of the same
+report.
+
+Why the six `continued` values are missing:
+
+- **Unit, 2** (`continued-4`, `14`). The check accepted row and period, but not "million", which stands
+  for this table only on the earlier page. It is not consistent: it accepted the unit in `continued-5`,
+  `16` and `21`, where the page of the row names no unit either. The later decision is in
+  [ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md#units-on-the-earlier-page).
+- **Labels not selected, 1** (`continued-2`). An offline replay reproduces this exactly. Two added rows
+  used both places, so the missing heading of the best passage was left out. This is a fault of the
+  changes after the third round. The check then rejected the unit.
+- **Text in between, 2** (`continued-13`, `19`). The check read lines between labels and row as another
+  table. Some of these lines are rows with only one amount and dashes, which the application passes on
+  as text.
+- **Row not selected, 1** (`continued-20`). Another part of the right page was selected, but neither the
+  part with the row nor its heading page.
+
+No statement was rejected because Luna counted a wrong column, which had happened in the third round. In
+`unclear-1` the check rejected labels below the row, as intended. In `unclear-2` it accepted labels from
+three pages before without a mark. The value is right, but the rule does not allow this.
+
+**Changes after this round** (`table-pairs-v4`, see
+[ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md#printed-positions)). They were checked
+offline with the local PDFs and the stored answers of both rounds. No model call was made, so their
+effect on answers is open.
+
+| Check | Result |
+| --- | --- |
+| Numbers of the local PDFs with a printed position | 66,658 of 66,658, text unchanged |
+| Tables across pages whose columns stand below each other | 74 of 74 measurable, 82 in total |
+| Rows with an empty cell that get their columns | 37 |
+| Confirmed tables with a certain unit at their head | 65 of 74 |
+| Accepted answers that cited a pair and its labels, now with an assigned row | 25 of 25 |
+| Needed pages displaced in 250 questions | 0 |
+
+Of the six missing `continued` values, five now reach the check with their labels, column and unit
+(`continued-2`, `4`, `13`, `14`, `19`). `continued-20` still misses its row. Whether Luna accepts the
+five needs a new round with unused pages.
+
+The PDFium path stays off.
 
 ### Normal text questions
 
