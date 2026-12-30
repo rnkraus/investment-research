@@ -179,7 +179,7 @@ retains these filters for follow-ups and evidence checks.
 | `ProcessingRun` | One versioned intent to process a document version | Configuration versions, state, attempt count, current execution lease, timestamps, error summary |
 | `PdfBatchMember` | One confirmed PDF replacement at a stable position in a workspace request | Request ID, position, selection digest, document version and processing run. Progress comes from the run. Purge cascades from that run. |
 | `ProcessingStage` | Independently retryable step within a run | Stage type, attempt, state, input/output references |
-| `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional printed position of every number (`value_edges`, only from PDFium, never evidence) |
+| `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional printed positions of every number (`value_edges`) and of words beside the left side (`word_spans`), only from PDFium, never evidence |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |
 | `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal, optional [added search words](adr/0030-finding-and-citing-pdf-tables.md) that are never source text or evidence |
 | `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |

@@ -2,9 +2,9 @@
 
 **Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
 implemented. The paid check of block 4 ran on the same day and **missed one of three goals**: 6 of 10
-amounts under a wrong earlier heading were shown. A fix is built but not measured with a model. The
-application stays with pypdf. A new check of this goal, the switch and the reprocessing need their own
-approval.
+amounts under a wrong earlier heading were shown. After a first fix it was still 5 of 24. The application
+stays with pypdf. A fixed rule is built but not measured with a model. A new check of this goal, the
+switch and the reprocessing need their own approval.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -60,13 +60,13 @@ own and can follow later without reading the PDFs again for this path.
 | Gate | State | Closed by |
 | --- | --- | --- |
 | ADR-0027, 1 dependency | Reviewed on 2026-12-27, versions unchanged | Look for new advisories before the switch |
-| ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v4` | Repeat it |
-| ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` adds positions and keeps the text | - |
+| ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v5` | Repeat it |
+| ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` and `layout-v5` add positions and keep the text | - |
 | ADR-0027, 5 retrieval | Goal 1 of section 6 met. The original margin is not shown | Decision 1 |
-| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | New check of the fix |
+| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | New check of the fixed rule |
 | ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
 | ADR-0030, step 1, no loss on other questions | Goal 1 of section 6 met on 2026-12-30 | - |
-| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed | New check of the fix |
+| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed, 5 of 24 after the first fix | New check of the fixed rule |
 | ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
 
 ## 5. Work blocks
@@ -171,9 +171,15 @@ does not tell the evidence check to look there. See the
 **Fix, built on 2026-12-30** (`table-pairs-v6`). The evidence check gets the lines above the row also when
 they are part of the quote, and its rule names them.
 
-**Next step, prepared but not run.** A small [paid check](../eval/visual-evidence.md#repeated-check-of-wrong-headings)
-repeats goal 3 with 14 new and the 10 known reports. It also asks for 41 values of tables that do continue,
-to see that they still pass. Its limit is 0.50 USD by the prices in the application.
+**Repeated check of 2026-12-30.** 5 of 24 amounts still passed. 35 of 41 values of tables that do continue were
+right and none was wrong. See the [result](../eval/visual-evidence.md#repeated-check-of-wrong-headings).
+
+**Fixed rule, built on 2026-12-30** (`table-pairs-v7`, parser `layout-v5`, migration `0051_word_spans`). The
+application itself refuses the earlier heading if the words above a row stand over at least two value columns.
+Offline it refuses all 20 invented tables of that kind. Of 88 real pairs one is lost, rightly. See the
+[measurement](../eval/visual-evidence.md#fixed-rule-for-other-column-names).
+
+**Next step, not approved.** Goal 3 needs another small paid check with new reports.
 
 **Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
 this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove

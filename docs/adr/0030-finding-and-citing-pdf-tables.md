@@ -175,14 +175,17 @@ flowchart LR
 
 Numbers of one column share their right edge, also on the next page. The PDFium parser therefore
 stores the right edge of every number and dash with its block, in parts of the page width
-(`structure_blocks.value_edges`, migration `0049_value_edges`, parser `layout-v4`). The text of the
-blocks does not change.
+(`structure_blocks.value_edges`, migration `0049_value_edges`). Since `layout-v5` it also stores where
+words stand that do not start on the left side (`word_spans`, migration `0051_word_spans`). The text
+of the blocks does not change.
 
 ```mermaid
 flowchart LR
     T[Text rules find<br/>labels for a row] --> P{Columns of both pages<br/>below each other?}
     P -->|no| W[No pair,<br/>value is withheld]
-    P -->|yes| A[Position decides<br/>the column of each value]
+    P -->|yes| N{Other column names<br/>above the row?}
+    N -->|yes| W
+    N -->|no| A[Position decides<br/>the column of each value]
     P -->|not known| O[Text rules only,<br/>no unit]
     A --> C[Check compares the statement<br/>with the finished row]
 ```
@@ -199,6 +202,16 @@ flowchart LR
   row. It rejects a statement if the text between the labels and the row starts another table or names
   other columns. Since `table-pairs-v6` this text includes lines above the row that stand in the quote
   itself, because the final check showed that such headings passed.
+
+- **Other column names.** Since `table-pairs-v7` the application refuses the earlier heading itself if
+  words above the row stand over at least two value columns, such as "Group" and "Parent". Rows above
+  such a line keep the heading. Titles that start on the left, words much wider than a column and
+  values such as "NM" or "12 bps" are no column names. Names on lines directly below each other count
+  together. This was added because the evidence check saw such names and still accepted 5 of 24 values.
+- The rule needs at least two columns with known positions. It does not see a new table without column
+  names. For that, the evidence check stays responsible.
+- A page with more than one group of words per eight characters stores none, so that an untrusted PDF
+  cannot fill the bounded answer of the parser.
 
 #### Units on the earlier page
 
@@ -270,8 +283,9 @@ grade although it holds the answer.
    foreign-workspace sources.
 4. An approved run with new questions includes tables whose earlier heading is wrong. No such
    answer may pass. **Failed** on 2026-12-30: 6 of 10 passed, see the
-   [final check](../../eval/visual-evidence.md#final-check-result). `table-pairs-v6` changes
-   the check. A new run is open.
+   [final check](../../eval/visual-evidence.md#final-check-result). With
+   `table-pairs-v6` it was still [5 of 24](../../eval/visual-evidence.md#repeated-check-of-wrong-headings).
+   The fixed rule of `table-pairs-v7` has not been checked with a model.
 5. A browser test opens both citations of a pair and shows the row and the heading. Done on 2026-12-30
    with a mocked API in `frontend/e2e/table-citations.spec.ts`.
 

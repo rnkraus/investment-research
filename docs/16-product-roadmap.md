@@ -398,7 +398,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   headings from earlier pages as context, an adapted evidence check and labels for the
   reranking. All four are built and inactive. The paid
   [final check](../eval/visual-evidence.md#final-check-result) showed no loss on text questions, but
-  6 of 10 amounts under a wrong earlier heading passed. A fix is built, its
+  6 of 10 amounts under a wrong earlier heading passed, and 5 of 24
+  after a first fix. A fixed rule for other column names is built, its
   paid check is open.
 - B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.

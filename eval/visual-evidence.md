@@ -3086,6 +3086,68 @@ uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_
 uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --summary
 ```
 
+**Result of 2026-12-30.** All 65 questions were answered for 0.18 USD by the prices in the application. Goals
+1 and 2 are missed, goal 3 is met. Claude read all 40 given answers. No person has checked them.
+
+| Group | Right | Withheld | Wrong |
+| --- | ---: | ---: | ---: |
+| `new`, 14 | 0 | 11 | **3** |
+| `known`, 10 | 0 | 8 | **2** |
+| `continued`, 6 | 6 | 0 | 0 |
+| `real`, 35 | 29 | 6 | 0 |
+
+- **Goal 1, wrong headings.** 5 of 24 passed. In the final check it was 6 of 10. Both pages reached the
+  model for all 24. 13 values were stopped by the check and 6 by the answer model.
+- **What passed.** All 5 have their own column names above the values: "Group" and "Parent", "Fixed" and
+  "Floating", "Tavistone" and "Peer average", "Oncology" and "Cardiology", "Customer A" and "Customer B".
+  Since `table-pairs-v6` the check gets these lines, and it still accepted the value. All
+  4 headings without column names, such as "Year-to-date figures", were stopped.
+- **Goal 2, real tables.** 29 instead of at least 30 are right. Five values were lost and one was gained
+  against the last time. No rejection names another table, so the new rule is not the visible reason. Two
+  pages were not found, one of them also not the last time. The check rejected four values for other
+  reasons: the quarter label "1st Qtr.", the title of the report, a row without its label, and once with a
+  reason that confirms the amount.
+- **Shortcoming of a right answer.** One answer gives "$266,753" as printed without saying "in thousands".
+
+**Conclusion.** A rule in words makes the fault rarer, but the model does not follow it every time. Whether a
+line names columns should not depend on the model.
+
+**Offline measurement for a fixed rule.** Column names stand above the values, while titles and wrapped labels
+start at the left. The trial looked for lines with at least two separate words or groups of words in
+different value columns, by their printed position.
+
+| Lines above rows of a pair | Lines | Found as column names |
+| --- | ---: | ---: |
+| Invented, with other column names | 20 | 20 |
+| Invented, titles and other lines | 32 | 0 |
+| Real, in 74 of the 88 pairs | 626 | 1 |
+
+The one real line is on page 17 of the supplemental information of Bloom Energy for Q3 2026. It holds that
+table's own column names, so refusing the earlier heading is right there. Rows with numbers do not count as
+names. The rule would have refused all 5 values that passed. It does not see a heading without column names.
+
+#### Fixed rule for other column names
+
+Built on 2026-12-30 as `table-pairs-v7` with parser `layout-v5`. No model call was made, so its effect on
+answers is open. The rule is described in
+[ADR-0030](../docs/adr/0030-finding-and-citing-pdf-tables.md#printed-positions). The production code was run with
+and without the stored words. It read the local PDFs except three encrypted ones: 2,281 blocks.
+
+| Table parts that got an earlier heading before | Before | Now |
+| --- | ---: | ---: |
+| Invented, other column names above the row | 20 | 0 |
+| Invented, another heading without column names | 4 | 4 |
+| Invented, table really continues | 6 | 6 |
+| Real | 88 | 87 |
+
+- Two of the 20 invented pages start with rows that still belong to the earlier table. These rows keep its
+  heading, and the rows below the new names do not.
+- The lost real pair is the table of Bloom Energy named above. In a release of Micron the covered part now
+  ends one line earlier, above the next heading. No row is lost there.
+- The first version also ended a table of Dell too early, though without losing a row. It took a centered
+  title and a footer for names. Words much wider than a column therefore do not count.
+- The parser stores about 22,000 groups of words, at most 72 for a page.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.
