@@ -1145,7 +1145,8 @@ def test_history_is_untrusted_and_separate_from_current_catalog() -> None:
 TABLE_HEADING = (
     "Statements of Operations\n\nThree Months Ended June 30,\n2031 2030\n\nGross sales 910 820"
 )
-TABLE_ROWS = "Net other items (12) 35\n\nJune 30, 2031\n\nCash 41 39"
+TABLE_COLUMNS = ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
+TABLE_ROWS = "Interest income 7\nNet other items (12) 35\n\nJune 30, 2031\n\nCash 41 39"
 
 
 def make_table_input(
@@ -1183,6 +1184,7 @@ def make_table_input(
                     label_end=label_end or TABLE_HEADING.index("Gross"),
                     rows_end=TABLE_ROWS.index("June"),
                     lines_between="Text between the pages",
+                    columns=TABLE_COLUMNS,
                 )
             }
         )
@@ -1205,11 +1207,19 @@ def test_a_continued_table_names_its_label_and_row_units() -> None:
 
     assert "continued_table" not in earlier
     table = row["continued_table"]
-    assert set(table) == {"first_label_unit", "last_label_unit", "last_row_unit"}
+    assert set(table) == {
+        "first_label_unit",
+        "last_label_unit",
+        "last_row_unit",
+        "columns",
+        "unclear_rows",
+    }
+    assert tuple(table["columns"]) == TABLE_COLUMNS
+    assert table["unclear_rows"] == ["Interest income 7"]
     first, last = (int(table[name][1:]) for name in ("first_label_unit", "last_label_unit"))
     labels = " ".join(text_by_id[f"u{number}"] for number in range(first, last + 1))
     assert labels.split() == ["Three", "Months", "Ended", "June", "30,", "2031", "2030"]
-    assert text_by_id[table["last_row_unit"]] == "Net other items (12) 35"
+    assert text_by_id[table["last_row_unit"]] == "Interest income 7\nNet other items (12) 35"
     assert "Text between the pages" not in generator._serialize_input(data)
     assert adapter._TABLE_PAIR_INSTRUCTIONS in generator._request_instructions(data)
 
@@ -1233,8 +1243,8 @@ def test_the_table_pair_switch_has_its_own_profile_versions(model: ResearchModel
     paired = adapter.citable_answer_profile(model, table_pairs=True)
 
     assert paired.generator_version == plain.generator_version
-    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v1"
-    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v1"
+    assert paired.prompt_version == f"{plain.prompt_version}-table-pairs-v2"
+    assert paired.generation_config_version == f"{plain.generation_config_version}-table-pairs-v2"
 
 
 def test_only_a_source_from_an_image_is_marked_and_explained() -> None:

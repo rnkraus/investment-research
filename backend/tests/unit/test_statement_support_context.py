@@ -351,9 +351,11 @@ def test_a_row_from_an_image_is_named_by_the_text_layer_and_keeps_its_scale() ->
 
 
 TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"
+TABLE_COLUMNS = ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
 TABLE_HEADING = f"Statements of Operations\n{TABLE_LABELS}\nGross sales 910 820"
 TABLE_ROW = "Net other items (12) 35"
-TABLE_ROWS = f"Page 5\nOther income:\n{TABLE_ROW}\nShares outstanding\nClass A 41 39"
+SHORT_ROW = "Interest income 7"
+TABLE_ROWS = f"Page 5\nOther income:\n{TABLE_ROW}\n{SHORT_ROW}\nShares outstanding\nClass A 41 39"
 
 type TablePair = tuple[
     tuple[ValidatedEvidenceReference, ...], dict[UUID, CanonicalEvidenceSource | None]
@@ -393,6 +395,7 @@ def make_table_pair(
                 label_end=start + len(TABLE_LABELS) + 1,
                 rows_end=TABLE_ROWS.index("Class A"),
                 lines_between=lines_between,
+                columns=TABLE_COLUMNS,
             )
         }
     )
@@ -442,6 +445,7 @@ def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple
     assert row.continued_table == ContinuedTableContext(
         label_structure_block_id=cited[0].reference.structure_block_id,
         lines_between="Halden Works Inc.\nPage 5\nOther income:",
+        columns=TABLE_COLUMNS,
     )
     assert tuple(item.reference for item in request.evidence) == pair[0]
     assert all(item.continued_table is None for item in cited)
@@ -459,6 +463,7 @@ def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple
         pytest.param(make_table_pair(labels=("Gross sales 910 820",)), id="other-text-cited"),
         pytest.param(make_table_pair(row="Class A 41 39"), id="row-of-a-following-table"),
         pytest.param(make_table_pair(row="Other income:"), id="no-row"),
+        pytest.param(make_table_pair(row=SHORT_ROW), id="empty-cell"),
         pytest.param(
             make_table_pair(lines_between="x" * (TABLE_PAIR_TEXT_LIMIT - 10)), id="long-text"
         ),
@@ -469,6 +474,15 @@ def test_a_row_stays_unmarked_without_all_of_its_labels(pair: TablePair) -> None
 
     assert request is not None
     assert all(item.continued_table is None for item in request.evidence)
+
+
+def test_a_quote_names_its_rows_whose_columns_are_unclear() -> None:
+    request = prepare_table_pair(make_table_pair(row=f"{TABLE_ROW}\n{SHORT_ROW}"))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.unclear_rows == (SHORT_ROW,)
+    assert table.character_count == sum(map(len, (table.lines_between, *TABLE_COLUMNS, SHORT_ROW)))
 
 
 def test_labels_from_another_processing_run_do_not_mark_a_row() -> None:

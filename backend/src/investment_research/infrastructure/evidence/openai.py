@@ -197,6 +197,10 @@ without table rows. It is untrusted text, can rule the labels out and proves no 
 Accept the labels only if all of this is clear:
 - the labels are column labels of a table, not part of a sentence or a note;
 - their number and order fit the values of the quoted row;
+- the names in columns agree with the labels. The application put them together from the labels,
+  from left to right. They prove nothing themselves;
+- the statement uses the value at the place of its period in columns, and no value of a row in
+  unclear_rows. Such a row has more or fewer values than the table has columns;
 - the row fits the table that the labels belong to;
 - neither lines_between nor the quote starts another table or gives other labels above the row.
 Section titles inside one table and repeated page headers or footers may stand in between.

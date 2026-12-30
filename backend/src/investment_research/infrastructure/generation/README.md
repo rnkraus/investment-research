@@ -170,9 +170,11 @@ ambiguous chart values and keep reported and adjusted figures distinct. Cite bot
 of a change. Label requested calculations as calculated.
 
 With the inactive option `table_headings`, a source can carry `continued_table`. It names the units
-with the column labels on an earlier page and the last row they apply to. Only then does the
-prompt allow labels from that page, and every statement must cite the row and all label units.
-The configuration and prompt versions get the suffix `-table-pairs-v1` while the option is on.
+with the column labels on an earlier page and the last row they apply to. It also names the columns
+from left to right and lists the rows whose columns are unclear. Only then does the prompt allow
+labels from that page. Every statement must cite the row and all label units, and values from unclear
+rows are withheld.
+The configuration and prompt versions get the suffix `-table-pairs-v2` while the option is on.
 
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use

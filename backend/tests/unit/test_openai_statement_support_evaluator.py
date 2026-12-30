@@ -45,6 +45,7 @@ from investment_research.modules.research.contracts import ResearchModel
 from investment_research.modules.search.contracts import M1_CONTEXT_CHARACTER_LIMIT
 from tests.unit.test_statement_support_context import (
     SPEECH,
+    TABLE_COLUMNS,
     make_document_source_and_reference,
     make_image_row,
     make_source_and_reference,
@@ -331,6 +332,8 @@ def test_table_pair_rules_are_sent_only_for_a_marked_and_fully_cited_pair(
         assert row["continued_table"] == {
             "label_structure_block_id": labels[0]["structure_block_id"],
             "lines_between": "Halden Works Inc.\nPage 5\nOther income:",
+            "columns": list(TABLE_COLUMNS),
+            "unclear_rows": [],
         }
         assert "continued_table" not in labels[0]
     else:

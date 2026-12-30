@@ -102,7 +102,12 @@ def test_catalog_keeps_the_table_pair_of_the_canonical_source() -> None:
     scope = make_scope()
     assert scope.canonical is not None
     pair = PdfTablePair(
-        heading_block_id=uuid4(), label_start=0, label_end=9, rows_end=5, lines_between=""
+        heading_block_id=uuid4(),
+        label_start=0,
+        label_end=9,
+        rows_end=5,
+        lines_between="",
+        columns=("2031",),
     )
     scope.canonical = scope.canonical.model_copy(update={"table_pair": pair})
 

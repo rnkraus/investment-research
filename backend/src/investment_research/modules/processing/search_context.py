@@ -11,20 +11,20 @@ _LINES_ABOVE = 4
 _ROW_DISTANCE = 4
 LINE_LIMIT = 160
 
-_MONTH = (
+MONTH = (
     r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|June?|July?|Aug(?:ust)?"
     r"|Sept?(?:ember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?"
 )
-_YEAR = r"(?:19|20)\d\d"
+YEAR = r"(?:19|20)\d\d"
 PERIOD = re.compile(
-    rf"\b(?:months?|weeks?|quarters?|years?)\s+end(?:ed|ing)\b|\b{_MONTH}\s+\d{{1,2}}\b"
+    rf"\b(?:months?|weeks?|quarters?|years?)\s+end(?:ed|ing)\b|\b{MONTH}\s+\d{{1,2}}\b"
     rf"|\b[1-4]?Q[1-4]?\s*(?:FY)?\s*['\u2019]?\d{{2,4}}\b|\bFY\s*['\u2019]?\d{{2,4}}\b"
-    rf"|^\W*{_YEAR}(?:\W+{_YEAR})+\W*$",
+    rf"|^\W*{YEAR}(?:\W+{YEAR})+\W*$",
     re.IGNORECASE,
 )
 _SIGNS = "$\u20ac\u00a3\u00a5\u20a9%()\u2212\u2013\u2014-"
 _AMOUNT = re.compile(rf"[{_SIGNS}]*\d[\d,.]*[%)]*")
-_PLAIN_YEAR = re.compile(_YEAR)
+_PLAIN_YEAR = re.compile(YEAR)
 _DASHES = frozenset("\u2212\u2013\u2014-")
 
 
@@ -42,7 +42,11 @@ def _take_values(words: list[str]) -> list[str]:
 def count_columns(line: str) -> int:
     """Count the values at the end of a line. A dash is an empty column, a currency sign none."""
     values = _take_values(line.split())
-    return sum(bool(each.strip(_SIGNS)) or _DASHES.issuperset(each) for each in values)
+    return sum(bool(each.strip(_SIGNS)) or _is_empty_value(each.strip("%")) for each in values)
+
+
+def _is_empty_value(word: str) -> bool:
+    return bool(word) and _DASHES.issuperset(word)
 
 
 def is_table_row(line: str) -> bool:

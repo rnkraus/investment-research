@@ -257,6 +257,10 @@ def test_reader_finds_table_labels_only_in_the_candidate_processing_run(
     assert row.table_pair.heading_block_id == blocks[0].id
     assert texts[0][row.table_pair.label_start : row.table_pair.label_end] == labels
     assert row.table_pair.rows_end == len(texts[1])
+    assert row.table_pair.columns == (
+        "Three Months Ended June 30, 2031",
+        "Three Months Ended June 30, 2030",
+    )
 
 
 @pytest.mark.parametrize("document_attribution", [False, True])

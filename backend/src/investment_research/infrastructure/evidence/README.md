@@ -129,10 +129,12 @@ thousand, million, billion and trillion. This hint comes from the claim. The che
 separately establish both values, periods, metric and units from the cited passages.
 
 With the inactive option `table_headings`, a quote can carry `continued_table`. It names the cited
-block with the column labels on an earlier page and lists the text lines in between. Only then
-does the checker get rules that allow labels from another page. It must reject the claim if the
-columns do not fit or another table starts in between. The unit rule does not change. The
-validation and accounting versions get the suffix `-table-pairs-v1` while the option is on.
+block with the column labels on an earlier page and lists the text lines in between. `columns` names
+the columns from left to right, and `unclear_rows` lists rows with more or fewer values than columns.
+Only then does the checker get rules that allow labels from another page. It must reject the claim if
+the columns do not fit, the value stands in an unclear row or another table starts in between. The
+unit rule does not change. The validation and accounting versions get the suffix `-table-pairs-v2`
+while the option is on.
 
 If a claim cites several quotes of one original block with at most 300 characters between them, the
 later quote carries `preceding_quote` with the original text in between. Only then does the checker

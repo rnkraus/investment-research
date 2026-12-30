@@ -512,6 +512,12 @@ class ContinuedTableContext(ImmutableEvidenceContract):
 
     label_structure_block_id: UUID
     lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
+    columns: tuple[str, ...] = Field(min_length=1, repr=False)
+    unclear_rows: tuple[str, ...] = Field(default=(), repr=False)
+
+    @property
+    def character_count(self) -> int:
+        return sum(map(len, (self.lines_between, *self.columns, *self.unclear_rows)))
 
 
 class PrecedingQuoteContext(ImmutableEvidenceContract):
@@ -623,7 +629,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 len(item.reference.exact_text)
                 + len(item.attribution_context.support_text)
                 + len(item.table_unit_header or "")
-                + len(item.continued_table.lines_between if item.continued_table else "")
+                + (item.continued_table.character_count if item.continued_table else 0)
                 + len(item.preceding_quote.text_between if item.preceding_quote else "")
                 + (
                     item.transcript_context.context_character_count

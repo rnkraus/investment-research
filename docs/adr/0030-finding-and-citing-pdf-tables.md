@@ -97,15 +97,43 @@ flowchart LR
   eligibility rules.
 - Use a stricter rule than step 1, because a pair can support a claim. Refuse it in these cases:
   - The usual number of columns differs.
-  - Another period stands between the heading and the row.
+  - The labels do not name exactly one period or change for every column. See
+    [Column names](#column-names).
+  - Another period stands between the heading and the row. A row label that names a date, such as
+    "issued (as of July 3, 2026", is not a heading and does not count.
   - More than 1,500 characters of other text stand between them.
   - The heading stands more than two pages before the row.
 - Add it after reranking, directly before the chunk with the row. The limits of 8 chunks and
   24,000 characters stay. A question gets at most two added headings. Each can displace only
   lower-ranked chunks that belong to no pair. If the user pinned documents, a heading uses
   free space only.
+- The labels may stand on the last lines of a page, with all their rows on the next one.
 - Mark both sources as a pair in the model input. The application computes the mark from the
   original blocks. The model cannot create it.
+
+#### Column names
+
+A PDF often splits a heading into many short lines, such as "November", "2, August 3," and
+"2025 2025". In round 2 of the path comparison, a model joined such parts to the wrong year. The
+application therefore puts months, days and years together itself, in their reading order:
+
+```mermaid
+flowchart LR
+    L[Labels on the<br/>earlier page] --> N[One name<br/>per column]
+    N --> Q{As many names<br/>as values?}
+    Q -->|no| W[No pair,<br/>value is withheld]
+    Q -->|yes| V{Row has a value<br/>for every column?}
+    V -->|no| W2[Row is listed<br/>as unclear]
+    V -->|yes| A[Value may be used<br/>with its name]
+```
+
+- "Three Months Ended" and "Year Ended" are assigned only if repeated dates show where the second
+  group starts. Any other doubt refuses the pair.
+- Both the answer model and the evidence check get the names from left to right. The names explain
+  the labels and are no evidence. The statement must still cite the original labels.
+- A row with an empty cell has fewer values than columns. The text does not say which cell is empty.
+  Both models get these rows as unclear and must withhold their values. If no row of a quote has
+  a value for every column, the application gives the quote no mark.
 
 ### Step 3: evidence check
 
@@ -142,7 +170,7 @@ grade although it holds the answer.
 
 ### Open decision: units on the earlier page
 
-Among the 82 pairs in the local PDFs, 27 name their unit, such as "in millions", only on the
+Among the 82 pairs of the first rule in the local PDFs, 27 name their unit, such as "in millions", only on the
 earlier page. The unchanged unit rule withholds or rejects amounts from these tables. Allowing
 a unit that stands in the same cited heading would close this gap, but relaxes a second evidence
 rule. The owner decides this before activation.
@@ -185,8 +213,13 @@ switch to PDFium.
 
 Wrong search words can move a chunk up or down in the ranking. They cannot support a claim.
 
-A pair can be wrong as well. In a manual review of 83 pairs, 5 joined a row with the heading of
-another table. The evidence check has to reject them. It has not yet been tested with a model.
+A pair can be wrong as well. In a manual review of 83 pairs under the first rule, 5 joined a row with
+the heading of another table. The rule with column names changed the pairs in the local PDFs from 82
+to 90. 12 are new, mostly because their labels stand at the end of a page or on many short lines. 4
+were dropped because their labels do not fit. On the pages of 19 pairs, a reader compared one
+column name each with the rendered page. All 19 agree. The pairs cover 1,158 rows with at
+least two values, and 52 rows are listed as unclear. The effect on answers is measured
+in the [third round](../../eval/visual-evidence.md#third-round).
 
 The half weight was chosen from three values on the same questions that measured it. The
 heading adds little beyond the title: 84% instead of 79% on 16 pages with continued tables.

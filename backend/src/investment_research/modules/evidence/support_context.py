@@ -24,8 +24,9 @@ from investment_research.modules.evidence.contracts import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
-    has_table_row,
+    has_clear_row,
     lines_before_quote,
+    unclear_rows,
 )
 from investment_research.modules.processing.pdf_table_units import has_table_number_rows
 
@@ -217,7 +218,8 @@ def _continued_table(
         pair is None
         or source.html_binding is not None
         or row.start_character >= pair.rows_end
-        or not has_table_row(row.exact_text)
+        # Without a value for every column nobody can tell which cell is empty.
+        or not has_clear_row(row.exact_text, len(pair.columns))
     ):
         return None
     labels = [each for each in references if each.structure_block_id == pair.heading_block_id]
@@ -243,7 +245,10 @@ def _continued_table(
     if len(lines) > TABLE_PAIR_TEXT_LIMIT:
         return None
     return ContinuedTableContext(
-        label_structure_block_id=pair.heading_block_id, lines_between=lines
+        label_structure_block_id=pair.heading_block_id,
+        lines_between=lines,
+        columns=pair.columns,
+        unclear_rows=unclear_rows(row.exact_text, len(pair.columns)),
     )
 
 

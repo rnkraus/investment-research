@@ -280,6 +280,7 @@ class PostgresCanonicalEvidenceSourceReader:
             label_end=match.label_end,
             rows_end=match.rows_end,
             lines_between=match.lines_between,
+            columns=match.columns,
         )
 
     def _image_row(

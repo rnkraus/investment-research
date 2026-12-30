@@ -19,6 +19,7 @@ from investment_research.modules.processing.pdf_table_pairs import (
     has_table_row,
     lines_before_quote,
     match_table,
+    unclear_rows,
 )
 from investment_research.modules.processing.persistence import StructureBlockRow
 
@@ -116,6 +117,74 @@ def test_a_chunk_without_continued_rows_is_refused(text: str) -> None:
     assert match_table([(4, HEADING)], 5, text) is None
 
 
+@pytest.mark.parametrize(
+    ("labels", "columns"),
+    [
+        pytest.param(
+            "Three Months Ended\nJune\n30,\n2031\nMarch\n31,\n2031",
+            ("Three Months Ended June 30, 2031", "Three Months Ended March 31, 2031"),
+            id="one-word-per-line",
+        ),
+        pytest.param("June 30, December 31,\n2031 2030", None, id="last-lines-of-the-page"),
+    ],
+)
+def test_labels_at_the_end_of_a_page_belong_to_the_rows_on_the_next_one(
+    labels: str, columns: tuple[str, ...] | None
+) -> None:
+    chunk = f"{HEADING}\nBalance Sheets\n{labels}\n7 of 9"
+    match = match_table([(4, chunk)], 5, ROWS)
+
+    assert match is not None
+    assert label_text(chunk, match).split() == labels.split()
+    assert match.columns == (columns or ("June 30, 2031", "December 31, 2030"))
+    assert match.lines_between == "7 of 9"
+
+
+def test_labels_on_many_short_lines_reach_the_first_row() -> None:
+    labels = (
+        "Three Months Ended\nSales by market\n% of total\nJune\n30,\n2031\nMarch\n31,\n2031\n"
+        "Assets\nCurrent assets:"
+    )
+    match = match_table([(4, f"Balance Sheets\n{labels}\nCash 41 39")], 5, ROWS)
+
+    assert match is not None
+    assert match.columns == (
+        "Three Months Ended June 30, 2031",
+        "Three Months Ended March 31, 2031",
+    )
+
+
+def test_a_row_label_that_names_a_date_is_no_heading() -> None:
+    label = "and outstanding 144 shares (as of March 31, 2031 issued 149 shares and"
+    chunk = f"{HEADING}\n{label}\noutstanding 144 shares) 7 6"
+    match = match_table([(4, chunk)], 5, f"{ROWS}\n{label}\nmore 1 2")
+
+    assert match is not None
+    assert label_text(chunk, match) == f"{LABELS}\n"
+    assert match.rows_end > len(ROWS) + len(label)
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        pytest.param("June 30, 2031\nGross sales 910 820", id="one-label-for-two-columns"),
+        pytest.param("2031 2030 2029\nGross sales 910 820", id="three-labels-for-two-columns"),
+        pytest.param(
+            "Sales grew in the three months ended June 30, 2031.\nGross sales 910 820", id="prose"
+        ),
+        pytest.param("June 30, 2031 and\nJune 30, 2031\nGross sales 910 820", id="same-twice"),
+    ],
+)
+def test_labels_that_do_not_name_every_column_are_refused(heading: str) -> None:
+    assert match_table([(4, heading)], 5, ROWS) is None
+
+
+def test_rows_with_an_empty_cell_have_unclear_columns() -> None:
+    text = f"Page 5\n{ROWS}\nInterest income 7\nMargin 4% \u2014%\nFees 1 2 3\nJune 30, 2031"
+
+    assert unclear_rows(text, 2) == ("Page 5", "Interest income 7", "Fees 1 2 3")
+
+
 def test_rows_below_a_following_heading_are_not_covered() -> None:
     text = f"{ROWS}\nAs of September 30, 2031\nCash 41 39"
     match = match_table([(4, HEADING)], 5, text)
@@ -161,7 +230,12 @@ def test_hostile_text_stays_fast(line: str) -> None:
 
 
 def test_a_pair_needs_an_ordered_label_range() -> None:
-    values = {"heading_block_id": UUID(int=1), "rows_end": 5, "lines_between": ""}
+    values = {
+        "heading_block_id": UUID(int=1),
+        "rows_end": 5,
+        "lines_between": "",
+        "columns": ("2031",),
+    }
 
     assert PdfTablePair.model_validate({**values, "label_start": 1, "label_end": 2})
     for start, end in ((2, 2), (3, 2), (-1, 2)):
@@ -199,6 +273,7 @@ def test_the_reader_locates_the_labels_in_the_original_blocks() -> None:
     assert pair.heading_block_id == UUID(int=11)
     assert HEADING[pair.label_start : pair.label_end] == f"{LABELS}\n"
     assert pair.lines_between == "Halden Works Inc."
+    assert pair.columns == ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
     session.execute.assert_called_once()
 
 

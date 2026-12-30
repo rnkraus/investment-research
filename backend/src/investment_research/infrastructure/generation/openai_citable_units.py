@@ -21,7 +21,7 @@ from investment_research.infrastructure.generation.openai import (
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
-from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, unclear_rows
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
     CitableSourceUnit,
@@ -80,9 +80,10 @@ if asked and label them calculated.
 _TABLE_PAIR_INSTRUCTIONS = """\
 When a source has continued_table, its rows up to last_row_unit continue a table of an earlier
 source in the same pdf. The units from first_label_unit to last_label_unit hold the column labels.
-This is the only exception to the same-page rule. Use a label only if the number and order of the
-labels fit the row. Cite the row and all of these label units in every statement that uses one.
-Otherwise withhold the value. The labels supply no unit or scale for the row.
+This is the only exception to the same-page rule. columns names the columns from left to right, so
+the first value of a row belongs to the first name. Use a value only if the names agree with the
+labels. Withhold every value of a row in unclear_rows, because its columns are not certain. Cite
+the row and all of these label units in every statement. The labels supply no unit or scale.
 """
 
 # Added only for a source that was read from an image. The profile names it whenever they are
@@ -297,6 +298,8 @@ class _ContinuedTable(NamedTuple):
     first_label_unit: str
     last_label_unit: str
     last_row_unit: str
+    columns: tuple[str, ...]
+    unclear_rows: tuple[str, ...]
 
 
 def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable]:
@@ -321,7 +324,11 @@ def _continued_tables(catalog: CitableUnitCatalog) -> dict[UUID, _ContinuedTable
         ]
         if labels and rows:
             tables[item.source.retrieval_candidate_id] = _ContinuedTable(
-                *(alias_by_id[unit.source_unit_id] for unit in (labels[0], labels[-1], rows[-1]))
+                first_label_unit=alias_by_id[labels[0].source_unit_id],
+                last_label_unit=alias_by_id[labels[-1].source_unit_id],
+                last_row_unit=alias_by_id[rows[-1].source_unit_id],
+                columns=pair.columns,
+                unclear_rows=unclear_rows(item.block.text[: pair.rows_end], len(pair.columns)),
             )
     return tables
 
