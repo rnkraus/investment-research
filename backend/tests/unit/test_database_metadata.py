@@ -1,5 +1,10 @@
 """Unit tests for the complete SQLAlchemy mapping registry."""
 
+import subprocess
+import sys
+
+import pytest
+
 from investment_research.infrastructure.database.metadata import get_model_metadata
 
 EXPECTED_TABLE_NAMES = {
@@ -59,3 +64,19 @@ def test_sec_replay_marker_is_content_free() -> None:
     assert set(table.columns.keys()) == {"workspace_id", "request_id", "purged_at"}
     assert tuple(table.primary_key.columns.keys()) == ("workspace_id", "request_id")
     assert all(not column.nullable for column in table.columns)
+
+
+@pytest.mark.parametrize(
+    "command", ["repair_outbox", "request_image_text", "sec_reprocess_preview"]
+)
+def test_maintenance_command_can_resolve_its_mappings_alone(command: str) -> None:
+    # A new process, because other tests have already registered every mapping in this one.
+    code = (
+        f"import investment_research.{command}\n"
+        "from sqlalchemy.orm import configure_mappers\n"
+        "configure_mappers()\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", code], capture_output=True, text=True, check=False, timeout=60
+    )
+    assert result.returncode == 0, result.stderr[-500:]

@@ -12,6 +12,7 @@ from sqlalchemy import (
     SmallInteger,
     String,
     UniqueConstraint,
+    and_,
     delete,
     func,
     insert,
@@ -21,7 +22,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, Session, mapped_column, relationship
+from sqlalchemy.orm import Mapped, Session, foreign, mapped_column, relationship
 from sqlalchemy.sql import ColumnElement
 
 from investment_research.infrastructure.database.base import Base
@@ -100,8 +101,16 @@ class CompanyRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Without an explicit join SQLAlchemy resolves every foreign key of this table. That fails in
+    # a process that has not loaded the workspaces, such as a maintenance command.
     aliases: Mapped[list[CompanyAliasRow]] = relationship(
-        lazy="selectin", order_by=CompanyAliasRow.position, viewonly=True
+        primaryjoin=lambda: and_(
+            CompanyRow.workspace_id == foreign(CompanyAliasRow.workspace_id),
+            CompanyRow.id == foreign(CompanyAliasRow.company_id),
+        ),
+        lazy="selectin",
+        order_by=CompanyAliasRow.position,
+        viewonly=True,
     )
 
     @classmethod
