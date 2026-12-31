@@ -795,7 +795,7 @@ export function ArchiveResearch({
                             >
                               {group.name}
                             </span>
-                            {group.ticker && group.ticker !== group.name && (
+                            {group.ticker && (
                               <span className="shrink-0 tracking-wide">
                                 {group.ticker}
                               </span>

@@ -157,6 +157,8 @@ test("a long company name is shortened while its ticker and count stay visible",
   const companies = [
     ["Corvane Interplanetary Infrastructure and Logistics Holdings", "CRVN"],
     ["Quill", "QLL"],
+    ["RIVX", "RIVX"],
+    ["STLX Limited", "STLX"],
   ].map(([name, ticker], i) => ({
     company_id: id(i + 1),
     name,
@@ -164,7 +166,10 @@ test("a long company name is shortened while its ticker and count stay visible",
     created_at: time,
   }));
   // The second group has a two-digit count, which must not move the tickers.
-  const items = Array.from({ length: 13 }, (_, i) => ({
+  const issuers = companies.flatMap((company, i) =>
+    i === 1 ? Array.from({ length: 12 }, () => company) : [company],
+  );
+  const items = issuers.map((company, i) => ({
     document_id: id(i + 10),
     document_version_id: id(i + 110),
     title: `Report ${i}`,
@@ -176,7 +181,7 @@ test("a long company name is shortened while its ticker and count stay visible",
     captured_at: time,
     processing: null,
     original_url: `/api/v1/documents/${id(i + 10)}/versions/${id(i + 110)}/original`,
-    companies: [companies[i ? 1 : 0]],
+    companies: [company],
   }));
   await page.route("**/api/**", (route) => route.abort());
   await page.route("**/api/v1/documents?*", (route) =>
@@ -188,19 +193,25 @@ test("a long company name is shortened while its ticker and count stay visible",
     .locator("fieldset details")
     .filter({ has: page.locator("ul") })
     .locator(":scope > summary");
-  await expect(rows).toHaveCount(2);
+  await expect(rows).toHaveCount(4);
   const right = [];
-  for (const [i, ticker] of ["CRVN", "QLL"].entries()) {
+  for (const [i, { ticker }] of companies.entries()) {
     const row = rows.nth(i);
-    const symbol = row.getByText(ticker, { exact: true });
+    const symbol = row.getByText(ticker, { exact: true }).last();
     await expect(symbol).toBeInViewport({ ratio: 1 });
-    await expect(row.getByText(i ? "12" : "1", { exact: true })).toBeVisible();
+    await expect(
+      row.getByText(i === 1 ? "12" : "1", { exact: true }),
+    ).toBeVisible();
     const box = (await symbol.boundingBox())!;
     const outer = (await row.boundingBox())!;
     expect(box.x + box.width).toBeLessThan(outer.x + outer.width);
     right.push(box.x + box.width);
   }
-  expect(right[0]).toBeCloseTo(right[1], 0);
+  for (const x of right) expect(x).toBeCloseTo(right[0], 0);
+  await expect(rows.nth(2).getByText("RIVX", { exact: true })).toHaveCount(2);
+  await expect(
+    rows.nth(3).getByText("STLX Limited", { exact: true }),
+  ).toBeVisible();
   const name = rows.first().getByTitle(companies[0].name + " (CRVN)");
   expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
     true,

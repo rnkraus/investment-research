@@ -528,11 +528,13 @@ flowchart LR
 `research-workspace.tsx` always mounts `ArchiveResearch`, including after a page reload with no new
 upload, and keeps `DocumentWorkflow` mounted behind the import toggle. Capture and each observed
 processing-state transition notify the workspace to refresh the catalog.
-The sidebar formats company names in title case without trailing legal suffixes.
+The sidebar uses title case for company names and preserves the recorded
+spelling of a trailing Limited or Ltd. Other legal suffixes remain hidden.
 A ticker-only name can share a group with one uniquely named issuer in the loaded
 catalog. Distinct named companies retain separate groups even if their tickers
 match. Group selection uses the underlying IDs and counts each document once.
-Groups and rows show the ticker on the right when available. Only the company name
+Groups and rows always show the ticker on the right when available, even
+when the company name is identical to the ticker. Only the company name
 is shortened when space is tight. Document rows use the optional SEC sidebar title
 (form, exhibit if distinct, filing date) or the saved title.
 The full title remains available on hover.

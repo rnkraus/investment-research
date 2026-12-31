@@ -186,9 +186,23 @@ test("company groups retain distinct issuers and show shared documents once per 
   const [plain] = groupCatalogDocuments([
     entry({ companies: [{ ...short, name: "INC Research Ltd." }] }),
   ]);
-  assert.equal(plain.label, "Inc Research");
-  assert.equal(plain.name, "Inc Research");
+  assert.equal(plain.label, "Inc Research Ltd.");
+  assert.equal(plain.name, "Inc Research Ltd.");
   assert.equal(plain.ticker, null);
+});
+
+test("company labels preserve the recorded Limited or Ltd suffix and ticker casing", () => {
+  for (const suffix of [" Limited", " Ltd", " Ltd.", ", LTD."]) {
+    const company = {
+      company_id: RUN_ID,
+      name: "QRNX" + suffix,
+      ticker: "QRNX",
+    };
+    const [group] = groupCatalogDocuments([entry({ companies: [company] })]);
+    assert.equal(group.name, company.name);
+    assert.equal(group.label, company.name + " (QRNX)");
+    assert.equal(group.ticker, "QRNX");
+  }
 });
 
 function clientWithPage(page) {

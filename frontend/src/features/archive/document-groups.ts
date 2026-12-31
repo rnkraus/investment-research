@@ -40,18 +40,22 @@ function companyLabels(catalog: readonly DocumentCatalogEntry[]) {
       : short === short.toUpperCase();
     const issuer = (alias && named.get(short.toUpperCase())) || company;
     const ticker = issuer.ticker?.toUpperCase() || null;
-    const name = companyName(issuer.name);
-    const formatted = name
-      .toLowerCase()
-      .replace(/(^|[\s-])\p{L}/gu, (part) => part.toUpperCase());
+    // Keep alias matching independent of how the legal suffix is displayed.
+    const base = companyName(issuer.name);
+    const suffix =
+      issuer.name.trim().match(/,?\s+(?:limited|ltd)\.?$/iu)?.[0] ?? "";
+    const formatted =
+      base.toUpperCase() === ticker
+        ? ticker
+        : base
+            .toLowerCase()
+            .replace(/(^|[\s-])\p{L}/gu, (part) => part.toUpperCase());
+    const name = formatted + suffix;
     const key = "company:" + issuer.company_id;
-    if (!ticker) return { key, name: formatted, label: formatted, ticker };
-    if (name.toUpperCase() === ticker)
-      return { key, name: ticker, label: ticker, ticker };
     return {
       key,
-      name: formatted,
-      label: formatted + " (" + ticker + ")",
+      name,
+      label: ticker && name !== ticker ? name + " (" + ticker + ")" : name,
       ticker,
     };
   };
