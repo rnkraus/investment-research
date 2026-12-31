@@ -23,6 +23,7 @@ from investment_research.modules.processing.domain import (
     ProcessingRun,
     StructureBlock,
 )
+from investment_research.modules.processing.pdf_reread import RereadAllowance
 
 
 class DocumentParserError(Exception):
@@ -127,8 +128,8 @@ class ProcessingRepository(Protocol):
         self,
         context: WorkspaceContext,
         processing_run_id: UUID,
-    ) -> int | None:
-        """Return the confirmed text bytes of a PDF read again, or None for any other run."""
+    ) -> RereadAllowance | None:
+        """Return the confirmed limits of a PDF read again, or None for any other run."""
 
     def add_lexical_output(
         self,

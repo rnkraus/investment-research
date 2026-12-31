@@ -45,6 +45,7 @@ from investment_research.modules.processing.pdf_batch import (
     PdfTarget,
 )
 from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade
+from investment_research.modules.processing.pdf_reread import RereadAllowance
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -267,12 +268,13 @@ def test_failure_keeps_the_old_text_and_needs_a_new_confirmation(archive: Archiv
     assert archive.active() == again
 
 
-def test_more_text_than_confirmed_stops_before_any_payment(
-    archive: Archive, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("limit", [RereadAllowance(10, 99), RereadAllowance(1_000_000, 0)])
+def test_more_than_confirmed_stops_before_any_payment(
+    archive: Archive, monkeypatch: pytest.MonkeyPatch, limit: RereadAllowance
 ) -> None:
     key = archive.queue(archive.first)
     archive.embeddings.embed.reset_mock()
-    monkeypatch.setattr(persistence, "reread_allowance", lambda _: 10)
+    monkeypatch.setattr(persistence, "reread_allowance", lambda *_: limit)
     with pytest.raises(PdfRereadLimitError):
         archive.read(key, NEW)
     with archive.sessions() as db:

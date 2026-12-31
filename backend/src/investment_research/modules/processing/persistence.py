@@ -49,7 +49,7 @@ from investment_research.modules.processing.domain import (
 )
 from investment_research.modules.processing.html_chunking import HTML_CHUNKER
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
-from investment_research.modules.processing.pdf_reread import reread_allowance
+from investment_research.modules.processing.pdf_reread import RereadAllowance, reread_allowance
 from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 
 
@@ -783,9 +783,9 @@ class SqlAlchemyProcessingRepository:
 
     def get_reread_allowance(
         self, context: WorkspaceContext, processing_run_id: UUID
-    ) -> int | None:
-        """Recompute the confirmed limit from the immutable blocks of the replaced run."""
-        r, b = ProcessingRunRow, StructureBlockRow
+    ) -> RereadAllowance | None:
+        """Recompute the confirmed limits from the immutable text of the replaced run."""
+        r, b, c = ProcessingRunRow, StructureBlockRow, ChunkRow
         replaced = self._session.scalar(
             select(r.replaces_run_id).where(
                 r.workspace_id == context.workspace_id,
@@ -801,7 +801,12 @@ class SqlAlchemyProcessingRepository:
                 b.workspace_id == context.workspace_id, b.processing_run_id == replaced
             )
         )
-        return reread_allowance(stored or 0)
+        chunks = self._session.scalar(
+            select(func.count(c.id)).where(
+                c.workspace_id == context.workspace_id, c.processing_run_id == replaced
+            )
+        )
+        return reread_allowance(stored or 0, chunks or 0)
 
     def _chunks(
         self, context: WorkspaceContext, processing_run_id: UUID, *, indexing: bool

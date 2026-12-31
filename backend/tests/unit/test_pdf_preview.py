@@ -13,6 +13,7 @@ from investment_research.modules.operations.application import (
     ProviderBudgetPolicy,
     ProviderCostPolicy,
 )
+from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.application import (
     PDF_SEARCH_CONTEXT_PROFILE,
     ProcessingRunUnavailableError,
@@ -22,6 +23,11 @@ from investment_research.modules.processing.pdf_preview import (
     PdfLayoutPreview,
     estimate_pdf_layout,
     estimate_reread,
+)
+from investment_research.modules.search.contracts import M1_EMBEDDING_BATCH_LIMIT
+from investment_research.modules.search.indexing import (
+    document_embedding_batches,
+    embedding_input_bytes,
 )
 from investment_research.settings import ApiSettings
 from tests.unit.test_chunk_layout import item
@@ -68,8 +74,8 @@ def test_quote_for_reading_again_covers_more_text_than_is_stored() -> None:
     )
     assert (result.document_version_id, result.active_run_id) == (version, run)
     assert result.action == "reread" and result.projected_chunks is None
-    assert result.embedding_bytes == 126_000 and result.batches == 4
-    assert result.single_pass_micro_usd == 2_520 + 4
+    assert result.embedding_bytes == 126_000 and result.batches == 4 + 3
+    assert result.single_pass_micro_usd == 2_520 + 7
     assert result.with_retries_micro_usd == 2 * result.single_pass_micro_usd
     assert not result.can_submit
     # The confirmation must be able to name the complete target.
@@ -83,6 +89,31 @@ def test_quote_for_reading_again_covers_more_text_than_is_stored() -> None:
     )
     for part in ("parser_version", "parser_config_version", "chunking_config_version"):
         assert getattr(PDF_SEARCH_CONTEXT_PROFILE, part) in result.preview_config
+
+
+@pytest.mark.parametrize("size", [51, 60, 250, 3_000])
+def test_quote_for_reading_again_covers_every_pass_within_its_limits(size: int) -> None:
+    prices = ProviderCostPolicy(20_000, 0)
+    result = estimate_reread(
+        version=uuid4(),
+        active_run=uuid4(),
+        profile=PDF_SEARCH_CONTEXT_PROFILE,
+        stored_bytes=100_000,
+        current_chunks=40,
+        remaining_micro_usd=9_999,
+        cost_policy=prices,
+    )
+    # Short chunks reach the limit of requests first, long ones the limit of bytes.
+    count = min(result.batches * M1_EMBEDDING_BATCH_LIMIT, result.embedding_bytes // size)
+    chunks = [item(i, i + 1, "x" * size).block for i in range(count)]
+    batches = document_embedding_batches(chunks)
+    paid = sum(
+        prices.cost_for(ProviderUsage(input_units=embedding_input_bytes(batch), output_units=0))
+        for batch in batches
+    )
+
+    assert len(batches) <= result.batches
+    assert paid <= result.single_pass_micro_usd
 
 
 def test_quote_route_is_free_scoped_and_bound_to_the_active_run() -> None:

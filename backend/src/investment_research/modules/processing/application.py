@@ -47,6 +47,7 @@ from investment_research.modules.processing.ports import (
     ProcessingRunIndexer,
     ProcessingUnitOfWorkFactory,
 )
+from investment_research.modules.search.indexing import document_embedding_batches
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
     READABLE_PARSERS,
@@ -143,7 +144,7 @@ class NoExtractableTextError(ValueError):
 
 
 class PdfRereadLimitError(ValueError):
-    """Raised when a PDF read again has more text than the confirmed cost covers."""
+    """Raised when a PDF read again needs more than the confirmed cost covers."""
 
 
 class ProcessingRunUnavailableError(Exception):
@@ -622,7 +623,10 @@ class ProcessDocumentService:
             chunk_set = output.chunk_set
             allowance = unit_of_work.processing.get_reread_allowance(context, parsing_run.id)
             if allowance is not None:
-                if text_bytes(chunk.text for chunk in output.chunks) > allowance:
+                if (
+                    text_bytes(chunk.text for chunk in output.chunks) > allowance.text_bytes
+                    or len(document_embedding_batches(output.chunks)) > allowance.batches
+                ):
                     raise PdfRereadLimitError("PDF text exceeds the confirmed limit")
                 # The stored output stays active until the new index is complete.
                 chunk_set = chunk_set.model_copy(update={"is_active": False})

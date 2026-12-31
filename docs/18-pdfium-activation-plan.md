@@ -91,8 +91,10 @@ flowchart LR
   active until the new index is complete. Its blocks and evidence spans stay afterwards.
 - **Cost limit.** The new text is unknown when the owner confirms. The estimate therefore uses the stored
   text plus 25 percent and 1,000 bytes. If the new text is larger, the run fails before the first paid
-  request. Of 131 local PDFs, 127 could be read by both parsers. PDFium returned at most 9 percent more
-  bytes than pypdf, and fewer for most of them.
+  request. Since 2026-12-31 the same holds for the number of requests, because the cost of each one is
+  rounded up. None of 114 local PDFs needs as many as the limit allows. Of 131 local PDFs, 127 could be
+  read by both parsers. PDFium returned at most 9 percent more bytes than pypdf, and fewer for most of
+  them.
 - One confirmation pays for one pass. After a failure in the index the owner has to confirm again.
 - `PostgresProcessingRecovery` offers it only when it gets a `pdf_profile`. The application passes it since
   block 5.
@@ -201,6 +203,10 @@ right and none was wrong. See the [result](../eval/visual-evidence.md#repeated-c
 application itself refuses the earlier heading if the words above a row stand over at least two value columns.
 Offline it refuses all 20 invented tables of that kind. Of 88 real pairs one is lost, rightly. See the
 [measurement](../eval/visual-evidence.md#fixed-rule-for-other-column-names).
+
+**Forecast ranges, fixed on 2026-12-31** (`table-pairs-v8`). A row such as "$1.85 - $2.25" is one value, but it got
+three columns if its parts stood exactly below them or if only one end had a sign. Such a row is now unclear.
+In 115 local PDFs this withholds none of 1,258 assigned rows.
 
 **Second round of 2026-12-31.** The fixed rule held in all 8 reports with other column names. Of 24 headings
 without column names 7 still passed, so goal 3 is missed again. All 12 invented tables that continue and 32 of 35

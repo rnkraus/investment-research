@@ -37,6 +37,7 @@ from investment_research.modules.processing.domain import (
     ProcessingState,
     StructureBlock,
 )
+from investment_research.modules.processing.pdf_reread import RereadAllowance
 from investment_research.modules.processing.ports import (
     DocumentParserError,
     ParserTransportError,
@@ -108,7 +109,7 @@ class InMemoryProcessingRepository:
 
     def __init__(self, run: ProcessingRun | None) -> None:
         self.run = run
-        self.reread_allowance: int | None = None
+        self.reread_allowance: RereadAllowance | None = None
         self.updates: list[ProcessingRun] = []
         self.lexical_outputs: list[
             tuple[tuple[StructureBlock, ...], ChunkSet, tuple[Chunk, ...]]
@@ -152,7 +153,7 @@ class InMemoryProcessingRepository:
 
     def get_reread_allowance(
         self, context: WorkspaceContext, processing_run_id: UUID
-    ) -> int | None:
+    ) -> RereadAllowance | None:
         return self.reread_allowance if self._scoped_run(context, processing_run_id) else None
 
     def add_lexical_output(
@@ -416,8 +417,17 @@ def test_waiting_run_is_read_with_the_parser_it_recorded() -> None:
     assert len(recorded.calls) == 1 and not configured.calls
 
 
-@pytest.mark.parametrize("allowance", [14, 13])
-def test_pdf_read_again_stays_inactive_and_within_the_confirmed_text(allowance: int) -> None:
+@pytest.mark.parametrize(
+    ("allowance", "is_covered"),
+    [
+        (RereadAllowance(14, 1), True),
+        (RereadAllowance(13, 1), False),
+        (RereadAllowance(14, 0), False),
+    ],
+)
+def test_pdf_read_again_stays_inactive_and_within_the_confirmed_cost(
+    allowance: RereadAllowance, is_covered: bool
+) -> None:
     run = make_m1_run()
     repository = InMemoryProcessingRepository(run)
     repository.reread_allowance = allowance
@@ -434,7 +444,7 @@ def test_pdf_read_again_stays_inactive_and_within_the_confirmed_text(allowance: 
         profile=M1_PROCESSING_PROFILE,
     )
 
-    if allowance == 14:
+    if is_covered:
         assert service.process(make_context(), run.id).state is ProcessingState.LEXICAL_READY
         ((_, chunk_set, _),) = repository.lexical_outputs
         assert not chunk_set.is_active

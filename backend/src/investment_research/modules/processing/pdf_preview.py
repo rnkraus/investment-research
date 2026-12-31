@@ -1,6 +1,5 @@
 """Estimate one PDF layout from existing source blocks without publishing or embedding."""
 
-from math import ceil
 from typing import Literal
 from uuid import UUID
 
@@ -9,11 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.operations.application import ProviderCostPolicy
 from investment_research.modules.operations.domain import ProviderUsage
-from investment_research.modules.search.contracts import (
-    M1_EMBEDDING_BATCH_LIMIT,
-    M1_EMBEDDING_CHARACTER_LIMIT,
-    M1_PROVIDER_MAX_ATTEMPTS,
-)
+from investment_research.modules.search.contracts import M1_PROVIDER_MAX_ATTEMPTS
 from investment_research.modules.search.indexing import (
     document_embedding_batches,
     embedding_input_bytes,
@@ -137,14 +132,10 @@ def estimate_reread(
     remaining_micro_usd: int,
     cost_policy: ProviderCostPolicy,
 ) -> PdfLayoutPreview:
-    """Price the largest allowed text. Processing stops before any request if it is exceeded."""
-    allowance = reread_allowance(stored_bytes)
-    batches = max(
-        ceil(allowance / M1_EMBEDDING_CHARACTER_LIMIT),
-        ceil(current_chunks / M1_EMBEDDING_BATCH_LIMIT),
-    )
+    """Price the largest allowed pass. Processing stops before any request if it is exceeded."""
+    allowed, batches = reread_allowance(stored_bytes, current_chunks)
     # Each batch rounds its cost up by less than one micro-US dollar.
-    single = cost_policy.cost_for(ProviderUsage(input_units=allowance, output_units=0)) + batches
+    single = cost_policy.cost_for(ProviderUsage(input_units=allowed, output_units=0)) + batches
     return PdfLayoutPreview(
         document_version_id=version,
         active_run_id=active_run,
@@ -157,7 +148,7 @@ def estimate_reread(
         dense_index_config_version=profile.dense_index_config_version,
         current_chunks=current_chunks,
         projected_chunks=None,
-        embedding_bytes=allowance,
+        embedding_bytes=allowed,
         batches=batches,
         single_pass_micro_usd=single,
         with_retries_micro_usd=single * M1_PROVIDER_MAX_ATTEMPTS,
