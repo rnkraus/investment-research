@@ -1,9 +1,9 @@
 # ADR-0027 — PDFium as the single production PDF library
 
-**Status:** Accepted on 2026-12-31. PDFium is the default for new PDFs in the code. The owner
+**Status:** Accepted on 2026-12-31. PDFium reads all PDFs of the local application since that day. The owner
 replaced gate 5 and accepted one known limit of gate 6, see [Acceptance gates](#acceptance-gates).
-Gate 7 still needs a check with real documents after the rebuild. The owner starts the rebuild and
-the reading of existing PDFs. pypdf stays installed for the way back.
+Saved citations opened after the archive was read again, see the
+[result](../18-pdfium-activation-plan.md#result-of-block-5). pypdf stays installed for the way back.
 
 ## Context
 
@@ -108,8 +108,8 @@ damaged one. It passed on 2026-12-29 and again on 2026-12-31 with `layout-v5`.
 Since 2026-12-30 the catalog compares pasted text with its own profile, so a new
 PDF profile does not mark it as outdated.
 
-The [activation plan](../18-pdfium-activation-plan.md) lists the open steps and the costs. Step 1 is
-done in the code. The owner starts the rebuild and step 2:
+The [activation plan](../18-pdfium-activation-plan.md) lists the steps and the costs. Steps 1 and 2 are
+done in the local application since 2026-12-31:
 
 1. Change the default profile for new PDFs in one commit. There is no setting. Waiting
    runs keep the parser they recorded. Keep the previous image for rollback.

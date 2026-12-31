@@ -380,8 +380,8 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   Keep the current native parser and block boundaries. Continue to
   evaluate PDFium for rendering and positions.
 - [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) makes PDFium the single
-  production PDF library. Since 2026-12-31 the code reads new PDFs with it. The rebuild, a
-  check with real documents and the [reading of the archive](18-pdfium-activation-plan.md#5-work-blocks) are open.
+  production PDF library. Since 2026-12-31 the local application uses it, and its
+  [archive is read again](18-pdfium-activation-plan.md#result-of-block-5).
 - [ADR-0028](adr/0028-pdf-page-citation-view.md) proposes marked PDF citations on a
   page image. The renderer and the delivery through worker and Redis are off by
   default. The source viewer shows a marked page if the API delivers one.

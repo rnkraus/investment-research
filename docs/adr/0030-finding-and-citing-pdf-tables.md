@@ -3,7 +3,7 @@
 **Status:** Accepted on 2026-12-31. All four steps are on by default in the code, together with PDFium. The
 owner approved steps 1 to 3 on 2026-12-28, and step 4, [printed positions](#printed-positions) and the use of a
 [unit on the earlier page](#units-on-the-earlier-page) on 2026-12-30. The owner accepted one known limit, see
-[Gates](#gates). Existing PDFs profit only after they are read again.
+[Gates](#gates). The PDFs of the local application were read again on the same day.
 
 ## Context
 

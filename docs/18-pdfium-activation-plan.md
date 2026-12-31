@@ -1,9 +1,8 @@
 # Activation plan for the PDFium path
 
 **Status:** On 2026-12-31 the owner accepted the remaining limit with wrong headings and approved the change
-of the default. The code now reads new PDFs with PDFium and offers to read the others again. Not done yet:
-the rebuild of the local application, the check with real documents and the reading of the archive again.
-The owner starts them, see block 5.
+of the default. The local application was rebuilt on the same day, and its archive is read again, see
+[the result](#result-of-block-5). Open: known questions about tables, and the end of the rollback period.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -65,7 +64,7 @@ All five points are solved. The list explains why blocks 1 and 2 were needed.
 | ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` and `layout-v5` add positions and keep the text | - |
 | ADR-0027, 5 retrieval | Replaced by goal 1 of section 6, which is met. The original margin is not shown | Accepted, decision 1 |
 | ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | Accepted as a known limit, decision 3 |
-| ADR-0027, 7 citations after switch and rollback | Tests of block 1 passed | Check with real documents in block 5 |
+| ADR-0027, 7 citations after switch and rollback | Met after the switch: all 53 citations of the last 20 chats open. The way back is tested with synthetic data only | - |
 | ADR-0030, step 1, no loss on other questions | Goal 1 of section 6 met on 2026-12-30 | - |
 | ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed. With the fixed rule 0 of 8 with other column names, but 7 of 24 without | Accepted as a known limit, decision 3 |
 | ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
@@ -138,6 +137,17 @@ rest:
 5. Keep pypdf in the image until the owner ends the rollback period.
 
 Reading again creates new embeddings at the provider. The application shows the cost before it starts.
+
+#### Result of block 5
+
+On 2026-12-31 one new PDF and 124 stored PDFs were read with PDFium without a failure. The last 105 cost about
+0.02 USD by the prices in the application, against a confirmed ceiling of 0.18 USD. One test document stays on
+pypdf. Four PDFs have no searchable text. Three of them failed in November, and one new PDF is encrypted, which
+neither parser accepts.
+
+Afterwards all 53 different citations of the last 20 saved chats opened: 41 of PDFs and pasted text with an
+unchanged text checksum, and 12 of SEC HTML. Four keyword searches returned passages of the named companies first.
+No question was sent to a model for this check.
 
 **Way back.** Point `PDF_PROCESSING_PROFILE` back to `M1_PROCESSING_PROFILE`, turn off the two options and
 rebuild. The reading again stays on by itself. Documents already read with PDFium stay usable, and the same

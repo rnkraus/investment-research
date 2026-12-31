@@ -41,7 +41,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | Approved for gated local use |
 | [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
 | [ADR-0026](./0026-document-embedding-cache.md) | Version-scoped PostgreSQL cache for reusable document embeddings | Accepted for gated implementation in P3.1A.19 |
-| [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library | Accepted. Default in the code, check with real documents open |
+| [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library | Accepted. Active in the local application |
 | [ADR-0030](./0030-finding-and-citing-pdf-tables.md) | Search words for PDF tables, headings on earlier pages as cited pairs, and labels for the reranking | Accepted with one known limit. On by default |
 
 ## 3. Proposed ADRs
