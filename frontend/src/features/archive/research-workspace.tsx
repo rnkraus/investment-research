@@ -59,25 +59,18 @@ export function ResearchWorkspace() {
           </div>
         }
         header={
-          <header className="grid shrink-0 gap-4 p-4">
-            <div className="flex items-center gap-2 pr-9">
-              <Image
-                src="/icon.svg"
-                alt=""
-                width={32}
-                height={32}
-                className="shrink-0"
-                unoptimized
-              />
-              <div>
-                <h1 className="text-sm font-semibold tracking-tight text-ink">
-                  {productCopy.name}
-                </h1>
-                <p className="mt-0.5 text-xs text-subtle">
-                  {archiveCopy.workspaceLabel}
-                </p>
-              </div>
-            </div>
+          <header className="flex shrink-0 items-center gap-2 py-4 pr-13 pl-4">
+            <Image
+              src="/icon.svg"
+              alt=""
+              width={32}
+              height={32}
+              className="shrink-0"
+              unoptimized
+            />
+            <h1 className="text-sm font-semibold tracking-tight text-ink">
+              {archiveCopy.workspaceLabel}
+            </h1>
           </header>
         }
         newDocument={
