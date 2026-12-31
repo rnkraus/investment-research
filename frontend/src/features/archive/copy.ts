@@ -13,7 +13,7 @@ export const archiveCopy = {
     failed:
       "The document category could not be saved. Try again or refresh the list.",
   },
-  workspaceLabel: "Investment Research",
+  workspaceLabel: "Research workspace",
   localOnly: "Local workspace",
   workspace: {
     addSource: "New document",
