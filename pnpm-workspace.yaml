@@ -4,6 +4,10 @@ packages:
 minimumReleaseAge: 10080
 minimumReleaseAgeStrict: true
 minimumReleaseAgeIgnoreMissingTime: false
+# Security fixes for GHSA-p9q2-3w37-w9wr and GHSA-69rp-mmxg-f33g.
+minimumReleaseAgeExclude:
+  - "minimatch@11.0.25"
+  - "@isaacs/nonrecursive-glob-match@1.1.13"
 strictDepBuilds: true
 allowBuilds:
   unrs-resolver: false
