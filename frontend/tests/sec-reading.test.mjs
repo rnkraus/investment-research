@@ -281,7 +281,10 @@ test("Breaks retain spaces, Unicode and literal highlights including a sentence 
     "More detail. ".repeat(30);
   const parts = textSegments(text);
   assert.ok(parts.length > 1);
-  assert.ok(text.slice(0, parts[0].end).endsWith("unchanged."));
+  assert.ok(text.slice(0, parts[0].end).endsWith("unchanged.  "));
+  assert.ok(text.slice(parts[1].start).startsWith("Revenue"));
+  for (const part of parts.slice(1))
+    assert.doesNotMatch(text.slice(part.start), /^\s/);
   const range = { start: parts[0].end - 6, end: parts[0].end + 9 };
   const highlighted = parts
     .map((part) => intersectRange(part, range))
@@ -322,4 +325,110 @@ test("Breaks retain spaces, Unicode and literal highlights including a sentence 
   readingLayout(units, false);
   assert.deepEqual(findText(units, "Revenue grew", 2), before);
   assert.equal(findText(units, "Sales", 1).count, 2);
+});
+
+function segments(text) {
+  const parts = textSegments(text);
+  const slices = parts.map((p) => text.slice(p.start, p.end));
+  assert.equal(slices.join(""), text);
+  return slices.map((slice, i) => [parts[i].style, slice]);
+}
+
+test("A dateline in the last bullet takes precedence over an earlier sentence", () => {
+  const bullet = "• A project opened. Construction continued  ";
+  const date = "NEW YORK, November 5, 2026";
+  const prose = " The company reported results.".repeat(35);
+  const parts = segments("• First • Second " + bullet + date + prose);
+  assert.deepEqual(parts.slice(0, 3), [
+    ["bullet", "• First "],
+    ["bullet", "• Second "],
+    ["bullet", bullet],
+  ]);
+  assert.ok(parts[3][1].startsWith(date));
+  assert.ok(parts.length > 4);
+  for (const [style, text] of parts.slice(3)) {
+    assert.equal(style, "plain");
+    assert.doesNotMatch(text, /^\s/);
+  }
+});
+
+test("Every long part can split, including prose before a list and a nested item without a delimiter", () => {
+  const intro = "Sales increased. ".repeat(50);
+  const nested =
+    "o $8 million for expansion12 Q2 FY27 Results Webcast & Conference Call Example Inc. will host J. Wood at $11.34 per share.  ";
+  const prose = "Additional information follows. ".repeat(24);
+  const text = intro + "• Projects " + nested + prose + "• More details";
+  const parts = segments(text);
+  const i = parts.findIndex(([style]) => style === "nested");
+  assert.ok(i >= 3);
+  assert.deepEqual(parts[i], ["nested", nested]);
+  assert.ok(parts.length > i + 3);
+  for (const [style, slice] of parts.slice(i + 1, -1)) {
+    assert.equal(style, "plain");
+    assert.doesNotMatch(slice, /^\s/);
+  }
+  assert.deepEqual(parts.at(-1), ["bullet", "• More details"]);
+});
+
+test("700 is the inclusive per-part threshold and a short item stays intact", () => {
+  const prefix = "• First. ";
+  const short = prefix + "a".repeat(699 - prefix.length);
+  const long = short + "b";
+  assert.deepEqual(segments(short + long), [
+    ["bullet", short],
+    ["bullet", prefix],
+    ["plain", long.slice(prefix.length)],
+  ]);
+  const list = "• Brief. NEW YORK, May 2, 2026 o More. Another sentence.";
+  assert.deepEqual(segments(list), [
+    ["bullet", "• Brief. NEW YORK, May 2, 2026 "],
+    ["nested", "o More. Another sentence."],
+  ]);
+  const incomplete = "• " + "A ".repeat(50000) + "No. 5";
+  assert.deepEqual(segments(incomplete), [["bullet", incomplete]]);
+  const dense = "• " + "A sentence of useful text. ".repeat(10000);
+  assert.ok(segments(dense).length <= 256);
+  assert.equal(segments("•".repeat(256)).length, 256);
+  assert.equal(segments("•".repeat(257)).length, 1);
+});
+
+test("Only a title immediately after a visible Exhibit 99.x label can use the longer heading rule", () => {
+  const title =
+    "Example Digital Announces Pricing of $500 Million of 1.75% Convertible Senior Notes Due in 2032";
+  const body = "The company reported quarterly results. ".repeat(8);
+  for (const suffix of ["Inc.", "Ltd.", "LLC", "PLC", "Corp."]) {
+    const headline =
+      "Example " + suffix + " Announces Pricing of $5 Billion of Senior Notes";
+    assert.equal(layout("Exhibit 99.1", headline, body)[1].style, "heading");
+    assert.notEqual(
+      layout("Example " + suffix + " Reports Results", body)[0].style,
+      "heading",
+    );
+  }
+  assert.notEqual(
+    layout("Exhibit 99.1", "Example Inc. Investor Relations", body)[1].style,
+    "heading",
+  );
+  assert.equal(layout("Exhibit 99.1", title, body)[1].style, "heading");
+  assert.equal(
+    layout("EXHIBIT 99.2", title, revenue, costs)[1].style,
+    "heading",
+  );
+  for (const label of ["Exhibit 10.1", "See Exhibit 99.1", "Exhibit 99x1"]) {
+    assert.notEqual(layout(label, title, body)[1].style, "heading");
+  }
+  assert.notEqual(
+    layout("Exhibit 99.1", "Other", title, body)[2].style,
+    "heading",
+  );
+  assert.notEqual(
+    layout("Exhibit 99.1", title + ".", body)[1].style,
+    "heading",
+  );
+  const units = layout("Exhibit 99.1", title, body).map((item) => item.unit);
+  units[1].gap = 1;
+  assert.notEqual(readingLayout(units, false)[1].style, "heading");
+  units[1].gap = 0;
+  units[0].block.standard_section = true;
+  assert.notEqual(readingLayout(units, false)[0].style, "heading");
 });

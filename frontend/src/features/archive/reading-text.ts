@@ -80,34 +80,64 @@ export function intersectRange(segment: TextRange, match?: TextRange) {
 const abbreviation =
   /(?:\b(?:inc|corp|ltd|co|no|nos|fig|mr|mrs|ms|dr|vs|etc|jr|sr|approx|dept|est|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)|\b[A-Z]|\b[A-Z]\.[A-Z])\.$/i;
 
+// Bound the number of location words so an all-caps run stays cheap to scan.
+const dateline =
+  /(?<=\s)[A-Z][A-Z.'-]+(?: [A-Z][A-Z.'-]+){0,4}, (?:January|February|March|April|May|June|July|August|September|October|November|December) \d{1,2}, \d{4}\b/;
+const maxSegments = 256;
+
 // All offsets are into the unchanged reading unit, just like findText.
 // Breaks are presentation boundaries, never replacement whitespace.
 export function textSegments(text: string): Segment[] {
   const parts: Segment[] = [];
   let start = 0;
   let style: Segment["style"] = "plain";
-  const finish = (end: number) => {
+  function finishPart(end: number) {
+    if (start === end) return;
+    if (end - start >= 700) {
+      const part = text.slice(start, end);
+      let offset = 0;
+      if (style !== "plain") {
+        const date = dateline.exec(part);
+        if (date && part.slice(1, date.index).trim()) {
+          parts.push({ start, end: start + date.index, style });
+          offset = date.index;
+          style = "plain";
+        }
+      }
+      for (const match of part.matchAll(/[.!?]["'”’)]?(\s+)/g)) {
+        if (parts.length >= maxSegments) break;
+        if (match.index < offset) continue;
+        const cut = match.index + match[0].length;
+        if (
+          style === "plain" &&
+          (cut - offset < 300 || part.length - cut < 120)
+        )
+          continue;
+        const stop = cut - match[1].length;
+        if (abbreviation.test(part.slice(Math.max(0, stop - 20), stop)))
+          continue;
+        // A list without a dateline ends at its first complete sentence.
+        // Keep separator spaces on the preceding segment in either case.
+        parts.push({ start: start + offset, end: start + cut, style });
+        offset = cut;
+        style = "plain";
+      }
+      start += offset;
+    }
     if (start < end) parts.push({ start, end, style });
     start = end;
-  };
+  }
+  const fallback: Segment[] = [{ start: 0, end: text.length, style: "plain" }];
   if (text.includes("•")) {
     for (const match of text.matchAll(/•|(?<= )o (?=[A-Z0-9>$])/g)) {
       // Dense runs of markers can otherwise produce a DOM node for every character.
-      if (parts.length >= 256)
-        return [{ start: 0, end: text.length, style: "plain" }];
-      finish(match.index);
+      finishPart(match.index);
+      if (parts.length >= maxSegments) return fallback;
       style = match[0] === "•" ? "bullet" : "nested";
     }
-  } else if (text.length >= 700) {
-    for (const match of text.matchAll(/[.!?]["'”’)]?(?=\s)/g)) {
-      const end = match.index + match[0].length;
-      if (end - start < 300 || text.length - end < 120) continue;
-      if (abbreviation.test(text.slice(Math.max(0, end - 20), end))) continue;
-      finish(end);
-    }
   }
-  finish(text.length);
-  return parts;
+  finishPart(text.length);
+  return parts.length > maxSegments ? fallback : parts;
 }
 
 type Style = "heading" | "page" | "compact" | "paragraph" | "item" | "slide";
@@ -116,19 +146,22 @@ export type ReadingItem =
   | { kind: "table"; table: ReadingTable }
   | { kind: "gap"; size: number };
 
-function headingCandidate(text: string) {
+function headingCandidate(text: string, exhibitTitle: boolean) {
   return (
-    text.length <= 90 &&
+    text.length <= (exhibitTitle ? 240 : 90) &&
     /^\p{Lu}/u.test(text) &&
     /[\p{L}\d]$/u.test(text) &&
-    !/[,@:;•$%]|https?:|www\.|\d[\d ().+-]{5,}\d/i.test(text) &&
-    !/\b(?:contacts?|investor relations|media|press inquiries|telephone|phone|tel|fax|email|e-mail|address|street|avenue|suite|floor|road|boulevard|drive|lane|building|p\.?o\.? box|page|signed|signatures?|ltd|inc|llc|plc|corp|chairman|ceo|cfo|attn|mobile|ir)\b/i.test(
+    !/[@•\r\n]|https?:|www\.|\d[\d ().+-]{5,}\d/i.test(text) &&
+    (exhibitTitle || !/[,;:$%]/.test(text)) &&
+    (exhibitTitle || !/\b(?:ltd|inc|llc|plc|corp)\b/i.test(text)) &&
+    !/\b(?:contacts?|investor relations|media|press inquiries|telephone|phone|tel|fax|email|e-mail|address|street|avenue|suite|floor|road|boulevard|drive|lane|building|p\.?o\.? box|page|signed|signatures?|chairman|ceo|cfo|attn|mobile|ir)\b/i.test(
       text,
     ) &&
     !/\b(?:and|a|an|in|by|of|the|as|from|or|for|to|is|was|will|are|has|have|this|that|at|it|its|but|our|we|be|on|were|there|with|such|these|which|shall|not|does|including|any|per|may|officer|director|president|manager)$/i.test(
       text,
     ) &&
-    !/\b\d{3,}\b/.test(text.replace(/\b(?:19|20)\d{2}\b/g, ""))
+    (exhibitTitle ||
+      !/\b\d{3,}\b/.test(text.replace(/\b(?:19|20)\d{2}\b/g, "")))
   );
 }
 
@@ -149,12 +182,18 @@ function proseStyle(
   const text = unit.text.trim();
   if (/^(?:page\s+)?\d{1,4}(?:\s+of\s+\d{1,4})?$/i.test(text)) return "page";
   if (slides) return "slide";
+  const exhibitTitle =
+    !!previous &&
+    !previous.block.cell &&
+    !unit.gap &&
+    /^exhibit\s+99\.\d+$/i.test(previous.text.trim());
   if (
-    next &&
-    !next.gap &&
-    (dataTable ||
-      (next.block.kind === "PARAGRAPH" && next.text.length >= 160)) &&
-    headingCandidate(text)
+    (exhibitTitle ||
+      (next &&
+        !next.gap &&
+        (dataTable ||
+          (next.block.kind === "PARAGRAPH" && next.text.length >= 160)))) &&
+    headingCandidate(text, exhibitTitle)
   )
     return "heading";
   if (
@@ -175,6 +214,8 @@ export function readingLayout(
 ) {
   const items: ReadingItem[] = [];
   const visible = (unit: Unit) => includeStandard || !isStandardSection(unit);
+  const neighbor = (index: number) =>
+    units[index] && visible(units[index]) ? units[index] : undefined;
   const slides =
     !earlier &&
     !openEnd &&
@@ -212,7 +253,7 @@ export function readingLayout(
       ) {
         prior.style = proseStyle(
           prior.unit,
-          units[start - 2],
+          neighbor(start - 2),
           unit,
           true,
           false,
@@ -221,11 +262,10 @@ export function readingLayout(
       items.push({ kind: "table", table: layout });
       continue;
     }
-    const next = units[i + 1];
     const style = proseStyle(
       unit,
-      units[i - 1],
-      next && visible(next) ? next : undefined,
+      neighbor(i - 1),
+      neighbor(i + 1),
       false,
       slides,
     );

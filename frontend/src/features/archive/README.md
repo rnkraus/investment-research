@@ -715,9 +715,14 @@ table cells or withheld ranges. Hover over a cell to see its physical coordinate
 Gap notices count withheld blocks. The image count covers the document as
 a whole. The reader never renders the source HTML or downloads its images.
 
-The reader splits long passages at sentence boundaries and indents existing
-bullets. Short lines can look like headings. These are visual hints. A highlight
-crossing a visual break retains every character of the original selection.
+The reader treats each passage and list item separately. In items of at least
+700 characters, indentation ends before a press release dateline or, if none
+is found, after the first complete sentence. Shorter items stay intact.
+Long prose breaks at sentence boundaries, keeping separator spaces on the
+preceding line. A title immediately after a visible Exhibit 99.x label can
+include company suffixes, amounts and percentages and span up to 240 characters.
+These are visual hints. A highlight crossing a visual break retains every
+character of the original selection.
 
 Tables can scroll horizontally. After pages are joined, two or more numeric
 rows with a unique most common value count define a display grid. Year headings

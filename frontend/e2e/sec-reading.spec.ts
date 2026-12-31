@@ -210,8 +210,52 @@ test("A historical quote crosses a visual sentence break without changing the te
   ).toBeVisible();
   const unit = reader.locator('[data-reader-unit="1"]');
   await expect(unit.locator("mark")).toHaveCount(2);
+  expect(await unit.locator("mark").allTextContents()).toEqual([
+    "grew.  ",
+    "Revenue",
+  ]);
   expect((await unit.locator("mark").allTextContents()).join("")).toBe(exact);
   expect(await unit.textContent()).toBe(text);
+  await reader.getByRole("searchbox").fill(exact);
+  await expect(reader.getByRole("status")).toHaveText("1 of 1");
+  expect((await unit.locator("mark").allTextContents()).join("")).toBe(exact);
+});
+
+test("An exhibit title and the prose after a nested list align without shifting the citation", async ({
+  page,
+}) => {
+  const title =
+    "Example Inc. Announces Pricing of $500 Million of 1.75% Convertible Senior Notes Due in 2032";
+  const exact = "call.  J. Wood";
+  const text =
+    "• Capital projects o $8 million for expansion12 Q2 FY27 Results Webcast & Conference Call Example will host a " +
+    exact +
+    " will participate. " +
+    "J. Wood reported a price of $11.34 per share. ".repeat(18);
+  const rows = blocks("Exhibit 99.1", title, text);
+  const { reader } = await open(page, rows, rows[2], exact);
+  await expect(
+    reader.getByRole("heading", { name: title, exact: true }),
+  ).toBeVisible();
+  const unit = reader.locator('[data-reader-unit="2"]');
+  const segments = unit.locator(":scope > span");
+  await expect(segments.nth(2)).toHaveText(/^J\. Wood/);
+  const left = await segments.evaluateAll((items) =>
+    items.map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      return range.getClientRects()[0].left;
+    }),
+  );
+  expect(left.length).toBeGreaterThan(3);
+  expect(left[1]).toBeGreaterThan(left[2]);
+  for (const x of left.slice(2))
+    expect(x).toBeCloseTo((await unit.boundingBox())!.x, 0);
+  expect(await unit.textContent()).toBe(text);
+  expect(await unit.locator("mark").allTextContents()).toEqual([
+    "call.  ",
+    "J. Wood",
+  ]);
   await reader.getByRole("searchbox").fill(exact);
   await expect(reader.getByRole("status")).toHaveText("1 of 1");
   expect((await unit.locator("mark").allTextContents()).join("")).toBe(exact);
