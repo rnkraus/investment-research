@@ -7,6 +7,7 @@ This directory owns the Next.js route tree, shared document layout, and global p
 | File                                                           | Responsibility                                                                       |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | `layout.tsx`                                                   | Defines English document metadata, imports global styles, and renders route content. |
+| `icon.svg`                                                     | Supplies the browser tab icon and the fox logo in the workspace header.              |
 | `page.tsx`                                                     | Renders the compact research workspace and shared safety footer.                     |
 | `sources/[evidenceSpanId]/page.tsx`                            | Delegates one opaque stable source route to the verified source viewer.              |
 | `answers/[answerId]/sources/[evidenceSpanId]/page.tsx`         | Opens the gated SEC excerpt for a saved answer or temporary incognito reference.     |

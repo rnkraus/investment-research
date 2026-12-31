@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { productCopy } from "@/lib/product-copy";
@@ -58,23 +59,18 @@ export function ResearchWorkspace() {
           </div>
         }
         header={
-          <header className="grid shrink-0 gap-4 p-4">
-            <div className="flex items-center gap-2 pr-9">
-              <span
-                aria-hidden="true"
-                className="grid size-8 shrink-0 place-items-center rounded-xl border border-accent-deep bg-accent-tint text-sm font-bold text-accent"
-              >
-                IR
-              </span>
-              <div>
-                <h1 className="text-sm font-semibold tracking-tight text-ink">
-                  {productCopy.name}
-                </h1>
-                <p className="mt-0.5 text-xs text-subtle">
-                  {archiveCopy.workspaceLabel}
-                </p>
-              </div>
-            </div>
+          <header className="@container flex shrink-0 items-center gap-2.5 pt-3 pr-13 pb-4 pl-3.5">
+            <Image
+              src="/icon.svg"
+              alt=""
+              width={36}
+              height={36}
+              className="shrink-0"
+              unoptimized
+            />
+            <h1 className="text-sm leading-tight font-semibold tracking-tight text-ink @min-[13.5rem]:text-base @min-[15rem]:text-[17px]">
+              {archiveCopy.workspaceLabel}
+            </h1>
           </header>
         }
         newDocument={
