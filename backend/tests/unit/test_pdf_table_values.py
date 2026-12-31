@@ -155,8 +155,13 @@ def test_positions_of_another_number_rule_are_ignored() -> None:
         ("Earnings per share: $1.85 - $2.25", False),
         ("Margin 34.0 % \u2013 36.0 %", False),
         ("Costs $ 574 - $ 614 $ 520 - $ 540", False),
+        # One sign can count for both ends.
+        ("Earnings per share $1.85 \u2014 2.25", False),
+        ("Margin 58 - 60%", False),
+        ("Costs \u20ac10 - \u20ac12", False),
         # Without signs, or beside other values, the dash is an empty cell.
         ("Asset sales (9,405) \u2014 (767)", True),
+        ("Asset sales 5% \u2014 3", True),
         ("Taxes $ 5 $ \u2014 $ 3", True),
         ("Revenue $82,886 - $70,066 - 18% -", True),
         ("Growth \u2014 14% \u2014 94% 96%", True),
@@ -169,6 +174,16 @@ def test_a_range_is_one_value_and_no_row_of_a_table(line: str, is_row: bool) -> 
     assert is_value_row(line) is is_row
     (row,) = read_rows(line, count)
     assert bool(row.values) is is_row
+
+
+@pytest.mark.parametrize("line", ["Margin 58% - 60%", "Earnings per share $1.85 - 2.25"])
+def test_a_range_gets_no_columns_even_if_its_parts_stand_below_them(line: str) -> None:
+    text, edges = placed(("Net sales 1 2 3", (0, 1, 2)), (line, (0, 1, 2)))
+    rows = read_rows(text, 3, edges, table_columns(text, 3, edges))
+
+    assert [bool(row.values) for row in rows] == [True, False]
+    shown, unsure = shown_rows(rows, THREE, line)
+    assert not shown and [row.start for row in unsure] == [text.index(line)]
 
 
 def test_an_amount_and_its_percentage_may_share_a_label() -> None:

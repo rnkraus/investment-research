@@ -24,7 +24,7 @@ from .pdf_table_values import TableRow, is_value_row, read_rows, table_columns
 from .search_context import CARRIED_PAGES, LINE_LIMIT, count_columns
 from .value_positions import column_of_words, same_columns, value_ends
 
-TABLE_PAIR_VERSION = "table-pairs-v7"
+TABLE_PAIR_VERSION = "table-pairs-v8"
 TABLE_PAIR_PAGES = CARRIED_PAGES
 # Both the search and the evidence check read at most this many earlier chunks.
 TABLE_PAIR_CHUNK_LIMIT = 96

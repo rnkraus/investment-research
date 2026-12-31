@@ -931,7 +931,7 @@ def test_table_headings_switch_selection_marks_and_versions_together(
                 service._validation_profile.validation_config_version,
                 service._statement_support_accounting.configuration_version,
             )
-            assert {version.endswith("-table-pairs-v7") for version in versions} == {enabled}
+            assert {version.endswith("-table-pairs-v8") for version in versions} == {enabled}
     finally:
         container.close()
 
@@ -977,7 +977,7 @@ def test_image_evidence_switches_selection_and_versions_together(
         assert views.images is selector.cited_images
         services = container.answer_research_request_service.model_services
         assert services is not None
-        suffix = ("-table-pairs-v7" if table_headings else "") + "-image-evidence-v1"
+        suffix = ("-table-pairs-v8" if table_headings else "") + "-image-evidence-v1"
         for service in services.values():
             assert service._statement_support_accounting is not None
             for version in (

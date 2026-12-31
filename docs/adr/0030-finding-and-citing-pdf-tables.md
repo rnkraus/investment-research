@@ -163,9 +163,10 @@ flowchart LR
   rows that share a number with the statement. It is no evidence.
   The answer model also gets the rows with an empty cell, because counting misleads there.
 - A forecast such as "EPS: $1.85 - $2.25" reads like two amounts beside an empty cell. A line that
-  holds nothing but such ranges is no row and never gets columns. Both ends need a dollar or percent
-  sign, because "103 - 126" is usually a row with an empty cell. In the local PDFs, all 46 lines with
-  one signed range are forecasts.
+  holds nothing but such ranges is no row and never gets columns, even if its parts stand exactly
+  below them. One currency or percent sign is enough, as in "$1.85 - 2.25" or "58 - 60%". Without any
+  sign, "103 - 126" is usually a row with an empty cell. In the local PDFs, all 46 lines with one
+  range that has both signs are forecasts.
 - Only the labels must be cited. Titles between them and the first row, such as "Assets", go to the
   evidence check as text in between.
 

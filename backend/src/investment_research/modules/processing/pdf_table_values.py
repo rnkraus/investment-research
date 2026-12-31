@@ -21,6 +21,7 @@ _GAP_ROW_LIMIT = 12
 _NUMBER = re.compile(r"\d[\d,.]*")
 _WORD = re.compile(r"[^\W\d_]+")
 _DASH = re.compile(r"[\u2212\u2013\u2014-]")
+_CURRENCY = re.compile(r"[$\u20ac\u00a3\u00a5\u20a9]")
 # These words alone do not say what a row is about.
 _GENERIC_WORDS = frozenset(
     {"and", "for", "from", "in", "net", "of", "on", "or", "other", "per", "the", "total"}
@@ -48,9 +49,14 @@ def is_value_row(line: str) -> bool:
 def _only_ranges(values: Sequence[str]) -> bool:
     """Return whether all values form ranges. Without signs, a dash may be an empty cell."""
     return len(values) % 3 == 0 and all(
-        _DASH.fullmatch(dash) and any(sign in low and sign in high for sign in "$%")
+        _DASH.fullmatch(dash) and _same_kind(low, high)
         for low, dash, high in zip(values[::3], values[1::3], values[2::3], strict=True)
     )
+
+
+def _same_kind(low: str, high: str) -> bool:
+    """Compare the signs of two amounts. One sign can count for both: "$1.85 - 2.25", "58 - 60%"."""
+    return (_CURRENCY.search(low) is not None) != ("%" in high)
 
 
 class TableRow(BaseModel):
@@ -116,7 +122,9 @@ def _cells(line: _Line, columns: Sequence[int]) -> tuple[str, tuple[str | None, 
     while marks < len(line.edges) and UNKNOWN_EDGE != line.edges[marks] < margin:
         marks += 1
     values = line.values[marks:]
-    found = assign_columns(line.edges[marks:], columns) if len(values) > 1 else None
+    if len(values) < 2 or _only_ranges(values):
+        return None
+    found = assign_columns(line.edges[marks:], columns)
     if found is None:
         return None
     cells: list[str | None] = [None] * len(columns)
