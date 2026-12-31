@@ -159,12 +159,12 @@ test("a document can save company selections and recover from a conflicting edit
     .getByRole("button", { name: "Close document", exact: true })
     .click();
   await expect(
-    page.getByText("Blue Ridge (BLRG)", { exact: true }),
+    page.getByTitle("Blue Ridge (BLRG)", { exact: true }),
   ).toBeVisible();
   const northstar = page.locator("details").filter({
     has: page
       .locator("summary")
-      .getByText("Northstar Energy (NGRID)", { exact: true }),
+      .getByTitle("Northstar Energy (NGRID)", { exact: true }),
   });
   await expandDocumentGroup(page, "Northstar Energy (NGRID)");
   await northstar.getByLabel("Actions for Synthetic source").click();
@@ -854,7 +854,7 @@ test("refresh fills company groups across non-adjacent pages without scrolling",
         .filter({
           has: page
             .locator("summary")
-            .getByText("Blue Ridge (BLRG)", { exact: true }),
+            .getByTitle("Blue Ridge (BLRG)", { exact: true }),
         })
         .locator("li"),
     ).toHaveCount(1);

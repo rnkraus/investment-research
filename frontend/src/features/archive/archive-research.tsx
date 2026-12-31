@@ -790,14 +790,19 @@ export function ArchiveResearch({
                               ›
                             </span>
                             <span
-                              className="min-w-0 truncate"
+                              className="min-w-0 flex-1 truncate"
                               title={group.label}
                             >
-                              {group.label}
+                              {group.name}
                             </span>
+                            {group.ticker && group.ticker !== group.name && (
+                              <span className="shrink-0 tracking-wide">
+                                {group.ticker}
+                              </span>
+                            )}
                             <span
                               aria-hidden="true"
-                              className="ml-auto tabular-nums"
+                              className="min-w-5 shrink-0 text-right tabular-nums"
                             >
                               {group.documents.length}
                             </span>

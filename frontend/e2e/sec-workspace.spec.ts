@@ -749,7 +749,7 @@ test.describe("SEC discovery", () => {
     );
     await page.reload();
     await page
-      .getByText("Advanced Micro Devices (AMD)", { exact: true })
+      .getByTitle("Advanced Micro Devices (AMD)", { exact: true })
       .click();
     const group = page.getByRole("checkbox", {
       name: "Select group: Advanced Micro Devices (AMD)",

@@ -161,6 +161,7 @@ test("company groups retain distinct issuers and show shared documents once per 
   const shared = entry({ companies: [short, full] });
   const [group] = groupCatalogDocuments([shared]);
   assert.equal(group.label, "Advanced Micro Devices (AMD)");
+  assert.equal(group.name, "Advanced Micro Devices");
   assert.equal(group.ticker, "AMD");
   assert.deepEqual(group.documents, [shared]);
   assert.deepEqual([...group.companyIds], [VERSION_ID, RUN_ID]);
@@ -186,6 +187,7 @@ test("company groups retain distinct issuers and show shared documents once per 
     entry({ companies: [{ ...short, name: "INC Research Ltd." }] }),
   ]);
   assert.equal(plain.label, "Inc Research");
+  assert.equal(plain.name, "Inc Research");
   assert.equal(plain.ticker, null);
 });
 

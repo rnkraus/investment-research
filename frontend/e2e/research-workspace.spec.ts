@@ -792,7 +792,9 @@ test("the document sidebar groups sources and shares selections across company g
   );
   await page.goto("/");
   const northstar = page.locator("details").filter({
-    has: page.locator("summary").getByText("Northstar (NSTR)", { exact: true }),
+    has: page
+      .locator("summary")
+      .getByTitle("Northstar (NSTR)", { exact: true }),
   });
   const blueRidge = page.locator("details").filter({
     has: page.locator("summary").getByText("Blue Ridge", { exact: true }),

@@ -532,8 +532,9 @@ The sidebar formats company names in title case without trailing legal suffixes.
 A ticker-only name can share a group with one uniquely named issuer in the loaded
 catalog. Distinct named companies retain separate groups even if their tickers
 match. Group selection uses the underlying IDs and counts each document once.
-Rows show the group ticker on the right when available. They use the optional
-SEC sidebar title (form, exhibit if distinct, filing date) or the saved title.
+Groups and rows show the ticker on the right when available. Only the company name
+is shortened when space is tight. Document rows use the optional SEC sidebar title
+(form, exhibit if distinct, filing date) or the saved title.
 The full title remains available on hover.
 
 The catalog loads 20 entries per request. While browsing, it follows the server's
