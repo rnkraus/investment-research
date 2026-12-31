@@ -159,15 +159,18 @@ test("a long company name is shortened while its ticker and count stay visible",
     ["Quill", "QLL"],
     ["RIVX", "RIVX"],
     ["STLX Limited", "STLX"],
+    ["West Wide World Limited", "WWWWW"],
   ].map(([name, ticker], i) => ({
     company_id: id(i + 1),
     name,
     ticker,
     created_at: time,
   }));
-  // The second group has a two-digit count, which must not move the tickers.
-  const issuers = companies.flatMap((company, i) =>
-    i === 1 ? Array.from({ length: 12 }, () => company) : [company],
+  // Even the widest symbol and a two-digit count must fit together.
+  const issuers = companies.flatMap((company) =>
+    company.ticker === "WWWWW"
+      ? Array.from({ length: 12 }, () => company)
+      : [company],
   );
   const items = issuers.map((company, i) => ({
     document_id: id(i + 10),
@@ -193,21 +196,38 @@ test("a long company name is shortened while its ticker and count stay visible",
     .locator("fieldset details")
     .filter({ has: page.locator("ul") })
     .locator(":scope > summary");
-  await expect(rows).toHaveCount(4);
-  const right = [];
+  await expect(rows).toHaveCount(companies.length);
+  const tickerStarts = [];
+  const countEnds = [];
+  // Measure the glyph positions, not just the reserved column widths.
+  const textBounds = (el: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const { left, right } = range.getBoundingClientRect();
+    return { left, right };
+  };
   for (const [i, { ticker }] of companies.entries()) {
     const row = rows.nth(i);
     const symbol = row.getByText(ticker, { exact: true }).last();
     await expect(symbol).toBeInViewport({ ratio: 1 });
-    await expect(
-      row.getByText(i === 1 ? "12" : "1", { exact: true }),
-    ).toBeVisible();
+    const count = row.getByText(ticker === "WWWWW" ? "12" : "1", {
+      exact: true,
+    });
+    await expect(count).toBeVisible();
     const box = (await symbol.boundingBox())!;
     const outer = (await row.boundingBox())!;
     expect(box.x + box.width).toBeLessThan(outer.x + outer.width);
-    right.push(box.x + box.width);
+    const letters = await symbol.evaluate(textBounds);
+    const digits = await count.evaluate(textBounds);
+    expect(letters.right).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(digits.left - letters.right).toBeGreaterThanOrEqual(3);
+    if (ticker === "WWWWW")
+      expect(digits.left - letters.right).toBeLessThan(12);
+    tickerStarts.push(letters.left);
+    countEnds.push(digits.right);
   }
-  for (const x of right) expect(x).toBeCloseTo(right[0], 0);
+  for (const x of tickerStarts) expect(x).toBeCloseTo(tickerStarts[0], 0);
+  for (const x of countEnds) expect(x).toBeCloseTo(countEnds[0], 0);
   await expect(rows.nth(2).getByText("RIVX", { exact: true })).toHaveCount(2);
   await expect(
     rows.nth(3).getByText("STLX Limited", { exact: true }),

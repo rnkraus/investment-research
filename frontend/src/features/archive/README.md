@@ -534,8 +534,10 @@ A ticker-only name can share a group with one uniquely named issuer in the loade
 catalog. Distinct named companies retain separate groups even if their tickers
 match. Group selection uses the underlying IDs and counts each document once.
 Groups and rows always show the ticker on the right when available, even
-when the company name is identical to the ticker. Only the company name
-is shortened when space is tight. Document rows use the optional SEC sidebar title
+when the company name is identical to the ticker. Group tickers start at
+the same position beside right-aligned counts. The shared space fits five
+letters and one digit and expands for longer combinations. Only the company
+name is shortened when space is tight. Document rows use the optional SEC sidebar title
 (form, exhibit if distinct, filing date) or the saved title.
 The full title remains available on hover.
 

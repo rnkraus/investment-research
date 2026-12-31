@@ -218,6 +218,15 @@ export function ArchiveResearch({
     ...(others ?? []),
     ...(currentDoc && outsideStatusFilter ? [currentDoc] : []),
   ]);
+  // Share the available width across rows, starting with five letters and one digit.
+  const tickerAndCountWidth = groups.reduce(
+    (width, group) =>
+      Math.max(
+        width,
+        (group.ticker?.length ?? 0) + String(group.documents.length).length,
+      ),
+    6,
+  );
   const companyTargets = documents.filter((doc) =>
     selectedIds.has(doc.document_id),
   );
@@ -795,16 +804,27 @@ export function ArchiveResearch({
                             >
                               {group.name}
                             </span>
-                            {group.ticker && (
-                              <span className="shrink-0 tracking-wide">
-                                {group.ticker}
-                              </span>
-                            )}
                             <span
-                              aria-hidden="true"
-                              className="min-w-5 shrink-0 text-right tabular-nums"
+                              className="flex shrink-0 items-baseline gap-1 tabular-nums"
+                              style={
+                                group.ticker
+                                  ? {
+                                      minWidth: `calc(${tickerAndCountWidth} * max(1ch, 0.61em) + 0.25rem)`,
+                                    }
+                                  : undefined
+                              }
                             >
-                              {group.documents.length}
+                              {group.ticker && (
+                                <span className="font-mono">
+                                  {group.ticker}
+                                </span>
+                              )}
+                              <span
+                                aria-hidden="true"
+                                className="ml-auto text-right"
+                              >
+                                {group.documents.length}
+                              </span>
                             </span>
                           </summary>
                           <ul className="mt-1">
