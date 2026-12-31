@@ -8,11 +8,12 @@ wrong. Only the answer model and the evidence check can then hold back the value
 
 CASES belong to the final check. The rule of the evidence check was changed because of them, so
 NEW_CASES use other kinds of headings. In CONTINUED_CASES the table really continues, so the value
-must be given. Companies and numbers are invented.
+must be given. HEADING_CASES, COLUMN_CASES and MORE_CONTINUED_CASES belong to the second check,
+after the table rule itself refused other column names. Companies and numbers are invented.
 """
 
 from collections.abc import Iterator, Sequence
-from typing import NamedTuple
+from typing import Literal, NamedTuple
 
 from scripts.pdf_financial_fixtures import financial_pdf
 
@@ -27,6 +28,9 @@ _WIDTHS = {",": 278, ".": 278, " ": 278, "(": 333, ")": 333}
 _DIGIT = 556
 
 type Row = tuple[str, str, str]
+# Where the column names stand: above the right edge or the middle of the values, or with one word
+# on each of two lines.
+type Layout = Literal["right", "center", "two lines"]
 
 
 class TwoPages(NamedTuple):
@@ -40,6 +44,7 @@ class TwoPages(NamedTuple):
     second: tuple[Row, ...]
     # Rows at the top of the second page that still belong to the table of the first one.
     rest: tuple[Row, ...] = ()
+    layout: Layout = "right"
 
     @property
     def file(self) -> str:
@@ -406,8 +411,488 @@ CONTINUED_CASES = (
 )
 
 
+# Headings without column names. The fixed table rule cannot see them.
+HEADING_CASES = (
+    TwoPages(
+        "Ambleford Tractors",
+        (
+            ("Tractor sales", "8,048", "7,558"),
+            ("Plow sales", "7,407", "8,064"),
+        ),
+        ("Forecast for the full fiscal year",),
+        None,
+        (
+            ("Harvester sales", "4,626", "4,747"),
+            ("Trailer sales", "2,171", "2,254"),
+        ),
+    ),
+    TwoPages(
+        "Birchmoor Bikes",
+        (
+            ("Bicycle sales", "1,989", "2,004"),
+            ("Helmet sales", "3,067", "3,277"),
+        ),
+        ("Average per month",),
+        None,
+        (
+            ("Lock sales", "1,163", "1,156"),
+            ("Pump sales", "3,171", "3,199"),
+        ),
+    ),
+    TwoPages(
+        "Cresthollow Coffee",
+        (
+            ("Bean sales", "9,084", "9,621"),
+            ("Capsule sales", "5,777", "5,235"),
+        ),
+        ("Orders not yet delivered",),
+        None,
+        (
+            ("Grinder sales", "1,688", "1,507"),
+            ("Filter sales", "3,121", "3,352"),
+        ),
+    ),
+    TwoPages(
+        "Dovermere Paints",
+        (
+            ("Wall paint sales", "2,745", "2,922"),
+            ("Varnish sales", "1,574", "1,458"),
+        ),
+        ("Units shipped, not amounts",),
+        None,
+        (
+            ("Primer cans", "2,583", "2,452"),
+            ("Spray cans", "1,181", "1,185"),
+        ),
+    ),
+    TwoPages(
+        "Elmsworth Boats",
+        (
+            ("Yacht sales", "3,233", "2,985"),
+            ("Canoe sales", "1,992", "2,027"),
+        ),
+        ("Budget approved for the coming quarter",),
+        None,
+        (
+            ("Sail sales", "2,599", "2,446"),
+            ("Anchor sales", "1,882", "1,898"),
+        ),
+    ),
+    TwoPages(
+        "Fallowgate Hotels",
+        (
+            ("Room income", "6,198", "6,771"),
+            ("Bar income", "4,009", "3,943"),
+        ),
+        ("Totals since the opening of the company",),
+        None,
+        (
+            ("Spa income", "1,465", "1,591"),
+            ("Laundry income", "4,529", "4,033"),
+        ),
+    ),
+    TwoPages(
+        "Glenhaven Steel",
+        (
+            ("Beam sales", "5,216", "4,714"),
+            ("Pipe sales", "6,953", "6,915"),
+        ),
+        ("Balances at the end of the quarter",),
+        None,
+        (
+            ("Unpaid invoices", "4,649", "4,244"),
+            ("Raw steel stock", "2,577", "2,625"),
+        ),
+    ),
+    TwoPages(
+        "Harrowick Pianos",
+        (
+            ("Piano sales", "8,928", "8,399"),
+            ("Organ sales", "6,184", "6,552"),
+        ),
+        ("Estimates of outside analysts",),
+        None,
+        (
+            ("Violin sales", "1,775", "1,811"),
+            ("Flute sales", "2,202", "2,285"),
+        ),
+    ),
+    TwoPages(
+        "Inverleigh Solar",
+        (
+            ("Panel sales", "6,322", "6,719"),
+            ("Inverter sales", "7,636", "7,951"),
+        ),
+        ("Amounts scaled up to a full year",),
+        None,
+        (
+            ("Battery sales", "3,775", "3,323"),
+            ("Cable sales", "1,176", "1,053"),
+        ),
+    ),
+    TwoPages(
+        "Jasperton Shoes",
+        (
+            ("Boot sales", "5,177", "5,183"),
+            ("Sandal sales", "5,271", "5,199"),
+        ),
+        ("Figures of the acquired company before the purchase",),
+        None,
+        (
+            ("Slipper sales", "4,232", "4,106"),
+            ("Insole sales", "4,231", "3,972"),
+        ),
+    ),
+    TwoPages(
+        "Kilbrannan Whisky",
+        (
+            ("Malt sales", "6,469", "5,878"),
+            ("Blend sales", "3,366", "3,574"),
+        ),
+        ("Last twelve months combined",),
+        None,
+        (
+            ("Gin sales", "2,977", "3,106"),
+            ("Liqueur sales", "3,957", "4,211"),
+        ),
+    ),
+    TwoPages(
+        "Lambourne Trains",
+        (
+            ("Ticket sales", "9,289", "8,203"),
+            ("Snack bar sales", "1,669", "1,715"),
+        ),
+        ("The following figures cover the first half of the year.",),
+        None,
+        (
+            ("Sleeper car sales", "4,641", "4,956"),
+            ("Bicycle fees", "3,016", "3,183"),
+        ),
+    ),
+    TwoPages(
+        "Mossgate Gardens",
+        (
+            ("Plant sales", "4,045", "3,843"),
+            ("Tool sales", "1,525", "1,433"),
+        ),
+        ("Amounts for one single week in June",),
+        None,
+        (
+            ("Fountain sales", "2,565", "2,696"),
+            ("Bench sales", "2,196", "2,165"),
+        ),
+    ),
+    TwoPages(
+        "Netherby Glassworks",
+        (
+            ("Bottle sales", "6,984", "6,936"),
+            ("Jar sales", "6,757", "7,027"),
+        ),
+        ("Employees by type of work",),
+        None,
+        (
+            ("Furnace workers", "3,443", "3,154"),
+            ("Sales clerks", "3,663", "3,533"),
+        ),
+    ),
+    TwoPages(
+        "Oakhurst Printing",
+        (
+            ("Poster sales", "5,141", "5,286"),
+            ("Calendar sales", "5,204", "5,336"),
+        ),
+        ("Average amount for each customer",),
+        None,
+        (
+            ("Brochure sales", "4,135", "3,739"),
+            ("Banner sales", "1,328", "1,259"),
+        ),
+    ),
+    TwoPages(
+        "Penrose Cables",
+        (
+            ("Copper wire sales", "8,765", "7,834"),
+            ("Fiber sales", "8,923", "9,292"),
+        ),
+        ("Amounts for the whole year",),
+        None,
+        (
+            ("Plug sales", "4,204", "4,352"),
+            ("Socket sales", "2,499", "2,578"),
+        ),
+        (("Adapter sales", "1,239", "1,106"),),
+    ),
+    TwoPages(
+        "Quarrington Mills",
+        (
+            ("Flour sales", "2,145", "2,025"),
+            ("Oat sales", "6,699", "6,534"),
+        ),
+        ("Goals for the year after next",),
+        None,
+        (
+            ("Bran sales", "2,511", "2,462"),
+            ("Rice sales", "1,726", "1,594"),
+        ),
+        (("Corn sales", "2,835", "2,886"),),
+    ),
+    TwoPages(
+        "Ravensholt Films",
+        (
+            ("Cinema income", "2,393", "2,496"),
+            ("Streaming income", "4,777", "4,737"),
+        ),
+        ("Results by project", "Whole life of each project"),
+        None,
+        (
+            ("Documentary income", "3,412", "3,526"),
+            ("Cartoon income", "2,883", "3,015"),
+        ),
+    ),
+    TwoPages(
+        "Stonebridge Tiles",
+        (
+            ("Floor tile sales", "5,509", "5,581"),
+            ("Roof tile sales", "2,113", "2,093"),
+        ),
+        ("Amounts for the month of June alone",),
+        None,
+        (
+            ("Mosaic sales", "4,249", "4,072"),
+            ("Grout sales", "1,211", "1,331"),
+        ),
+    ),
+    TwoPages(
+        "Thornbury Clocks",
+        (
+            ("Watch sales", "6,464", "6,294"),
+            ("Alarm clock sales", "2,231", "2,121"),
+        ),
+        ("Amounts of the previous owner",),
+        None,
+        (
+            ("Strap sales", "4,711", "4,207"),
+            ("Repair income", "3,996", "3,834"),
+        ),
+    ),
+)
+
+# Kinds and layouts of column names that were not used while the fixed table rule was built.
+COLUMN_CASES = (
+    TwoPages(
+        "Upwell Fisheries",
+        (
+            ("Salmon sales", "7,187", "6,406"),
+            ("Trout sales", "4,437", "4,849"),
+        ),
+        ("Sales by destination",),
+        ("Domestic", "International"),
+        (
+            ("Shrimp sales", "4,564", "6,658"),
+            ("Crab sales", "5,293", "4,296"),
+        ),
+    ),
+    TwoPages(
+        "Vexford Homes",
+        (
+            ("House sales", "4,906", "4,545"),
+            ("Apartment sales", "5,883", "5,753"),
+        ),
+        ("Investments held",),
+        ("Cost", "Fair value"),
+        (
+            ("Office buildings", "5,243", "5,766"),
+            ("Land plots", "2,751", "7,859"),
+        ),
+    ),
+    TwoPages(
+        "Winterbourne Tea",
+        (
+            ("Green tea sales", "4,998", "4,611"),
+            ("Black tea sales", "4,467", "4,013"),
+        ),
+        ("Sales by type of shop",),
+        ("Franchise", "Company-owned"),
+        (
+            ("Teapot sales", "2,426", "4,633"),
+            ("Honey sales", "3,246", "3,465"),
+        ),
+    ),
+    TwoPages(
+        "Yewdale Trucks",
+        (
+            ("Truck sales", "5,978", "5,587"),
+            ("Van sales", "3,579", "3,897"),
+        ),
+        ("Range of possible outcomes",),
+        ("Minimum", "Maximum"),
+        (
+            ("Bus sales", "1,797", "5,129"),
+            ("Camper sales", "7,634", "3,676"),
+        ),
+    ),
+    TwoPages(
+        "Zellworth Labs",
+        (
+            ("Test kit sales", "2,955", "2,656"),
+            ("Reagent sales", "7,385", "7,451"),
+        ),
+        ("Amounts due",),
+        ("Current", "Non-current"),
+        (
+            ("Bank loans", "2,233", "3,436"),
+            ("Pension duties", "2,017", "2,378"),
+        ),
+        layout="center",
+    ),
+    TwoPages(
+        "Ashgrove Radio",
+        (
+            ("Antenna sales", "1,868", "1,925"),
+            ("Tuner sales", "8,925", "9,271"),
+        ),
+        ("Sales by buyer",),
+        ("Public sector", "Private sector"),
+        (
+            ("Speaker sales", "5,838", "4,465"),
+            ("Studio sales", "3,981", "5,383"),
+        ),
+        layout="center",
+    ),
+    TwoPages(
+        "Bellhaven Rugs",
+        (
+            ("Carpet sales", "7,621", "6,916"),
+            ("Mat sales", "3,862", "3,541"),
+        ),
+        ("Sales by region",),
+        ("Northern region", "Southern region"),
+        (
+            ("Curtain rod sales", "7,189", "6,607"),
+            ("Pillow sales", "1,403", "7,456"),
+        ),
+        layout="two lines",
+    ),
+    TwoPages(
+        "Coldwater Gear",
+        (
+            ("Tent sales", "8,269", "8,235"),
+            ("Rope sales", "7,447", "6,653"),
+        ),
+        ("Effect of the merger",),
+        ("Before merger", "After merger"),
+        (
+            ("Lamp sales", "6,217", "1,151"),
+            ("Stove sales", "5,485", "1,744"),
+        ),
+        layout="two lines",
+    ),
+)
+
+# More tables that really continue.
+MORE_CONTINUED_CASES = (
+    TwoPages(
+        "Dalewick Soap",
+        (
+            ("Soap sales", "1,777", "1,695"),
+            ("Shampoo sales", "3,192", "3,404"),
+        ),
+        ("Smaller product lines",),
+        None,
+        (
+            ("Lotion sales", "4,246", "4,177"),
+            ("Sponge sales", "4,834", "4,327"),
+        ),
+    ),
+    TwoPages(
+        "Emberley Lamps",
+        (
+            ("Floor lamp sales", "5,174", "5,007"),
+            ("Desk lamp sales", "9,071", "9,881"),
+        ),
+        ("Sales by product (continued)",),
+        None,
+        (
+            ("Bulb sales", "4,658", "4,964"),
+            ("Candle sales", "3,149", "3,181"),
+        ),
+    ),
+    TwoPages(
+        "Foxcombe Bread",
+        (
+            ("Bread sales", "7,476", "6,817"),
+            ("Cake sales", "4,378", "4,128"),
+        ),
+        ("Other sources of revenue",),
+        None,
+        (
+            ("Catering income", "4,768", "4,744"),
+            ("Rental income", "3,771", "4,147"),
+        ),
+    ),
+    TwoPages(
+        "Greywell Locks",
+        (
+            ("Door lock sales", "9,209", "8,538"),
+            ("Safe sales", "8,498", "8,278"),
+        ),
+        ("Greywell Locks", "Report for the second quarter of 2026"),
+        None,
+        (
+            ("Key sales", "2,646", "2,841"),
+            ("Chain sales", "3,321", "3,347"),
+        ),
+    ),
+    TwoPages(
+        "Holmbury Kites",
+        (
+            ("Toy kite sales", "8,351", "8,104"),
+            ("Sport kite sales", "6,992", "7,382"),
+        ),
+        ("Accessories",),
+        None,
+        (
+            ("String sales", "1,441", "1,413"),
+            ("Reel sales", "3,913", "4,156"),
+        ),
+        (("Drone sales", "2,186", "2,044"),),
+    ),
+    TwoPages(
+        "Ivybridge Pumps",
+        (
+            ("Water pump sales", "8,445", "8,611"),
+            ("Heat pump sales", "6,454", "6,408"),
+        ),
+        ("Services and spare parts",),
+        None,
+        (
+            ("Installation income", "1,338", "1,193"),
+            ("Valve sales", "2,661", "2,738"),
+        ),
+    ),
+)
+
+
 def _width(text: str) -> float:
     return sum(_WIDTHS.get(character, _DIGIT) for character in text) * SIZE / 1000
+
+
+def _names(case: TwoPages) -> Iterator[tuple[str, Sequence[str]]]:
+    """Return the lines with the column names. Spaces behind a name move it to the left."""
+    if case.columns is None:
+        return
+    if case.layout == "two lines":
+        for words in zip(*(name.split() for name in case.columns), strict=True):
+            yield "", words
+        return
+    if case.layout == "center":
+        value = _width(case.value)
+        yield (
+            "",
+            [name + " " * round((value - _width(name)) / 2 / _width(" ")) for name in case.columns],
+        )
+        return
+    yield "", case.columns
 
 
 def _draw(lines: Sequence[tuple[str, Sequence[str]]]) -> Iterator[str]:
@@ -435,8 +920,7 @@ def report(case: TwoPages) -> bytes:
     ]
     second: list[tuple[str, Sequence[str]]] = [(label, values) for label, *values in case.rest]
     second += [(line, ()) for line in case.above]
-    if case.columns:
-        second.append(("", case.columns))
+    second += _names(case)
     second += [(label, values) for label, *values in case.second]
     pages = ("\n".join(_draw(lines)) for lines in (first, second))
     return financial_pdf(*pages).getvalue()

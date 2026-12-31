@@ -5,7 +5,8 @@ Compose project. "old" is the application without the company search, "current" 
 adds PDFium, search words, headings from earlier pages, and text and table rows from images. "text"
 is "new" without the images. "tables" is "text" with labels for the reranking and the company
 search. The vectors stay in a local file, so no Pinecone index is used. The step "find" only
-searches and never calls Luna. "select" lets Luna grade the passages but answers nothing.
+searches and never calls Luna. "select" lets Luna grade the passages but answers nothing. "recheck"
+repeats the evidence checks of the answers with two reasoning efforts and needs no documents.
 """
 
 import argparse
@@ -41,6 +42,9 @@ from investment_research.infrastructure.database.company_unit_of_work import (
 from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.unit_of_work import (
     create_capture_unit_of_work_factory,
+)
+from investment_research.infrastructure.evidence.openai import (
+    create_openai_statement_support_evaluator,
 )
 from investment_research.infrastructure.search.deterministic_index import (
     DeterministicSqliteDenseIndex,
@@ -94,6 +98,7 @@ from investment_research.modules.search.contracts import (
 )
 from investment_research.modules.search.persistence import RetrievalRunRow
 from investment_research.settings import load_api_settings, load_worker_settings
+from scripts import pdf_check_effort as effort
 
 DATA = Path("/evaluation-data")
 ORIGINALS = Path("/originals")
@@ -106,18 +111,20 @@ ARMS = {
     "text": PDF_SEARCH_CONTEXT_PROFILE,
     "tables": PDF_SEARCH_CONTEXT_PROFILE,
 }
+# The options of the application before the change to PDFium. Its defaults are different now.
+PYPDF_OPTIONS: dict[str, Any] = {"table_headings": False, "passage_labels": False}
 ANSWER_OPTIONS: dict[str, dict[str, Any]] = {
-    "old": {},
-    "current": {"company_search": 40},
-    "new": {"table_headings": True, "image_evidence": True},
+    "old": PYPDF_OPTIONS,
+    "current": PYPDF_OPTIONS | {"company_search": 40},
+    "new": {"table_headings": True, "passage_labels": False, "image_evidence": True},
     "tables": {"table_headings": True, "passage_labels": True, "company_search": 40},
 }
 # Additional candidates per lane from the companies in the question. 0 is the search of today.
 COMPANY_CANDIDATES = (0, 20, 40)
 SELECTION_VARIANTS: dict[str, dict[str, Any]] = {
-    "today": {"company_search": 0},
-    "companies": {"company_search": 40},
-    "companies and labels": {"company_search": 40, "passage_labels": True},
+    "today": PYPDF_OPTIONS | {"company_search": 0},
+    "companies": PYPDF_OPTIONS | {"company_search": 40},
+    "companies and labels": PYPDF_OPTIONS | {"company_search": 40, "passage_labels": True},
 }
 MODEL = ResearchModel.LUNA_6
 PARALLEL_QUESTIONS = 3
@@ -433,6 +440,7 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
             if failures >= MAX_FAILURES or (spent >= budget and not rehearsal):
                 return
             row: dict[str, Any] = {"id": question["id"], "context": []}
+            effort.asked.set(question["id"])
 
             def keep(prepared: AnswerGenerationInput) -> None:
                 if not rehearsal:
@@ -500,7 +508,10 @@ def ask_questions(arm: str, questions: list[dict[str, str]], *, rehearsal: bool)
         for _ in range(ATTEMPTS):
             done = set(finished(results))
             waiting = [each for each in questions if each["id"] not in done]
-            with ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool:
+            with (
+                effort.recorded(DATA / f"checks-{arm}.jsonl"),
+                ThreadPoolExecutor(PARALLEL_QUESTIONS) as pool,
+            ):
                 list(pool.map(ask, waiting))
         with api.session_factory() as db:
             costs = db.execute(
@@ -533,7 +544,7 @@ def find_pages(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) ->
         with composition(arm, rehearsal=rehearsal):
             api = bootstrap.build_api_container(
                 load_api_settings(env_file=None),
-                options=ApiCompositionOptions(company_search=limit),
+                options=ApiCompositionOptions(company_search=limit, **PYPDF_OPTIONS),
             )
         try:
             context = api.identity_context_provider.resolve()
@@ -581,6 +592,23 @@ def find_pages(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) ->
                     print(f"{arm}: +{limit}, {number} of {len(questions)} questions", flush=True)
         finally:
             api.close()
+
+
+def repeat_checks(arm: str) -> None:
+    """Repeat the stored evidence checks with the key and the budget of the API."""
+    settings = load_api_settings(env_file=None)
+    evaluator = create_openai_statement_support_evaluator(
+        api_key=settings.require_generation_provider().api_key.get_secret_value(),
+        model=MODEL,
+        include_attribution_context=True,
+        include_document_attribution_context=True,
+        include_decision_reason=True,
+    )
+    try:
+        budget = settings.provider_monthly_budget_micro_usd or 0
+        effort.repeat_checks(DATA, arm, evaluator, budget)
+    finally:
+        evaluator.close()
 
 
 class RehearsalGrader:
@@ -673,11 +701,14 @@ def select_pages(arm: str, questions: list[dict[str, str]], *, rehearsal: bool) 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("import", "ask", "find", "select"))
+    parser.add_argument("step", choices=("import", "ask", "find", "select", "recheck"))
     parser.add_argument("arm", choices=tuple(ARMS))
     parser.add_argument("--rehearsal", action="store_true", help="no provider call")
     arguments = parser.parse_args()
     os.umask(0o077)
+    if arguments.step == "recheck":
+        repeat_checks(arguments.arm)
+        return
     work = json.loads((DATA / "input.json").read_text())
     if arguments.step == "import":
         import_documents(arguments.arm, work["documents"], rehearsal=arguments.rehearsal)

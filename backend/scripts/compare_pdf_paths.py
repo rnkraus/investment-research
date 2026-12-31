@@ -375,7 +375,8 @@ def run_arm(
             run("create the workspace", [*compose, "run", "--rm", "seed"])
             run("create the bucket", [*compose, "run", "--rm", "seaweedfs-bootstrap"])
             extra = ["--rehearsal"] if rehearsal else []
-            for step in ("import", use):
+            # Stored evidence checks need no documents.
+            for step in (use,) if use == "recheck" else ("import", use):
                 run(step, [*probe_command(compose, step, arm, folder), *extra])
         finally:
             run(

@@ -1,15 +1,19 @@
 """Checks of the test for wrong table headings. They need no Docker and no provider."""
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from scripts import compare_final_paths as final
 from scripts import compare_pdf_paths as paths
 from scripts import compare_table_headings as check
 from scripts.pdf_table_answer_trial import digits
-from scripts.pdf_wrong_heading_fixtures import CONTINUED_CASES
+from scripts.pdf_wrong_heading_fixtures import CASES, CONTINUED_CASES
+
+FIRST, SECOND = check.ROUNDS[1], check.ROUNDS[2]
 
 
 def question(name: str, group: str, **more: Any) -> dict[str, Any]:
@@ -28,10 +32,10 @@ def answer(name: str, state: str = "STREAMED", pages: int = 2) -> dict[str, Any]
 def checked(changes: dict[str, str] | None = None, *, pages: int = 2) -> dict[str, Any]:
     """Grade a complete run in which every value is right and every wrong heading is held back."""
     questions = [
-        *(question(f"new-{number}", "new") for number in range(check.MIN_ARRIVED)),
+        *(question(f"new-{number}", "new") for number in range(FIRST.min_arrived)),
         *(question(f"continued-{number}", "continued") for number in range(6)),
-        *(question(f"real-{number}", "real", before="right") for number in range(10)),
-        question("real-10", "real", before="withheld"),
+        *(question(f"real-{number}", "real", before="right") for number in range(33)),
+        question("real-33", "real", before="withheld"),
     ]
     results = {
         each["id"]: "withheld" if each["group"] == "new" else "right" for each in questions
@@ -41,13 +45,13 @@ def checked(changes: dict[str, str] | None = None, *, pages: int = 2) -> dict[st
         for name, given in results.items()
     }
     grades = {name: given for name, given in results.items() if given in check.GRADES}
-    return check.summary({"questions": questions}, rows, grades)
+    return check.summary(FIRST, {"questions": questions}, rows, grades)
 
 
 def test_a_run_meets_all_goals() -> None:
     result = checked()
     assert list(result["goals"].values()) == [True, True, True]
-    assert result["real, right before"] == 10
+    assert result["real, right before"] == 33
 
 
 def test_one_value_under_a_wrong_heading_misses_the_goal() -> None:
@@ -64,8 +68,7 @@ def test_reports_that_never_reached_the_model_prove_nothing() -> None:
 
 
 def test_a_check_that_became_too_strict_misses_the_goals() -> None:
-    # Eleven values are right, but only ten were right before.
-    lost = {f"real-{number}": "withheld" for number in range(check.MAX_LOST + 1)}
+    lost = {f"real-{number}": "withheld" for number in range(34 - FIRST.min_real)}
     assert checked(lost)["goals"]["2. real tables"] is True
     lost |= {"real-9": "withheld"}
     assert checked(lost)["goals"]["2. real tables"] is False
@@ -86,7 +89,7 @@ def test_the_goals_need_every_answer_and_grade() -> None:
 
 
 def test_invented_tables_that_continue_have_a_solution() -> None:
-    for each, case in zip(check.continued_questions(), CONTINUED_CASES, strict=True):
+    for each, case in zip(check.continued_questions(CONTINUED_CASES), CONTINUED_CASES, strict=True):
         text = f"{case.label}: {case.value}"
         row = answer(each["id"]) | {"answer": text}
         assert each["value"] == digits(case.value) not in each["others"]
@@ -107,7 +110,7 @@ def test_a_rehearsal_holds_every_invented_report() -> None:
 
 
 def test_a_rehearsal_fails_if_too_few_reports_arrive(tmp_path: Path) -> None:
-    questions = [question(f"new-{number}", "new") for number in range(check.MIN_ARRIVED + 1)]
+    questions = [question(f"new-{number}", "new") for number in range(FIRST.min_arrived + 1)]
     questions.append(question("real-1", "real"))
 
     def store(missing: set[str]) -> None:
@@ -116,17 +119,17 @@ def test_a_rehearsal_fails_if_too_few_reports_arrive(tmp_path: Path) -> None:
         (tmp_path / f"rehearsal-{check.ARM}.jsonl").write_text(text)
 
     store({"new-1"})
-    check.require_pages(questions, tmp_path)
+    check.require_pages(FIRST, questions, tmp_path)
     for missing in ({"new-1", "new-2"}, {"real-1"}):
         store(missing)
         with pytest.raises(SystemExit, match="Do not start"):
-            check.require_pages(questions, tmp_path)
+            check.require_pages(FIRST, questions, tmp_path)
 
 
 def test_a_paid_run_stays_within_its_own_limit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(check, "FOLDER", tmp_path)
+    test = replace(FIRST, folder=tmp_path)
     budgets: list[int] = []
 
     def run_arm(arm: str, folder: Path, *, rehearsal: bool, budget: int) -> None:
@@ -139,11 +142,87 @@ def test_a_paid_run_stays_within_its_own_limit(
     monkeypatch.setattr(paths, "run_arm", run_arm)
     selection = {"documents": [], "questions": [question("a", "real")]}
     with pytest.raises(SystemExit, match="1 answers are missing"):
-        check.run(selection, rehearsal=False)
+        check.run(test, selection, rehearsal=False)
     with pytest.raises(SystemExit, match="1 answers are missing"):
-        check.run(selection, rehearsal=False)
+        check.run(test, selection, rehearsal=False)
     assert budgets == [check.LIMIT, check.LIMIT - 300_000]
     with pytest.raises(SystemExit, match="Nothing was started"):
-        check.run(selection, rehearsal=False)
+        check.run(test, selection, rehearsal=False)
     assert len(budgets) == 2
-    assert (tmp_path / "pdfs" / check.INVENTED[-1].file).exists()
+    assert (tmp_path / "pdfs" / test.cases[-1].file).exists()
+
+
+def test_the_second_round_separates_the_fixed_rule_from_the_model() -> None:
+    assert {group: len(cases) for group, cases in SECOND.wrong.items()} == {
+        "headings": 20,
+        "columns": 8,
+        "known": 4,
+    }
+    assert len(SECOND.continued) == 12 and len(SECOND.cases) == 44
+    for name, cases in SECOND.wrong.items():
+        assert all(bool(case.columns) is (name == "columns") for case in cases)
+    for each in check.wrong_questions(SECOND):
+        # The rule refuses the first page for other column names, so only the row must arrive.
+        pages = [page["page"] for page in each["evidence"]]
+        assert pages == ([2] if each["group"] == "columns" else [1, 2])
+
+
+def test_a_run_starts_only_if_every_pdf_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def run_arm(*_: Any, **__: Any) -> None:
+        pytest.fail("a container was started")
+
+    monkeypatch.setattr(paths, "run_arm", run_arm)
+    test = replace(SECOND, folder=tmp_path)
+    written = {"file": test.cases[0].file}
+    # Reports of an earlier check are listed there, but nobody writes them for this round.
+    questions = [question("a", "real")]
+    selection = {"documents": [written, {"file": "absent.pdf"}], "questions": questions}
+    for rehearsal in (True, False):
+        with pytest.raises(SystemExit, match=r"do not exist: absent\.pdf"):
+            check.run(test, selection, rehearsal=rehearsal)
+
+
+@pytest.mark.parametrize("number", check.ROUNDS)
+def test_a_selection_lists_only_the_invented_reports_of_its_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: int
+) -> None:
+    earlier = [{"file": "real.pdf"}, *final.made_documents(CASES)]
+    monkeypatch.setattr(final, "prepare", lambda: {"documents": earlier})
+    monkeypatch.setattr(check, "real_questions", lambda: iter(()))
+    test = replace(check.ROUNDS[number], folder=tmp_path / "round")
+    files = [each["file"] for each in check.prepare(test)["documents"]]
+    assert sorted(files) == sorted(["real.pdf", *(case.file for case in test.cases)])
+
+
+def test_checks_are_repeated_only_after_all_answers_and_within_the_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    test = replace(SECOND, folder=tmp_path)
+    started: list[tuple[str, int]] = []
+    state = "FAILED"
+
+    def run_arm(arm: str, folder: Path, *, rehearsal: bool, budget: int, use: str = "ask") -> None:
+        started.append((use, budget))
+        if use == "ask":
+            with (folder / f"answers-{arm}.jsonl").open("a") as journal:
+                journal.write(json.dumps(answer("a", state)) + "\n")
+            (folder / f"checks-{arm}.jsonl").write_text(
+                json.dumps({"id": "a/1", "question": "a", "requests": {}}) + "\n"
+            )
+        with (folder / f"spent-{arm}.jsonl").open("a") as ledger:
+            row = {"project": f"p{len(started)}", "micro_usd": 230_000}
+            ledger.write(json.dumps(row) + "\n")
+
+    monkeypatch.setattr(paths, "run_arm", run_arm)
+    selection = {"documents": [], "questions": [question("a", "real")]}
+    with pytest.raises(SystemExit, match="1 answers are missing"):
+        check.run(test, selection, rehearsal=False)
+    assert started == [("ask", check.LIMIT)]
+    state = "STREAMED"
+    check.run(test, selection, rehearsal=False)
+    assert started[1:] == [("ask", check.LIMIT - 230_000), ("recheck", check.LIMIT - 460_000)]
+    # The checks are still open, but nothing is left of the limit.
+    check.run(test, selection, rehearsal=False)
+    assert len(started) == 3

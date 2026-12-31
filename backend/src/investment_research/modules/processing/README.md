@@ -233,8 +233,8 @@ the `DocumentParser` port and cannot leak library-specific page objects into dom
 code. The parser does not create blocks, chunks, or evidence spans; those require application-level
 versioning and provenance rules.
 
-The isolated parser runtime uses the BSD-3-Clause-licensed `pypdf` adapter in
-`infrastructure/parsing`. It opens PDFs in strict mode, rejects encrypted documents, checks the page
+The isolated parser runtime reads new PDFs with the PDFium adapter in `infrastructure/parsing`. The
+BSD-3-Clause-licensed `pypdf` adapter stays for waiting runs, the M0 regression profile and the way back. It opens PDFs in strict mode, rejects encrypted documents, checks the page
 limit before extraction, and checks the cumulative extracted-character limit after every page. The
 processing profile records the exact locked parser version. `INVESTMENT_RESEARCH_MAX_PDF_PAGES` and
 `INVESTMENT_RESEARCH_MAX_EXTRACTED_CHARACTERS` configure the active bounds, while the contracts
@@ -435,9 +435,9 @@ PostgreSQL derives `chunks.search_vector` from `chunks.text` using the explicit 
 Under `/api/v1/processing-runs/by-version/{version_id}`, read
 `GET /pdf-layout-preview?expected_run={active_run_id}` for the embedding version,
 estimated costs, pending run and submission availability. This read never
-queues work. Production returns `can_submit=false` for A.11.
+queues work. For a current PDF there is nothing to update.
 
-Only an enabled offline fixture accepts `POST /pdf-layout-upgrade` with
+Confirm with `POST /pdf-layout-upgrade` and
 `confirmed=true`, a fresh `request_id`, `expected_run`, `preview_config`,
 `embedding_config_version` and `with_retries_micro_usd` from the reviewed quote.
 Reuse the request ID after ambiguous delivery. The 202 response identifies the
@@ -454,7 +454,7 @@ pairs. The free quote reports the action, target embedding version and cost
 per PDF, the aggregate retry ceiling and the shared remaining budget.
 Changing the selection invalidates the quote and consent.
 
-Only enabled offline fixtures accept a POST to the collection with the same
+Confirm with a POST to the collection. It needs the same
 ordered items plus `request_id`, `quote_digest`, `with_retries_micro_usd`
 and `confirmed=true`. The 202 response and `GET /{request_id}` return progress
 in selection order for accessible current members. Reuse the same request ID
@@ -463,7 +463,7 @@ and body after ambiguous submission. Refresh the selection on conflict.
 With the action `reread` the worker reads the immutable original again with another
 profile. `projected_chunks` is then `null`, and `embedding_bytes` is the most text the
 confirmation pays for. A run with more text fails before any provider request. The
-application does not offer this yet, see the
+application offers this for PDFs that were read with an earlier profile, see the
 [activation plan](../../../../../docs/18-pdfium-activation-plan.md).
 
 One hour after a run finished without active text, the worker removes its vectors

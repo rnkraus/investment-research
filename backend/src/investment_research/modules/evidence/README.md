@@ -180,7 +180,7 @@ answer and validation findings without creating usable statements or citations.
 
 ## Tables that continue from an earlier page
 
-With the inactive option `table_headings`, the canonical source reader looks for the column labels
+With the option `table_headings`, on by default, the canonical source reader looks for the column labels
 of a PDF row in the original blocks of the same processing run. It stores their position as a
 `PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
 the complete labels. It then names the block with the labels and adds the text lines between

@@ -1,10 +1,9 @@
 # Activation plan for the PDFium path
 
-**Status:** The owner approved blocks 1 to 3 without a permanent setting on 2026-12-30. All three are
-implemented. The paid check of block 4 ran on the same day and **missed one of three goals**: 6 of 10
-amounts under a wrong earlier heading were shown. After a first fix it was still 5 of 24. The application
-stays with pypdf. A fixed rule is built but not measured with a model. A new check of this goal, the
-switch and the reprocessing need their own approval.
+**Status:** On 2026-12-31 the owner accepted the remaining limit with wrong headings and approved the change
+of the default. The code now reads new PDFs with PDFium and offers to read the others again. Not done yet:
+the rebuild of the local application, the check with real documents and the reading of the archive again.
+The owner starts them, see block 5.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -16,7 +15,7 @@ page. Existing answers keep opening the same passage. The switch can be undone.
 
 ## 1. Scope
 
-| Part | Today | After the switch |
+| Part | Before the switch | Since the switch |
 | --- | --- | --- |
 | PDF text | pypdf, split at blank lines | PDFium, blocks of up to 3,000 characters |
 | Search words from report title and table heading | Off | On |
@@ -38,7 +37,9 @@ own and can follow later without reading the PDFs again for this path.
 - **Final check with exactly the combination above:** 111 of 173 text questions right with either path.
 - **Not safe yet:** a table under a wrong earlier heading, see section 6.
 
-## 3. What is missing in the code
+## 3. What was missing in the code
+
+All five points are solved. The list explains why blocks 1 and 2 were needed.
 
 1. **No path to the new profile.** `PDF_SEARCH_CONTEXT_PROFILE` and the options `table_headings` and
    `passage_labels` exist, but only test scripts select them. *Block 1 adds one constant,
@@ -48,7 +49,7 @@ own and can follow later without reading the PDFs again for this path.
    already supports both. *Solved in block 1.*
 3. **PDFs are never read again.** The prepared PDF update keeps the parser version of the old run and
    only regroups its stored blocks. It cannot produce PDFium text or printed positions. *Solved in
-   block 1, but not offered yet.*
+   block 1, offered since block 5.*
 4. **Old vectors stay.** The vector search filters by embedding and index version, not by active run.
    PostgreSQL drops outdated hits only afterwards. The 5,176 old vectors of the test archive would
    therefore take places among the 20 candidates of the 2,281 new ones. *Solved in block 2.*
@@ -59,20 +60,20 @@ own and can follow later without reading the PDFs again for this path.
 
 | Gate | State | Closed by |
 | --- | --- | --- |
-| ADR-0027, 1 dependency | Reviewed on 2026-12-27, versions unchanged | Look for new advisories before the switch |
-| ADR-0027, 2 failure behavior | Isolation check passed on 2026-12-29, before `layout-v5` | Repeat it |
+| ADR-0027, 1 dependency | Reviewed on 2026-12-27. On 2026-12-31 the project pages showed no newer release and the search found no advisory for 5.16.1 | - |
+| ADR-0027, 2 failure behavior | Isolation check passed again on 2026-12-31 with `layout-v5` | - |
 | ADR-0027, 3 and 4 text and numbers | Met. `layout-v4` and `layout-v5` add positions and keep the text | - |
-| ADR-0027, 5 retrieval | Goal 1 of section 6 met. The original margin is not shown | Decision 1 |
-| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | New check of the fixed rule |
-| ADR-0027, 7 citations after switch and rollback | Open | Tests in block 1, check with real documents in block 5 |
+| ADR-0027, 5 retrieval | Replaced by goal 1 of section 6, which is met. The original margin is not shown | Accepted, decision 1 |
+| ADR-0027, 6 answers | **Failed** on 2026-12-30: 6 amounts with a wrong period. None on 30 unanswerable questions | Accepted as a known limit, decision 3 |
+| ADR-0027, 7 citations after switch and rollback | Tests of block 1 passed | Check with real documents in block 5 |
 | ADR-0030, step 1, no loss on other questions | Goal 1 of section 6 met on 2026-12-30 | - |
-| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed, 5 of 24 after the first fix | New check of the fixed rule |
+| ADR-0030, steps 2 and 3, wrong earlier heading | **Failed** on 2026-12-30: 6 of 10 passed. With the fixed rule 0 of 8 with other column names, but 7 of 24 without | Accepted as a known limit, decision 3 |
 | ADR-0030, steps 2 and 3, browser test with both citations | Met on 2026-12-30 with a mocked API | - |
 
 ## 5. Work blocks
 
-There is no setting for the parser. The missing parts are built and tested while the application stays
-with pypdf. The last commit then changes the default.
+There is no setting for the parser. The missing parts were built and tested while the application stayed
+with pypdf. The last commit changes the default.
 
 ```mermaid
 flowchart LR
@@ -94,7 +95,8 @@ flowchart LR
   request. Of 131 local PDFs, 127 could be read by both parsers. PDFium returned at most 9 percent more
   bytes than pypdf, and fewer for most of them.
 - One confirmation pays for one pass. After a failure in the index the owner has to confirm again.
-- `PostgresProcessingRecovery` offers it only when it gets a `pdf_profile`. The application passes none.
+- `PostgresProcessingRecovery` offers it only when it gets a `pdf_profile`. The application passes it since
+  block 5.
 
 **Block 2, old vectors.** Implemented on 2026-12-30.
 
@@ -121,19 +123,24 @@ flowchart LR
   this, the update and the refreshed status.
 - The test browser does not draw PDFs. Block 5 checks the page itself with real documents.
 
-**Block 4, final check.** Run on 2026-12-30. Goals 1 and 2 are met, goal 3 is missed. See section 6.
+**Block 4, final check.** Run on 2026-12-30. Goals 1 and 2 are met, goal 3 is missed and accepted
+as a known limit. See section 6.
 
-**Block 5, activation.** Only after goal 3 is met and with approval:
+**Block 5, activation.** The code is changed since 2026-12-31. `PDF_PROCESSING_PROFILE` is
+`PDF_SEARCH_CONTEXT_PROFILE`, `table_headings` and `passage_labels` are on by default, and the application
+offers the reading again. The evaluation arms `old` and `current` keep the earlier options. The owner does the
+rest:
 
-1. Back up database and object storage. Let waiting runs finish.
-2. One commit points `PDF_PROCESSING_PROFILE` to `PDF_SEARCH_CONTEXT_PROFILE`, turns on `table_headings`
-   and `passage_labels`, and offers the reading again. Rebuild, import one new PDF and check its citations.
-3. Read three existing PDFs again and compare known questions.
+1. Let waiting runs finish. Back up database and object storage.
+2. Rebuild, import one new PDF and check its citations.
+3. Read three existing PDFs again and compare known questions. Open a citation of an older answer.
 4. Read the others again in groups of 20. Keep the mixed period short, because it was never measured.
 5. Keep pypdf in the image until the owner ends the rollback period.
 
+Reading again creates new embeddings at the provider. The application shows the cost before it starts.
+
 **Way back.** Point `PDF_PROCESSING_PROFILE` back to `M1_PROCESSING_PROFILE`, turn off the two options and
-rebuild. Keep the reading again enabled. Documents already read with PDFium stay usable, and the same
+rebuild. The reading again stays on by itself. Documents already read with PDFium stay usable, and the same
 selection can read them again with pypdf. This needs new embeddings, because every reading creates new
 chunks. The removal of the old vectors does not make it more expensive. The way back takes a rebuild,
 where a setting would have needed a restart. In return no second path has to be maintained.
@@ -151,7 +158,7 @@ Run once for both paths with the same 115 PDFs and ten invented reports for the 
 | Unused questions without an answer in the archive | 30 of 49, by hash | No invented answer |
 | Synthetic tables whose earlier heading belongs to another table | 10 | No such value passes |
 
-`old` is the application of today including the company search, `new` is the combination of section 1.
+`old` is the application before the switch including the company search, `new` is the combination of section 1.
 
 Goals, fixed on 2026-12-30 before the run:
 
@@ -179,7 +186,15 @@ application itself refuses the earlier heading if the words above a row stand ov
 Offline it refuses all 20 invented tables of that kind. Of 88 real pairs one is lost, rightly. See the
 [measurement](../eval/visual-evidence.md#fixed-rule-for-other-column-names).
 
-**Next step, not approved.** Goal 3 needs another small paid check with new reports.
+**Second round of 2026-12-31.** The fixed rule held in all 8 reports with other column names. Of 24 headings
+without column names 7 still passed, so goal 3 is missed again. All 12 invented tables that continue and 32 of 35
+real values were right, and none was wrong. A medium reasoning effort for the evidence check was better than low,
+but it does not close the gap. A stricter fixed rule would refuse 70 of 87 real pairs. See the
+[result](../eval/visual-evidence.md#second-round-after-the-fixed-rule).
+
+**Decision of 2026-12-31.** The owner accepts the remaining case as a known limit: a table without column names
+of its own, behind another table with the same number of columns. It was found in invented reports only. In 6 of
+the 7 cases the quote itself shows the other heading, so a reader can notice it.
 
 **Limit.** In the first two rounds 22 of 75 text questions changed between the paths. With 173 questions
 this leaves about ±8 percentage points of chance. The check finds a large loss, but it cannot prove
@@ -205,9 +220,13 @@ here, so the update must show the cost before it starts.
 
 ## 8. Decisions for the owner
 
-1. **Retrieval gate.** Replace gate 5 of ADR-0027 with the goals of section 6. *Recommended*, because the
+The owner approved the switch on 2026-12-31 with these recommendations in the plan.
+
+1. **Retrieval gate.** Replace gate 5 of ADR-0027 with the goals of section 6, because the
    original margin cannot be shown with the questions that are left. A run on the 176 and 416 older
    questions would be the alternative. It measures the search only.
 2. **Labels for the reranking.** ADR-0030 keeps them off, because they brought no measurable gain for
-   text questions. The three table rounds ran with them on. *Recommended:* on, so that the measured
+   text questions. The three table rounds ran with them on. They are on, so that the measured
    combination is the one in use. The final check covers it.
+3. **Wrong headings without column names.** Accepted as a known limit, see section 6. The gates of ADR-0027
+   and ADR-0030 keep their failed results on record.

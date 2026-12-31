@@ -169,7 +169,7 @@ Require rows and their period labels to belong to the same table, PDF and page. 
 ambiguous chart values and keep reported and adjusted figures distinct. Cite both endpoints
 of a change. Label requested calculations as calculated.
 
-With the inactive option `table_headings`, a source can carry `continued_table`. It names the units
+With the option `table_headings`, on by default, a source can carry `continued_table`. It names the units
 with the column labels on an earlier page and the last row they apply to. It also names the columns
 from left to right and lists the rows whose columns are unclear. `assigned_values` pairs the values of
 the row that the question names, and of rows with an empty cell, with their columns. `unit` and

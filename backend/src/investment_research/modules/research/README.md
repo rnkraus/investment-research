@@ -259,7 +259,7 @@ that is missing from the selected passages of that version. At most one PDF neig
 added. The first four selections and the context limits are protected. A trailing passage that
 contains the only occurrence of a question phrase is protected from replacement as well.
 
-The process-local option `table_headings` is off by default and implements step 2 of
+The process-local option `table_headings` is on by default and implements step 2 of
 [ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). After any Luna reranking,
 it adds the chunk with the column labels if the rows of a selected PDF chunk continue a table
 from up to two pages before. If a selected chunk holds the labels, it adds the chunk with a later
@@ -275,7 +275,7 @@ The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` is off by default and implement
 company, author or focus document that the user chose turns it off for that question. The selector
 version then ends in `:company-search-v1`.
 
-The process-local option `passage_labels` is off by default and implements step 4 of
+The process-local option `passage_labels` is on by default and implements step 4 of
 [ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). The pointwise reranking
 then also gets the document title and any table heading carried from an earlier page. The answer
 model and the evidence check do not get them. The selector version contains `:luna-labels-v1`.

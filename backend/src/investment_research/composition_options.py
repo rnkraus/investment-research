@@ -22,9 +22,9 @@ class ApiCompositionOptions:
     # Requires page expansion and RRF.
     company_search: int | None = None
     # ADR-0030, step 4. Pointwise grading also sees the report title and an earlier heading.
-    passage_labels: bool = False
+    passage_labels: bool = True
     # ADR-0030, steps 2 and 3. Requires citable units and page expansion.
-    table_headings: bool = False
+    table_headings: bool = True
     # ADR-0029, stage 2. Requires citable units and page expansion.
     image_evidence: bool = False
     admit_provider_attempt: Callable[[ProviderOperationAttempt], None] | None = None

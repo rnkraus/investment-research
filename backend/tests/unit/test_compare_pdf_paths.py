@@ -16,6 +16,7 @@ from investment_research.infrastructure.search.deterministic_index import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    PDF_PROCESSING_PROFILE,
     PDF_SEARCH_CONTEXT_PROFILE,
 )
 from investment_research.modules.processing.domain import ProcessingState
@@ -118,7 +119,7 @@ def test_the_composition_is_replaced_only_for_the_run(
         assert isinstance(writer, DeterministicSqliteDenseIndex)
     with probe.composition(arm, rehearsal=True):
         assert wired("create_openai_embedding_provider") is not before
-    assert wired("PDF_PROCESSING_PROFILE") is M1_PROCESSING_PROFILE
+    assert wired("PDF_PROCESSING_PROFILE") is PDF_PROCESSING_PROFILE
     assert wired("create_openai_embedding_provider") is before
 
 
@@ -219,7 +220,10 @@ def test_a_table_round_runs_only_the_table_path_and_its_reader_uses_the_new_part
     options = ApiCompositionOptions(**probe.ANSWER_OPTIONS["tables"])
     assert options.table_headings and options.passage_labels and options.company_search == 40
     assert not options.image_evidence
-    assert ApiCompositionOptions(**probe.ANSWER_OPTIONS["old"]) == (ApiCompositionOptions())
+    # The old arms keep the options from before the change to PDFium.
+    for arm in ("old", "current"):
+        old = ApiCompositionOptions(**probe.ANSWER_OPTIONS[arm])
+        assert not (old.table_headings or old.passage_labels or old.image_evidence)
 
 
 def test_a_new_table_question_uses_the_heading_and_value_of_its_column() -> None:

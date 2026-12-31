@@ -128,7 +128,7 @@ chart labels. For a single `from $X million ... to $Y million` pair with matchin
 thousand, million, billion and trillion. This hint comes from the claim. The checker must
 separately establish both values, periods, metric and units from the cited passages.
 
-With the inactive option `table_headings`, a quote can carry `continued_table`. It names the cited
+With the option `table_headings`, on by default, a quote can carry `continued_table`. It names the cited
 block with the column labels on an earlier page and lists the text lines between them and the row, also
 if the quote contains them. `columns` names
 the columns from left to right, and `unclear_rows` lists rows with more or fewer values than columns.

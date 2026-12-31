@@ -843,8 +843,10 @@ The approved `pypdf==7.4.2` exception admits artifacts before 2026-12-20 UTC to 
 the [ASCII85Decode memory limit](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rv89-cpj4-746j)
 as well as the earlier CMap fixes. Retain the seven-day default for other packages.
 Drain queued parsing work before switching versions. Old runs with published chunks can
-retry eligible indexing failures using those chunks. A pending parse bound to an older
-parser cannot run under the new version. Never overwrite the recorded version.
+retry eligible indexing failures using those chunks. A pending parse bound to another version of the
+same library cannot run under the new version. Never overwrite the recorded version.
+New PDFs use PDFium. pypdf stays installed for waiting runs and the
+[way back](18-pdfium-activation-plan.md#5-work-blocks).
 
 For new PDF pages the adapter separates adjacent digits when the second text run is
 smaller and raised in the same axis-aligned text frame. Apply spacing only if the

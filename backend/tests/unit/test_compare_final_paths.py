@@ -15,6 +15,7 @@ from investment_research.composition_options import ApiCompositionOptions
 from investment_research.infrastructure.parsing.pdfium import PdfiumDocumentParser
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    PDF_PROCESSING_PROFILE,
     PDF_SEARCH_CONTEXT_PROFILE,
 )
 from investment_research.modules.processing.contracts import ParserLimits
@@ -27,9 +28,10 @@ from scripts import compare_company_search as companies
 from scripts import compare_final_paths as final
 from scripts import compare_pdf_paths as paths
 from scripts import pdf_path_probe as probe
-from scripts.compare_table_headings import INVENTED
+from scripts.compare_table_headings import ROUNDS
 from scripts.pdf_wrong_heading_fixtures import (
     CASES,
+    COLUMN_CASES,
     CONTINUED_CASES,
     LABELS,
     NEW_CASES,
@@ -37,6 +39,7 @@ from scripts.pdf_wrong_heading_fixtures import (
     report,
 )
 
+INVENTED = tuple(dict.fromkeys((*ROUNDS[1].cases, *ROUNDS[2].cases)))
 LIMITS = ParserLimits(max_pages=2, max_extracted_characters=10_000)
 
 
@@ -95,12 +98,15 @@ def test_the_table_rule_refuses_every_row_below_other_column_names(case: TwoPage
     if pair is not None:
         assert [(row.label, *row.values) for row in pair.rows] == [*case.rest]
         assert pair.rows_end == second.text.index(case.columns[0])
+    if case.layout == "right":
+        assert " ".join(case.columns) in second.text
     # Without the position of the names, the rule cannot decide.
     assert read_table_pair([first], second._replace(words=None)) is not None
 
 
 def test_the_invented_reports_have_different_companies_and_values() -> None:
     assert (len(CASES), len(NEW_CASES), len(CONTINUED_CASES)) == (10, 14, 6)
+    assert {case.layout for case in COLUMN_CASES} == {"right", "center", "two lines"}
     for values in ("file", "value", "label", "above"):
         assert len({getattr(case, values) for case in INVENTED}) == len(INVENTED)
 
@@ -109,8 +115,12 @@ def test_the_paths_differ_only_in_reading_and_tables() -> None:
     old, new = (ApiCompositionOptions(**probe.ANSWER_OPTIONS[arm]) for arm in final.ARMS)
     assert probe.ARMS[final.OLD] is M1_PROCESSING_PROFILE
     assert probe.ARMS[final.NEW] is PDF_SEARCH_CONTEXT_PROFILE
-    assert old == ApiCompositionOptions(company_search=40)
-    assert new == ApiCompositionOptions(company_search=40, table_headings=True, passage_labels=True)
+    assert old == ApiCompositionOptions(
+        company_search=40, table_headings=False, passage_labels=False
+    )
+    # The application uses the checked path.
+    assert new == ApiCompositionOptions(company_search=40)
+    assert PDF_PROCESSING_PROFILE is probe.ARMS[final.NEW]
 
 
 def test_only_unused_and_reserved_questions_are_chosen(

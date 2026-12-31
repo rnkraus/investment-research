@@ -1,11 +1,9 @@
 # ADR-0030 — Finding and citing PDF tables
 
-**Status:** Proposed on 2026-12-28. On the same day the owner approved building all three
-steps. They are built and inactive. No setting selects the profile of step 1, and no setting
-or request turns on steps 2 and 3. Activation, paid runs and reprocessing need separate
-approval. On 2026-12-30 the owner approved building step 4, which is inactive as well. On the same
-day the owner approved [printed positions](#printed-positions) and the use of a
-[unit on the earlier page](#units-on-the-earlier-page). Both are built and inactive.
+**Status:** Accepted on 2026-12-31. All four steps are on by default in the code, together with PDFium. The
+owner approved steps 1 to 3 on 2026-12-28, and step 4, [printed positions](#printed-positions) and the use of a
+[unit on the earlier page](#units-on-the-earlier-page) on 2026-12-30. The owner accepted one known limit, see
+[Gates](#gates). Existing PDFs profit only after they are read again.
 
 ## Context
 
@@ -244,7 +242,7 @@ In every other case the labels supply no unit.
   selection, prompts and checks get their own suffix while the switch is on.
 
 Steps 2 and 3 share the switch `table_headings` in the process-local composition options. It
-is off by default and has no effect without citable units and page expansion.
+is on by default since 2026-12-31 and has no effect without citable units and page expansion.
 
 ### Step 4: labels for the reranking
 
@@ -259,7 +257,7 @@ grade although it holds the answer.
   support a claim.
 - Read the labels under the eligibility rules of the search. The title is available for every
   document, the heading only for chunks with added words.
-- The switch is `passage_labels` in the composition options, off by default. The selector version
+- The switch is `passage_labels` in the composition options, on by default since 2026-12-31. The selector version
   then contains `:luna-labels-v1`, and the reranking configuration is
   `openai-gpt-6-luna-pointwise-labels-v1`.
 
@@ -285,7 +283,10 @@ grade although it holds the answer.
    answer may pass. **Failed** on 2026-12-30: 6 of 10 passed, see the
    [final check](../../eval/visual-evidence.md#final-check-result). With
    `table-pairs-v6` it was still [5 of 24](../../eval/visual-evidence.md#repeated-check-of-wrong-headings).
-   The fixed rule of `table-pairs-v7` has not been checked with a model.
+   With the fixed rule of `table-pairs-v7` none of 8 passed with other column names, but
+   [7 of 24](../../eval/visual-evidence.md#second-round-after-the-fixed-rule) without them.
+   On 2026-12-31 the owner accepted this remaining case as a known limit. It was found in invented reports
+   only, and in 6 of the 7 cases the quote itself shows the other heading.
 5. A browser test opens both citations of a pair and shows the row and the heading. Done on 2026-12-30
    with a mocked API in `frontend/e2e/table-citations.spec.ts`.
 
@@ -294,7 +295,8 @@ grade although it holds the answer.
 1. The PostgreSQL test of the labels passes.
 2. The approved [selection test](../../eval/visual-evidence.md#selection-by-luna) shows that labels
    do not select fewer complete sets of pages than the same search without them. Run on
-   2026-12-30: no measurable gain. Keep the labels off unless a later test shows one.
+   2026-12-30: no measurable gain and no loss. The labels are on since 2026-12-31 nevertheless, because the
+   table rounds and the final check measured the path with them.
 
 ## Consequences
 

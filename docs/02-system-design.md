@@ -343,10 +343,10 @@ evidence span.
 - Store a versioned PostgreSQL `tsvector`, index it with GIN, and rank candidates with `ts_rank_cd` as the low-operations lexical baseline.
 - Local source-ID research with RRF uses Weighted OR by default. It admits partial matches
   and scores distinct terms by their inverse document frequency in the eligible chunk scope.
-  A term that stands only in the added search words of a chunk counts half. No active
-  profile adds such words yet. See [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md).
+  A term that stands only in the added search words of a chunk counts half. PDFs
+  read with PDFium have such words. See [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md).
   The same ADR adds the chunk with the column labels if a selected PDF table continues from an
-  earlier page. This step runs after reranking and is off by default.
+  earlier page. This step runs after reranking.
   Text that OCR reads from images in PDFs has its own tables and its own search, shown as
   "Found in image". It never enters this path. Checked table rows from images can be added to
   the selection as [labeled evidence](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence).

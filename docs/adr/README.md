@@ -41,15 +41,15 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | Approved for gated local use |
 | [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
 | [ADR-0026](./0026-document-embedding-cache.md) | Version-scoped PostgreSQL cache for reusable document embeddings | Accepted for gated implementation in P3.1A.19 |
+| [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library | Accepted. Default in the code, check with real documents open |
+| [ADR-0030](./0030-finding-and-citing-pdf-tables.md) | Search words for PDF tables, headings on earlier pages as cited pairs, and labels for the reranking | Accepted with one known limit. On by default |
 
 ## 3. Proposed ADRs
 
 | ADR | Decision | Status |
 |---|---|---|
-| [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library, subject to acceptance gates | Proposed |
 | [ADR-0028](./0028-pdf-page-citation-view.md) | Marked PDF citations on an isolated page image | Proposed |
 | [ADR-0029](./0029-ocr-for-images-in-pdfs.md) | OCR for images in PDFs, for search first and as labeled evidence later | Proposed. Building approved. Reading, search and labeled evidence built, inactive |
-| [ADR-0030](./0030-finding-and-citing-pdf-tables.md) | Search words for PDF tables, headings on earlier pages as cited pairs, and labels for the reranking | Proposed. Built, inactive |
 | [ADR-0031](./0031-search-companies-named-in-the-question.md) | Additional search of the companies named in the question | Proposed. Off by default, on in the local application |
 
 No open SEC proposals.

@@ -126,7 +126,7 @@ def runner() -> IsolatedParseRunner:
     return IsolatedParseRunner(timeout_seconds=20, max_concurrent_children=1)
 
 
-def test_profiles_are_exact_and_the_default_stays_pypdf(library: None) -> None:
+def test_profiles_are_exact_and_only_pdfs_use_pdfium(library: None) -> None:
     pypdf = PypdfDocumentParser().parser_version
     pdfium = PdfiumDocumentParser().parser_version
     assert M1_PROCESSING_PROFILE.parser_version == pypdf

@@ -1028,6 +1028,7 @@ def _assemble_api_container(
             enabled=settings.processing_profile == "m1",
             include_sec_html=html,
             review_sec_notices=bool(settings.sec and settings.sec.review_notices),
+            pdf_profile=pdf_profile if settings.processing_profile == "m1" else None,
         ),
         get_processing_run_service=GetProcessingRunService(
             unit_of_work_factory=create_processing_read_unit_of_work_factory(

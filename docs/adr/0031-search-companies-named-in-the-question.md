@@ -26,7 +26,7 @@ The replay leaves out the vector search and the reranking. The
 [measurement](../../eval/visual-evidence.md#company-search) with both lanes offered all needed pages
 to the reranking for 96% of the 159 questions instead of 84%. The effect on the passages that Luna
 selects was measured [later](../../eval/visual-evidence.md#selection-by-luna). The effect on the
-answers is not measured yet. With the pypdf text that the application uses today, the same search
+answers is not measured yet. With the pypdf text that the application used then, the same search
 covers all needed facts for 95% of these questions instead of 79%.
 
 ## Decision drivers

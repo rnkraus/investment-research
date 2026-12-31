@@ -379,9 +379,9 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   At 3,000 characters, pypdf retained 142 and PDFium v3 retained 141.
   Keep the current native parser and block boundaries. Continue to
   evaluate PDFium for rendering and positions.
-- [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) proposes PDFium as the single
-  production PDF library with acceptance gates. An inactive integration is approved.
-  pypdf stays active until every gate passes.
+- [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) makes PDFium the single
+  production PDF library. Since 2026-12-31 the code reads new PDFs with it. The rebuild, a
+  check with real documents and the [reading of the archive](18-pdfium-activation-plan.md#5-work-blocks) are open.
 - [ADR-0028](adr/0028-pdf-page-citation-view.md) proposes marked PDF citations on a
   page image. The renderer and the delivery through worker and Redis are off by
   default. The source viewer shows a marked page if the API delivers one.
@@ -394,13 +394,13 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   inactive. The [container](adr/0029-ocr-for-images-in-pdfs.md#container) is built and passed
   its isolation test. An answer test is open.
 - [Finding table rows](../eval/visual-evidence.md#finding-table-rows).
-  [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) proposes search words for PDF chunks,
+  [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) adds search words for PDF chunks,
   headings from earlier pages as context, an adapted evidence check and labels for the
-  reranking. All four are built and inactive. The paid
+  reranking. All four are on by default since 2026-12-31. The paid
   [final check](../eval/visual-evidence.md#final-check-result) showed no loss on text questions, but
   6 of 10 amounts under a wrong earlier heading passed, and 5 of 24
-  after a first fix. A fixed rule for other column names is built, its
-  paid check is open.
+  after a first fix. A fixed rule now stops other column names. 7 of 24
+  other headings still pass. The owner accepted this as a known limit.
 - B.2.4–B.5 Evaluate remaining local tools. Define shared
   image provenance. Extract PDF images and render pages in isolation.
   For SEC, require same-filing indexed

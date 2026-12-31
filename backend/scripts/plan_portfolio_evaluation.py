@@ -18,7 +18,10 @@ from investment_research.infrastructure.generation.openai_citable_units import (
     citable_answer_profile,
 )
 from investment_research.infrastructure.search.openai import OPENAI_EMBEDDING_MODEL
-from investment_research.modules.processing.application import M1_PROCESSING_PROFILE
+from investment_research.modules.processing.application import (
+    M1_PROCESSING_PROFILE,
+    PDF_PROCESSING_PROFILE,
+)
 from investment_research.modules.processing.contracts import M1_MAX_BLOCK_CHARACTERS
 from investment_research.modules.research.citable_unit_contracts import (
     M1_5_CITABLE_UNIT_POLICY_VERSION,
@@ -108,6 +111,8 @@ def build_preview(path: Path = DEFAULT_PROFILE) -> dict[str, object]:
     answer_profile = citable_answer_profile(
         ResearchModel(profile.models.answer),
         statement_evidence_limit=resolved.rag.generation.statement_evidence_limit,
+        # The application joins tables across pages together with the page context.
+        table_pairs=profile.retrieval.page_expansion,
     )
     fixed_settings = {
         "embedding_model": OPENAI_EMBEDDING_MODEL,
@@ -119,6 +124,10 @@ def build_preview(path: Path = DEFAULT_PROFILE) -> dict[str, object]:
         "parser_config_version": M1_PROCESSING_PROFILE.parser_config_version,
         "chunker_version": M1_PROCESSING_PROFILE.chunker_version,
         "chunking_config_version": M1_PROCESSING_PROFILE.chunking_config_version,
+        # PDFs imported or read again since the change to PDFium. Older ones keep their versions.
+        "pdf_parser_version": PDF_PROCESSING_PROFILE.parser_version,
+        "pdf_parser_config_version": PDF_PROCESSING_PROFILE.parser_config_version,
+        "pdf_chunking_config_version": PDF_PROCESSING_PROFILE.chunking_config_version,
         "maximum_block_characters": M1_MAX_BLOCK_CHARACTERS,
         "source_unit_policy_version": M1_5_CITABLE_UNIT_POLICY_VERSION,
         "rrf_version": RRF_CONFIG_VERSION,

@@ -9,8 +9,8 @@ only receive bounded bytes and non-secret parsing metadata.
 | File                  | Responsibility                                                                                          |
 | --------------------- | ------------------------------------------------------------------------------------------------------- |
 | `__init__.py`         | Declares the parsing infrastructure package without import-time work.                                   |
-| `pypdf.py`            | Preserves the historical bounded PDF page extractor used by protocol v1 and the M1 PDF path.           |
-| `pdfium.py`           | Bounded PDFium adapter for the inactive ADR-0027 profile. Loads native code only inside a child.        |
+| `pypdf.py`            | Preserves the historical bounded PDF page extractor used by protocol v1 and for the way back.          |
+| `pdfium.py`           | Bounded PDFium adapter for new PDFs (ADR-0027). Loads native code only inside a child.                  |
 | `pdfium_text.py`      | PDFium spacing, hyphen, raised-digit and footnote rules. Also used by the offline acceptance checks.    |
 | `pdfium_page.py`      | Renders one page and marks an unambiguous passage. Inactive under ADR-0028.                             |
 | `pdfium_images.py`    | Finds images without readable text and renders pages for OCR. Inactive under ADR-0029.                  |
@@ -55,7 +55,7 @@ as untrusted and independently validates schema, versions, media kind, block ord
 count, extracted-character count, and block size. For pasted text it also verifies every returned
 slice against the canonical original bytes.
 
-## Inactive PDFium profile
+## PDFium profile
 
 `parser_for_profile` maps the recorded parser and configuration versions to one parser.
 PDFium also returns `value_edges`: the printed right edge of every number and dash, in parts of the
@@ -63,13 +63,13 @@ page width. `word_spans` holds the place in the text and both edges of every gro
 not start on the left side, because such words can name table columns. Both stay out of the text and
 are stored with the block. pypdf returns none.
 PDFium always uses blocks of up to 3,000 characters. pypdf keeps its blocks. Mixed
-combinations are rejected. No setting selects PDFium, and the service rejects its
+combinations are rejected. `PDF_PROCESSING_PROFILE` selects PDFium for new PDFs. The service rejects its
 profile unless pypdfium2 5.16.1 is installed. The backend images contain it.
 
 On Linux a PDFium child may use at most 256 MiB of data memory. Two children and their
 parent then fit into the 640 MiB container. A native abort ends only the child. The
 worker receives a transport error and applies its bounded retries. See
-[ADR-0027](../../../../../docs/adr/0027-pdfium-as-single-pdf-library.md) for the open gates.
+[ADR-0027](../../../../../docs/adr/0027-pdfium-as-single-pdf-library.md) for the gates.
 
 ## Inactive page view
 

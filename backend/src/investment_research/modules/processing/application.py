@@ -112,7 +112,6 @@ M1_PROCESSING_PROFILE = ProcessingProfile(
     lease_duration=timedelta(seconds=360),
 )
 
-# Inactive until the ADR-0027 gates pass.
 # The parser cuts the blocks. The chunker still maps each block to one chunk.
 PDFIUM_PROCESSING_PROFILE = replace(
     M1_PROCESSING_PROFILE,
@@ -120,13 +119,13 @@ PDFIUM_PROCESSING_PROFILE = replace(
     parser_config_version=PDFIUM_PARSER_CONFIG_VERSION,
 )
 
-# Inactive until the ADR-0030 gates pass.
 PDF_SEARCH_CONTEXT_PROFILE = replace(
     PDFIUM_PROCESSING_PROFILE, chunking_config_version=M1_SOURCE_BLOCK_CONFIG_V3
 )
 
 # The profile of PDFs in the application. Pasted text and SEC HTML keep M1_PROCESSING_PROFILE.
-PDF_PROCESSING_PROFILE = M1_PROCESSING_PROFILE
+# To go back to pypdf, set it to M1_PROCESSING_PROFILE (docs/18-pdfium-activation-plan.md).
+PDF_PROCESSING_PROFILE = PDF_SEARCH_CONTEXT_PROFILE
 
 # A waiting run continues with the parser it recorded, also after the default changed.
 RUNNABLE_PARSERS = frozenset(

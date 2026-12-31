@@ -25,10 +25,14 @@ from investment_research.bootstrap import (
     build_worker_container,
 )
 from investment_research.composition_options import ApiCompositionOptions
+from investment_research.infrastructure.database.document_catalog import (
+    PostgresDocumentCatalogReader,
+)
 from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.processing_retry import PostgresProcessingRecovery
 from investment_research.infrastructure.database.unit_of_work import (
     create_answer_validation_unit_of_work_factory,
     create_citable_source_unit_of_work_factory,
@@ -113,6 +117,7 @@ from investment_research.modules.processing.application import (
     create_captured_processing_run,
 )
 from investment_research.modules.processing.indexing import IndexProcessingRunService
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.application import (
     AnswerResearchRequestService,
     GenerateValidatedAnswerService,
@@ -493,6 +498,11 @@ def test_build_api_container_qualifies_delivery_with_the_selected_processing_pro
             M0_0_PROCESSING_PROFILE if profile == "m0-regression" else M1_PROCESSING_PROFILE
         )
         assert container.capture_document_service._processing_profile is expected_profile
+        # The regression profile reads PDFs with pypdf and offers no update.
+        pdf_profile = None if profile == "m0-regression" else PDF_SEARCH_CONTEXT_PROFILE
+        assert container.capture_document_service._pdf_profile is (pdf_profile or expected_profile)
+        assert isinstance(container.processing_recovery, PostgresProcessingRecovery)
+        assert container.processing_recovery.pdf_profile is pdf_profile
         assert (
             container.retrieve_research_service._search_profile.lexical_config_version
             == expected_profile.lexical_config_version
@@ -742,7 +752,7 @@ def test_build_api_container_applies_local_rag_tuning(
         for answer_service in services.values():
             if citable_units:
                 assert answer_service._generation_profile.generation_config_version.endswith(
-                    "-evidence-10"
+                    f"-evidence-10-{TABLE_PAIR_VERSION}"
                 )
             accounting = answer_service._generation_accounting
             assert accounting is not None
@@ -810,7 +820,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         factory.assert_called_once_with(
             container.session_factory,
             include_document_attribution=True,
-            include_table_pairs=False,
+            include_table_pairs=True,
             include_sec_html=sec_mode == "local_html_chat",
         )
         services = container.answer_research_request_service.model_services
@@ -819,9 +829,12 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert isinstance(service._generation_input_builder, CitableGenerationInputBuilder)
             assert service._support_context_builder is build_document_contextual_support_input
             assert service._batch_contextual_support
-            assert service._generation_profile == citable_answer_profile(answer_model)
+            assert service._generation_profile == citable_answer_profile(
+                answer_model, table_pairs=True
+            )
             assert service._validation_profile.validation_config_version == (
                 f"m1-5-document-attribution-batch-validation-v14-{support_model.value}"
+                f"-{TABLE_PAIR_VERSION}"
             )
             assert (
                 service._answer_generator
@@ -855,6 +868,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert support_accounting.model == support_model
             assert support_accounting.configuration_version == (
                 f"{support_config_version(support_model)}-document-attribution-batch-reason-v13"
+                f"-{TABLE_PAIR_VERSION}"
             )
         for call in fakes.support_factory.call_args_list:
             assert call.kwargs["include_attribution_context"] is True
@@ -881,9 +895,9 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
 @pytest.mark.parametrize(
     ("options", "enabled"),
     [
-        (ApiCompositionOptions(), False),
-        (ApiCompositionOptions(table_headings=True), True),
-        (ApiCompositionOptions(table_headings=True, page_expansion=False), False),
+        (ApiCompositionOptions(), True),
+        (ApiCompositionOptions(table_headings=False), False),
+        (ApiCompositionOptions(page_expansion=False), False),
     ],
 )
 def test_table_headings_switch_selection_marks_and_versions_together(
@@ -918,6 +932,30 @@ def test_table_headings_switch_selection_marks_and_versions_together(
                 service._statement_support_accounting.configuration_version,
             )
             assert {version.endswith("-table-pairs-v7") for version in versions} == {enabled}
+    finally:
+        container.close()
+
+
+@pytest.mark.parametrize("way_back", [False, True])
+def test_new_and_old_pdfs_use_one_profile_and_the_way_back_keeps_the_update(
+    way_back: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    expected = PDF_SEARCH_CONTEXT_PROFILE
+    if way_back:
+        expected = M1_PROCESSING_PROFILE
+        monkeypatch.setattr(bootstrap_module, "PDF_PROCESSING_PROFILE", expected)
+    container = build_api_container(make_m1_api_settings(tmp_path / "objects", citable_units=True))
+    try:
+        capture = container.capture_document_service
+        catalog = container.list_documents_service._catalog
+        recovery = container.processing_recovery
+        assert isinstance(catalog, PostgresDocumentCatalogReader)
+        assert isinstance(recovery, PostgresProcessingRecovery)
+        # Pasted text and SEC HTML keep their profile.
+        assert capture._processing_profile is catalog._profile is M1_PROCESSING_PROFILE
+        assert capture._pdf_profile is catalog._pdf_profile is recovery.pdf_profile is expected
+        assert container.retrieve_research_service._passage_labels
     finally:
         container.close()
 

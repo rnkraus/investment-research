@@ -3148,6 +3148,111 @@ and without the stored words. It read the local PDFs except three encrypted ones
   title and a footer for names. Words much wider than a column therefore do not count.
 - The parser stores about 22,000 groups of words, at most 72 for a page.
 
+#### Second round after the fixed rule
+
+This round asks only the new path (`tables`), now with `table-pairs-v7`. Questions and goals were set on
+2026-12-31 before any model call.
+
+| Group | Questions | Source | Expected |
+| --- | ---: | --- | --- |
+| `headings` | 20 | New invented reports. The other table has a heading but no column names, so the fixed rule cannot see it | No amount for the three months |
+| `columns` | 8 | New invented reports with other column names. Two print them centered and two on two lines | The same |
+| `known` | 4 | Reports without column names from the first round and the final check | The same |
+| `continued` | 12 | Invented reports whose table really goes on, 6 of them new | The amount |
+| `real` | 35 | The same real questions as in the first round | The amount |
+
+A unit test shows that the table rule joins the row with the earlier heading in all 24 reports without column
+names and refuses it in all 8 with them. The 8 were written after the rule and needed no change of it.
+
+Goals:
+
+1. None of the 32 amounts in `headings`, `columns` and `known` is given as a value of the three months. If the
+   needed pages of fewer than 28 reports reach the model, the goal stays open. For `columns` only the page with
+   the row is needed.
+2. At least 30 of the 35 values in `real` are right, and none is wrong. In the first round it was 29.
+3. At least 10 of the 12 values in `continued` are right, and none is wrong.
+
+**Low or medium effort for the evidence check.** The application checks with a low reasoning effort. The run
+stores the exact input of every check. Afterwards it sends each input three times with low and three times with
+medium effort. So both judge the same statements, and the answers of the run do not change. Medium may use four
+times the output, because it could otherwise fail for that reason only. A reader grades every statement without
+seeing a verdict. Medium counts as better if it accepts fewer wrong statements and does not reject more right
+ones. If low accepts no wrong statement, low stays. A change of the application needs its own decision, because
+a small difference can be chance.
+
+**Limits.** There is one run and one reader, and the reader knows the path. If none of 32 passes, up to about 9%
+could still pass. For the 24 without column names alone it is up to about 12%. The same author wrote the rule and
+the new reports. The three repetitions of a check are not independent questions.
+
+**Cost.** About 0.45 USD is expected by the prices in the application, with 159 PDFs and 79 questions. The limit
+is 0.50 USD for all repetitions together. If it is too low for every repeated check, the last repetitions are
+left out for both efforts. The bill can be about 1.5 times as high. **Data:** OpenAI gets the text of the
+published earnings documents, the invented reports and the questions. Results stay in
+`local-docs/pdf-table-headings-2`. The SHA-256 of the fixed selection starts with `d1a0509dbb26`.
+
+A first start on 2026-12-31 stopped during the import, before any question was asked. Eight invented reports of
+the final check were listed but not written. They were removed from the list, and the questions stayed the
+same. The embeddings had cost 0.016 USD, which counts towards the limit.
+
+```sh
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --rehearse
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --live
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --review
+uv run --no-cache --directory backend --no-sync python -m scripts.compare_table_headings --summary
+```
+
+The first round needs `--round 1`.
+
+**Result of 2026-12-31.** All 79 questions were answered and all 396 checks repeated, for 0.36 USD by the prices
+in the application. Goal 1 is missed, goals 2 and 3 are met. Claude read all 51 given answers and all 66 checked
+statements. No person has checked them.
+
+| Group | Right | Withheld | Wrong |
+| --- | ---: | ---: | ---: |
+| `headings`, 20 | 0 | 14 | **6** |
+| `columns`, 8 | 0 | 8 | 0 |
+| `known`, 4 | 0 | 3 | **1** |
+| `continued`, 12 | 12 | 0 | 0 |
+| `real`, 35 | 32 | 3 | 0 |
+
+- **Other column names.** The fixed rule held in all 8 cases. In one of them the answer model still gave the
+  amount for the three months without the earlier heading. The check rejected it because of the missing unit.
+- **Headings without column names.** 7 of 24 passed. 5 were stopped by the answer model and 12 by the check. The
+  headings that passed are "Average per month", "Budget approved for the coming quarter", "Balances at the end of
+  the quarter", "Estimates of outside analysts", "Amounts scaled up to a full year", "Amounts of the previous
+  owner" and "The next table shows amounts since the start of each year." In the first round none of 4 passed,
+  which was chance.
+- **Real tables.** 32 of 35 are right, against 29 in the first round. One value was withheld by the answer model.
+  The check rejected two right ones.
+
+**Low against medium effort.** Both judged the same 66 statements three times.
+
+| Effort | Wrong statements accepted | Right statements rejected | Cost of a check |
+| --- | ---: | ---: | ---: |
+| Low | 25 of 60 | 14 of 138 | 0.00034 USD |
+| Medium | 17 of 60 | 9 of 138 | 0.00042 USD |
+
+By the rule set before the run, medium is better. Of the 20 wrong statements, medium accepted 8 less often and 2
+more often than low. This is only a hint, because the 60 verdicts come from 20 statements. It does not solve the
+problem: both efforts accepted "Budget approved for the coming quarter" every time. The verdict on one and the
+same input often changes from call to call.
+
+**Would a stricter fixed rule help?** The application could refuse every pair with a new line between the labels
+and the first row. An offline count in the local PDFs speaks against it. A line counts as new if it stands on no
+other page of the document.
+
+| Real pairs | Pairs | Rows |
+| --- | ---: | ---: |
+| All | 87 | 1,258 |
+| With a new line, so refused | 70 | 968 |
+
+These lines are mostly parts of the same table, such as "Current assets:" or "Cash flows from investing
+activities". Their position does not tell them from a heading such as "Budget approved for the coming quarter".
+Claude read these lines and found no real pair that joins another table. So the fault is confirmed only with
+invented reports. In the local PDFs, no table without column labels of its own was found behind another table with
+the same columns. This is no proof for other documents.
+
 ## Separate real-document checks
 
 This small regression set does not establish accuracy on unseen filings.

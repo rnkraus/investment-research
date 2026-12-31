@@ -1,8 +1,9 @@
 # ADR-0027 — PDFium as the single production PDF library
 
-**Status:** Proposed. On 2026-12-27 the owner approved an inactive integration and
-the dependency pypdfium2 5.16.1. Activation, paid runs and archive migration still
-need separate approval. pypdf remains active.
+**Status:** Accepted on 2026-12-31. PDFium is the default for new PDFs in the code. The owner
+replaced gate 5 and accepted one known limit of gate 6, see [Acceptance gates](#acceptance-gates).
+Gate 7 still needs a check with real documents after the rebuild. The owner starts the rebuild and
+the reading of existing PDFs. pypdf stays installed for the way back.
 
 ## Context
 
@@ -39,7 +40,7 @@ A single-pass extractor has since reproduced the v3 words on all 1,995 pages.
 ## Decision
 
 Make PDFium the target for all production PDF reading, subject to every gate.
-Keep pypdf active until then. Afterwards pypdf remains a development dependency
+After the rollback period pypdf remains a development dependency
 for synthetic test PDFs. OCR, table interpretation and storage of positions as
 evidence need their own decisions.
 
@@ -60,7 +61,13 @@ evidence need their own decisions.
 Gates 1 to 4 except the service part of gate 2 have results in the
 [evaluation](../../eval/visual-evidence.md#b22r-remaining-gates-before-a-parser-switch).
 The inactive integration may precede the other gates, because gates 2, 6 and 7 need
-it. Every gate must pass before activation.
+it. Every gate had to pass before activation. On 2026-12-31 the owner changed two of them. Their
+original text stays below:
+
+- **Gate 5** is replaced by the goals of the [activation plan](../18-pdfium-activation-plan.md#6-final-check).
+  With 111 of 173 text questions right on either path, no loss was seen. The original margin is not shown.
+- **Gate 6** keeps its failed result. The remaining case is accepted as a known limit: a table without column
+  names of its own that follows another table with the same number of columns. 7 of 24 invented cases passed.
 
 1. **Dependency and security.** Pin pypdfium2 and its PDFium build. Review
    licenses, advisories, supported platforms and the update process.
@@ -95,14 +102,14 @@ add rules for individual documents or questions.
 
 The owner reduced the release age for pypdfium2 5.16.1 from seven to three days.
 This exception covers no other version. The manifest has pinned it since
-2026-12-29. No profile selects it. The parser isolation check now also parses,
+2026-12-29. The default profile for PDFs selects it since 2026-12-31. The parser isolation check now also parses,
 surveys, renders and marks the synthetic PDF with the real library and rejects a
-damaged one. It passed on 2026-12-29. It must pass again before activation.
+damaged one. It passed on 2026-12-29 and again on 2026-12-31 with `layout-v5`.
 Since 2026-12-30 the catalog compares pasted text with its own profile, so a new
 PDF profile does not mark it as outdated.
 
-The proposed [activation plan](../18-pdfium-activation-plan.md) lists the open gates, the missing
-code and the costs. Each activation step needs explicit approval:
+The [activation plan](../18-pdfium-activation-plan.md) lists the open steps and the costs. Step 1 is
+done in the code. The owner starts the rebuild and step 2:
 
 1. Change the default profile for new PDFs in one commit. There is no setting. Waiting
    runs keep the parser they recorded. Keep the previous image for rollback.
