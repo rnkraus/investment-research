@@ -47,6 +47,11 @@ are resolved as follows:
 - Answer accuracy and abstention are measured in package P4.2, not in another retrieval study.
 - BM25 is dropped from the roadmap.
 
+**Reopened in part on 2026-12-30.** The owner made retrieval for normal text questions the first
+priority, because the end-to-end comparison lost 19% of the needed pages. The work covers the
+[search of named companies](adr/0031-search-companies-named-in-the-question.md) and the input of
+the [reranker](adr/0030-finding-and-citing-pdf-tables.md#step-4-labels-for-the-reranking). BM25, decomposition and neighbor experiments stay closed.
+
 ### Frozen Gold v1
 
 Gold v1 (`eval/local/retrieval-gold-v1.json`, 50 cases) is frozen as the retrieval regression
@@ -85,8 +90,11 @@ Priority: **A** = next, blocks later work; **B** = high; **C** = later.
 | P2.4 | Focus documents plus archive | B | P1.3 |
 | P2.5 | Chat layout, follow-up questions and conversation context ([desktop delivered](#p25-local-desktop-acceptance)) | B | P1.3 |
 | **Phase 3 — SEC data, demo, and company knowledge** | | | |
-| P3.1 | SEC EDGAR client and filing import | A | P1.3 |
-| P3.2 | Public sample corpus from SEC | A | P3.1 |
+| P3.1 | SEC EDGAR client and filing import ([local text acceptance passed](17-sec-edgar-implementation-plan.md#step-10--stabilization)) | A | P1.3 |
+| P3.1A | Shared document chunking and processing versions | A | P3.1 |
+| P3.1B | PDF and SEC images, OCR and chart evidence | A | P3.1A |
+| P3.1C | Table extraction and cell citations | A | P3.1B |
+| P3.2 | Public sample corpus from SEC | A | P3.1C |
 | P3.3 | Single demo command and demo video v1 | A | P2.1, P2.2, P3.2 |
 | P3.4 | XBRL normalization and financial metrics | B | P3.1 |
 | P3.5 | SEC MCP server (read-only) | B | P3.1, P3.4 |
@@ -257,6 +265,161 @@ are unverified. The [delivery gates](05-delivery-plan.md) remain unchanged.
   XBRL file processing and image analysis are outside the P3.1 text gate.
   Prove an isolated import, then research and citations, then website acceptance.
 - Unit tests use recorded synthetic responses; no live calls in CI.
+
+**P3.1A Shared chunking and processing versions.**
+- A.1–3 Measure PDF retrieval first. Generalize the SEC block-to-chunk mapping,
+  preserving immutable text, citations and format-specific source coordinates.
+- A.4–6 Keep slide and page boundaries, table units, transcript speakers and
+  question context. Verify exact citations for PDF, HTML and pasted text.
+- A.7–8 Show active and target parser, chunking, embedding (model, dimensions
+  and configuration), index, OCR and table versions per document. Filter by
+  update status and explain which stages are stale and why.
+- A.9 Compare the existing PDF questions, Recall@5/10, MRR, numeric accuracy,
+  citations, unsupported claims, latency, vectors and costs before activation.
+  The [paired offline replay and one-shot Luna check](../eval/pdf-shared-ranking.md)
+  keep the existing Weighted OR and dense RRF strategy for both formats.
+  Answer quality remains an activation gate.
+- A.10 Preview the shared PDF layout and embedding budget for one active
+  version from saved blocks. Keep the active profile and index unchanged.
+- A.11 [Confirmed single PDF update](adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement).
+  Exercise the complete replacement with simulated providers. Show the embedding
+  version, require confirmation and retain the searchable generation through
+  indexing and visibility checks. Keep product admission and execution disabled.
+- A.12 [Selected PDF batches](adr/0025-sec-html-chunk-mapping.md#p31a12--offline-pdf-batches).
+  Preview up to 20 PDFs with per-file and aggregate costs. Confirm the whole
+  selection in one transaction and track independent replacement runs.
+  Reuse verified chunks for embedding-only changes in a separate vector space.
+  Reranker and answer prompt changes require no re-embedding. Exercise writes
+  only with simulated providers until A.13.
+- A.13 [PDF-only acceptance](../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance).
+  Retrieval improved with pasted text held fixed. Replacement, retained
+  citations and recovery passed with simulated providers. Keep activation
+  blocked after the [A.13.4 replay](../eval/pdf-shared-ranking.md#a134-paired-replay).
+  Both layouts passed 2A34 and 2A54. The [A.13.5 offline diagnostic](../eval/pdf-shared-ranking.md#a135-offline-diagnostic)
+  and [A.13.6 loss analysis](../eval/pdf-shared-ranking.md#a136-page-recall-and-reranker-stability)
+  distinguish a missing page in retrieval from changed grades on identical
+  passages. The [A.13.7 stability trial](../eval/pdf-shared-ranking.md#a137-luna-pointwise-stability)
+  found cutoff changes on 8 of 154 candidate positions over five identical
+  repeats. The earlier zero for 1A57 did not recur. Keep minimum grade 1.
+  The [A.13.8 offline comparison](../eval/pdf-shared-ranking.md#a138-report-scoped-retrieval)
+  gained one replacement target in the top ten. A separate distinction between
+  earnings calls and follow-up calls recovered 2A70 at fusion rank 11.
+  [A.13.9](../eval/pdf-shared-ranking.md#a139-earnings-call-selection-and-citation-checks)
+  resolved two additional requests across 176 questions. Both layouts
+  cited the target on page 19 of 2A70 after Luna ranked it first. Only
+  1A80 independently changed resolution. Keep the existing search
+  profile active pending broader validation.
+  [A.13.10](../eval/pdf-shared-ranking.md#a1310-cash-flow-chart-review)
+  verified both 2A29 proposals against the original chart and releases.
+  Both layouts missed the Q1 release and left the Q2 prose uncited.
+  Track the rejected replacement answer separately from factual accuracy.
+  [A.13.11](../eval/pdf-shared-ranking.md#a1311-reported-and-adjusted-margins)
+  confirmed that the existing answer cited adjusted margins for a reported
+  comparison. The replacement cited all four requested release passages.
+  [A.13.12 decision](../eval/pdf-shared-ranking.md#a1312-pdf-rollout-decision)
+  keeps the existing PDF profile active. The candidate improved retrieval
+  and correctly answered 1A97 but lost delivered answers on 2A29 and 2A70.
+  Both layouts delivered the requested core figures on 10 of 11 quantitative
+  questions. Recheck both losses in one fixed configuration and measure the
+  production search path end to end before promotion. Assess question
+  fulfillment separately from citation support. Require explicit activation
+  and a separate migration budget.
+- A.14 Implemented the [report-scoped PDF search experiment](../eval/pdf-shared-ranking.md#a14-report-selection-in-research)
+  behind a disabled process option. Reuse the A.13.9 resolution and ranking
+  rules for both PDF layouts. Synthetic PostgreSQL checks cover the main
+  call, follow-ups, competing titles and eligibility. The rollout stays on hold.
+- A.15 Deferred a special ranking preference for quarterly release prose.
+  Keep the Marvell 2A29 chart as a regression case for P3.1B and P3.1C.
+- A.16 Added an opt-in [question coverage check](13-m1-5-rag-quality-plan.md#batched-statement-support-in-the-local-api)
+  to the existing batch support call. It can only restrict a validated answer.
+- A.17 Completed the [paired comparison](../eval/pdf-shared-ranking.md#a17-paired-comparison)
+  with report selection and question coverage on both sides. The candidate
+  improved top-ten recall from 188 to 200 of 231 targets and delivered the
+  requested figures on 10 of 11 quantitative questions versus 8 of 11.
+- A.18 [Keep the current PDF profile active](../eval/pdf-shared-ranking.md#a18-rollout-decision).
+  The candidate lost a complete Meta answer despite retrieving the passage.
+  Both layouts rejected the Marvell comparison. Revisit with chart evidence,
+  an independent answer sample and end-to-end search measurements before
+  requesting activation and a separate migration budget.
+- A.19 Prepared the [document embedding cache](adr/0026-document-embedding-cache.md)
+  for comparisons and indexing. Reuse identical inputs within one workspace,
+  document version and embedding profile. Keep both paths off by default.
+  The synthetic tests cover billing, index visibility and document purge.
+  No live backfill, migration or activation is part of this block.
+
+**P3.1B Images and OCR for presentations and SEC HTML.**
+- B.1 Established the [offline visual reference set](../eval/visual-evidence.md).
+  The current parsers expose nine of fifteen answerable value occurrences.
+  Six require image processing. One additional case must abstain.
+- B.2.1 [Compared PDF rendering](../eval/visual-evidence.md#b21-pdf-rendering).
+  All three engines preserved the 34 inspected PDF regions. Carry PDFium
+  into B.2.2 for native text placement, with Poppler as a comparator.
+- B.2.2 [Compared native text and positions](../eval/visual-evidence.md#b22-native-text-and-positions).
+  Retain the current pypdf profile. PDFium with a raised-digit separator
+  passed all seven financial controls, but only 18 of 23 native regions
+  passed localization. Keep it as a candidate for both tasks.
+- B.2.2a [Replayed 176 questions on 124 real PDFs](../eval/visual-evidence.md#b22a-paired-archive-retrieval).
+  PDFium improved lexical top-ten recall but lost seven marker matches
+  before ranking and left three fewer questions complete under context
+  limits. Retain pypdf for native text pending review of the lost passages.
+- B.2.2b–f [Reviewed numeric differences and tested hybrid retrieval](../eval/visual-evidence.md#b22f-hybrid-retrieval).
+  PDFium found 193 versus 190 targets at ten, but covered all required
+  passages for 140 versus 144 questions within the context limits.
+  Keep pypdf for native text and PDFium as a rendering candidate.
+  Use layout evidence to investigate doubled digits and missing separators.
+- B.2.2g–m [Tested PDFium word spacing, hyphens and paragraphs](../eval/visual-evidence.md#b22m-parser-decision).
+  The new profile recovered five exact matches and split one across
+  blocks. Under the hybrid context limits, it covered 132 complete
+  questions versus 144 with pypdf. Retain the current native parser.
+  Keep the PDFium geometry rules experimental.
+- B.2.2n [Tested PDFium with larger blocks offline](../eval/visual-evidence.md#b22n-pdfium-text-with-larger-blocks).
+  At equal block size both parsers performed alike in lexical retrieval.
+- B.2.2o [Compared three PDF layouts with hybrid retrieval](../eval/visual-evidence.md#b22o-three-way-hybrid-retrieval).
+  Current pypdf retained complete evidence for 144 of 176 questions.
+  At 3,000 characters, pypdf retained 142 and PDFium v3 retained 141.
+  Keep the current native parser and block boundaries. Continue to
+  evaluate PDFium for rendering and positions.
+- [ADR-0027](adr/0027-pdfium-as-single-pdf-library.md) makes PDFium the single
+  production PDF library. Since 2026-12-31 the local application uses it, and its
+  [archive is read again](18-pdfium-activation-plan.md#result-of-block-5).
+- [ADR-0028](adr/0028-pdf-page-citation-view.md) proposes marked PDF citations on a
+  page image. The renderer and the delivery through worker and Redis are off by
+  default. The source viewer shows a marked page if the API delivers one.
+- B.2.3 [Started OCR for images in earnings presentations](../eval/visual-evidence.md#b23-ocr-for-images-in-earnings-presentations).
+  RapidOCR read 255 of 266 numbers on new pages without a misread value under fixed
+  rules. [ADR-0029](adr/0029-ocr-for-images-in-pdfs.md) proposes OCR for search first and
+  as labeled evidence later. Reading, storage, job,
+  [search](../eval/visual-evidence.md#searching-the-text-of-images) and
+  [labeled evidence](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence) are built and
+  inactive. The [container](adr/0029-ocr-for-images-in-pdfs.md#container) is built and passed
+  its isolation test. An answer test is open.
+- [Finding table rows](../eval/visual-evidence.md#finding-table-rows).
+  [ADR-0030](adr/0030-finding-and-citing-pdf-tables.md) adds search words for PDF chunks,
+  headings from earlier pages as context, an adapted evidence check and labels for the
+  reranking. All four are on by default since 2026-12-31. The paid
+  [final check](../eval/visual-evidence.md#final-check-result) showed no loss on text questions, but
+  6 of 10 amounts under a wrong earlier heading passed, and 5 of 24
+  after a first fix. A fixed rule now stops other column names. 7 of 24
+  other headings still pass. The owner accepted this as a known limit.
+- B.2.4–B.5 Evaluate remaining local tools. Define shared
+  image provenance. Extract PDF images and render pages in isolation.
+  For SEC, require same-filing indexed
+  assets, controlled downloads and byte/count limits. Skip logos and duplicates.
+- B.6–9 Compare OCR with existing text, record quality and versions, and evaluate
+  optional visual interpretation of charts and maps separately. Respect private
+  upload permissions and provider budgets.
+- B.10–12 Require an approved evidence contract before indexing derived text.
+  Label OCR and interpretations, preserve original image, page, bounding box and
+  method, and verify highlights on presentations and IREN image exhibits.
+
+**P3.1C Shared table extraction and evidence.**
+- C.1–5 Evaluate tools and map native HTML (including row and column spans),
+  PDF and image tables into one versioned model with physical source anchors.
+- C.6–10 Verify multi-level headers, periods, units, currencies, scales, negative
+  values and footnotes. Withhold ambiguous associations.
+- C.11–14 Evaluate table retrieval, viewer and cell-level citations on real
+  reports. Require traceable row, column and period evidence. Structured XBRL
+  and Company Facts validation remain in P3.4.
 
 **P3.2 Public sample corpus.** A documented, reproducible list of filings for a small set of
 companies, with redistribution confirmed for every document type used.

@@ -34,6 +34,7 @@ def fuse_rrf_hits(
     *,
     lexical_hits: Sequence[LexicalSearchHit],
     dense_hits: Sequence[QualifiedDenseHit],
+    lane_limit: int = M1_LANE_CANDIDATE_LIMIT,
 ) -> tuple[RrfFusedCandidate, ...]:
     """Rank unique chunks by equal-weight RRF, then ascending chunk UUID for ties.
 
@@ -47,7 +48,7 @@ def fuse_rrf_hits(
         (RetrievalOrigin.DENSE, dense_hits),
     )
     for origin, hits in lanes:
-        if len(hits) > M1_LANE_CANDIDATE_LIMIT:
+        if len(hits) > lane_limit:
             raise ValueError("RRF lane exceeds the candidate limit")
         seen: set[UUID] = set()
         for rank, hit in enumerate(hits, start=1):

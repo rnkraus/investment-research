@@ -28,7 +28,11 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
-from investment_research.modules.processing.html_chunking import REVIEW_CONFIG, SECTION_LAYOUTS
+from investment_research.modules.processing.html_chunking import (
+    REVIEW_CONFIG,
+    REVIEW_CONFIGS,
+    SECTION_LAYOUTS,
+)
 from investment_research.modules.processing.html_notice_review import (
     NoticeMetadata,
     Ranking,
@@ -333,7 +337,7 @@ class SecHtmlExtractionService:
         if monotonic() >= deadline:
             raise ParserTransportError("SEC extraction deadline exceeded")
         reviewed = None
-        if initial_config == REVIEW_CONFIG and validated.publishable_blocks:
+        if initial_config in REVIEW_CONFIGS and validated.publishable_blocks:
             blocks = [
                 SectionBlock(b.ordinal, b.text, b.kind, b.continues_paragraph)
                 for b in validated.publishable_blocks
@@ -352,13 +356,15 @@ class SecHtmlExtractionService:
                 if existing is not None:
                     return ExtractionSummary.from_record(existing)
                 metadata = _metadata(session, context, original.document_version_id, blocks)
-            callback = self.review
+            # Unstaged legacy runs retain text rather than invoking a newer policy.
+            callback = self.review if initial_config == REVIEW_CONFIG else None
             if metadata and callback:
                 names = (*metadata.company_aliases, metadata.ticker or "")
                 reviewed = review_sections(
                     blocks,
                     names,
                     lambda window: callback(context, run_id, metadata, window, check_source),
+                    metadata=metadata,
                 )
             else:
                 reviewed = review_sections(blocks, (), None)
@@ -385,7 +391,7 @@ def _publish(
     if result.status != "REVIEW_REQUIRED":
         blocks = result.publishable_blocks
         layout = SECTION_LAYOUTS.get(config)
-        if config == REVIEW_CONFIG and reviewed is None:
+        if config in REVIEW_CONFIGS and reviewed is None:
             raise SecSourceUnavailableError
         sections = (
             layout[1](

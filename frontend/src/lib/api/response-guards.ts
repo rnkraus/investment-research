@@ -2,6 +2,7 @@ import {
   type CompanySummary,
   type CompanyCatalogPage,
   type DocumentCompanyAssignment,
+  COMPANY_ALIAS_LIMIT,
   COMPANY_ASSIGNMENT_LIMIT,
   COMPANY_PAGE_SIZE,
   type DocumentAccepted,
@@ -17,6 +18,7 @@ import {
   type ResearchModel,
   type ResearchModelOptions,
   type QuestionSpellingSuggestion,
+  type EvidencePageViewResult,
   type EvidenceSpanResult,
   type ApiErrorCode,
 } from "./contracts.ts";
@@ -86,6 +88,22 @@ function isArchiveDocumentHit(
   );
 }
 
+function isImageTextHit(
+  value: unknown,
+): value is NonNullable<ArchiveSearchResult["image_pages"]>[number] {
+  return (
+    isRecord(value) &&
+    isUuid(value.document_id) &&
+    isUuid(value.document_version_id) &&
+    isNonEmptyString(value.title) &&
+    isNonEmptyString(value.excerpt) &&
+    (value.published_at === null || isTimestamp(value.published_at)) &&
+    typeof value.page_number === "number" &&
+    Number.isSafeInteger(value.page_number) &&
+    value.page_number > 0
+  );
+}
+
 export function isArchiveSearchResult(
   value: unknown,
 ): value is ArchiveSearchResult {
@@ -116,7 +134,11 @@ export function isArchiveSearchResult(
           ((item.source_locator_kind === "TEXT_PASSAGE" ||
             item.source_locator_kind === "HTML_BLOCK") &&
             item.page_number === null)),
-    )
+    ) &&
+    (value.image_pages === undefined ||
+      (Array.isArray(value.image_pages) &&
+        value.image_pages.length <= 10 &&
+        value.image_pages.every(isImageTextHit)))
   );
 }
 
@@ -255,6 +277,13 @@ export function isCompanySummary(value: unknown): value is CompanySummary {
     (value.ticker == null ||
       (typeof value.ticker === "string" &&
         /^[A-Z0-9][A-Z0-9.-]{0,19}$/.test(value.ticker))) &&
+    (value.also_known_as === undefined ||
+      (Array.isArray(value.also_known_as) &&
+        value.also_known_as.length <= COMPANY_ALIAS_LIMIT &&
+        value.also_known_as.every(
+          (name: unknown) =>
+            isNonEmptyString(name) && Array.from(name).length <= 200,
+        ))) &&
     isTimestamp(value.created_at)
   );
 }
@@ -401,6 +430,80 @@ export function isSourceAttributionPage(
   );
 }
 
+function isProfile(value: unknown) {
+  if (!isRecord(value)) return false;
+  return (
+    [
+      value.parser_version,
+      value.parser_config_version,
+      value.chunker_version,
+      value.chunking_config_version,
+      value.embedding_config_version,
+      value.lexical_config_version,
+      value.dense_index_config_version,
+    ].every(
+      (id) =>
+        isNonEmptyString(id) &&
+        id.length <= 128 &&
+        /^[A-Za-z0-9][A-Za-z0-9._:-]*$/.test(id),
+    ) &&
+    value.ocr_version == null &&
+    value.table_version == null &&
+    ((value.embedding_model === null && value.embedding_dimensions === null) ||
+      (isNonEmptyString(value.embedding_model) &&
+        Number.isSafeInteger(value.embedding_dimensions) &&
+        Number(value.embedding_dimensions) > 0))
+  );
+}
+
+function isVersionComparison(value: unknown) {
+  if (
+    !isRecord(value) ||
+    !isProfile(value.target) ||
+    !Array.isArray(value.changed_stages) ||
+    value.changed_stages.length > 5 ||
+    new Set(value.changed_stages).size !== value.changed_stages.length ||
+    !value.changed_stages.every(
+      (stage: unknown) =>
+        typeof stage === "string" &&
+        [
+          "parser",
+          "chunking",
+          "embedding",
+          "lexical_index",
+          "dense_index",
+        ].includes(stage),
+    )
+  )
+    return false;
+  const changes = value.changed_stages.length;
+  if (value.status === "NO_ACTIVE")
+    return (
+      value.active === null &&
+      value.active_run_id === null &&
+      value.active_state === null &&
+      changes === 0 &&
+      value.review_reason === null
+    );
+  if (
+    !isProfile(value.active) ||
+    !isUuid(value.active_run_id) ||
+    (value.active_state !== "LEXICAL_READY" &&
+      value.active_state !== "SEARCHABLE")
+  )
+    return false;
+  if (value.status === "REVIEW_REQUIRED")
+    return (
+      value.review_reason === "protected_sec_review" ||
+      value.review_reason === "unknown_embedding" ||
+      value.review_reason === "inconsistent_layout"
+    );
+  return (
+    value.review_reason === null &&
+    value.status === (changes ? "OUTDATED" : "CURRENT")
+  );
+}
+
 function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
   return (
     isRecord(value) &&
@@ -427,6 +530,8 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
     (value.processing === null ||
       (isProcessingRunResult(value.processing) &&
         value.processing.document_version_id === value.document_version_id)) &&
+    (value.processing_versions == null ||
+      isVersionComparison(value.processing_versions)) &&
     (value.sec_sidebar_title == null ||
       (value.media_type !== "text/plain" &&
         isNonEmptyString(value.sec_sidebar_title) &&
@@ -475,6 +580,48 @@ export function isEvidenceSpanResult(
   return validSpan(value) && isEvidenceLocator(value.locator);
 }
 
+export function isEvidencePageViewResult(
+  value: unknown,
+): value is EvidencePageViewResult {
+  if (!isRecord(value) || !isUuid(value.evidence_span_id)) return false;
+  if (value.state === "READY") return isPdfPageImage(value.image);
+  return (
+    (value.state === "PENDING" || value.state === "UNAVAILABLE") &&
+    value.image == null
+  );
+}
+
+function isPdfPageImage(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    [value.page, value.width, value.height].every(
+      (size) => Number.isSafeInteger(size) && Number(size) >= 1,
+    ) &&
+    Array.isArray(value.regions) &&
+    value.regions.every(isPageRegion) &&
+    (value.passage === "LOCATED"
+      ? value.regions.length > 0
+      : (value.passage === "NOT_FOUND" || value.passage === "AMBIGUOUS") &&
+        value.regions.length === 0) &&
+    typeof value.png_base64 === "string" &&
+    // The PNG signature in base64
+    value.png_base64.startsWith("iVBORw0KGgo") &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value.png_base64)
+  );
+}
+
+function isPageRegion(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const { left, top, right, bottom } = value;
+  return (
+    [left, top, right, bottom].every(
+      (edge) => typeof edge === "number" && edge >= 0 && edge <= 1,
+    ) &&
+    Number(left) < Number(right) &&
+    Number(top) < Number(bottom)
+  );
+}
+
 export function isSecCitation(value: unknown): value is EvidenceSpanResult {
   return (
     validSpan(value) &&
@@ -520,13 +667,18 @@ function isEvidenceAdjacency(value: unknown): boolean {
   );
 }
 
+/** A place on a PDF page: its text, or an image that software read. */
+export function isPageLocator(kind: unknown): boolean {
+  return kind === "PDF_PAGE" || kind === "PDF_IMAGE_REGION";
+}
+
 function isEvidenceLocator(
   value: unknown,
 ): value is EvidenceSpanResult["locator"] {
   if (!isRecord(value)) {
     return false;
   }
-  if (value.kind === "PDF_PAGE") {
+  if (isPageLocator(value.kind)) {
     return Number.isInteger(value.page) && Number(value.page) >= 1;
   }
   if (value.kind === "TEXT_PASSAGE") {

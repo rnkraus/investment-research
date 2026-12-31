@@ -12,6 +12,7 @@ export function DocumentCatalogRow({
   focusDisabled,
   onFocusToggle,
   onOpen,
+  onRename,
   active,
 }: {
   document: DocumentCatalogEntry;
@@ -23,6 +24,7 @@ export function DocumentCatalogRow({
   focusDisabled: boolean;
   onFocusToggle?: () => void;
   onOpen: (action: "edit" | "original") => void;
+  onRename: () => void;
   active: boolean;
 }) {
   const title = document.sec_sidebar_title ?? document.title;
@@ -121,8 +123,8 @@ export function DocumentCatalogRow({
             const rect = button.getBoundingClientRect();
             setPlacement(
               bounds &&
-                bounds.bottom - rect.bottom < 165 &&
-                rect.top - bounds.top > 165
+                bounds.bottom - rect.bottom < 205 &&
+                rect.top - bounds.top > 205
                 ? "above"
                 : "below",
             );
@@ -167,6 +169,9 @@ export function DocumentCatalogRow({
             onClick={() => onOpen("edit")}
           >
             Edit document info
+          </button>
+          <button className={actionClass} type="button" onClick={onRename}>
+            Rename document
           </button>
           {hasOriginal && (
             <a

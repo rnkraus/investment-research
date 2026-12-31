@@ -136,10 +136,14 @@ class SourceLocatorKind(StrEnum):
     PDF_PAGE = "PDF_PAGE"
     TEXT_PASSAGE = "TEXT_PASSAGE"
     HTML_BLOCK = "HTML_BLOCK"
+    # A region of a page image. The stored text is a reading of it, not text of the document.
+    PDF_IMAGE_REGION = "PDF_IMAGE_REGION"
 
 
 # Keep staged SEC text out of both retrieval lanes until Step 7 acceptance.
 RESEARCH_LOCATORS = (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.TEXT_PASSAGE)
+# Kinds that point to one physical page of a PDF.
+PAGE_LOCATORS = (SourceLocatorKind.PDF_PAGE, SourceLocatorKind.PDF_IMAGE_REGION)
 
 
 class DocumentScopeError(ValueError):

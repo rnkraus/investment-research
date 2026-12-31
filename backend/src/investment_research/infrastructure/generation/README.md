@@ -11,7 +11,7 @@ but they cannot validate, persist, or publish them.
 | `__init__.py`             | Identifies the generation-adapter package without exporting an implementation.          |
 | `deterministic.py`        | Implements the bounded synthetic M0.0 fixture case without a model or network call.     |
 | `openai.py`               | Implements the bounded M1 typed Responses API adapter behind the same application port. |
-| `openai_citable_units.py` | Implements the opt-in M1.5 source-unit ID profile used by Research evaluation.           |
+| `openai_citable_units.py` | Implements the opt-in M1.5 source-unit ID profile used by Research evaluation. Marks sources read from images and adds rules for them only then. |
 | `openai_follow_up.py` | Implements the single-attempt Luna adapter for follow-up proposals. |
 
 ## Follow-up proposals
@@ -157,12 +157,28 @@ generation provider. Research and the evaluation budget wrapper both preflight b
 model spend. An empty catalog takes the insufficient-result path without generation or support.
 
 `citable_answer_profile` pairs the compact v4 generator with the
-`m1-5-citable-units-en-answer-prompt-v27` prompt. The generation configuration identifies the
+`m1-5-citable-units-en-answer-prompt-v29` prompt. The generation configuration identifies the
 selected model, low reasoning effort, and prompt revision. The prompt requires issuer and
 metric alignment and disallows borrowing a calculation from another issuer based on a
 matching amount. A non-default evidence limit adds an
 `-evidence-N` suffix. Historical source-unit and prompt comparisons retain the versions recorded in
 the [RAG quality plan](../../../../../docs/13-m1-5-rag-quality-plan.md#pdf-citation-precision-amendment--block-1-2026-10-09).
+For paginated sources the compact transport includes a request-local PDF alias per document
+version and the physical page. Prefer self-contained prose over disconnected table labels.
+Require rows and their period labels to belong to the same table, PDF and page. Withhold
+ambiguous chart values and keep reported and adjusted figures distinct. Cite both endpoints
+of a change. Label requested calculations as calculated.
+
+With the option `table_headings`, on by default, a source can carry `continued_table`. It names the units
+with the column labels on an earlier page and the last row they apply to. It also names the columns
+from left to right and lists the rows whose columns are unclear. `assigned_values` pairs the values of
+the row that the question names, and of rows with an empty cell, with their columns. `unit` and
+`unit_source_units` name the unit at the head of the same table and where to cite it, if the printed
+positions confirm the pair. Only then does the prompt allow
+labels from that page. Every statement must cite the row and all label units, and values from unclear
+rows are withheld. Labels directly above a row in its own source take precedence.
+The configuration and prompt versions get the suffix `-table-pairs-v8` while the option is on.
+
 The prompt and statement schema description require independently understandable claims with
 supported subject, metric, period, and units where needed. Earnings releases and transcripts use
 document attribution with the supplied archive title. The document is the grammatical subject.

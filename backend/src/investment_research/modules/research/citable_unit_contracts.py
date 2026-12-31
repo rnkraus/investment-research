@@ -8,6 +8,7 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
     DocumentTitle,
     SourceAuthorName,
     SourceLocatorKind,
@@ -15,6 +16,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_chunking import MEMBERS
+from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.contracts import (
@@ -114,11 +116,12 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     html_tail: tuple[StructureBlock, ...] = Field(default=(), max_length=MEMBERS - 1, repr=False)
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    table_pair: PdfTablePair | None = Field(default=None, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     def blocks(self) -> Iterator[tuple[int, StructureBlock]]:
-        """Only verified HTML mappings have one separator between consecutive blocks."""
+        """Verified HTML and PDF mappings have one separator between consecutive blocks."""
         offset = 0
         for block in (self.block, *self.html_tail):
             yield offset, block
@@ -126,18 +129,36 @@ class CitableUnitSource(ImmutableCitableUnitContract):
 
     @model_validator(mode="after")
     def require_exact_block_mapping(self) -> Self:
-        """Keep single-block equality for legacy sources and lossless HTML member boundaries."""
+        """Keep single-block equality for legacy sources and lossless mapped member boundaries."""
 
         if (
             self.source.structure_block_id != self.block.id
             or self.source.document_version_id != self.block.document_version_id
             or self.source.source_locator_kind != self.block.source_locator_kind
             or self.source.page_number != self.block.page_number
-            or (self.html_tail and self.source.source_locator_kind != SourceLocatorKind.HTML_BLOCK)
-            or any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts)
+            or (
+                self.html_tail
+                and self.source.source_locator_kind
+                not in (SourceLocatorKind.HTML_BLOCK, SourceLocatorKind.PDF_PAGE)
+            )
+            or any(
+                not any(
+                    offset <= turn.start_character
+                    and turn.end_character <= offset + len(block.text)
+                    for offset, block in self.blocks()
+                )
+                for turn in self.transcript_contexts
+            )
             or (
                 self.table_unit_header is not None
-                and self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+                and self.block.source_locator_kind not in PAGE_LOCATORS
+            )
+            or (
+                self.table_pair is not None
+                and (
+                    self.html_tail
+                    or self.block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+                )
             )
         ):
             raise ValueError("selected source does not match its complete canonical block")
@@ -149,6 +170,12 @@ class CitableUnitSource(ImmutableCitableUnitContract):
                 or block.processing_run_id != self.block.processing_run_id
                 or block.document_version_id != self.block.document_version_id
                 or block.source_locator_kind != self.block.source_locator_kind
+                or block.page_number != self.block.page_number
+                or (
+                    offset
+                    and block.page_number is not None
+                    and self.source.text[end:offset] != "\n"
+                )
                 or (offset and block.ordinal != previous_ordinal + 1)
                 or (offset and self.source.text[end:offset] not in (" ", "\t", "\n"))
                 or not self.source.text.startswith(block.text, offset)

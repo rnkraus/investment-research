@@ -17,6 +17,7 @@ from investment_research.modules.documents.contracts import (
 from investment_research.modules.documents.domain import (
     Document,
     DocumentCategory,
+    DocumentTitle,
     DocumentVersion,
     OriginalArtifact,
     Sha256Hex,
@@ -113,6 +114,18 @@ class DocumentCategoryWriter(Protocol):
         """Return whether the scoped active document accepted the category."""
 
 
+class DocumentNameWriter(Protocol):
+    """Give one active document a display name inside its workspace."""
+
+    def rename(
+        self, context: WorkspaceContext, document_id: UUID, name: DocumentTitle | None
+    ) -> str | None:
+        """Return the title that is now shown, or none when the document is unavailable.
+
+        Without a name, the document shows its original title again.
+        """
+
+
 class DocumentRepository(Protocol):
     """Persist and retrieve document aggregates within one trusted workspace."""
 
@@ -147,6 +160,9 @@ class DocumentRepository(Protocol):
         version_id: UUID,
     ) -> OriginalArtifact | None:
         """Return original metadata only for an eligible current document version."""
+
+    def get_current_title(self, context: WorkspaceContext, version_id: UUID) -> str | None:
+        """Return the immutable title of an active current version in scope."""
 
     def get_original_artifact_by_version_id(
         self,

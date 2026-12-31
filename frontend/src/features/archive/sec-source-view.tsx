@@ -29,7 +29,7 @@ export function SecSourceView({
   return (
     <article
       aria-label="SEC filing excerpt"
-      className="mx-auto max-w-3xl overflow-hidden rounded-xl border border-line bg-canvas text-sm leading-6 wrap-anywhere"
+      className="mx-auto max-w-4xl overflow-hidden rounded-xl border border-line bg-canvas text-base leading-7 wrap-anywhere"
     >
       <header className="space-y-2 border-b border-line p-4">
         <div className="flex flex-wrap items-center gap-2 text-xs">

@@ -650,6 +650,10 @@ def test_processing_tables_enforce_scope_and_lexical_indexes() -> None:
     assert computed is not None
     assert computed.persisted is True
     assert "to_tsvector('english'::regconfig, text)" in str(computed.sqltext)
+    added = chunk_table.c.context_vector.computed
+    assert added is not None and added.persisted is True
+    assert "search_context" in str(added.sqltext)
+    assert chunk_table.c.search_context.nullable is True
 
     chunk_index = next(
         index for index in chunk_table.indexes if index.name == "ix_chunks_search_vector"

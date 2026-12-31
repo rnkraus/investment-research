@@ -12,6 +12,7 @@ from typing import Any
 
 from investment_research.modules.processing import html_notice_review as rules
 from investment_research.modules.processing.html_notice_review import MAX_BLOCKS, MAX_BYTES
+from investment_research.modules.processing.html_sections import SectionBlock
 from investment_research.modules.sec.contracts import SecResolvedDocument
 from scripts import verify_sec_corpus as c
 from scripts.score_sec_notices import score
@@ -62,16 +63,17 @@ NAMES = dict(
 )
 
 
-def code(ticker: str) -> str:
+def code(ticker: str, form: str = "8-K", kind: str = "EX-99.1") -> str:
     aliases = [*NAMES[ticker].split("|"), ticker]
     return (
         c.SECTION_BASE
         + inspect.getsource(rules).replace(
             "from .html_sections", "from investment_research.modules.processing.html_sections"
         )
-        + f"aliases={aliases!r}\n"
+        + f"aliases={aliases!r}\nform={form!r}\nkind={kind!r}\n"
         + """
-window = candidates(inputs, aliases)
+meta = NoticeMetadata(form, kind, len(inputs), aliases[-1], tuple(aliases[:-1]))
+window = candidates(inputs, aliases, metadata=meta)
 print(json.dumps(dict(rows=json.loads(window.payload()),review=int(not blocks),
     missing=window.omitted_hits,
     layout=[[b.ordinal,len(b.text),len(b.text.split()),b.kind,b.cell,int(b.continues_paragraph),
@@ -101,16 +103,12 @@ def api_script() -> str:
 
 def metadata(ticker: str, form: str, kind: str, report: dict[str, Any]) -> dict[str, Any]:
     layout = {b[0]: b for b in report["layout"]}
-    result = dict(
-        ticker=ticker,
-        company_aliases=NAMES[ticker].split("|"),
-        filing_type=form,
-        document_type=kind,
-        published_block_count=len(layout),
-        blocks=[
-            dict(case=b["case"], type=layout[b["case"]][3], text=b["text"]) for b in report["rows"]
-        ],
-    )
+    meta = rules.NoticeMetadata(form, kind, len(layout), ticker, tuple(NAMES[ticker].split("|")))
+    blocks = [
+        SectionBlock(row["case"], row["text"], layout[row["case"]][3], False)
+        for row in report["rows"]
+    ]
+    result: dict[str, Any] = json.loads(meta.serialize(blocks))
     if len(json.dumps(result, ensure_ascii=False).encode()) > MAX_BYTES:
         raise ValueError("Metadata payload too large")
     return result
@@ -287,7 +285,12 @@ def main() -> None:
             digest = sha256(body).hexdigest()
             if digest != e["receipt"]["original_sha256"]:
                 raise ValueError("Digest")
-            report = c.inspect_html(body, len(body), notice_ticker=e["ticker"])
+            report = c.inspect_html(
+                body,
+                len(body),
+                notice_ticker=e["ticker"],
+                notice_types=(target.filing.form, target.document.document_type),
+            )
 
             rows = report["rows"]
             if len(rows) > MAX_BLOCKS or any(

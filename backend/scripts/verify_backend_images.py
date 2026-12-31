@@ -47,10 +47,18 @@ import sys
 from pathlib import Path
 
 import investment_research
+from investment_research.infrastructure.parsing.pdfium import pdfium_installed
+from investment_research.infrastructure.parsing.rapidocr import rapidocr_installed
 
+target = sys.argv[1]
 assert os.getuid() == 65532
 assert os.getgid() == 65532
 assert importlib.util.find_spec("pytest") is None
+assert pdfium_installed()
+# The large native OCR libraries belong only in their own service.
+assert rapidocr_installed() is (target == "ocr")
+for module in ("cv2", "numpy", "onnxruntime", "PIL"):
+    assert (importlib.util.find_spec(module) is not None) is (target == "ocr")
 installer_check = (
     "import importlib.util; "
     "assert importlib.util.find_spec('pip') is None; "
@@ -148,6 +156,15 @@ TARGETS: dict[str, TargetExpectation] = {
             "/app/.venv/bin/python",
             "-m",
             "investment_research.parser_app",
+        ),
+        command=(),
+        has_healthcheck=True,
+    ),
+    "ocr": TargetExpectation(
+        entrypoint=(
+            "/app/.venv/bin/python",
+            "-m",
+            "investment_research.ocr_app",
         ),
         command=(),
         has_healthcheck=True,
@@ -252,7 +269,7 @@ def verify_configuration(
             )
 
 
-def verify_runtime(image: str) -> None:
+def verify_runtime(image: str, target: str) -> None:
     """Run a non-root import smoke test against the minimal runtime contents."""
 
     run_command(
@@ -266,6 +283,7 @@ def verify_runtime(image: str) -> None:
             image,
             "-c",
             RUNTIME_SMOKE_CODE,
+            target,
         ],
     )
 
@@ -510,7 +528,7 @@ def verify_backend_images() -> int:
             configuration = load_image_configuration(image)
             history = load_image_history(image)
             verify_configuration(configuration, history, expectation)
-            verify_runtime(image)
+            verify_runtime(image, target)
         if api_image is None:
             raise ImageVerificationError("API image was not built.")
         if migration_image is None:

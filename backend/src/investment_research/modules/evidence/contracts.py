@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
     DocumentCategory,
     DocumentLifecycleState,
     DocumentTitle,
@@ -25,6 +26,10 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_TEXT_LIMIT,
+    PdfTablePair,
+)
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
 from investment_research.modules.research.citable_unit_contracts import CitableUnitError
@@ -106,10 +111,29 @@ class StatementSupportResult(StatementSupportJudgment):
     usage: ProviderUsage
 
 
+FULFILLMENT_VALIDATION: Final = "m1-5-document-attribution-batch-fulfillment-v1-gpt-6-luna"
+
+
+class QuestionFulfillment(ImmutableEvidenceContract):
+    """Separate relevance of the supported answer from support for individual facts."""
+
+    model_config = ConfigDict(strict=True, hide_input_in_errors=True)
+    status: Literal["complete", "partial", "none"]
+    reason: str = Field(min_length=1, max_length=500, repr=False)
+
+    @field_validator("reason")
+    @classmethod
+    def require_reason(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("missing fulfillment summary")
+        return value
+
+
 class StatementSupportBatchResult(ImmutableEvidenceContract):
     """Judgments keyed by answer statement ordinal with one aggregate provider receipt."""
 
     judgments: dict[int, StatementSupportJudgment]
+    fulfillment: QuestionFulfillment | None = Field(default=None, exclude=True, repr=False)
     usage: ProviderUsage
 
 
@@ -164,6 +188,7 @@ M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT = 800
 PDF_ATTRIBUTION_BLOCK_LIMIT = 3
 M1_5_SUPPORT_CONTEXT_POLICY_VERSION: Final = "m1-5-same-block-attribution-v1"
 M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION: Final = "m1-5-document-opening-attribution-v4"
+TEXT_BETWEEN_QUOTES_LIMIT: Final = 300
 
 
 class OriginalSupportRange(ImmutableEvidenceContract):
@@ -233,6 +258,11 @@ class BoundMember:
     ordinal: int
     start: int
     block: StructureBlock = field(repr=False)
+    transcript_contexts: tuple[TranscriptSourceContext, ...] = field(default=(), repr=False)
+
+    def __post_init__(self) -> None:
+        if any(turn.end_character > len(self.block.text) for turn in self.transcript_contexts):
+            raise ValueError("transcript turn exceeds its original member")
 
 
 @dataclass(frozen=True, slots=True)
@@ -276,6 +306,15 @@ class BoundCandidate:
         raise CitableUnitError("quote crosses a source boundary")
 
 
+@dataclass(frozen=True, slots=True)
+class ImageRowSource:
+    """What the canonical reader found for a passage that was read from an image."""
+
+    # The active run of the text layer. It names the document and proves that it is searchable.
+    text_run_id: UUID
+    unit_header: str | None = field(default=None, repr=False)
+
+
 class CanonicalEvidenceSource(ImmutableEvidenceContract):
     """Scoped canonical state needed to revalidate one retrieved candidate."""
 
@@ -288,6 +327,9 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     chunk_id: UUID
     chunk_text: str = Field(min_length=1, max_length=100_000)
     html_binding: BoundCandidate | None = Field(default=None, exclude=True, repr=False)
+    image_row: ImageRowSource | None = Field(default=None, exclude=True, repr=False)
+    # The owner's own name for the document. Models and rules use the original title instead.
+    shown_title: DocumentTitle | None = Field(default=None, exclude=True, repr=False)
     chunk_set_is_active: bool
     chunk_set_lexical_config_version: ConfigurationVersion
     processing_state: ProcessingState
@@ -298,6 +340,9 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     document_attribution_context: OriginalSupportContext | None = None
     transcript_contexts: tuple[TranscriptSourceContext, ...] = ()
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    table_pair: PdfTablePair | None = Field(default=None, repr=False)
+    # The place of a PDF passage in its document. It is only read together with table pairs.
+    block_ordinal: int | None = Field(default=None, ge=0)
     document_id: UUID
     document_lifecycle_state: DocumentLifecycleState
     document_current_version_id: UUID | None
@@ -319,6 +364,35 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
     retrieval_lexical_config_version: ConfigurationVersion
     retrieval_embedding_config_version: ConfigurationVersion | None = None
     retrieval_dense_index_config_version: ConfigurationVersion | None = None
+
+    @property
+    def text_run_id(self) -> UUID | None:
+        """Return the run whose opening blocks name the document."""
+        return self.processing_run_id if self.image_row is None else self.image_row.text_run_id
+
+    def turns_for_block(self, block_id: UUID) -> tuple[TranscriptSourceContext, ...]:
+        """Evidence references use offsets relative to their original block."""
+        if self.html_binding is None:
+            return self.transcript_contexts if block_id == self.structure_block_id else ()
+        return next(
+            (m.transcript_contexts for m in self.html_binding.members if m.block.id == block_id),
+            (),
+        )
+
+    def candidate_turns(self) -> tuple[TranscriptSourceContext, ...]:
+        """Generation addresses the joined candidate, including its separators."""
+        if self.html_binding is None:
+            return self.transcript_contexts
+        return tuple(
+            turn.model_copy(
+                update={
+                    "start_character": member.start + turn.start_character,
+                    "end_character": member.start + turn.end_character,
+                }
+            )
+            for member in self.html_binding.members
+            for turn in member.transcript_contexts
+        )
 
     @field_validator("chunk_text", "structure_block_text")
     @classmethod
@@ -350,9 +424,9 @@ class CanonicalEvidenceSource(ImmutableEvidenceContract):
             turn.end_character > len(self.structure_block_text) for turn in self.transcript_contexts
         ):
             raise ValueError("transcript context must be within its original block")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE evidence source requires page_number")
+                raise ValueError(f"{self.source_locator_kind} evidence source requires page_number")
         elif self.page_number is not None:
             raise ValueError(
                 f"{self.source_locator_kind} evidence source must not define page_number"
@@ -410,11 +484,13 @@ class ValidatedEvidenceReference(ImmutableEvidenceContract):
             raise ValueError("end_character must be greater than start_character")
         if self.end_character - self.start_character != len(self.exact_text):
             raise ValueError("validated offsets must match exact_text length")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE reference requires page_number")
+                raise ValueError(f"{self.source_locator_kind} reference requires page_number")
             if self.source_start_character is not None or self.source_end_character is not None:
-                raise ValueError("PDF_PAGE reference must not define text-passage offsets")
+                raise ValueError(
+                    f"{self.source_locator_kind} reference must not define text-passage offsets"
+                )
         elif self.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
             validate_html_locator(
                 self.page_number, self.source_start_character, self.source_end_character
@@ -431,6 +507,44 @@ class ValidatedEvidenceReference(ImmutableEvidenceContract):
         return self
 
 
+class ContinuedTableContext(ImmutableEvidenceContract):
+    """Tell the evidence check which cited passage holds the column labels of a cited row."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    label_structure_block_id: UUID
+    lines_between: str = Field(max_length=TABLE_PAIR_TEXT_LIMIT, repr=False)
+    columns: tuple[str, ...] = Field(min_length=1, repr=False)
+    unclear_rows: tuple[str, ...] = Field(default=(), repr=False)
+    assigned_values: tuple[str, ...] = Field(default=(), repr=False)
+    # The printed positions on both pages agree and decided the column of every assigned value.
+    checked_columns: bool = False
+    # The cited unit at the head of the same table. It needs checked columns.
+    unit: PdfTableUnitHeader | None = Field(
+        default=None, repr=False, exclude_if=lambda unit: unit is None
+    )
+
+    @model_validator(mode="after")
+    def require_checked_columns_for_a_unit(self) -> Self:
+        if self.unit is not None and not self.checked_columns:
+            raise ValueError("a unit of an earlier page needs checked columns")
+        return self
+
+    @property
+    def character_count(self) -> int:
+        texts = (self.lines_between, *self.columns, *self.unclear_rows, *self.assigned_values)
+        return sum(map(len, texts)) + len(self.unit or "")
+
+
+class PrecedingQuoteContext(ImmutableEvidenceContract):
+    """Tell the evidence check which cited quote comes shortly before this one in the original."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    evidence_index: int = Field(ge=0, lt=M1_5_STATEMENT_EVIDENCE_LIMIT)
+    text_between: str = Field(max_length=TEXT_BETWEEN_QUOTES_LIMIT, repr=False)
+
+
 class ContextualStatementEvidence(ImmutableEvidenceContract):
     """Pair a citation with context under an explicitly versioned original-source policy."""
 
@@ -441,6 +555,14 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     attribution_context: OriginalSupportContext
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
+    continued_table: ContinuedTableContext | None = Field(
+        default=None, repr=False, exclude_if=lambda context: context is None
+    )
+    preceding_quote: PrecedingQuoteContext | None = Field(
+        default=None, repr=False, exclude_if=lambda context: context is None
+    )
+    # Positions of cited quotes with column labels that stand below the rows of this quote.
+    labels_below: tuple[int, ...] = Field(default=(), exclude_if=lambda positions: not positions)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
     @model_validator(mode="after")
@@ -471,9 +593,19 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             raise ValueError("transcript context must contain the complete cited excerpt")
         if self.table_unit_header is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
-            or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            or reference.source_locator_kind not in PAGE_LOCATORS
         ):
             raise ValueError("table unit context requires a cited PDF page")
+        if self.continued_table is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+        ):
+            raise ValueError("continued table context requires a cited PDF page")
+        if self.preceding_quote is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+        ):
+            raise ValueError("preceding quote context requires original document text")
         if self.text_source_author is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or reference.source_locator_kind is not SourceLocatorKind.TEXT_PASSAGE
@@ -489,6 +621,9 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
 
     statement: StatementText
     observation_question: QuestionText | None = Field(default=None, repr=False)
+    fulfillment_question: QuestionText | None = Field(
+        default=None, repr=False, exclude_if=lambda question: question is None
+    )
     evidence: tuple[ContextualStatementEvidence, ...] = Field(
         min_length=1, max_length=M1_5_STATEMENT_EVIDENCE_LIMIT
     )
@@ -499,6 +634,8 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
 
         if not self.statement.strip():
             raise ValueError("support statement must contain a non-whitespace character")
+        if self.fulfillment_question is not None and not self.fulfillment_question.strip():
+            raise ValueError("fulfillment question must contain visible text")
         if self.observation_question is not None and not self.observation_question.strip():
             raise ValueError("observation question must contain a non-whitespace character")
         if any(not item.reference.exact_text.strip() for item in self.evidence):
@@ -510,6 +647,8 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 len(item.reference.exact_text)
                 + len(item.attribution_context.support_text)
                 + len(item.table_unit_header or "")
+                + (item.continued_table.character_count if item.continued_table else 0)
+                + len(item.preceding_quote.text_between if item.preceding_quote else "")
                 + (
                     item.transcript_context.context_character_count
                     if item.transcript_context is not None
@@ -531,6 +670,41 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
         )
         if len(keys) != len(set(keys)):
             raise ValueError("contextual support evidence must have distinct original ranges")
+        cited = {
+            (item.reference.document_version_id, item.reference.structure_block_id)
+            for item in self.evidence
+        }
+        if any(
+            item.continued_table is not None
+            and (item.reference.document_version_id, item.continued_table.label_structure_block_id)
+            not in cited
+            for item in self.evidence
+        ):
+            raise ValueError("a continued table requires its column labels among the citations")
+        for position, item in enumerate(self.evidence):
+            if any(
+                not 0 <= below < len(self.evidence)
+                or below == position
+                or self.evidence[below].reference.document_version_id
+                != item.reference.document_version_id
+                for below in item.labels_below
+            ):
+                raise ValueError("labels below a row must be cited from the same original version")
+        for item in self.evidence:
+            if (near := item.preceding_quote) is None:
+                continue
+            earlier = (
+                self.evidence[near.evidence_index].reference
+                if near.evidence_index < len(self.evidence)
+                else None
+            )
+            if (
+                earlier is None
+                or earlier.document_version_id != item.reference.document_version_id
+                or earlier.structure_block_id != item.reference.structure_block_id
+                or earlier.end_character + len(near.text_between) != item.reference.start_character
+            ):
+                raise ValueError("a preceding quote must be cited from the same original block")
         return self
 
 

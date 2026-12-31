@@ -26,7 +26,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy import Enum as SqlEnum
-from sqlalchemy.dialects.postgresql import TSVECTOR
+from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
@@ -37,6 +37,7 @@ from investment_research.modules.processing.contracts import ProcessingStatusQue
 from investment_research.modules.processing.domain import (
     M0_DISABLED_DENSE_INDEX_CONFIG_VERSION,
     M0_DISABLED_EMBEDDING_CONFIG_VERSION,
+    SEARCH_CONTEXT_LIMIT,
     Chunk,
     ChunkSet,
     ProcessingRelationshipError,
@@ -46,6 +47,10 @@ from investment_research.modules.processing.domain import (
     StructureBlock,
     StructureBlockType,
 )
+from investment_research.modules.processing.html_chunking import HTML_CHUNKER
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_CHUNKER
+from investment_research.modules.processing.pdf_reread import RereadAllowance, reread_allowance
+from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 
 
 class ProcessingRunRow(Base):
@@ -56,6 +61,10 @@ class ProcessingRunRow(Base):
     __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     replaces_run_id: Mapped[UUID | None] = mapped_column(
         PG_UUID(as_uuid=True), deferred=True, server_default=FetchedValue()
+    )
+    # Receipt of the vector cleanup. Only it writes and reads this column.
+    vectors_removed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), deferred=True, server_default=FetchedValue()
     )
 
     __tablename__ = "processing_runs"
@@ -155,6 +164,10 @@ class ProcessingRunRow(Base):
         CheckConstraint(
             "state IN ('CAPTURED', 'PARSING', 'LEXICAL_READY', 'INDEXING', 'SEARCHABLE', 'FAILED')",
             name="processing_state",
+        ),
+        CheckConstraint(
+            "vectors_removed_at IS NULL OR state IN ('SEARCHABLE', 'FAILED')",
+            name="finished_before_vector_removal",
         ),
     )
 
@@ -261,6 +274,9 @@ class StructureBlockRow(Base):
     """Persisted canonical parsed block anchored to source offsets."""
 
     __tablename__ = "structure_blocks"
+    # Migration tests fill older schemas through this mapping. Without positions, an insert must
+    # not name the column of revision 0049.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     __table_args__ = (
         UniqueConstraint("id", "source_locator_kind", name="uq_structure_blocks_id_locator"),
         UniqueConstraint("workspace_id", "id"),
@@ -283,7 +299,8 @@ class StructureBlockRow(Base):
             ondelete="RESTRICT",
         ),
         CheckConstraint(
-            "(source_locator_kind = 'PDF_PAGE' AND page_number IS NOT NULL AND page_number > 0) OR "
+            "(source_locator_kind IN ('PDF_PAGE','PDF_IMAGE_REGION') AND page_number IS NOT NULL "
+            "AND page_number > 0) OR "
             "(source_locator_kind IN ('TEXT_PASSAGE','HTML_BLOCK') AND page_number IS NULL)",
             name="valid_source_locator",
         ),
@@ -300,6 +317,17 @@ class StructureBlockRow(Base):
         CheckConstraint(
             "block_type IN ('HEADING', 'PARAGRAPH', 'LIST_ITEM', 'TABLE')",
             name="structure_block_type",
+        ),
+        CheckConstraint(
+            "value_edges IS NULL OR (source_locator_kind = 'PDF_PAGE' "
+            "AND cardinality(value_edges) > 0)",
+            name="valid_value_edges",
+        ),
+        CheckConstraint(
+            "word_spans IS NULL OR (source_locator_kind = 'PDF_PAGE' "
+            "AND cardinality(word_spans) > 0 AND array_ndims(word_spans) = 2 "
+            "AND array_length(word_spans, 2) = 3)",
+            name="valid_word_spans",
         ),
     )
 
@@ -334,6 +362,14 @@ class StructureBlockRow(Base):
     text: Mapped[str] = mapped_column(Text, nullable=False)
     start_character: Mapped[int] = mapped_column(Integer, nullable=False)
     end_character: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Printed position of every number, only from PDFium. Older blocks have none.
+    value_edges: Mapped[tuple[int, ...] | None] = mapped_column(
+        ARRAY(Integer, as_tuple=True), server_default=FetchedValue()
+    )
+    # Printed groups of words that can name table columns: position in the text, left, right.
+    word_spans: Mapped[tuple[tuple[int, int, int], ...] | None] = mapped_column(
+        ARRAY(Integer, as_tuple=True, dimensions=2), server_default=FetchedValue()
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     @classmethod
@@ -402,6 +438,9 @@ class ChunkRow(Base):
     """Persisted retrieval chunk with a generated English search vector."""
 
     __tablename__ = "chunks"
+    # Migration tests fill older schemas through this mapping. Without added words, an insert
+    # must not name the columns of revision 0045.
+    __mapper_args__ = {"eager_defaults": False}  # noqa: RUF012 - SQLAlchemy mapper directive
     __table_args__ = (
         UniqueConstraint(
             "workspace_id",
@@ -442,6 +481,10 @@ class ChunkRow(Base):
         CheckConstraint("ordinal >= 0", name="non_negative_ordinal"),
         CheckConstraint("text ~ '[^[:space:]]'", name="non_empty_text"),
         CheckConstraint("token_count > 0", name="positive_token_count"),
+        CheckConstraint(
+            f"char_length(search_context) BETWEEN 1 AND {SEARCH_CONTEXT_LIMIT}",
+            name="search_context_length",
+        ),
         Index("ix_chunks_search_vector", "search_vector", postgresql_using="gin"),
     )
 
@@ -459,11 +502,19 @@ class ChunkRow(Base):
         Computed("to_tsvector('english'::regconfig, text)", persisted=True),
         nullable=False,
     )
+    search_context: Mapped[str | None] = mapped_column(Text, server_default=FetchedValue())
+    context_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(
+            "to_tsvector('english'::regconfig, COALESCE(search_context, ''::text))", persisted=True
+        ),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
     @classmethod
     def from_domain(cls, chunk: Chunk) -> Self:
-        """Translate an immutable chunk into a row without writing its generated vector."""
+        """Translate an immutable chunk into a row without writing its generated vectors."""
 
         return cls(**chunk.model_dump())
 
@@ -479,6 +530,7 @@ class ChunkRow(Base):
             structure_block_id=self.structure_block_id,
             ordinal=self.ordinal,
             text=self.text,
+            search_context=self.search_context,
             token_count=self.token_count,
             created_at=self.created_at,
         )
@@ -489,10 +541,14 @@ def latest_processing_run_order() -> tuple[
 ]:
     """Choose the same latest run in catalog and batched status reads."""
 
-    # Pending and failed replacements never displace the public status.
-    shadow = and_(
-        ProcessingRunRow.replaces_run_id.is_not(None),
-        ProcessingRunRow.state != ProcessingState.SEARCHABLE,
+    # Pending and failed replacements never displace the public status. Text read from images
+    # is an addition to the document and never its status.
+    shadow = or_(
+        and_(
+            ProcessingRunRow.replaces_run_id.is_not(None),
+            ProcessingRunRow.state != ProcessingState.SEARCHABLE,
+        ),
+        ProcessingRunRow.chunker_version == IMAGE_EVIDENCE_CHUNKER,
     )
     return (
         case((shadow, 1), else_=0),
@@ -502,7 +558,7 @@ def latest_processing_run_order() -> tuple[
 
 
 class ChunkSourceRangeRow(Base):
-    """One immutable whole-block member of a scoped HTML chunk."""
+    """One immutable whole-block member of a scoped retrieval chunk."""
 
     __tablename__ = "chunk_source_ranges"
     __table_args__ = (
@@ -558,7 +614,7 @@ class SqlAlchemyProcessingRepository:
     """Processing repository bound to one caller-owned SQLAlchemy session."""
 
     def __init__(
-        self, session: Session, *, lock_current: Callable[[UUID, UUID], bool] | None = None
+        self, session: Session, *, lock_current: Callable[[ProcessingRun], bool] | None = None
     ) -> None:
         self._lock_current = lock_current
         self._session = session
@@ -680,9 +736,7 @@ class SqlAlchemyProcessingRepository:
     def _promote(self, row: ProcessingRunRow, run: ProcessingRun) -> None:
         """Switch only after indexing has verified visibility under the same lease."""
         db = self._session
-        if self._lock_current is None or not self._lock_current(
-            run.workspace_id, run.document_version_id
-        ):
+        if self._lock_current is None or not self._lock_current(run):
             raise ProcessingRelationshipError("Replacement source is not current")
         sets = (
             select(ChunkSetRow)
@@ -726,6 +780,33 @@ class SqlAlchemyProcessingRepository:
         self, context: WorkspaceContext, processing_run_id: UUID
     ) -> Sequence[Chunk]:
         return self._chunks(context, processing_run_id, indexing=True)
+
+    def get_reread_allowance(
+        self, context: WorkspaceContext, processing_run_id: UUID
+    ) -> RereadAllowance | None:
+        """Recompute the confirmed limits from the immutable text of the replaced run."""
+        r, b, c = ProcessingRunRow, StructureBlockRow, ChunkRow
+        replaced = self._session.scalar(
+            select(r.replaces_run_id).where(
+                r.workspace_id == context.workspace_id,
+                r.id == processing_run_id,
+                # These replacements have their own rules.
+                r.chunker_version.not_in((HTML_CHUNKER, PREVIEW_CHUNKER)),
+            )
+        )
+        if replaced is None:
+            return None
+        stored = self._session.scalar(
+            select(func.sum(func.octet_length(b.text))).where(
+                b.workspace_id == context.workspace_id, b.processing_run_id == replaced
+            )
+        )
+        chunks = self._session.scalar(
+            select(func.count(c.id)).where(
+                c.workspace_id == context.workspace_id, c.processing_run_id == replaced
+            )
+        )
+        return reread_allowance(stored or 0, chunks or 0)
 
     def _chunks(
         self, context: WorkspaceContext, processing_run_id: UUID, *, indexing: bool
@@ -821,3 +902,31 @@ class SqlAlchemyProcessingRepository:
 
         if workspace_id != context.workspace_id:
             raise ProcessingScopeError("processing write is outside the active workspace")
+
+
+class PdfBatchMemberRow(Base):
+    """Processing-owned membership, removed together with the underlying run."""
+
+    __tablename__ = "pdf_batch_members"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "document_version_id", "processing_run_id"],
+            [
+                "processing_runs.workspace_id",
+                "processing_runs.document_version_id",
+                "processing_runs.id",
+            ],
+            name="fk_pdf_batch_run",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "workspace_id", "request_id", "document_version_id", name="uq_pdf_batch_version"
+        ),
+        CheckConstraint("position >= 0 AND position < 20", name="position"),
+    )
+    workspace_id: Mapped[UUID] = mapped_column(primary_key=True)
+    request_id: Mapped[UUID] = mapped_column(primary_key=True)
+    position: Mapped[int] = mapped_column(primary_key=True)
+    document_version_id: Mapped[UUID]
+    processing_run_id: Mapped[UUID] = mapped_column(unique=True)
+    selection_digest: Mapped[str] = mapped_column(String(64))

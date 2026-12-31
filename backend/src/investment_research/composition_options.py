@@ -17,6 +17,16 @@ class ApiCompositionOptions:
     text_neighbors: bool = True
     page_expansion: bool = True
     company_priority: bool = True
+    report_scope: bool = False
+    # ADR-0031. Additional candidates per lane, 0 is off. None follows the settings.
+    # Requires page expansion and RRF.
+    company_search: int | None = None
+    # ADR-0030, step 4. Pointwise grading also sees the report title and an earlier heading.
+    passage_labels: bool = True
+    # ADR-0030, steps 2 and 3. Requires citable units and page expansion.
+    table_headings: bool = True
+    # ADR-0029, stage 2. Requires citable units and page expansion.
+    image_evidence: bool = False
     admit_provider_attempt: Callable[[ProviderOperationAttempt], None] | None = None
     wrap_dense_retriever: Callable[[DenseRetriever], DenseRetriever] | None = None
     observe_provider_completion: (

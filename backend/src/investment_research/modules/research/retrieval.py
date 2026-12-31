@@ -16,6 +16,12 @@ from investment_research.modules.operations.application import (
 )
 from investment_research.modules.operations.ports import OperationSpan, OperationTracer
 from investment_research.modules.research.company_priority import CompanyPriorityReader
+from investment_research.modules.research.company_search import (
+    CompanySearchReader,
+    allows_company_search,
+    company_queries,
+    merge_company_hits,
+)
 from investment_research.modules.research.context_selection import (
     CanonicalRetrievalHit,
     ContextSelection,
@@ -54,6 +60,7 @@ from investment_research.modules.search.application import (
     build_lexical_search_query,
 )
 from investment_research.modules.search.contracts import (
+    COMPANY_SEARCH_LIMIT,
     M1_CONTEXT_CHARACTER_LIMIT,
     M1_CONTEXT_CHUNK_LIMIT,
     M1_LANE_CANDIDATE_LIMIT,
@@ -68,6 +75,10 @@ from investment_research.modules.search.contracts import (
     M1SelectionProfile,
     QualifiedDenseHit,
     SelectedRetrievalCandidate,
+    company_search_selector_version,
+    image_evidence_selector_version,
+    report_selector_version,
+    table_heading_selector_version,
 )
 from investment_research.modules.search.domain import (
     LEXICAL_ORDER_SELECTOR_CONFIG_VERSION,
@@ -79,11 +90,13 @@ from investment_research.modules.search.domain import (
     ScopeRanks,
 )
 from investment_research.modules.search.fusion_contracts import (
-    LUNA_POINTWISE_SELECTOR_VERSION,
+    LUNA_POINTWISE_SELECTORS,
     LUNA_RERANK_SELECTOR_VERSION,
     RrfSelectionProfile,
+    labeled_selector_version,
 )
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     DenseRetriever,
     EmbeddingProvider,
     LexicalSearch,
@@ -133,6 +146,17 @@ class M1QueryRetrievalDependencies:
             raise ValueError("reranking policy and accounted service must be configured together")
 
 
+# One vector query accepts this many document versions.
+_COMPANY_VERSION_LIMIT = 100
+
+
+class _CompanyLane(NamedTuple):
+    """One company's own search with its provider hits."""
+
+    query: LexicalSearchQuery
+    dense: DenseQualificationRequest
+
+
 class _LaneQuery(NamedTuple):
     """Inputs that reproduce both canonical lanes in any later transaction."""
 
@@ -140,6 +164,7 @@ class _LaneQuery(NamedTuple):
     additional_queries: tuple[str, ...]
     qualification_request: DenseQualificationRequest
     focus_request: DenseQualificationRequest | None
+    companies: tuple[_CompanyLane, ...] = ()
 
 
 class _LaneSnapshot(NamedTuple):
@@ -268,6 +293,12 @@ class RetrieveResearchService:
         luna_reranker: AccountedLunaReranker | None = None,
         expand_text_neighbors: bool = False,
         expand_page_context: bool = False,
+        report_scope: bool = False,
+        company_search: int = 0,
+        company_search_reader: CompanySearchReader | None = None,
+        passage_labels: bool = False,
+        table_headings: bool = False,
+        cited_images: CitedImageCheck | None = None,
         focus_target: int = 5,
         tracer: OperationTracer | None = None,
         clock: Clock = lambda: datetime.now(UTC),
@@ -289,11 +320,25 @@ class RetrieveResearchService:
         self._search_profile = search_profile
         self._m1_query_retrieval = m1_query_retrieval
         self._query_planner = query_planner
+        page_selection = (
+            expand_page_context
+            and m1_query_retrieval is not None
+            and isinstance(m1_query_retrieval.selection_profile, RrfSelectionProfile)
+        )
+        self._report_scope = report_scope and page_selection
+        if not 0 <= company_search <= COMPANY_SEARCH_LIMIT:
+            raise ValueError(f"company search allows at most {COMPANY_SEARCH_LIMIT} candidates")
+        self._company_search = company_search if page_selection else 0
+        self._company_search_reader = company_search_reader
+        self._passage_labels = passage_labels
         self._context_selector = ResearchContextSelector(
             focus_target=FocusPolicy((), focus_target).target,
+            lane_limit=M1_LANE_CANDIDATE_LIMIT + self._company_search,
             company_priority=company_priority,
             expand_text_neighbors=expand_text_neighbors,
             expand_page_context=expand_page_context,
+            table_headings=table_headings and page_selection,
+            cited_images=cited_images if page_selection else None,
             tracer=tracer,
         )
         self._luna_reranker = luna_reranker
@@ -363,6 +408,8 @@ class RetrieveResearchService:
             candidate_limit=self._search_profile.candidate_limit,
             lexical_strategy=retrieval_input.lexical_strategy,
         )
+        if self._report_scope:
+            query = query.model_copy(update={"report_question": request.search_question})
         if retrieval_input.focus_document_ids:
             query = self._pin_focus(context, query, retrieval_input.focus_document_ids)
         retrieval_run_id = self._identifier_factory()
@@ -396,7 +443,7 @@ class RetrieveResearchService:
                     conversation_turn=retrieval_input.conversation_turn,
                     decomposition_mode=mode,
                     rerank_with_luna=retrieval_input.rerank_with_luna,
-                    pointwise=retrieval_input.luna_strategy == "pointwise",
+                    pointwise_cutoff=retrieval_input.pointwise_cutoff,
                     span=span,
                 )
             else:
@@ -557,7 +604,7 @@ class RetrieveResearchService:
         conversation_turn: ConversationTurnAdmission | None,
         decomposition_mode: QueryDecompositionMode,
         rerank_with_luna: bool,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         span: OperationSpan | None,
     ) -> ResearchRetrievalResult:
         """Run external query providers first, then commit canonical selection atomically."""
@@ -593,7 +640,7 @@ class RetrieveResearchService:
         luna: _LunaPreparation | None = None
         if rerank_with_luna:
             luna = self._prepare_luna_selection(
-                context, request, lanes, dependencies.selection_profile, pointwise, progress
+                context, request, lanes, dependencies.selection_profile, pointwise_cutoff, progress
             )
 
         with self._unit_of_work_factory() as unit_of_work:
@@ -617,10 +664,11 @@ class RetrieveResearchService:
                     unit_of_work.lexical_search,
                     current,
                     luna,
-                    pointwise,
+                    pointwise_cutoff,
                     span,
                 )
             _check_focus_versions(unit_of_work.lexical_search, context, query)
+            additions = self._company_search if lanes.companies else 0
             run = RetrievalRun(
                 id=retrieval_run_id,
                 workspace_id=context.workspace_id,
@@ -633,9 +681,9 @@ class RetrieveResearchService:
                 lexical_config_version=query.lexical_config_version,
                 embedding_config_version=dense_query.embedding_config_version,
                 dense_index_config_version=dense_query.dense_index_config_version,
-                selector_config_version=selection.selector_version,
-                lexical_candidate_limit=query.candidate_limit,
-                dense_candidate_limit=dense_query.candidate_limit,
+                selector_config_version=self._selector_version(selection.selector_version, lanes),
+                lexical_candidate_limit=query.candidate_limit + additions,
+                dense_candidate_limit=dense_query.candidate_limit + additions,
                 context_chunk_limit=selection.chunk_limit,
                 context_character_limit=dependencies.selection_profile.context_character_limit,
                 started_at=started_at,
@@ -663,6 +711,13 @@ class RetrieveResearchService:
             candidates=candidates,
             sources=sources,
         )
+
+    def _selector_version(self, version: str, lanes: _LaneQuery) -> str:
+        """Record the optional steps that shaped the lanes of this run."""
+
+        if self._report_scope:
+            version = report_selector_version(version)
+        return company_search_selector_version(version) if lanes.companies else version
 
     def _add_dual_lane_request(
         self,
@@ -776,7 +831,51 @@ class RetrieveResearchService:
                 update={"filters": scoped.filters, "document_version_ids": versions}
             )
             focus = self._dense_lookup(context, request, scoped, narrowed, dependencies)
-        return _LaneQuery(query, additional, archive, focus)
+        companies = self._company_lanes(context, request, query, dense, dependencies)
+        return _LaneQuery(query, additional, archive, focus, companies)
+
+    def _company_lanes(
+        self,
+        context: WorkspaceContext,
+        request: ResearchRequest,
+        query: LexicalSearchQuery,
+        dense: DenseRetrievalQuery,
+        dependencies: M1QueryRetrievalDependencies,
+    ) -> tuple[_CompanyLane, ...]:
+        """Search each company named in the question with the vector of the same question."""
+
+        reader = self._company_search_reader
+        if not self._company_search or reader is None or not allows_company_search(query.filters):
+            return ()
+        companies = reader.companies_to_search(context, request.search_question)
+        if not companies:
+            return ()
+        scoped = company_queries(query, companies, self._company_search)
+        with self._unit_of_work_factory() as unit_of_work:
+            versions = [
+                unit_of_work.lexical_search.eligible_versions(context, each, _COMPANY_VERSION_LIMIT)
+                for each in scoped
+            ]
+        return tuple(
+            _CompanyLane(
+                each,
+                self._dense_lookup(
+                    context,
+                    request,
+                    each,
+                    dense.model_copy(
+                        update={
+                            "filters": each.filters,
+                            "document_version_ids": allowed,
+                            "candidate_limit": self._company_search,
+                        }
+                    ),
+                    dependencies,
+                ),
+            )
+            for each, allowed in zip(scoped, versions, strict=True)
+            if allowed
+        )
 
     def _dense_lookup(
         self,
@@ -835,7 +934,22 @@ class RetrieveResearchService:
         )
         pins = query.filters.focus_versions
         if not pins:
-            return _LaneSnapshot(lexical, dense)
+            companies = lanes.companies if lanes else ()
+            return _LaneSnapshot(
+                merge_company_hits(
+                    lexical,
+                    [
+                        self._search_lexical(uow.lexical_search, context, each.query, additional)
+                        for each in companies
+                    ],
+                    self._company_search,
+                ),
+                merge_company_hits(
+                    dense,
+                    [tuple(uow.dense_qualifier.qualify(context, each.dense)) for each in companies],
+                    self._company_search,
+                ),
+            )
         scoped = focus_query(query)
         focused_lexical, focused_dense = lexical, dense
         if scoped is not None:
@@ -903,7 +1017,7 @@ class RetrieveResearchService:
         request: ResearchRequest,
         lanes: _LaneQuery,
         selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         progress: Callable[[UUID, ResearchProgressStage], None] | None,
     ) -> _LunaPreparation:
         """Rank a baseline-plus-fusion pool with Luna outside any transaction."""
@@ -925,6 +1039,7 @@ class RetrieveResearchService:
                 snapshot.lexical,
                 snapshot.dense,
             )
+        pointwise = pointwise_cutoff is not None
         pool = {item.chunk_id: item for item in baseline.candidates}
         fused = self._context_selector.fuse(
             lexical_hits=snapshot.lexical, dense_hits=snapshot.dense
@@ -947,19 +1062,33 @@ class RetrieveResearchService:
                 hit.chunk_id: hit
                 for hit in policy.fit(tuple(pool.values()), LUNA_RERANK_POOL_LIMIT)
             }
-        # Keep the experiment's original RRF input order and append structured additions.
+        # Keep the experiment's original RRF input order. Structured additions have no rank there.
+        # They follow the ranks of two ordinary lanes, so a cut after a company search keeps them.
+        after_lanes = 2 * M1_LANE_CANDIDATE_LIMIT + 0.5
         ranked_pool = tuple(
-            sorted(pool.values(), key=lambda item: baseline.fused_ranks.get(item.chunk_id, 41))
+            sorted(
+                pool.values(),
+                key=lambda item: baseline.fused_ranks.get(item.chunk_id, after_lanes),
+            )
         )
-        if pointwise:
+        if pointwise_cutoff is not None:
+            labels = None
+            if self._passage_labels:
+                with self._unit_of_work_factory() as unit_of_work:
+                    labels = unit_of_work.lexical_search.passage_labels(
+                        context, lanes.query, tuple(item.chunk_id for item in ranked_pool)
+                    )
             selection = luna_reranker.pointwise(
                 context,
                 request.id,
                 request.search_question,
                 ranked_pool,
+                minimum_score=pointwise_cutoff,
                 focus=policy if policy.pins else None,
                 chunk_limit=baseline.chunk_limit,
                 character_limit=selection_profile.context_character_limit,
+                company_search=bool(lanes.companies),
+                labels=labels,
             )
         else:
             selection = luna_reranker.select(
@@ -1044,7 +1173,7 @@ class RetrieveResearchService:
         reader: LexicalSearch,
         current: _LaneSnapshot,
         luna: _LunaPreparation | None,
-        pointwise: bool,
+        pointwise_cutoff: int | None,
         span: OperationSpan | None,
     ) -> _DualLaneSelection:
         """Select context in the commit transaction and apply a still-valid Luna ranking."""
@@ -1068,8 +1197,38 @@ class RetrieveResearchService:
                 raise ResearchProviderUnavailableError(request.id, retriable=False)
             selected_candidates = luna.selection
             selector_version = (
-                LUNA_POINTWISE_SELECTOR_VERSION if pointwise else LUNA_RERANK_SELECTOR_VERSION
+                LUNA_POINTWISE_SELECTORS[pointwise_cutoff]
+                if pointwise_cutoff is not None
+                else LUNA_RERANK_SELECTOR_VERSION
             )
+            if pointwise_cutoff is not None and self._passage_labels:
+                selector_version = labeled_selector_version(selector_version)
+        table_parts: frozenset[UUID] = frozenset()
+        if self._context_selector.table_headings:
+            selected_candidates, table_parts = self._context_selector.add_table_headings(
+                context,
+                lanes.query,
+                lanes.qualification_request,
+                request.search_question,
+                reader,
+                selected_candidates,
+                chunk_limit=chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+            )
+            selector_version = table_heading_selector_version(selector_version)
+        if self._context_selector.cited_images is not None:
+            selected_candidates = self._context_selector.add_image_evidence(
+                context,
+                lanes.query,
+                lanes.qualification_request,
+                request.search_question,
+                reader,
+                selected_candidates,
+                chunk_limit=chunk_limit,
+                character_limit=selection_profile.context_character_limit,
+                keep=table_parts,
+            )
+            selector_version = image_evidence_selector_version(selector_version)
         selected_candidates, structured_hits = self._number_structured(selected_candidates)
         return _DualLaneSelection(
             candidates=selected_candidates,

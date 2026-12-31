@@ -723,6 +723,7 @@ def answer_research_request(
         query_decomposition_mode=request.query_decomposition_mode,
         rerank_with_luna=request.rerank_with_luna,
         luna_strategy=request.luna_strategy,
+        pointwise_min_score=request.pointwise_min_score,
         lexical_strategy=request.lexical_strategy,
     )
     turn: _ConversationTurnRun | None = None

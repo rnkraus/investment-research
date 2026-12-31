@@ -1,0 +1,141 @@
+{
+  "id": "p3.1b-visual-v1",
+  "classification": "public_synthetic",
+  "language": "en",
+  "sha256": {
+    "quarterly.pdf": "9df5e6e4908ed94eaf0db46cd417f80545daea7f03dd75aa7bb860921bc7e29d",
+    "operations.pdf": "eec77789b4b04131413424df41b40e9d44a79f42d68dc365b3fd29544db46758",
+    "scan.pdf": "fb664f048ec3a8e90617c0c22b0fe0098edd08c2754f941c79bbd379e1588f5b",
+    "release.htm": "3826dbb31f4085dfc81ee5915f264791fecbbf14d505a496abac5398c8b0ea86",
+    "mark.png": "4bd263f582f4cd08ee81776035961a2af2f2064d65f5ce9f3b255490289d5129",
+    "page-1.jpg": "cb9b58ff1d8068956917b95038abc35f2e018d96ebc3fa0bb7d7f3e38cd22df2",
+    "page-2.jpg": "96e0e511b49060136c0e9112cde281605648152e96f5c165a23ca3fe1516eec2"
+  },
+  "exhibit": "release.htm",
+  "image_order": ["mark.png", "page-1.jpg", "mark.png", "page-2.jpg"],
+  "decorative": ["mark.png"],
+  "display_size": [960, 540],
+  "surfaces": [
+    {
+      "file": "quarterly.pdf",
+      "page": 1,
+      "kind": "parallel_charts",
+      "regions": {
+        "cash": ["Operating cash flow", 61, 150, 218, 27],
+        "cash-unit": ["USD millions", 61, 184, 102, 21],
+        "returns": ["Capital returns", 509, 150, 168, 27],
+        "returns-unit": ["USD millions", 509, 184, 102, 21],
+        "c1": ["Q1 FY2027", 105, 409, 100, 24],
+        "c2": ["Q2 FY2027", 303, 409, 100, 24],
+        "r1": ["Q1 FY2027", 553, 409, 100, 24],
+        "r2": ["Q2 FY2027", 751, 409, 100, 24],
+        "cash-1": ["638.8", 126, 214, 60, 25],
+        "cash-2": ["605.5", 324, 222, 60, 25],
+        "returns-1": ["428.1", 574, 263, 60, 25],
+        "returns-2": ["638.8", 772, 214, 60, 25]
+      },
+      "cases": [
+        {"id":"cash-q1","question":"What was Q1 FY2027 operating cash flow in USD millions?","value":"cash-1","context":["cash","cash-unit","c1"],"layer":"native"},
+        {"id":"cash-q2","question":"What was Q2 FY2027 operating cash flow in USD millions?","value":"cash-2","context":["cash","cash-unit","c2"],"layer":"native"},
+        {"id":"returns-q1","question":"How much capital was returned in Q1 FY2027 in USD millions?","value":"returns-1","context":["returns","returns-unit","r1"],"layer":"native"},
+        {"id":"returns-q2","question":"How much capital was returned in Q2 FY2027 in USD millions?","value":"returns-2","context":["returns","returns-unit","r2"],"layer":"native"}
+      ]
+    },
+    {
+      "file": "quarterly.pdf",
+      "page": 2,
+      "kind": "footnote",
+      "regions": {
+        "target": ["FY2028  /  Annualized revenue target", 44, 151, 394, 29],
+        "amount": ["$500", 45, 214, 127, 59],
+        "marker": ["1", 172, 214, 16, 29],
+        "scale": ["million", 205, 225, 133, 42],
+        "note": ["Subject to power delivery and customer acceptance.", 69, 432, 428, 24],
+        "contracted": ["Contracted revenue is", 44, 327, 233, 27],
+        "signed": ["$325 million", 278, 327, 133, 27]
+      },
+      "cases": [
+        {"id":"target","question":"What is the FY2028 annualized revenue target and what conditions apply?","value":"amount","context":["target","scale","marker","note"],"layer":"native"},
+        {"id":"contract","question":"How much revenue is contracted?","value":"signed","context":["contracted"],"layer":"native"}
+      ]
+    },
+    {
+      "file": "scan.pdf",
+      "page": 1,
+      "kind": "scan",
+      "regions": {
+        "site": ["Valley campus", 51, 105, 318, 54],
+        "period": ["Q3 FY2027", 52, 186, 128, 32],
+        "capacity": ["Live capacity", 51, 295, 154, 34],
+        "downtime": ["Change in downtime", 490, 295, 240, 34],
+        "power": ["1.5 GW", 51, 345, 174, 48],
+        "change": ["−12.5%", 490, 345, 174, 48]
+      },
+      "cases": [
+        {"id":"power","question":"What was live capacity at Valley in Q3 FY2027?","value":"power","context":["site","period","capacity"],"layer":"image"},
+        {"id":"downtime","question":"How did downtime change at Valley in Q3 FY2027?","value":"change","context":["site","period","downtime"],"layer":"image"}
+      ]
+    },
+    {
+      "file": "operations.pdf",
+      "page": 1,
+      "kind": "mixed",
+      "regions": {
+        "metric": ["Equipment utilization", 74, 220, 277, 36],
+        "west": ["West", 74, 290, 66, 30],
+        "east": ["East", 74, 373, 63, 30],
+        "west-rate": ["81.0%", 686, 290, 81, 30],
+        "east-rate": ["81.6%", 686, 373, 81, 30]
+      },
+      "cases": [
+        {"id":"west","question":"What utilization did West reach?","value":"west-rate","context":["metric","west"],"layer":"overlap"},
+        {"id":"east","question":"What utilization did East reach?","value":"east-rate","context":["metric","east"],"layer":"image"}
+      ]
+    },
+    {
+      "file": "operations.pdf",
+      "page": 2,
+      "kind": "rotated",
+      "regions": {
+        "period": ["2028 planning scenario", 45, 136, 239, 28],
+        "north": ["North", 176, 392, 64, 27],
+        "south": ["South", 506, 392, 66, 27],
+        "north-mw": ["84 MW", 173, 190, 83, 27]
+      },
+      "cases": [
+        {"id":"north","question":"What is the projected 2028 demand for North?","value":"north-mw","context":["period","north"],"layer":"native"},
+        {"id":"south","question":"What is the exact projected 2028 demand for South?","value":null,"context":["period","south"],"layer":"unavailable"}
+      ]
+    },
+    {
+      "file": "page-1.jpg",
+      "kind": "exhibit",
+      "regions": {
+        "period": ["Q1 FY2027", 48, 110, 183, 39],
+        "metric": ["Services revenue", 48, 209, 207, 32],
+        "amount": ["$184.7 million", 48, 269, 315, 52],
+        "margin": ["Change in margin", 48, 434, 165, 27],
+        "delta": ["+0.05 pp", 336, 434, 90, 27]
+      },
+      "cases": [
+        {"id":"revenue-q1","question":"What was Q1 FY2027 services revenue?","value":"amount","context":["period","metric"],"layer":"overlap"},
+        {"id":"margin-q1","question":"How did margin change in Q1 FY2027?","value":"delta","context":["period","margin"],"layer":"image"}
+      ]
+    },
+    {
+      "file": "page-2.jpg",
+      "kind": "exhibit",
+      "regions": {
+        "period": ["Q2 FY2027", 48, 110, 183, 39],
+        "metric": ["Services revenue", 48, 209, 207, 32],
+        "amount": ["$184.1 million", 48, 269, 315, 52],
+        "margin": ["Change in margin", 48, 434, 165, 27],
+        "delta": ["−0.05 pp", 336, 434, 90, 27]
+      },
+      "cases": [
+        {"id":"revenue-q2","question":"What was Q2 FY2027 services revenue?","value":"amount","context":["period","metric"],"layer":"image"},
+        {"id":"margin-q2","question":"How did margin change in Q2 FY2027?","value":"delta","context":["period","margin"],"layer":"image"}
+      ]
+    }
+  ]
+}

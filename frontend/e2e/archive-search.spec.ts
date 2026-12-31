@@ -112,6 +112,7 @@ test("archive result groups open originals and apply company filters without ask
   await expect(
     results.getByRole("heading", { name: "Text passages", exact: true }),
   ).toBeVisible();
+  await expect(results.getByRole("button", { name: /^Images/ })).toHaveCount(0);
   expect((await input.boundingBox())!.y).toBeLessThan(centered);
   await results.getByRole("button", { name: /^Documents/ }).click();
   await expect(
@@ -174,6 +175,70 @@ test("archive result groups open originals and apply company filters without ask
     /^blob:.*#page=2$/,
   );
   expect(researchRequests).toBe(0);
+});
+
+test("pages found in images are labeled apart from passages and open the original page", async ({
+  page,
+  context,
+}) => {
+  await context.route("**/api/**", (route) => route.abort());
+  await context.route("**/api/v1/documents?*", (route) =>
+    route.fulfill({ json: { items: [], next_cursor: null } }),
+  );
+  await context.route("**/api/v1/archive-search", (route) =>
+    route.fulfill({
+      json: {
+        companies: [],
+        documents: [],
+        items: [],
+        has_more: false,
+        image_pages: [
+          {
+            document_id: DOCUMENT,
+            document_version_id: VERSION,
+            title: "Northstar earnings slides",
+            published_at: null,
+            page_number: 2,
+            excerpt: "Gross margin | 41.2% | [?]",
+          },
+        ],
+      },
+    }),
+  );
+  await context.route(`**/api/v1${ORIGINAL}/original`, async (route) =>
+    route.fulfill({
+      body: await readFile(PDF_FIXTURE),
+      contentType: "application/pdf",
+    }),
+  );
+
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Search archive", exact: true })
+    .click();
+  await page.getByLabel("Ticker, title, or keywords").fill("gross margin");
+  await page.getByRole("button", { name: "Find matches" }).click();
+  const results = page.getByRole("region", { name: "Archive search results" });
+  await expect(
+    results.getByRole("heading", { name: "Found in image", exact: true }),
+  ).toBeVisible();
+  await expect(
+    results.getByText(/read from images and can be wrong/),
+  ).toBeVisible();
+  await expect(results.getByText("Page 2", { exact: true })).toBeVisible();
+  await expect(
+    results.getByRole("button", { name: /^Passages/ }),
+  ).toBeDisabled();
+  await results.getByRole("button", { name: /^Images/ }).click();
+  const title = results.getByRole("link", {
+    name: "Northstar earnings slides",
+  });
+  await expect(title).toHaveAttribute("href", ORIGINAL + "?page=2");
+  await title.click();
+  await expect(page.locator("iframe")).toHaveAttribute(
+    "src",
+    /^blob:.*#page=2$/,
+  );
 });
 
 for (const searchMode of ["semantic", "hybrid"] as const) {

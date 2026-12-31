@@ -64,6 +64,7 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/ready",
         "/api/v1/archive-search",
         "/api/v1/companies",
+        "/api/v1/companies/unused",
         "/api/v1/companies/{company_id}",
         "/api/v1/companies/{company_id}/ticker",
         "/api/v1/conversations",
@@ -75,14 +76,21 @@ def test_openapi_advertises_only_implemented_product_routes() -> None:
         "/api/v1/documents/deletions",
         "/api/v1/documents/source-attributions",
         "/api/v1/documents/{document_id}/category",
+        "/api/v1/documents/{document_id}/title",
         "/api/v1/documents/{document_id}/companies",
         "/api/v1/documents/companies",
         "/api/v1/documents/{document_id}/source-attribution",
         "/api/v1/documents/{document_id}/deletion",
         "/api/v1/documents/{document_id}/versions/{version_id}/original",
         "/api/v1/evidence-spans/{evidence_span_id}",
+        "/api/v1/evidence-spans/{evidence_span_id}/page-view",
         "/api/v1/processing-runs/{processing_run_id}",
         "/api/v1/processing-runs/by-version/{version_id}/retry",
+        "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview",
+        "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-upgrade",
+        "/api/v1/processing-runs/pdf-batches",
+        "/api/v1/processing-runs/pdf-batches/preview",
+        "/api/v1/processing-runs/pdf-batches/{request_id}",
         "/api/v1/research-requests",
         "/api/v1/research-requests/models",
         "/api/v1/research-requests/spelling-suggestion",
@@ -114,6 +122,7 @@ def test_company_api_exposes_safe_creation_and_bounded_opaque_pagination() -> No
         "company_id",
         "name",
         "ticker",
+        "also_known_as",
         "created_at",
     }
     assert "201" in routes["post"]["responses"]
@@ -183,6 +192,8 @@ def test_document_catalog_exposes_bounded_pagination_without_workspace_input() -
         "published_to",
         "media_type",
         "processing_state",
+        "include_processing_versions",
+        "version_status",
         "source_attribution",
         "source_attribution_kind",
     }
@@ -215,6 +226,25 @@ def test_document_category_update_exposes_only_the_writable_category() -> None:
     assert set(models["DocumentCategory"]["enum"]) == {"earnings_brief", "transcript"}
     assert set(models["DocumentCategoryInput"]["properties"]) == {"document_type"}
     assert models["DocumentCategoryInput"]["additionalProperties"] is False
+    assert set(endpoint["responses"]) == {"200", "404", "413", "422", "500"}
+
+
+def test_company_deletion_can_be_refused_and_returns_no_content() -> None:
+    schema = create_app(ApiSettings(environment="test")).openapi()
+    endpoint = schema["paths"]["/api/v1/companies/{company_id}"]["delete"]
+    assert set(endpoint["responses"]) == {"204", "404", "409", "422", "500"}
+    assert "content" not in endpoint["responses"]["204"]
+    models = schema["components"]["schemas"]
+    assert set(models["UnusedCompanies"]["properties"]) == {"items", "has_more"}
+
+
+def test_document_name_update_exposes_only_the_name() -> None:
+    schema = create_app(ApiSettings(environment="test")).openapi()
+    endpoint = schema["paths"]["/api/v1/documents/{document_id}/title"]["put"]
+    model = schema["components"]["schemas"]["DocumentNameInput"]
+    assert set(model["properties"]) == {"title"}
+    assert model["required"] == ["title"]
+    assert model["additionalProperties"] is False
     assert set(endpoint["responses"]) == {"200", "404", "413", "422", "500"}
 
 

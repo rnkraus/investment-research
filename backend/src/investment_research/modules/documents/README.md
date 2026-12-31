@@ -159,6 +159,25 @@ query bounds, field allowlists, SQL scope and ordering, and read-session cleanup
 cover workspace isolation, equal-time pagination with concurrent newer imports, missing originals,
 and current-version selection. Broader M3 browsing and lifecycle gates remain separate.
 
+For a read-only version comparison, request `GET /api/v1/documents?include_processing_versions=true`.
+The optional `version_status` filter implies inclusion and applies before pagination.
+The default response omits `processing_versions`. Job progress still follows the latest run.
+The comparison uses the current document version's active, nonempty chunk set from a
+lexical-ready or searchable run, preferring the runtime lexical configuration and then the
+newest active set. It reports configuration drift, not vector availability or search eligibility.
+
+- `NO_ACTIVE` means no such output exists. The target profile is still available.
+- `CURRENT` and `OUTDATED` compare the recorded profile with the enabled runtime profile
+  for that media type. Preview chunkers do not affect the target. For pasted text, a change
+  to the bundled PDF parser build alone does not count.
+- `REVIEW_REQUIRED` takes precedence for inconsistent run and chunk-set metadata, unknown
+  embedding configurations or reviewed SEC layouts when notice review is disabled.
+
+`changed_stages` identifies direct differences in parser, chunking, embedding, lexical index
+and dense index settings. Compare `active` and `target` for the individual versions.
+Model and dimensions are null for disabled or unknown embeddings. OCR and table versions
+remain null until those stages exist. The comparison never starts an upgrade.
+
 The API accepts `page_size`, `after_created_at`, and `after_document_id`; the continuation fields
 must be supplied together. Unknown parameters, including `workspace_id`, are rejected. A response
 adds a nullable `processing` result and a server-generated `original_url` to each metadata entry,

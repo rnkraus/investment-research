@@ -16,7 +16,7 @@ from pydantic import (
     model_validator,
 )
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
 
 EvidenceText = Annotated[str, StringConstraints(min_length=1, max_length=50_000)]
 Sha256Hex = Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
@@ -117,11 +117,13 @@ class EvidenceSpan(ImmutableEvidenceModel):
             raise ValueError("end_character must be greater than start_character")
         if self.end_character - self.start_character != len(self.exact_text):
             raise ValueError("source offsets must match exact_text length")
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE evidence requires page_number")
+                raise ValueError(f"{self.source_locator_kind} evidence requires page_number")
             if self.source_start_character is not None or self.source_end_character is not None:
-                raise ValueError("PDF_PAGE evidence must not define text-passage offsets")
+                raise ValueError(
+                    f"{self.source_locator_kind} evidence must not define text-passage offsets"
+                )
         elif self.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
             validate_html_locator(
                 self.page_number, self.source_start_character, self.source_end_character

@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -29,6 +30,7 @@ def render_configuration(
     profile: str | None,
     langsmith: bool = False,
     sec: str | None = None,
+    variables: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Use a clean environment and disposable synthetic files to render actual Compose YAML."""
 
@@ -71,6 +73,7 @@ def render_configuration(
         }
         if profile is not None:
             environment[PROFILE_VARIABLE] = profile
+        environment.update(variables or {})
         result = subprocess.run(
             command,
             cwd=REPOSITORY_ROOT,
@@ -101,6 +104,51 @@ def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None)
         assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
         assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_delivery
         assert ("sec-egress" in service.get("networks", {})) == worker_delivery
+
+
+@pytest.mark.parametrize("live", [False, True])
+def test_compose_starts_ocr_only_on_request_and_shares_it_only_with_the_worker(
+    tmp_path: Path, live: bool
+) -> None:
+    switches = ("INVESTMENT_RESEARCH_PDF_IMAGE_TEXT", "INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE")
+    default = render_configuration(tmp_path, live=live, profile=None)["services"]
+    assert "ocr" not in default
+    assert [default["worker"]["environment"][name] for name in switches] == ["false", "false"]
+    assert default["api"]["environment"][switches[0]] == "false"
+    assert switches[1] not in default["api"]["environment"]
+
+    config = render_configuration(
+        tmp_path,
+        live=live,
+        profile=None,
+        variables={"COMPOSE_PROFILES": "image-text", **dict.fromkeys(switches, "true")},
+    )
+    services = config["services"]
+    ocr = services["ocr"]
+    assert set(ocr["networks"]) == {"ocr"}
+    assert config["networks"]["ocr"]["internal"]
+    assert {name for name, each in services.items() if "ocr" in each.get("networks", {})} == {
+        "ocr",
+        "worker",
+    }
+    assert not (ocr.keys() & {"secrets", "volumes", "ports"})
+    assert ocr["read_only"] and ocr["cap_drop"] == ["ALL"]
+    assert services["worker"]["depends_on"]["ocr"]["condition"] == "service_healthy"
+    worker = services["worker"]["environment"]
+    assert worker["INVESTMENT_RESEARCH_OCR_ENDPOINT_URL"] == "http://ocr:8200"
+    assert [worker[name] for name in switches] == ["true", "true"]
+
+
+@pytest.mark.parametrize("value", [None, "true"])
+def test_compose_gives_the_company_search_switch_to_the_api_only(
+    tmp_path: Path, value: str | None
+) -> None:
+    name = "INVESTMENT_RESEARCH_COMPANY_SEARCH"
+    variables = {name: value} if value else None
+    config = render_configuration(tmp_path, live=True, profile=None, variables=variables)
+    found = {key: each.get("environment", {}).get(name) for key, each in config["services"].items()}
+    assert found.pop("api") == (value or "false")
+    assert not any(found.values())
 
 
 @pytest.mark.parametrize("langsmith", [False, True])

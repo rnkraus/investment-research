@@ -78,3 +78,31 @@ def test_research_never_starts_live_or_in_ci(monkeypatch: pytest.MonkeyPatch) ->
         verify(True, references=True)
     with pytest.raises(ValueError, match="Choose one"):
         verify(False, research=True, references=True)
+
+
+def test_v4_replay_has_distinct_frozen_counts() -> None:
+    rows = [Measurement(i, 3, 1, 2, 0, 2, 1, False) for i in range(1, 25)]
+    rows[0] = Measurement(1, 1, 3784 - 23, 50193 - 46, 114, 51000, 50193 - 46 - 3784 + 23, True)
+    assert accepted(rows, current=True, labelled=True)
+    assert not accepted(rows)
+    assert not accepted([replace(rows[0], withheld=113), *rows[1:]], current=True)
+    assert not accepted([replace(rows[0], rank=None), *rows[1:]], current=True)
+
+
+def test_replay_compares_warning_status_with_the_matching_extraction_version() -> None:
+    from investment_research.modules.sec.html_extraction import PARSER
+    from scripts.sec_html_import_probe import check_replay_status
+
+    old = "sec-text-v3.5/selectolax-1.0.2"
+    warned = "SUCCESS_WITH_WARNINGS"
+    check_replay_status(old, "SUCCESS", warned, warned)
+    check_replay_status(PARSER, warned, warned, warned)
+    for parser, expected, actual, replayed in [
+        (PARSER, "SUCCESS", warned, warned),
+        (old, "SUCCESS", warned, "SUCCESS"),
+        (old, "SUCCESS", "REVIEW_REQUIRED", "REVIEW_REQUIRED"),
+        (old, "REVIEW_REQUIRED", "SUCCESS", "SUCCESS"),
+        ("unknown", "SUCCESS", warned, warned),
+    ]:
+        with pytest.raises(AssertionError):
+            check_replay_status(parser, expected, actual, replayed)

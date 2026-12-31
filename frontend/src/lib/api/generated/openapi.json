@@ -511,6 +511,14 @@
             "title": "Has More",
             "type": "boolean"
           },
+          "image_pages": {
+            "items": {
+              "$ref": "#/components/schemas/ImageTextHit"
+            },
+            "maxItems": 10,
+            "title": "Image Pages",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ArchiveSearchHit"
@@ -804,6 +812,15 @@
         "additionalProperties": false,
         "description": "Expose company identity and display metadata without internal comparison keys.",
         "properties": {
+          "also_known_as": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 2,
+              "type": "string"
+            },
+            "title": "Also Known As",
+            "type": "array"
+          },
           "company_id": {
             "format": "uuid",
             "title": "Company Id",
@@ -841,6 +858,96 @@
           "created_at"
         ],
         "title": "CompanySummary",
+        "type": "object"
+      },
+      "ConfirmPdfBatch": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfTarget"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          },
+          "quote_digest": {
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Quote Digest",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "with_retries_micro_usd": {
+            "exclusiveMinimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "request_id",
+          "quote_digest",
+          "with_retries_micro_usd",
+          "confirmed"
+        ],
+        "title": "ConfirmPdfBatch",
+        "type": "object"
+      },
+      "ConfirmPdfUpgrade": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "const": true,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "embedding_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          },
+          "preview_config": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Preview Config",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "with_retries_micro_usd": {
+            "exclusiveMinimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "expected_run",
+          "preview_config",
+          "embedding_config_version",
+          "with_retries_micro_usd",
+          "confirmed"
+        ],
+        "title": "ConfirmPdfUpgrade",
         "type": "object"
       },
       "ContextPassage": {
@@ -1638,6 +1745,16 @@
               }
             ]
           },
+          "processing_versions": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VersionComparison"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "published_at": {
             "anyOf": [
               {
@@ -2038,6 +2155,54 @@
         "title": "DocumentMetadataInput",
         "type": "object"
       },
+      "DocumentNameInput": {
+        "additionalProperties": false,
+        "description": "An own name for a document. Null restores the original title.",
+        "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "title"
+        ],
+        "title": "DocumentNameInput",
+        "type": "object"
+      },
+      "DocumentNameResult": {
+        "additionalProperties": false,
+        "description": "The title that the archive now shows for the document.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "title"
+        ],
+        "title": "DocumentNameResult",
+        "type": "object"
+      },
       "DocumentSourceAttribution": {
         "additionalProperties": false,
         "description": "The effective attribution saved for the requested document version.",
@@ -2238,6 +2403,64 @@
         "title": "EvidenceHtmlBlockLocator",
         "type": "object"
       },
+      "EvidencePageViewResult": {
+        "additionalProperties": false,
+        "description": "Optional reading aid. Keep the original PDF unless the state is READY.",
+        "properties": {
+          "evidence_span_id": {
+            "format": "uuid",
+            "title": "Evidence Span Id",
+            "type": "string"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PdfPageImage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "enum": [
+              "READY",
+              "PENDING",
+              "UNAVAILABLE"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_span_id",
+          "state"
+        ],
+        "title": "EvidencePageViewResult",
+        "type": "object"
+      },
+      "EvidencePdfImageRegionLocator": {
+        "additionalProperties": false,
+        "description": "Part of an image on one PDF page. The quote is a machine reading of that image.",
+        "properties": {
+          "kind": {
+            "const": "PDF_IMAGE_REGION",
+            "default": "PDF_IMAGE_REGION",
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "title": "EvidencePdfImageRegionLocator",
+        "type": "object"
+      },
       "EvidencePdfPageLocator": {
         "additionalProperties": false,
         "description": "Physical one-based page inside an immutable PDF original.",
@@ -2370,6 +2593,7 @@
             "discriminator": {
               "mapping": {
                 "HTML_BLOCK": "#/components/schemas/EvidenceHtmlBlockLocator",
+                "PDF_IMAGE_REGION": "#/components/schemas/EvidencePdfImageRegionLocator",
                 "PDF_PAGE": "#/components/schemas/EvidencePdfPageLocator",
                 "TEXT_PASSAGE": "#/components/schemas/EvidenceTextPassageLocator"
               },
@@ -2378,6 +2602,9 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EvidencePdfPageLocator"
+              },
+              {
+                "$ref": "#/components/schemas/EvidencePdfImageRegionLocator"
               },
               {
                 "$ref": "#/components/schemas/EvidenceTextPassageLocator"
@@ -2710,6 +2937,61 @@
         "title": "HistoryTurn",
         "type": "object"
       },
+      "ImageTextHit": {
+        "additionalProperties": false,
+        "description": "One page whose images hold words of the question.",
+        "properties": {
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "excerpt": {
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Excerpt",
+            "type": "string"
+          },
+          "page_number": {
+            "minimum": 1.0,
+            "title": "Page Number",
+            "type": "integer"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "title": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_id",
+          "document_version_id",
+          "title",
+          "published_at",
+          "page_number",
+          "excerpt"
+        ],
+        "title": "ImageTextHit",
+        "type": "object"
+      },
       "IncognitoResolution": {
         "description": "Return temporary rewrite costs without persisting any conversation content.",
         "properties": {
@@ -2918,6 +3200,375 @@
         "title": "PastedTextDocumentInput",
         "type": "object"
       },
+      "PdfBatchPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "can_submit": {
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfLayoutPreview"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "quote_digest": {
+            "title": "Quote Digest",
+            "type": "string"
+          },
+          "remaining_micro_usd": {
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "single_pass_micro_usd": {
+            "title": "Single Pass Micro Usd",
+            "type": "integer"
+          },
+          "with_retries_micro_usd": {
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "quote_digest",
+          "single_pass_micro_usd",
+          "with_retries_micro_usd",
+          "remaining_micro_usd",
+          "can_submit"
+        ],
+        "title": "PdfBatchPreview",
+        "type": "object"
+      },
+      "PdfBatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfBatchResultItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_id",
+          "items"
+        ],
+        "title": "PdfBatchResult",
+        "type": "object"
+      },
+      "PdfBatchResultItem": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProcessingState"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "state"
+        ],
+        "title": "PdfBatchResultItem",
+        "type": "object"
+      },
+      "PdfLayoutPreview": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "default": "layout",
+            "enum": [
+              "layout",
+              "embedding",
+              "reread"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "active_run_id": {
+            "format": "uuid",
+            "title": "Active Run Id",
+            "type": "string"
+          },
+          "batches": {
+            "exclusiveMinimum": 0.0,
+            "title": "Batches",
+            "type": "integer"
+          },
+          "can_submit": {
+            "default": false,
+            "title": "Can Submit",
+            "type": "boolean"
+          },
+          "current_chunks": {
+            "exclusiveMinimum": 0.0,
+            "title": "Current Chunks",
+            "type": "integer"
+          },
+          "dense_index_config_version": {
+            "default": "pinecone-serverless-cosine-1536-aws-us-east-1-v1",
+            "title": "Dense Index Config Version",
+            "type": "string"
+          },
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "embedding_bytes": {
+            "exclusiveMinimum": 0.0,
+            "title": "Embedding Bytes",
+            "type": "integer"
+          },
+          "embedding_config_version": {
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "pending_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Run Id"
+          },
+          "preview_chunker": {
+            "title": "Preview Chunker",
+            "type": "string"
+          },
+          "preview_config": {
+            "title": "Preview Config",
+            "type": "string"
+          },
+          "preview_cost_micro_usd": {
+            "const": 0,
+            "default": 0,
+            "title": "Preview Cost Micro Usd",
+            "type": "integer"
+          },
+          "projected_chunks": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projected Chunks"
+          },
+          "remaining_micro_usd": {
+            "minimum": 0.0,
+            "title": "Remaining Micro Usd",
+            "type": "integer"
+          },
+          "single_pass_micro_usd": {
+            "minimum": 0.0,
+            "title": "Single Pass Micro Usd",
+            "type": "integer"
+          },
+          "with_retries_micro_usd": {
+            "minimum": 0.0,
+            "title": "With Retries Micro Usd",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "active_run_id",
+          "preview_chunker",
+          "preview_config",
+          "embedding_config_version",
+          "current_chunks",
+          "projected_chunks",
+          "embedding_bytes",
+          "batches",
+          "single_pass_micro_usd",
+          "with_retries_micro_usd",
+          "remaining_micro_usd"
+        ],
+        "title": "PdfLayoutPreview",
+        "type": "object"
+      },
+      "PdfPageImage": {
+        "additionalProperties": false,
+        "description": "One page image. Regions exist only if the passage was found exactly once.",
+        "properties": {
+          "height": {
+            "minimum": 1.0,
+            "title": "Height",
+            "type": "integer"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "passage": {
+            "enum": [
+              "LOCATED",
+              "NOT_FOUND",
+              "AMBIGUOUS"
+            ],
+            "title": "Passage",
+            "type": "string"
+          },
+          "png_base64": {
+            "title": "Png Base64",
+            "type": "string"
+          },
+          "regions": {
+            "items": {
+              "$ref": "#/components/schemas/PdfPageRegion"
+            },
+            "title": "Regions",
+            "type": "array"
+          },
+          "width": {
+            "minimum": 1.0,
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page",
+          "width",
+          "height",
+          "passage",
+          "regions",
+          "png_base64"
+        ],
+        "title": "PdfPageImage",
+        "type": "object"
+      },
+      "PdfPageRegion": {
+        "additionalProperties": false,
+        "description": "Fractions of the displayed page from its top left.",
+        "properties": {
+          "bottom": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Bottom",
+            "type": "number"
+          },
+          "left": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Left",
+            "type": "number"
+          },
+          "right": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Right",
+            "type": "number"
+          },
+          "top": {
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Top",
+            "type": "number"
+          }
+        },
+        "required": [
+          "left",
+          "top",
+          "right",
+          "bottom"
+        ],
+        "title": "PdfPageRegion",
+        "type": "object"
+      },
+      "PdfSelection": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PdfTarget"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "PdfSelection",
+        "type": "object"
+      },
+      "PdfTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "expected_run": {
+            "format": "uuid",
+            "title": "Expected Run",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "expected_run"
+        ],
+        "title": "PdfTarget",
+        "type": "object"
+      },
+      "PdfUpgradeAccepted": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "format": "uuid",
+            "title": "Document Version Id",
+            "type": "string"
+          },
+          "processing_run_id": {
+            "format": "uuid",
+            "title": "Processing Run Id",
+            "type": "string"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document_version_id",
+          "processing_run_id",
+          "request_id"
+        ],
+        "title": "PdfUpgradeAccepted",
+        "type": "object"
+      },
       "ProcessingRecovery": {
         "properties": {
           "document_version_id": {
@@ -3016,6 +3667,103 @@
         ],
         "title": "ProcessingState",
         "type": "string"
+      },
+      "ProcessingVersions": {
+        "additionalProperties": false,
+        "properties": {
+          "chunker_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Chunker Version",
+            "type": "string"
+          },
+          "chunking_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Chunking Config Version",
+            "type": "string"
+          },
+          "dense_index_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Dense Index Config Version",
+            "type": "string"
+          },
+          "embedding_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Embedding Config Version",
+            "type": "string"
+          },
+          "embedding_dimensions": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Dimensions"
+          },
+          "embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedding Model"
+          },
+          "lexical_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Lexical Config Version",
+            "type": "string"
+          },
+          "ocr_version": {
+            "title": "Ocr Version",
+            "type": "null"
+          },
+          "parser_config_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Parser Config Version",
+            "type": "string"
+          },
+          "parser_version": {
+            "maxLength": 128,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*$",
+            "title": "Parser Version",
+            "type": "string"
+          },
+          "table_version": {
+            "title": "Table Version",
+            "type": "null"
+          }
+        },
+        "required": [
+          "parser_version",
+          "parser_config_version",
+          "chunker_version",
+          "chunking_config_version",
+          "embedding_config_version",
+          "embedding_model",
+          "embedding_dimensions",
+          "lexical_config_version",
+          "dense_index_config_version"
+        ],
+        "title": "ProcessingVersions",
+        "type": "object"
       },
       "ProviderOperationKind": {
         "description": "External provider operations attributable to a workspace.",
@@ -4072,6 +4820,20 @@
             "default": "answer",
             "description": "answer streams a validated answer; prompt_export and sources_only stop after the shared research context and never generate or validate an answer"
           },
+          "pointwise_min_score": {
+            "anyOf": [
+              {
+                "description": "Inclusive Luna pointwise cutoff. Defaults to 1. Zero keeps all grades.",
+                "maximum": 3.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pointwise Min Score"
+          },
           "query_decomposition_mode": {
             "anyOf": [
               {
@@ -5012,7 +5774,8 @@
         "enum": [
           "PDF_PAGE",
           "TEXT_PASSAGE",
-          "HTML_BLOCK"
+          "HTML_BLOCK",
+          "PDF_IMAGE_REGION"
         ],
         "title": "SourceLocatorKind",
         "type": "string"
@@ -5076,10 +5839,44 @@
         "title": "TemporalMode",
         "type": "string"
       },
+      "UnusedCompanies": {
+        "additionalProperties": false,
+        "description": "Companies without any linked document. A long list is cut and says so.",
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanySummary"
+            },
+            "maxItems": 100,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "has_more"
+        ],
+        "title": "UnusedCompanies",
+        "type": "object"
+      },
       "UpdateCompanyDetailsCommand": {
         "additionalProperties": false,
-        "description": "Change supplied fields only. A null ticker clears the symbol.",
+        "description": "Change supplied fields only. A null ticker or an empty list of names clears the field.",
         "properties": {
+          "also_known_as": {
+            "items": {
+              "maxLength": 200,
+              "minLength": 2,
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Also Known As",
+            "type": "array"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -5181,6 +5978,102 @@
           "COVERAGE"
         ],
         "title": "ValidationRule",
+        "type": "string"
+      },
+      "VersionComparison": {
+        "additionalProperties": false,
+        "properties": {
+          "active": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingVersions"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_run_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Run Id"
+          },
+          "active_state": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProcessingState"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "changed_stages": {
+            "items": {
+              "$ref": "#/components/schemas/VersionStage"
+            },
+            "title": "Changed Stages",
+            "type": "array"
+          },
+          "review_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "protected_sec_review",
+                  "unknown_embedding",
+                  "inconsistent_layout"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Review Reason"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VersionStatus"
+          },
+          "target": {
+            "$ref": "#/components/schemas/ProcessingVersions"
+          }
+        },
+        "required": [
+          "status",
+          "active_run_id",
+          "active_state",
+          "active",
+          "target",
+          "changed_stages",
+          "review_reason"
+        ],
+        "title": "VersionComparison",
+        "type": "object"
+      },
+      "VersionStage": {
+        "enum": [
+          "parser",
+          "chunking",
+          "embedding",
+          "lexical_index",
+          "dense_index"
+        ],
+        "type": "string"
+      },
+      "VersionStatus": {
+        "enum": [
+          "NO_ACTIVE",
+          "CURRENT",
+          "OUTDATED",
+          "REVIEW_REQUIRED"
+        ],
         "type": "string"
       },
       "WarningPassage": {
@@ -5478,9 +6371,116 @@
         ]
       }
     },
+    "/api/v1/companies/unused": {
+      "get": {
+        "description": "List companies that no document uses.",
+        "operationId": "list_unused_companies_api_v1_companies_unused_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnusedCompanies"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "List Unused Companies",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
     "/api/v1/companies/{company_id}": {
+      "delete": {
+        "description": "Delete one company. A company with documents is refused.",
+        "operationId": "delete_unused_company_api_v1_companies__company_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Delete Unused Company",
+        "tags": [
+          "companies"
+        ]
+      },
       "patch": {
-        "description": "Update the supplied display fields of a company in the active workspace.",
+        "description": "Update the supplied names and symbols of a company in the active workspace.",
         "operationId": "update_company_details_api_v1_companies__company_id__patch",
         "parameters": [
           {
@@ -5618,6 +6618,16 @@
               }
             },
             "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "413": {
             "content": {
@@ -6279,6 +7289,32 @@
                 }
               ],
               "title": "Processing State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_processing_versions",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Processing Versions",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "version_status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/VersionStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version Status"
             }
           },
           {
@@ -7140,6 +8176,90 @@
         ]
       }
     },
+    "/api/v1/documents/{document_id}/title": {
+      "put": {
+        "description": "Change the shown name of one active document. The captured original stays unchanged.",
+        "operationId": "rename_document_api_v1_documents__document_id__title_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentNameInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentNameResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Rename Document",
+        "tags": [
+          "documents"
+        ]
+      }
+    },
     "/api/v1/documents/{document_id}/versions/{version_id}/original": {
       "get": {
         "description": "Stream one verified current original without disclosing foreign records.",
@@ -7284,6 +8404,178 @@
         ]
       }
     },
+    "/api/v1/evidence-spans/{evidence_span_id}/page-view": {
+      "post": {
+        "description": "Return a marked page image or queue it. Repeat the call while the state is PENDING.",
+        "operationId": "request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "evidence_span_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Evidence Span Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidencePageViewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Internal Server Error"
+          }
+        },
+        "summary": "Request Page View",
+        "tags": [
+          "evidence"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview": {
+      "get": {
+        "description": "Estimate a shared layout from one active PDF. Never enqueue or reserve funds.",
+        "operationId": "preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expected_run",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expected Run",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfLayoutPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Pdf Layout",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-upgrade": {
+      "post": {
+        "description": "Queue only the confirmed PDF layout upgrade, preserving the active search version.",
+        "operationId": "confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "version_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Version Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPdfUpgrade"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfUpgradeAccepted"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Pdf Upgrade",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
     "/api/v1/processing-runs/by-version/{version_id}/retry": {
       "get": {
         "description": "Check current eligibility without submitting work.",
@@ -7375,6 +8667,134 @@
           }
         },
         "summary": "Retry Processing",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches": {
+      "post": {
+        "description": "Accept the complete reviewed selection or queue nothing.",
+        "operationId": "confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPdfBatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Pdf Batch",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches/preview": {
+      "post": {
+        "description": "Quote every selected current version without creating any work.",
+        "operationId": "preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PdfSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchPreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Pdf Batch",
+        "tags": [
+          "processing"
+        ]
+      }
+    },
+    "/api/v1/processing-runs/pdf-batches/{request_id}": {
+      "get": {
+        "description": "List current, accessible members of the confirmed selection in order.",
+        "operationId": "pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PdfBatchResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Pdf Batch Status",
         "tags": [
           "processing"
         ]

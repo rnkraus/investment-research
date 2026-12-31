@@ -38,12 +38,14 @@ from investment_research.modules.documents.publication import PublicationDateBou
 from investment_research.modules.evidence.contracts import EvidenceSpanAdjacency
 from investment_research.modules.evidence.domain import ValidationRule
 from investment_research.modules.operations.domain import ResearchUsageSummary
+from investment_research.modules.processing.version_status import VersionStatus
 from investment_research.modules.research.chat_context import ChatContext
 from investment_research.modules.research.contracts import (
     DEFAULT_RESEARCH_MODEL,
     M1_5_STATEMENT_EVIDENCE_LIMIT,
     AnswerGenerationSource,
     FinalContextRank,
+    PointwiseMinimumScore,
     QueryDecompositionSelection,
     ResearchContextSummary,
     ResearchModel,
@@ -161,6 +163,8 @@ class DocumentCatalogQuery(StrictContract, PublicationDateBounds, SourceAttribut
     document_type: DocumentCategory | None = None
     media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
+    include_processing_versions: bool = False
+    version_status: VersionStatus | None = None
     after_created_at: AwareDatetime | None = None
     after_document_id: UUID | None = None
 
@@ -183,6 +187,19 @@ class DocumentCategoryResult(DocumentCategoryInput):
     """The saved category of the requested active document."""
 
     document_id: UUID
+
+
+class DocumentNameInput(StrictContract):
+    """An own name for a document. Null restores the original title."""
+
+    title: Annotated[TrimmedTitle, StringConstraints(pattern=r"^[^\x00-\x1f\x7f]+$")] | None
+
+
+class DocumentNameResult(StrictContract):
+    """The title that the archive now shows for the document."""
+
+    document_id: UUID
+    title: TrimmedTitle
 
 
 class DocumentCatalogEntry(DocumentListEntry):
@@ -321,6 +338,7 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
     support_model: ResearchModel = DEFAULT_RESEARCH_MODEL
     rerank_with_luna: bool = False
     luna_strategy: Literal["listwise", "pointwise"] | None = None
+    pointwise_min_score: PointwiseMinimumScore | None = None
     lexical_strategy: LexicalSearchStrategy | None = None
     mode: ResearchOutputMode = Field(
         default=ResearchOutputMode.ANSWER,
@@ -348,6 +366,8 @@ class ResearchRequestInput(StrictContract, QueryDecompositionSelection):
             raise ValueError("temporary history requires an incognito answer")
         if self.incognito and self.conversation is not None:
             raise ValueError("incognito research cannot be saved to a conversation")
+        if self.pointwise_min_score is not None and self.luna_strategy != "pointwise":
+            raise ValueError("A minimum score requires Luna pointwise")
         if self.luna_strategy is not None and not self.rerank_with_luna:
             raise ValueError("A Luna strategy requires Luna reranking")
         return self
@@ -392,6 +412,13 @@ class EvidencePdfPageLocator(StrictContract):
     page: int = Field(ge=1)
 
 
+class EvidencePdfImageRegionLocator(StrictContract):
+    """Part of an image on one PDF page. The quote is a machine reading of that image."""
+
+    kind: Literal["PDF_IMAGE_REGION"] = "PDF_IMAGE_REGION"
+    page: int = Field(ge=1)
+
+
 class EvidenceTextPassageLocator(StrictContract):
     """Absolute Python-code-point range inside an immutable plain-text original."""
 
@@ -416,9 +443,40 @@ class EvidenceHtmlBlockLocator(StrictContract):
 
 
 EvidenceSourceLocator = Annotated[
-    EvidencePdfPageLocator | EvidenceTextPassageLocator | EvidenceHtmlBlockLocator,
+    EvidencePdfPageLocator
+    | EvidencePdfImageRegionLocator
+    | EvidenceTextPassageLocator
+    | EvidenceHtmlBlockLocator,
     Field(discriminator="kind"),
 ]
+
+
+class PdfPageRegion(StrictContract):
+    """Fractions of the displayed page from its top left."""
+
+    left: float = Field(ge=0, le=1)
+    top: float = Field(ge=0, le=1)
+    right: float = Field(ge=0, le=1)
+    bottom: float = Field(ge=0, le=1)
+
+
+class PdfPageImage(StrictContract):
+    """One page image. Regions exist only if the passage was found exactly once."""
+
+    page: int = Field(ge=1)
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    passage: Literal["LOCATED", "NOT_FOUND", "AMBIGUOUS"]
+    regions: tuple[PdfPageRegion, ...]
+    png_base64: str
+
+
+class EvidencePageViewResult(StrictContract):
+    """Optional reading aid. Keep the original PDF unless the state is READY."""
+
+    evidence_span_id: UUID
+    state: Literal["READY", "PENDING", "UNAVAILABLE"]
+    image: PdfPageImage | None = None
 
 
 class EvidenceSpanResult(StrictContract):

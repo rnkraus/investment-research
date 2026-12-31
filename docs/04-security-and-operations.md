@@ -379,6 +379,12 @@ A manual resubmission can incur a second charge because there is no saved answer
 ## 8. Reliability and asynchronous work
 
 - PostgreSQL records durable job intent; Redis contains temporary delivery state.
+- Optional PDF page views are the only document content in Redis. They are off by default,
+  limited to eight copies and expire within ten minutes. The API authorizes every read.
+  See [ADR-0028](adr/0028-pdf-page-citation-view.md).
+- Page images behind [rows read from images](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence)
+  are derived objects in the workspace of the document. They are off by default. Every read
+  checks size and checksum. Permanent deletion removes them, also without a database row.
 - Queue delivery is assumed to be at least once, so workers are idempotent.
 - Jobs use deterministic identifiers, bounded retries, exponential backoff, jitter, and a terminal failure state.
 - Retries distinguish transient provider failures from permanent validation or parsing failures.

@@ -57,6 +57,11 @@ from investment_research.modules.processing.domain import (
     M0_DISABLED_EMBEDDING_CONFIG_VERSION,
     ProcessingState,
 )
+from investment_research.modules.processing.image_evidence import image_storage_key
+from investment_research.modules.processing.image_text_persistence import (
+    ImageTextPageRow,
+    ImageTextRunRow,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
@@ -219,15 +224,34 @@ class PostgresDocumentDeletionRepository:
             DocumentVersionRow.workspace_id == context.workspace_id,
             DocumentVersionRow.document_id == document_id,
         )
-        keys = tuple(
-            self._session.scalars(
-                select(OriginalArtifactRow.storage_key)
-                .where(
-                    OriginalArtifactRow.workspace_id == context.workspace_id,
-                    OriginalArtifactRow.document_version_id.in_(versions),
-                )
-                .order_by(OriginalArtifactRow.storage_key)
+        originals = self._session.scalars(
+            select(OriginalArtifactRow.storage_key)
+            .where(
+                OriginalArtifactRow.workspace_id == context.workspace_id,
+                OriginalArtifactRow.document_version_id.in_(versions),
             )
+            .order_by(OriginalArtifactRow.storage_key)
+        )
+        # Name the image of every page that was looked at. A worker may have stored one just
+        # before it failed, and deleting an absent object is safe.
+        pages = self._session.execute(
+            select(ImageTextPageRow.run_id, ImageTextPageRow.page_number)
+            .join(
+                ImageTextRunRow,
+                and_(
+                    ImageTextRunRow.workspace_id == ImageTextPageRow.workspace_id,
+                    ImageTextRunRow.id == ImageTextPageRow.run_id,
+                ),
+            )
+            .where(
+                ImageTextPageRow.workspace_id == context.workspace_id,
+                ImageTextRunRow.document_version_id.in_(versions),
+            )
+            .order_by(ImageTextPageRow.run_id, ImageTextPageRow.page_number)
+        )
+        keys = (
+            *originals,
+            *(image_storage_key(context.workspace_id, run, page) for run, page in pages),
         )
         chunks = self._session.execute(
             select(ChunkRow.id, ProcessingRunRow.embedding_config_version)

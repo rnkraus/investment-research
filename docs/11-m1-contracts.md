@@ -387,6 +387,13 @@ identifier and configuration version. Every vector must have exactly 1536 finite
 extra, duplicate, reordered, wrong-version, wrong-dimension, NaN, or infinite results fail closed
 before Pinecone is called.
 
+The [A.19 cache](adr/0026-document-embedding-cache.md) is disabled by default.
+For explicitly enabled document runs only, reuse matching raw vectors before
+provider reservation. Account for each attempt on the missing subset. A complete
+hit has no provider operation. The original maximum cost estimate remains an
+upper bound. Every chunk still requires its own current index identity and
+visibility check. Questions stay on the existing uncached path.
+
 ### 6.2 Deterministic Pinecone identity
 
 The application derives:
@@ -534,11 +541,13 @@ not a replacement for server-side support validation or a guarantee of live mode
 Both answer profiles explicitly require English generated prose regardless of the question's
 language: `rendered_text`, each statement's `text`, and any `missing_information` explanation.
 The M1 prompt v6 preserves verbatim `exact_text`; the M1.5 source-unit prompt
-`m1-5-citable-units-en-answer-prompt-v25` preserves ID selection and server-resolved original text.
+`m1-5-citable-units-en-answer-prompt-v29` preserves ID selection and server-resolved original text.
 It preserves relative timing tied to the source event, such as the quarter underway at the time
 of an earnings call. An explicitly requested exact period still requires evidence.
 It preserves source terms whose paraphrase could change a claim and requires a cited basis
-for numerical conversions.
+for numerical conversions. It keeps abbreviations as the source writes them. An abbreviation is
+written out only with the words of the same document. Document-support prompt v13 rejects a
+written-out metric with several meanings, such as ARR, if the evidence does not state that meaning.
 Statements from earnings releases and transcripts use the document as the subject and use its
 archive title when supplied. A speaker is named when requested and supported. Quotes with a
 reference such as "here" need a cited unit that resolves the reference.
@@ -554,6 +563,13 @@ Document-support prompt v5 receives the matching transcript context per exact qu
 label supports attribution to the answering speaker. The question excerpt clarifies the topic.
 Material facts still require the selected answer quotes. The extra generation fields are omitted
 if they would exceed the existing input reservation.
+Document-support prompt v12 also connects close quotes. If a statement cites several quotes of the
+same original block with at most 300 characters between them, the later quote carries
+`preceding_quote`: the position of the earlier quote and the complete original text between them.
+An empty text means that they follow each other directly. This shows whether the same person is
+still speaking and what a reference points to, also when no transcript turn was recognized. The
+text is never evidence, does not change the stored citations, and is left out if it would exceed
+the input limit. Quotes read from images are not connected.
 For a selected PDF block with numeric table rows, both model roles receive the exact opening
 unit declaration when the same physical page has one unambiguous supported scale. The lookup is
 bounded to 32 blocks and 12,000 characters in the same workspace, version, and processing run.

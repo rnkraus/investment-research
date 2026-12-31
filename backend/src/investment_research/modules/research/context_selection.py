@@ -3,6 +3,7 @@
 import re
 from collections.abc import Set
 from dataclasses import dataclass
+from itertools import islice
 from typing import NamedTuple
 from uuid import UUID
 
@@ -12,6 +13,10 @@ from investment_research.modules.operations.application import (
     trace_operation,
 )
 from investment_research.modules.operations.ports import OperationSpan, OperationTracer
+from investment_research.modules.processing.pdf_table_pairs import (
+    ends_with_open_table,
+    has_table_row,
+)
 from investment_research.modules.research.company_priority import CompanyPriorityReader
 from investment_research.modules.research.focus_selection import FocusPolicy
 from investment_research.modules.search.application import (
@@ -25,6 +30,7 @@ from investment_research.modules.search.company_metric_context import (
     reserve_company_metric_passages,
 )
 from investment_research.modules.search.contracts import (
+    M1_LANE_CANDIDATE_LIMIT,
     DenseQualificationRequest,
     LexicalSearchHit,
     LexicalSearchQuery,
@@ -42,6 +48,10 @@ from investment_research.modules.search.fusion_contracts import (
     RrfFusedCandidate,
     RrfSelectionProfile,
 )
+from investment_research.modules.search.image_evidence import (
+    IMAGE_EVIDENCE_LIMIT,
+    add_image_evidence,
+)
 from investment_research.modules.search.observation_dates import (
     ends_with_observation_date,
     requested_observation_date,
@@ -56,6 +66,7 @@ from investment_research.modules.search.page_context import (
     reserve_context_passages,
 )
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     LexicalSearch,
 )
 from investment_research.modules.search.quarter_context import (
@@ -81,6 +92,7 @@ from investment_research.modules.search.report_source_context import (
     requested_report_source,
 )
 from investment_research.modules.search.selection import ranked_m1_candidates, select_m1_context
+from investment_research.modules.search.table_headings import TableSelection, complete_tables
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_ANCHOR_LIMIT,
     TEXT_NEIGHBOR_CONTEXT_LIMIT,
@@ -108,6 +120,10 @@ class ResearchContextSelector:
     expand_page_context: bool
     tracer: OperationTracer | None
     focus_target: int = 5
+    lane_limit: int = M1_LANE_CANDIDATE_LIMIT
+    table_headings: bool = False
+    # Rows read from images are only used while their page images can be checked.
+    cited_images: CitedImageCheck | None = None
 
     def select(
         self,
@@ -178,6 +194,79 @@ class ResearchContextSelector:
                 policy, selected_candidates, original, chunk_limit, profile.context_character_limit
             )
         return ContextSelection(selected_candidates, fused_ranks, selector_version, chunk_limit)
+
+    def add_table_headings(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        *,
+        chunk_limit: int,
+        character_limit: int,
+    ) -> TableSelection:
+        """Complete the final selection, after any reranking that could drop a bare heading."""
+
+        tables = tuple(
+            item.chunk_id
+            for item in selected
+            if item.source_locator_kind is SourceLocatorKind.PDF_PAGE and has_table_row(item.text)
+        )
+        open_tables = tuple(
+            item.chunk_id
+            for item in selected
+            if item.source_locator_kind is SourceLocatorKind.PDF_PAGE
+            and ends_with_open_table(item.text)
+        )
+        return complete_tables(
+            question,
+            selected,
+            reader.earlier_pdf_chunks(context, query, index, tables) if tables else (),
+            reader.later_pdf_chunks(context, query, index, open_tables) if open_tables else (),
+            chunk_limit=chunk_limit,
+            character_limit=character_limit,
+            # Focus documents have reserved slots, so an added chunk may only use free space.
+            may_replace=not query.filters.focus_versions,
+        )
+
+    def add_image_evidence(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        question: str,
+        reader: LexicalSearch,
+        selected: tuple[SelectedRetrievalCandidate, ...],
+        *,
+        chunk_limit: int,
+        character_limit: int,
+        keep: frozenset[UUID],
+    ) -> tuple[SelectedRetrievalCandidate, ...]:
+        """Add table rows read from images. If the question names one company, only from it."""
+
+        hits = tuple(reader.image_evidence(context, query, index))
+        if (
+            hits
+            and self.company_priority is not None
+            and not query.filters.has_single_company_scope
+        ):
+            match = self.company_priority.resolve(
+                context, question, {hit.document_id for hit in hits}
+            )
+            if match.matched_company_count == 1:
+                hits = tuple(hit for hit in hits if hit.document_id in match.document_ids)
+        check = self.cited_images
+        intact = (hit for hit in hits if check and check.is_intact(context, hit.structure_block_id))
+        return add_image_evidence(
+            selected,
+            tuple(islice(intact, IMAGE_EVIDENCE_LIMIT)),
+            chunk_limit=chunk_limit,
+            character_limit=character_limit,
+            may_replace=not query.filters.focus_versions,
+            keep=keep,
+        )
 
     @staticmethod
     def _fit_expansion(
@@ -706,7 +795,9 @@ class ResearchContextSelector:
         dense_hits: tuple[QualifiedDenseHit, ...],
     ) -> tuple[RrfFusedCandidate, ...]:
         with trace_operation(self.tracer, "search.rrf") as span:
-            candidates = fuse_rrf_hits(lexical_hits=lexical_hits, dense_hits=dense_hits)
+            candidates = fuse_rrf_hits(
+                lexical_hits=lexical_hits, dense_hits=dense_hits, lane_limit=self.lane_limit
+            )
             if span is not None:
                 span.set_attribute("candidate.count", len(candidates))
             return candidates

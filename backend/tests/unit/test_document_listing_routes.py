@@ -267,3 +267,19 @@ def test_multi_select_catalog_keeps_repeated_query_parameters(
     ]:
         assert client.get(f"{url}&{extra}").status_code == 422
     documents.list_documents.assert_called_once()
+
+
+def test_catalog_version_options_are_scoped_and_validated(
+    catalog_client: tuple[TestClient, MagicMock],
+) -> None:
+    client, documents = catalog_client
+    documents.list_documents.return_value = DocumentListPage(items=())
+    response = client.get(
+        "/api/v1/documents?include_processing_versions=true&version_status=OUTDATED"
+    )
+    assert response.status_code == 200
+    documents.list_documents.assert_called_once_with(
+        CONTEXT, DocumentListQuery(include_processing_versions=True, version_status="OUTDATED")
+    )
+    assert client.get("/api/v1/documents?version_status=SEARCHABLE").status_code == 422
+    assert documents.list_documents.call_count == 1

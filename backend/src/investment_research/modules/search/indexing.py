@@ -3,6 +3,7 @@
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from time import monotonic, sleep
+from typing import Protocol
 
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.operations.application import (
@@ -33,6 +34,11 @@ from investment_research.modules.search.contracts import (
     EmbeddingPurpose,
     EmbeddingRequest,
     EmbeddingResult,
+)
+from investment_research.modules.search.embedding_cache import (
+    CacheScope,
+    DocumentEmbeddingCache,
+    embed_documents,
 )
 from investment_research.modules.search.ports import (
     DenseIndexWriter,
@@ -74,6 +80,39 @@ class DocumentEmbeddingAccountingProfile:
     cost_policy: ProviderCostPolicy
 
 
+class EmbeddingText(Protocol):
+    @property
+    def text(self) -> str: ...
+
+
+def embedding_input_bytes(items: Sequence[EmbeddingText]) -> int:
+    return sum(len(item.text.encode("utf-8")) for item in items)
+
+
+def document_embedding_batches[T: EmbeddingText](chunks: Sequence[T]) -> tuple[tuple[T, ...], ...]:
+    """Pack stable batches under both the item and total-character limits."""
+
+    batches: list[tuple[T, ...]] = []
+    current_batch: list[T] = []
+    current_characters = 0
+    for chunk in chunks:
+        chunk_characters = len(chunk.text)
+        if chunk_characters > M1_EMBEDDING_CHARACTER_LIMIT:
+            raise DenseIndexingInputError("one canonical chunk exceeds the embedding limit")
+        if current_batch and (
+            len(current_batch) == M1_EMBEDDING_BATCH_LIMIT
+            or current_characters + chunk_characters > M1_EMBEDDING_CHARACTER_LIMIT
+        ):
+            batches.append(tuple(current_batch))
+            current_batch = []
+            current_characters = 0
+        current_batch.append(chunk)
+        current_characters += chunk_characters
+    if current_batch:
+        batches.append(tuple(current_batch))
+    return tuple(batches)
+
+
 @dataclass(frozen=True, slots=True)
 class IndexActiveChunksService:
     """Embed and index one run's active canonical chunks outside database transactions."""
@@ -87,6 +126,7 @@ class IndexActiveChunksService:
     retry_delay_seconds: float = M1_PROVIDER_RETRY_DELAY_SECONDS
     monotonic_clock: MonotonicClock = monotonic
     sleeper: Sleeper = sleep
+    embedding_cache: DocumentEmbeddingCache | None = None
 
     def __post_init__(self) -> None:
         """Reject policies that would remove or exceed the frozen M1 bounds."""
@@ -110,7 +150,7 @@ class IndexActiveChunksService:
         vector_ids: list[DenseVectorId] = []
         batch_count = 0
 
-        for chunk_batch in self._build_chunk_batches(ordered_chunks):
+        for chunk_batch in document_embedding_batches(ordered_chunks):
             request = EmbeddingRequest(
                 inputs=tuple(
                     EmbeddingInput(
@@ -122,7 +162,23 @@ class IndexActiveChunksService:
                 ),
                 embedding_config_version=run.embedding_config_version,
             )
-            embedding_result = self._embed_with_retry(context, run, request)
+            if self.embedding_cache is None:
+                embedding_result = self._embed_with_retry(context, run, request)
+            else:
+                embedding_result = embed_documents(
+                    self.embedding_cache,
+                    CacheScope(
+                        context,
+                        run.id,
+                        run.lease_id,
+                        run.document_version_id,
+                        run.embedding_config_version,
+                    ),
+                    request,
+                    provider=self.embedding_accounting.provider,
+                    model=self.embedding_accounting.model,
+                    embed_missing=lambda subset: self._embed_with_retry(context, run, subset),
+                )
             embeddings = embedding_result.vectors
             vectors = tuple(
                 build_dense_index_vector(
@@ -191,30 +247,6 @@ class IndexActiveChunksService:
             )
         return ordered_chunks
 
-    @staticmethod
-    def _build_chunk_batches(chunks: Sequence[Chunk]) -> tuple[tuple[Chunk, ...], ...]:
-        """Pack stable batches under both the item and total-character limits."""
-
-        batches: list[tuple[Chunk, ...]] = []
-        current_batch: list[Chunk] = []
-        current_characters = 0
-        for chunk in chunks:
-            chunk_characters = len(chunk.text)
-            if chunk_characters > M1_EMBEDDING_CHARACTER_LIMIT:
-                raise DenseIndexingInputError("one canonical chunk exceeds the embedding limit")
-            if current_batch and (
-                len(current_batch) == M1_EMBEDDING_BATCH_LIMIT
-                or current_characters + chunk_characters > M1_EMBEDDING_CHARACTER_LIMIT
-            ):
-                batches.append(tuple(current_batch))
-                current_batch = []
-                current_characters = 0
-            current_batch.append(chunk)
-            current_characters += chunk_characters
-        if current_batch:
-            batches.append(tuple(current_batch))
-        return tuple(batches)
-
     def _embed_with_retry(
         self,
         context: WorkspaceContext,
@@ -236,9 +268,7 @@ class IndexActiveChunksService:
                         model=self.embedding_accounting.model,
                         configuration_version=request.embedding_config_version,
                         maximum_usage=ProviderUsage(
-                            input_units=sum(
-                                len(item.text.encode("utf-8")) for item in request.inputs
-                            ),
+                            input_units=embedding_input_bytes(request.inputs),
                             output_units=0,
                         ),
                         cost_policy=self.embedding_accounting.cost_policy,

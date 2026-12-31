@@ -15,6 +15,7 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.html_sections import excludes_section, section_key
 from investment_research.modules.processing.persistence import ChunkRow, ChunkSourceRangeRow
 from investment_research.modules.research.citable_unit_contracts import CitableUnitError
 from investment_research.modules.research.contracts import (
@@ -94,12 +95,24 @@ class Measurement:
     plural_rank: int | None = None
 
 
-def accepted(results: Sequence[Measurement], *, labelled: bool = False) -> bool:
+# Keep the original 7.12 contract separate from 9.1's v4 packing.
+# Totals are (chunks, searchable members, parser-withheld blocks).
+STEP_7_TOTALS = (3773, 50219, 96)
+V4_TOTALS = (295 + 3489, 3765 + 46436 - 8, 113 + 1)
+
+
+def accepted(
+    results: Sequence[Measurement], *, labelled: bool = False, current: bool = False
+) -> bool:
+    expected = V4_TOTALS if current else STEP_7_TOTALS
     return (
         [r.position for r in results] == list(range(1, 25))
-        and sum(r.chunks for r in results) == 3773
-        and sum(r.members for r in results) == 50219
-        and sum(r.withheld for r in results) == 96
+        and (
+            sum(r.chunks for r in results),
+            sum(r.members for r in results),
+            sum(r.withheld for r in results),
+        )
+        == expected
         and all(r.units >= r.members > 0 and r.boundaries == r.members - r.chunks for r in results)
         and all(r.rank is None or 1 <= r.rank <= 5 for r in results)
         and sum(r.rank is not None for r in results) >= 22
@@ -161,8 +174,15 @@ def measure(
     grouped: dict[UUID, list[tuple[ChunkSourceRangeRow, StructureBlock]]] = defaultdict(list)
     for item in ranges:
         grouped[item.chunk_id].append((item, by_id[item.structure_block_id]))
-    assert len(ranges) == len(by_id) == len(blocks) == len(manifest)
-    assert set(by_id) == {row.structure_block_id for row in ranges}
+    assert len(by_id) == len(blocks) == len(manifest)
+    searchable: set[UUID] = set()
+    for block in blocks:
+        entry = manifest[block.ordinal]
+        key = section_key(entry)
+        if key is None or not excludes_section(key, entry.get(key)):
+            searchable.add(block.id)
+    assert len(ranges) == len(searchable)
+    assert searchable == {row.structure_block_id for row in ranges}
     reference = REFERENCES.get(position) if labelled else None
     expected = reference.identify(blocks) if reference else None
     query = LexicalSearchQuery(
@@ -219,7 +239,7 @@ def measure(
         position,
         rank,
         len(chunks),
-        len(blocks),
+        len(searchable),
         withheld,
         units,
         len(ranges) - len(chunks),

@@ -20,6 +20,23 @@ _TICKER = re.compile(r"(?<![\w.-])\$?([A-Z0-9]+(?:[.-][A-Z0-9]+)*)(?!\w)")
 _MAX_NAME_WORDS = 8
 
 
+def name_phrases(question: str) -> set[str]:
+    """Return every run of words that could name a company, as written in the question."""
+
+    phrases: set[str] = set()
+    words = tuple(_NAME_WORD.finditer(question))
+    for start, word in enumerate(words):
+        end = word.start()
+        for following in words[start : start + _MAX_NAME_WORDS]:
+            if end != word.start() and not question[end : following.start()].isspace():
+                break
+            end = following.end()
+            phrase = " ".join(question[word.start() : end].split()).rstrip(".")
+            if 0 < len(phrase) <= COMPANY_NAME_MAX_LENGTH:
+                phrases.add(phrase)
+    return phrases
+
+
 def company_lookup_terms(
     question: str, *, explicit_mention: bool = False
 ) -> tuple[set[str], set[str]]:
@@ -34,17 +51,7 @@ def company_lookup_terms(
             if ticker_match and len(ticker_match[1]) <= COMPANY_TICKER_MAX_LENGTH
             else set()
         )
-    names: set[str] = set()
-    words = tuple(_NAME_WORD.finditer(question))
-    for start, word in enumerate(words):
-        end = word.start()
-        for following in words[start : start + _MAX_NAME_WORDS]:
-            if end != word.start() and not question[end : following.start()].isspace():
-                break
-            end = following.end()
-            name = " ".join(question[word.start() : end].split()).rstrip(".")
-            if 0 < len(name) <= COMPANY_NAME_MAX_LENGTH:
-                names.add(company_name_key(name))
+    names = {company_name_key(phrase) for phrase in name_phrases(question)}
     tickers = {
         ticker
         for match in _TICKER.finditer(question)

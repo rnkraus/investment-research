@@ -21,6 +21,7 @@ dependencies = [
   "psycopg[binary]>=3.3,<4",
   "pydantic>=2.11,<3",
   "pypdf==7.4.2",
+  "pypdfium2==5.16.1",
   "python-dotenv>=1.2.3,<2",
   "python-multipart>=0.0.32,<0.1",
   "redis>=6.4,<6.5",
@@ -37,6 +38,11 @@ dev = [
   "pytest>=8.4,<10",
   "ruff>=0.12,<1",
 ]
+# Only the OCR image installs this group. No other process loads these native libraries.
+ocr = [
+  "onnxruntime==1.32.0",
+  "rapidocr==3.10.1",
+]
 
 [tool.uv]
 required-version = ">=0.12.7,<0.13"
@@ -48,6 +54,8 @@ openai = "2026-09-16T00:00:00Z"
 pinecone = "2026-12-19T00:00:00Z"
 # Pinned pypdf 7.4.2 fixes the ASCII85Decode memory limit (GHSA-rv89-cpj4-746j).
 pypdf = "2026-12-20T00:00:00Z"
+# Approved for 5.16.1 only. Its PDFium build fixes CVE-2026-153142.
+pypdfium2 = "2026-12-27T00:00:00Z"
 
 [tool.uv.audit]
 malware-check = true

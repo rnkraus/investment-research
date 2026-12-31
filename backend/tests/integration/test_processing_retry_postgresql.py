@@ -43,6 +43,7 @@ from investment_research.modules.operations.domain import ProviderOperationError
 from investment_research.modules.operations.persistence import ProviderOperationRow
 from investment_research.modules.processing.application import (
     M1_PROCESSING_PROFILE,
+    ProcessingProfile,
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
@@ -226,6 +227,33 @@ def test_failed_embedding_retry(
     assert embeddings.embed.call_args_list[0] == embeddings.embed.call_args_list[1]
     assert len(writer.upsert_calls) == 1
     budget = ProviderBudgetPolicy(1000000)
+    if kind == "pdf":
+        estimate = recovery.preview_pdf(context, version, run, budget)
+        assert estimate.document_version_id == version and estimate.active_run_id == run
+        assert estimate.projected_chunks
+        assert 0 < estimate.projected_chunks <= estimate.current_chunks
+        assert 0 < estimate.single_pass_micro_usd <= estimate.with_retries_micro_usd
+        assert estimate.preview_cost_micro_usd == 0
+        assert recovery.preview_pdf(context, version, run, budget) == estimate
+        assert (
+            recovery.preview_pdf(context, version, run, ProviderBudgetPolicy(0)).remaining_micro_usd
+            == 0
+        )
+        assert recovery.inspect(context, version).processing_run_id == run
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(workspace(engine), version, run, budget)
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, uuid4(), budget)
+        with sessions.begin() as db:
+            batch = db.scalars(
+                select(ChunkSetRow).where(ChunkSetRow.processing_run_id == run)
+            ).one()
+            batch.is_active = False
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, run, budget)
+    else:
+        with pytest.raises(ProcessingRunUnavailableError):
+            recovery.preview_pdf(context, version, run, budget)
     if kind != "html":
         with pytest.raises(ProcessingRunUnavailableError):
             recovery.preview_html(context, version, budget)
@@ -323,7 +351,9 @@ def test_failed_embedding_retry(
         assert queue(key) == run
 
 
-@pytest.mark.parametrize("case", ["format", "sparse", "current", "previous", "tampered"])
+@pytest.mark.parametrize(
+    "case", ["format", "sparse", "current", "previous", "v39", "tampered", "unknown"]
+)
 def test_failed_html_retry(
     integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
 ) -> None:
@@ -348,6 +378,10 @@ def test_failed_html_retry(
         row.error_summary = "SEC HTML requires review"
         if case == "previous":
             row.parser_version = PREVIOUS_RUN_PARSER
+        elif case == "v39":
+            row.parser_version = "sec-text-v3.9:selectolax-1.0.2"
+        elif case == "unknown":
+            row.parser_version = "sec-text-v3.1:selectolax-1.0.2"
         elif case != "current":
             row.parser_version = CSS_RETRY_RUN_PARSER
         warnings = {"unsupported_css": 1}
@@ -380,7 +414,7 @@ def test_failed_html_retry(
     recovery = PostgresProcessingRecovery(sessions, enabled=True, include_sec_html=True)
     view = recovery.inspect(context, version)
     assert view.error_summary
-    if case != "format":
+    if case not in {"format", "previous", "v39"}:
         assert view.retry is None
         if case == "sparse":
             assert "images" in view.error_summary
@@ -427,3 +461,488 @@ def test_failed_html_retry(
     assert extraction.extract(context, new_id).status == "SUCCESS"
     assert _publish(extraction, context, new_id, indexing_lease=uuid4())
     assert not click()
+
+
+def test_confirm_pdf_upgrade(integration_database_engine: Engine, tmp_path: Path) -> None:
+    from functools import partial
+
+    from investment_research.infrastructure.database.pdf_upgrade import process_claimed_pdf
+    from investment_research.infrastructure.evidence.sec_members import _members
+    from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
+    from investment_research.modules.documents.domain import SourceLocatorKind
+    from investment_research.modules.processing.application import ProcessDocumentService
+    from investment_research.modules.processing.contracts import ParsedBlockV2, ParsedPdfDocument
+    from investment_research.modules.processing.domain import StructureBlockType
+    from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade
+    from investment_research.modules.processing.persistence import (
+        ChunkSourceRangeRow,
+        StructureBlockRow,
+    )
+    from investment_research.modules.research.citable_unit_contracts import CitableUnitError
+    from investment_research.modules.research.contracts import (
+        CanonicalCandidateSource,
+        UnvalidatedEvidenceReference,
+    )
+    from investment_research.modules.search.contracts import LexicalSearchQuery
+    from investment_research.modules.search.domain import RetrievalFilters
+
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    context = workspace(engine)
+    storage = LocalObjectStorage(tmp_path / "objects")
+    capture = capture_fixture(engine, context, storage, profile=M1_PROCESSING_PROFILE)
+    version, run = capture.document_version_id, capture.processing_run_id
+    limits = ParserLimits(max_pages=10, max_extracted_characters=100000)
+    source_parser = Mock(parser_version=M1_PROCESSING_PROFILE.parser_version)
+    texts = ("Revenue increased.", "Margins improved.")
+    source_parser.parse.return_value = ParsedPdfDocument(
+        physical_page_count=1,
+        blocks=tuple(
+            ParsedBlockV2(
+                ordinal=i,
+                source_locator_kind=SourceLocatorKind.PDF_PAGE,
+                page_number=1,
+                block_type=StructureBlockType.PARAGRAPH,
+                text=value,
+                start_character=i * 20,
+                end_character=i * 20 + len(value),
+            )
+            for i, value in enumerate(texts)
+        ),
+    )
+    query = LexicalSearchQuery(
+        normalized_query="margins",
+        filters=RetrievalFilters(),
+        lexical_config_version=M1_PROCESSING_PROFILE.lexical_config_version,
+        candidate_limit=2,
+    )
+    initial = make_processing_service(
+        engine,
+        storage,
+        limits=limits,
+        parser=source_parser,
+        timestamps=iter((datetime.now(UTC), datetime.now(UTC))),
+        profile=M1_PROCESSING_PROFILE,
+    )
+    attempt = initial.process_attempt(context, run)
+    index, embeddings = _fake_pdf_index(engine)
+    assert (
+        index.index(context, run, owned_lease_id=attempt.owned_indexing_lease_id).state
+        == ProcessingState.SEARCHABLE
+    )
+    with sessions() as db:
+        (legacy,) = MixedRetrievalProbe(db).search(context, query)
+        assert legacy.text == texts[1]
+    disabled = PostgresProcessingRecovery(sessions, True, False)
+    service = PostgresProcessingRecovery(sessions, True, False, enable_pdf_upgrade=True)
+    budget = ProviderBudgetPolicy(1000000)
+    assert not disabled.preview_pdf(context, version, run, budget).can_submit
+    preview = service.preview_pdf(context, version, run, budget)
+    assert preview.can_submit and not preview.pending_run_id
+    confirm = ConfirmPdfUpgrade(
+        request_id=uuid4(),
+        expected_run=run,
+        confirmed=True,
+        preview_config=preview.preview_config,
+        embedding_config_version=preview.embedding_config_version,
+        with_retries_micro_usd=preview.with_retries_micro_usd,
+    )
+    with pytest.raises(ProcessingRunUnavailableError):
+        disabled.queue_pdf(context, version, budget, confirm)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.queue_pdf(workspace(engine), version, budget, confirm)
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf(context, version, ProviderBudgetPolicy(0), confirm)
+    for field in ("preview_config", "embedding_config_version", "with_retries_micro_usd"):
+        with pytest.raises(ProcessingRunConflictError):
+            service.queue_pdf(
+                context,
+                version,
+                budget,
+                confirm.model_copy(update={field: 999 if field.endswith("usd") else "changed"}),
+            )
+    parser, original = Mock(), Mock()
+    worker = ProcessDocumentService(
+        parser=parser,
+        original_provider=original,
+        unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+        parser_limits=limits,
+        pdf_processor=partial(process_claimed_pdf, sessions),
+        profile=M1_PROCESSING_PROFILE,
+    )
+
+    def active() -> UUID:
+        with sessions() as db:
+            return db.scalars(
+                select(ChunkSetRow.processing_run_id).where(
+                    ChunkSetRow.document_version_id == version, ChunkSetRow.is_active.is_(True)
+                )
+            ).one()
+
+    for outcome in ("expired", "failure", "success"):
+        command = confirm.model_copy(update={"request_id": uuid4()})
+        key = service.queue_pdf(context, version, budget, command)
+        assert service.queue_pdf(context, version, budget, command) == key
+        with pytest.raises(ProcessingRunConflictError):
+            service.queue_pdf(context, version, budget, confirm)
+        pending = service.preview_pdf(context, version, run, budget)
+        assert not pending.can_submit and pending.pending_run_id == key
+        with sessions() as db:
+            assert db.scalars(
+                select(OutboxEventRow).where(OutboxEventRow.processing_run_id == key)
+            ).one()
+        with pytest.raises(ProcessingRunUnavailableError):
+            initial.process_attempt(context, key)
+        staged = worker.process_attempt(context, key)
+        assert staged.owned_indexing_lease_id and active() == run
+        with sessions() as db:
+            assert tuple(MixedRetrievalProbe(db).search(context, query)) == (legacy,)
+        assert not parser.mock_calls and not original.mock_calls
+        if outcome == "expired":
+            from datetime import timedelta
+
+            with sessions.begin() as db:
+                candidate_run = db.get(ProcessingRunRow, key)
+                assert candidate_run is not None
+                candidate_run.lease_expires_at = datetime.now(UTC) + timedelta(seconds=1)
+            future = IndexProcessingRunService(
+                unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+                indexing_service=Mock(),
+                clock=lambda: datetime.now(UTC) + timedelta(minutes=10),
+            )
+            assert future.index(context, key).state == ProcessingState.FAILED
+            assert active() == run and service.preview_pdf(context, version, run, budget).can_submit
+        elif outcome == "failure":
+            embeddings.embed.side_effect = OpenAIEmbeddingProviderConfigurationError(
+                http_status=401
+            )
+            with pytest.raises(OpenAIEmbeddingProviderConfigurationError):
+                index.index(context, key, owned_lease_id=staged.owned_indexing_lease_id)
+            assert active() == run and service.preview_pdf(context, version, run, budget).can_submit
+        else:
+            embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+            result = index.index(context, key, owned_lease_id=staged.owned_indexing_lease_id)
+            assert result.state == ProcessingState.SEARCHABLE and active() == key
+            with pytest.raises(ProcessingRunConflictError):
+                service.queue_pdf(context, version, budget, confirm)
+            assert service.queue_pdf(context, version, budget, command) == key
+            with sessions() as db:
+                block = StructureBlockRow
+                before = db.execute(
+                    select(
+                        block.text, block.page_number, block.start_character, block.end_character
+                    )
+                    .where(block.processing_run_id == run)
+                    .order_by(block.ordinal)
+                ).all()
+                after = db.execute(
+                    select(
+                        block.text, block.page_number, block.start_character, block.end_character
+                    )
+                    .where(block.processing_run_id == key)
+                    .order_by(block.ordinal)
+                ).all()
+                assert before == after and len(before) == preview.current_chunks
+                assert len(
+                    db.scalars(
+                        select(ChunkSourceRangeRow).where(
+                            ChunkSourceRangeRow.processing_run_id == key
+                        )
+                    ).all()
+                ) == len(before)
+
+                (hit,) = MixedRetrievalProbe(db).search(context, query)
+                assert hit.text == "\n".join(texts)
+                candidate = CanonicalCandidateSource(
+                    retrieval_candidate_id=uuid4(), **hit.model_dump(exclude={"raw_score"})
+                )
+                (binding,) = _members(db, context, (candidate,))
+                quote = UnvalidatedEvidenceReference(
+                    retrieval_candidate_id=candidate.retrieval_candidate_id,
+                    start_character=hit.text.index("Margins"),
+                    end_character=len(hit.text),
+                    exact_text=texts[1],
+                )
+                ref = binding.replay(quote)
+                assert ref.page_number == 1 and ref.start_character == 0
+                assert ref.structure_block_id == binding.members[1].block.id
+                with pytest.raises(CitableUnitError):
+                    binding.replay(
+                        quote.model_copy(update={"start_character": 0, "exact_text": hit.text})
+                    )
+
+
+def _fake_pdf_index(engine: Engine) -> tuple[IndexProcessingRunService, Mock]:
+    sessions = create_session_factory(engine)
+    operations = create_provider_operation_unit_of_work_factory(sessions)
+    embeddings = Mock()
+    embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+    writer = ImmediatelyVisibleDenseIndexWriter()
+    index = IndexProcessingRunService(
+        unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+        indexing_service=IndexActiveChunksService(
+            embedding_provider=embeddings,
+            dense_index_writer=writer,
+            provider_operation_executor=ExecuteProviderOperationService(
+                reservation_service=ReserveProviderOperationService(
+                    operations, ProviderBudgetPolicy(monthly_limit_micro_usd=5000000)
+                ),
+                finalization_service=FinalizeProviderOperationService(operations),
+                tracer=create_operation_tracer(service_name="retry-test", service_version="1"),
+            ),
+            embedding_accounting=DocumentEmbeddingAccountingProfile(
+                provider="fake",
+                model="test",
+                cost_policy=ProviderCostPolicy(
+                    input_micro_usd_per_million_units=20000, output_micro_usd_per_million_units=0
+                ),
+            ),
+        ),
+    )
+
+    return index, embeddings
+
+
+def test_pdf_batch_atomic_confirmation_and_independent_progress(
+    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from functools import partial
+
+    from sqlalchemy.orm import Session
+
+    from investment_research.infrastructure.database import pdf_batch, pdf_upgrade
+    from investment_research.infrastructure.database.document_deletion import (
+        create_document_deletion_unit_of_work_factory,
+    )
+    from investment_research.modules.documents.deletion import RequestDocumentDeletionService
+    from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
+    from investment_research.modules.identity.domain import WorkspaceContext
+    from investment_research.modules.processing.application import ProcessDocumentService
+    from investment_research.modules.processing.pdf_batch import (
+        ConfirmPdfBatch,
+        PdfSelection,
+        PdfTarget,
+    )
+    from investment_research.modules.processing.pdf_preview import PdfLayoutPreview
+    from investment_research.modules.processing.persistence import ChunkRow, PdfBatchMemberRow
+
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    context, foreign = workspace(engine), workspace(engine)
+    storage = LocalObjectStorage(tmp_path / "objects")
+    limits = ParserLimits(max_pages=10, max_extracted_characters=100000)
+    budget = ProviderBudgetPolicy(1000000)
+    index, embeddings = _fake_pdf_index(engine)
+    items = []
+    document_ids = []
+    for _ in range(2):
+        capture = capture_fixture(engine, context, storage, profile=M1_PROCESSING_PROFILE)
+        document_ids.append(capture.document_id)
+        run = capture.processing_run_id
+        initial = make_processing_service(
+            engine,
+            storage,
+            limits=limits,
+            parser=MediaAwareDocumentParser(),
+            timestamps=iter((datetime.now(UTC), datetime.now(UTC))),
+            profile=M1_PROCESSING_PROFILE,
+        )
+        attempt = initial.process_attempt(context, run)
+        index.index(context, run, owned_lease_id=attempt.owned_indexing_lease_id)
+        items.append(PdfTarget(document_version_id=capture.document_version_id, expected_run=run))
+    selection = PdfSelection(items=tuple(items))
+    spaces = frozenset({("synthetic-v0", "synthetic-index-v0")})
+    disabled = PostgresProcessingRecovery(sessions, True, False)
+    service = PostgresProcessingRecovery(
+        sessions, True, False, enable_pdf_upgrade=True, previous_pdf_spaces=spaces
+    )
+    assert not disabled.preview_pdf_batch(context, selection, budget).can_submit
+    preview = service.preview_pdf_batch(context, selection, budget)
+    assert preview.can_submit and preview.with_retries_micro_usd == sum(
+        i.with_retries_micro_usd for i in preview.items
+    )
+    assert preview.single_pass_micro_usd == sum(i.single_pass_micro_usd for i in preview.items)
+    lower = ProviderBudgetPolicy(preview.with_retries_micro_usd - 1)
+    limited = service.preview_pdf_batch(context, selection, lower)
+    assert not limited.can_submit and all(item.can_submit for item in limited.items)
+    command = ConfirmPdfBatch(
+        items=selection.items,
+        confirmed=True,
+        request_id=uuid4(),
+        with_retries_micro_usd=preview.with_retries_micro_usd,
+        quote_digest=preview.quote_digest,
+    )
+    with pytest.raises(ProcessingRunUnavailableError):
+        disabled.queue_pdf_batch(context, command, budget)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.queue_pdf_batch(foreign, command, budget)
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf_batch(context, command, lower)
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf_batch(
+            context, command.model_copy(update={"quote_digest": "a" * 64}), budget
+        )
+    with monkeypatch.context() as patch:
+        enqueue = pdf_upgrade.enqueue_pdf
+
+        def fail_after_one(
+            db: Session,
+            ctx: WorkspaceContext,
+            old: ProcessingRunRow,
+            quote: PdfLayoutPreview,
+            key: UUID,
+            reread: ProcessingProfile | None = None,
+        ) -> UUID:
+            if old.id == items[1].expected_run:
+                raise ProcessingRunConflictError
+            return enqueue(db, ctx, old, quote, key, reread)
+
+        patch.setattr(pdf_batch, "enqueue_pdf", fail_after_one)
+        with pytest.raises(ProcessingRunConflictError):
+            service.queue_pdf_batch(context, command, budget)
+    assert service.preview_pdf_batch(context, selection, budget) == preview
+    with sessions() as db:
+        assert (
+            db.scalar(
+                select(PdfBatchMemberRow).where(
+                    PdfBatchMemberRow.workspace_id == context.workspace_id
+                )
+            )
+            is None
+        )
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second = [
+            pool.submit(service.queue_pdf_batch, context, command, budget) for _ in range(2)
+        ]
+        result = first.result(timeout=10)
+        assert second.result(timeout=10) == result
+    assert [i.document_version_id for i in result.items] == [i.document_version_id for i in items]
+    assert all(i.state == ProcessingState.CAPTURED for i in result.items)
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf_batch(
+            context, command.model_copy(update={"items": tuple(reversed(items))}), budget
+        )
+    with pytest.raises(ProcessingRunConflictError):
+        service.queue_pdf_batch(context, command.model_copy(update={"request_id": uuid4()}), budget)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.pdf_batch_status(foreign, command.request_id)
+    assert not service.preview_pdf_batch(context, selection, budget).can_submit
+    worker = ProcessDocumentService(
+        parser=Mock(),
+        original_provider=Mock(),
+        unit_of_work_factory=create_processing_unit_of_work_factory(sessions),
+        parser_limits=limits,
+        pdf_processor=partial(pdf_upgrade.process_claimed_pdf, sessions, previous_spaces=spaces),
+        profile=M1_PROCESSING_PROFILE,
+    )
+    success, failed = result.items
+    staged = worker.process_attempt(context, success.processing_run_id)
+    index.index(context, success.processing_run_id, owned_lease_id=staged.owned_indexing_lease_id)
+    assert [i.state for i in service.pdf_batch_status(context, command.request_id).items] == [
+        ProcessingState.SEARCHABLE,
+        ProcessingState.CAPTURED,
+    ]
+    staged = worker.process_attempt(context, failed.processing_run_id)
+    embeddings.embed.side_effect = OpenAIEmbeddingProviderConfigurationError(http_status=401)
+    with pytest.raises(OpenAIEmbeddingProviderConfigurationError):
+        index.index(
+            context, failed.processing_run_id, owned_lease_id=staged.owned_indexing_lease_id
+        )
+    replay = service.queue_pdf_batch(context, command, budget)
+    assert [i.state for i in replay.items] == [ProcessingState.SEARCHABLE, ProcessingState.FAILED]
+    with sessions.begin() as db:
+        assert set(
+            db.scalars(
+                select(ChunkSetRow.processing_run_id).where(
+                    ChunkSetRow.workspace_id == context.workspace_id,
+                    ChunkSetRow.is_active.is_(True),
+                )
+            )
+        ) == {success.processing_run_id, items[1].expected_run}
+        assert (
+            len(
+                db.scalars(
+                    select(OutboxEventRow).where(
+                        OutboxEventRow.processing_run_id.in_(
+                            [success.processing_run_id, failed.processing_run_id]
+                        )
+                    )
+                ).all()
+            )
+            == 2
+        )
+        # Simulate a known retired model on a previously packed PDF.
+        prior = db.get(ProcessingRunRow, success.processing_run_id)
+        assert prior
+        prior.embedding_config_version = "synthetic-v0"
+    one = PdfSelection(
+        items=(
+            PdfTarget(
+                document_version_id=success.document_version_id,
+                expected_run=success.processing_run_id,
+            ),
+        )
+    )
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.preview_pdf_batch(context, one, budget)
+    with sessions.begin() as db:
+        prior = db.get(ProcessingRunRow, success.processing_run_id)
+        assert prior
+        prior.dense_index_config_version = "synthetic-index-v0"
+        texts = list(
+            db.scalars(
+                select(ChunkRow.text)
+                .where(ChunkRow.processing_run_id == prior.id)
+                .order_by(ChunkRow.ordinal)
+            )
+        )
+    with pytest.raises(ProcessingRunUnavailableError):
+        disabled.preview_pdf_batch(context, one, budget)
+    monkeypatch.setattr(pdf_upgrade, "build_preview_layout", Mock(side_effect=AssertionError))
+    reprice = service.preview_pdf_batch(context, one, budget)
+    assert reprice.items[0].action == "embedding" and reprice.items[0].projected_chunks == len(
+        texts
+    )
+    update = ConfirmPdfBatch(
+        items=one.items,
+        confirmed=True,
+        request_id=uuid4(),
+        quote_digest=reprice.quote_digest,
+        with_retries_micro_usd=reprice.with_retries_micro_usd,
+    )
+    (new,) = service.queue_pdf_batch(context, update, budget).items
+    staged = worker.process_attempt(context, new.processing_run_id)
+    embeddings.embed.reset_mock()
+    embeddings.embed.side_effect = RecordingEmbeddingProvider().embed
+    indexed = index.index(
+        context, new.processing_run_id, owned_lease_id=staged.owned_indexing_lease_id
+    )
+    assert indexed.embedding_config_version == M1_PROCESSING_PROFILE.embedding_config_version
+    assert indexed.dense_index_config_version == M1_PROCESSING_PROFILE.dense_index_config_version
+    assert [
+        i.text for call in embeddings.embed.call_args_list for i in call.args[0].inputs
+    ] == texts
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.preview_pdf_batch(
+            context,
+            PdfSelection(
+                items=(
+                    PdfTarget(
+                        document_version_id=new.document_version_id,
+                        expected_run=new.processing_run_id,
+                    ),
+                )
+            ),
+            budget,
+        )
+
+    # Deletion hides the removed member immediately, even before physical purge.
+    deletion = RequestDocumentDeletionService(
+        create_document_deletion_unit_of_work_factory(sessions)
+    )
+    deletion.request(context, DeleteDocumentsCommand(document_ids=(document_ids[0],)))
+    assert service.pdf_batch_status(context, command.request_id).items == (replay.items[1],)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.queue_pdf_batch(context, command, budget)
+    with pytest.raises(ProcessingRunUnavailableError):
+        service.pdf_batch_status(context, update.request_id)

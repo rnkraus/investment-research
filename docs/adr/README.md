@@ -30,21 +30,29 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0006](./0006-credential-free-parser-runtime.md) | Dedicated parser container on a credential-free isolated network | Accepted |
 | [ADR-0007](./0007-local-s3-provider.md) | SeaweedFS for local S3-compatible storage and managed S3 for public deployment | Accepted |
 | [ADR-0008](./0008-application-owned-ai-and-vector-adapters.md) | Application-owned OpenAI, Pinecone, and OpenTelemetry adapters for the first dense RAG slice | Accepted |
-| [ADR-0009](./0009-stable-source-anchors.md) | Discriminated, immutable PDF-page and pasted-text passage anchors | Accepted |
+| [ADR-0009](./0009-stable-source-anchors.md) | Discriminated, immutable PDF-page and pasted-text passage anchors | Accepted. Regions of page images proposed as an addition |
 | [ADR-0010](./0010-transactional-outbox-and-reconciliation.md) | Transactional outbox, bounded repair, and separate scheduler | Accepted. M2 Step 1 closed for local operation. The broader M2 lifecycle gate remains open. |
 | [ADR-0018](./0018-pinecone-reranking-experiment.md) | Bounded opt-in Pinecone BGE reranking and its public/synthetic inference boundary | Accepted experiment, implemented and evaluated. The runtime default remains unchanged. |
 | [ADR-0019](./0019-permanent-local-document-deletion.md) | Permanent scoped local document/answer deletion with durable cleanup intent and preserved cost accounting | Accepted; implementation in progress |
 | [ADR-0020](./0020-retained-answer-historical-source-access.md) | Answer-bound historical source access without changing new-answer eligibility | Accepted for M2 implementation; runtime gates outstanding |
 | [ADR-0021](./0021-content-free-capture-replay-retention.md) | Minimal scoped replay protection after permanent purge | Accepted for M2 implementation; runtime gates outstanding |
+| [ADR-0022](./0022-sec-import-execution.md) | Durable SEC import jobs per filing, shared admission and partial results | Implemented for local opt-in imports |
+| [ADR-0023](./0023-sec-document-identity.md) | Workspace-scoped SEC source identity, joint filer provenance and amendment handling | Implemented for local opt-in imports |
+| [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | Approved for gated local use |
 | [ADR-0025](./0025-sec-html-chunk-mapping.md) | Ordered whole-block mappings for SEC HTML retrieval and block-relative citations | Accepted for gated implementation in P3.1 |
+| [ADR-0026](./0026-document-embedding-cache.md) | Version-scoped PostgreSQL cache for reusable document embeddings | Accepted for gated implementation in P3.1A.19 |
+| [ADR-0027](./0027-pdfium-as-single-pdf-library.md) | PDFium as the single production PDF library | Accepted. Active in the local application |
+| [ADR-0030](./0030-finding-and-citing-pdf-tables.md) | Search words for PDF tables, headings on earlier pages as cited pairs, and labels for the reranking | Accepted with one known limit. On by default |
 
 ## 3. Proposed ADRs
 
 | ADR | Decision | Status |
 |---|---|---|
-| [ADR-0022](./0022-sec-import-execution.md) | Durable SEC import jobs per filing, shared admission and partial results | Proposed for P3.1 Step 5 |
-| [ADR-0023](./0023-sec-document-identity.md) | Workspace-scoped SEC source identity, joint filer provenance and amendment handling | Proposed for P3.1 Step 5 |
-| [ADR-0024](./0024-sec-html-isolation.md) | Isolated SEC HTML extraction, source mappings and inert citation views | P3.1 Step 6 design recorded, product activation pending |
+| [ADR-0028](./0028-pdf-page-citation-view.md) | Marked PDF citations on an isolated page image | Proposed |
+| [ADR-0029](./0029-ocr-for-images-in-pdfs.md) | OCR for images in PDFs, for search first and as labeled evidence later | Proposed. Building approved. Reading, search and labeled evidence built, inactive |
+| [ADR-0031](./0031-search-companies-named-in-the-question.md) | Additional search of the companies named in the question | Proposed. Off by default, on in the local application |
+
+No open SEC proposals.
 
 Accepted M2 decisions are linked from
 [M2 contracts](../15-m2-contracts.md); acceptance freezes implementation constraints, not a claim

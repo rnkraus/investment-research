@@ -20,11 +20,15 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.evidence.contracts import (
     M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION,
     M1_5_SUPPORT_CONTEXT_POLICY_VERSION,
+    TEXT_BETWEEN_QUOTES_LIMIT,
     CanonicalEvidenceSource,
     ContextualStatementEvidence,
     ContextualStatementSupportInput,
+    ContinuedTableContext,
+    ImageRowSource,
     OriginalSupportContext,
     OriginalSupportRange,
+    PrecedingQuoteContext,
     StatementSupportInput,
     ValidatedEvidenceReference,
 )
@@ -35,12 +39,23 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROFILE
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_TEXT_LIMIT,
+    PdfTablePair,
+)
+from investment_research.modules.processing.pdf_table_values import read_rows
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
+from investment_research.modules.search.contracts import (
+    M1_CONTEXT_CHARACTER_LIMIT,
+    image_evidence_selector_version,
+)
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
     RetrievalOrigin,
 )
+from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION
 
 CONTEXT = WorkspaceContext(user_id=UUID(int=1), workspace_id=UUID(int=2))
 RUN_ID = UUID(int=3)
@@ -291,6 +306,479 @@ def test_document_context_supplies_scale_only_to_a_pdf_table_quote(quote: str) -
     (evidence,) = contextual.evidence
     assert evidence.reference is reference
     assert evidence.table_unit_header == (None if quote == QUOTE else "(in thousands)")
+
+
+def make_image_row(
+    row: str,
+) -> tuple[CanonicalEvidenceSource, ValidatedEvidenceReference]:
+    """Cite a row that was read from an image of a document with a searchable text layer."""
+
+    source, reference = make_document_source_and_reference(
+        kind=SourceLocatorKind.PDF_PAGE, quote=row
+    )
+    assert source.processing_run_id is not None
+    image = SourceLocatorKind.PDF_IMAGE_REGION
+    source = source.model_copy(
+        update={
+            "source_locator_kind": image,
+            "origin": RetrievalOrigin.STRUCTURED,
+            "retrieval_selector_config_version": image_evidence_selector_version(
+                PAGE_SELECTOR_VERSION
+            ),
+            "chunk_set_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+            "processing_lexical_config_version": IMAGE_EVIDENCE_PROFILE,
+            "processing_state": ProcessingState.LEXICAL_READY,
+            "processing_run_id": UUID(int=500),
+            "image_row": ImageRowSource(text_run_id=source.processing_run_id),
+        }
+    )
+    return source, reference.model_copy(update={"source_locator_kind": image})
+
+
+def test_a_row_from_an_image_is_named_by_the_text_layer_and_keeps_its_scale() -> None:
+    # In the text layer, a line with one number is no table row. Here every line is one.
+    source, reference = make_image_row("Services margin | March: 75.4%")
+    source = source.model_copy(update={"table_unit_header": "(in millions)"})
+    request = prepare_document(source, reference)
+
+    assert request is not None
+    (evidence,) = request.evidence
+    assert evidence.reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+    assert evidence.attribution_context.text == HEADER
+    assert evidence.table_unit_header == "(in millions)"
+    # The opening pages of another processing run do not name the document.
+    other = source.model_copy(update={"image_row": ImageRowSource(text_run_id=UUID(int=501))})
+    assert prepare_document(other, reference) is None
+
+
+TABLE_LABELS = "Three Months Ended June 30,\n2031 2030"
+TABLE_COLUMNS = ("Three Months Ended June 30, 2031", "Three Months Ended June 30, 2030")
+TABLE_TITLE = "Statements of Operations (in millions)"
+TABLE_HEADING = f"{TABLE_TITLE}\n{TABLE_LABELS}\nGross sales 910 820"
+TABLE_ROW = "Net other items (12) 35"
+ASSIGNED_ROW = f"Net other items | {TABLE_COLUMNS[0]}: (12) | {TABLE_COLUMNS[1]}: 35"
+SHORT_ROW = "Interest income 7"
+TABLE_ROWS = f"Page 5\nOther income:\n{TABLE_ROW}\n{SHORT_ROW}\nShares outstanding\nClass A 41 39"
+
+type TablePair = tuple[
+    tuple[ValidatedEvidenceReference, ...], dict[UUID, CanonicalEvidenceSource | None]
+]
+
+
+def make_table_pair(
+    *,
+    labels: tuple[str, ...] = (TABLE_LABELS,),
+    row: str = TABLE_ROW,
+    lines_between: str = "Halden Works Inc.",
+    heading_changes: dict[str, object] | None = None,
+    checked: bool = False,
+) -> TablePair:
+    """Cite a row and labels that the application marked as a pair on two pages."""
+
+    kind = SourceLocatorKind.PDF_PAGE
+    source, _ = make_document_source_and_reference(kind=kind, quote=TABLE_ROWS)
+    heading, _ = make_document_source_and_reference(index=2, kind=kind, quote=TABLE_HEADING)
+    same_document = {
+        name: getattr(source, name)
+        for name in (
+            "document_id",
+            "document_version_id",
+            "document_current_version_id",
+            "processing_run_id",
+            "document_attribution_context",
+        )
+    }
+    heading = heading.model_copy(update=same_document | {"page_number": 1})
+    start = TABLE_HEADING.index(TABLE_LABELS)
+    source = source.model_copy(
+        update={
+            "table_pair": PdfTablePair(
+                heading_block_id=heading.structure_block_id,
+                label_start=start,
+                # The range of the application also ends with the line break before the row.
+                label_end=start + len(TABLE_LABELS) + 1,
+                rows_end=TABLE_ROWS.index("Class A"),
+                lines_between=lines_between,
+                columns=TABLE_COLUMNS,
+                rows=read_rows(TABLE_ROWS[: TABLE_ROWS.index("Class A")], 2),
+                checked_columns=checked,
+                # Here the title takes the place of a unit.
+                unit_start=0 if checked else None,
+                unit_end=len(TABLE_TITLE) if checked else None,
+            )
+        }
+    )
+    references = [make_source_and_reference(TABLE_ROWS, kind=kind, quote=row)[1]]
+    for quote in labels:
+        _, reference = make_source_and_reference(TABLE_HEADING, index=2, kind=kind, quote=quote)
+        references.append(
+            reference.model_copy(
+                update={
+                    "document_id": heading.document_id,
+                    "document_version_id": heading.document_version_id,
+                    "page_number": 1,
+                }
+            )
+        )
+    if heading_changes:
+        heading = heading.model_copy(update=heading_changes)
+    return tuple(references), {each.retrieval_candidate_id: each for each in (source, heading)}
+
+
+def prepare_table_pair(pair: TablePair) -> ContextualStatementSupportInput | None:
+    references, sources = pair
+    return build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement="Net other items were a loss of 12 in the quarter ended June 30, 2031.",
+        references=references,
+        sources=sources,
+    )
+
+
+@pytest.mark.parametrize(
+    "labels",
+    [
+        (TABLE_LABELS,),
+        (TABLE_HEADING,),
+        ("2031 2030", "Three Months Ended June 30,"),
+        ("Three Months Ended", "June 30,\n2031", "2030"),
+    ],
+)
+def test_a_cited_row_names_the_passage_that_holds_its_cited_labels(labels: tuple[str, ...]) -> None:
+    pair = make_table_pair(labels=labels)
+    request = prepare_table_pair(pair)
+
+    assert request is not None
+    row, *cited = request.evidence
+    assert row.continued_table == ContinuedTableContext(
+        label_structure_block_id=cited[0].reference.structure_block_id,
+        lines_between="Halden Works Inc.\nPage 5\nOther income:",
+        columns=TABLE_COLUMNS,
+        assigned_values=(ASSIGNED_ROW,),
+    )
+    assert tuple(item.reference for item in request.evidence) == pair[0]
+    assert all(item.continued_table is None for item in cited)
+
+
+@pytest.mark.parametrize("checked", [False, True])
+@pytest.mark.parametrize("start", ["Page 5", "Other income:", "Net other"])
+def test_the_check_sees_the_lines_above_a_row_wherever_the_quote_starts(
+    start: str, checked: bool
+) -> None:
+    quote = TABLE_ROWS[TABLE_ROWS.index(start) : TABLE_ROWS.index(TABLE_ROW) + len(TABLE_ROW)]
+    request = prepare_table_pair(make_table_pair(row=quote, checked=checked))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.checked_columns is checked
+    # They could name another table, also if the quote contains them.
+    assert table.lines_between == "Halden Works Inc.\nPage 5\nOther income:"
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [
+        pytest.param(make_table_pair(labels=()), id="labels-not-cited"),
+        pytest.param(make_table_pair(labels=("2031 2030",)), id="period-not-cited"),
+        pytest.param(
+            make_table_pair(labels=("Three Months Ended June 30,",)), id="years-not-cited"
+        ),
+        pytest.param(make_table_pair(labels=("Three Months", "2031 2030")), id="gap-in-labels"),
+        pytest.param(make_table_pair(labels=("Gross sales 910 820",)), id="other-text-cited"),
+        pytest.param(make_table_pair(row="Class A 41 39"), id="row-of-a-following-table"),
+        pytest.param(make_table_pair(row="Other income:"), id="no-row"),
+        pytest.param(make_table_pair(row=SHORT_ROW), id="empty-cell"),
+        pytest.param(
+            make_table_pair(lines_between="x" * (TABLE_PAIR_TEXT_LIMIT - 10)), id="long-text"
+        ),
+    ],
+)
+def test_a_row_stays_unmarked_without_all_of_its_labels(pair: TablePair) -> None:
+    request = prepare_table_pair(pair)
+
+    assert request is not None
+    assert all(item.continued_table is None for item in request.evidence)
+
+
+@pytest.mark.parametrize(
+    ("labels", "unit"),
+    [
+        ((TABLE_LABELS,), None),
+        ((TABLE_HEADING,), TABLE_TITLE),
+        ((TABLE_TITLE, TABLE_LABELS), TABLE_TITLE),
+    ],
+)
+def test_a_unit_of_the_earlier_page_counts_only_if_it_is_cited(
+    labels: tuple[str, ...], unit: str | None
+) -> None:
+    request = prepare_table_pair(make_table_pair(labels=labels, checked=True))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.checked_columns
+    assert table.unit == unit
+    assert ("unit" in table.model_dump()) is (unit is not None)
+
+
+@pytest.mark.parametrize(
+    ("quotes", "marked"),
+    [(("Net other", "items (12) 35"), True), (("Net other",), False), (("items (12) 35",), False)],
+)
+def test_a_row_counts_only_if_its_quotes_cover_it_completely(
+    quotes: tuple[str, ...], marked: bool
+) -> None:
+    (_, labels), sources = make_table_pair()
+    rows = [
+        make_source_and_reference(TABLE_ROWS, kind=SourceLocatorKind.PDF_PAGE, quote=quote)[1]
+        for quote in quotes
+    ]
+    request = prepare_table_pair(((*rows, labels), sources))
+
+    assert request is not None
+    tables = [item.continued_table for item in request.evidence[:-1]]
+    assert [table is not None for table in tables] == [marked] * len(quotes)
+    assert all(table.assigned_values == (ASSIGNED_ROW,) for table in tables if table)
+
+
+def test_a_unit_of_the_earlier_page_needs_checked_columns() -> None:
+    with pytest.raises(ValidationError, match="checked columns"):
+        ContinuedTableContext(
+            label_structure_block_id=UUID(int=1),
+            lines_between="",
+            columns=TABLE_COLUMNS,
+            unit="in millions",
+        )
+
+
+def test_a_quote_names_its_rows_whose_columns_are_unclear() -> None:
+    request = prepare_table_pair(make_table_pair(row=f"{TABLE_ROW}\n{SHORT_ROW}"))
+
+    assert request is not None
+    table = request.evidence[0].continued_table
+    assert table is not None and table.unclear_rows == (SHORT_ROW,)
+    assert table.character_count == sum(
+        map(len, (table.lines_between, *TABLE_COLUMNS, SHORT_ROW, ASSIGNED_ROW))
+    )
+
+
+@pytest.mark.parametrize(
+    ("row_place", "label_place", "marked"),
+    [(3, 4, True), (4, 3, False), (3, None, False), (None, 4, False)],
+)
+def test_a_row_names_cited_labels_that_stand_below_it(
+    row_place: int | None, label_place: int | None, marked: bool
+) -> None:
+    references, sources = make_table_pair()
+    places = dict(zip(sources, (row_place, label_place), strict=True))
+    placed: dict[UUID, CanonicalEvidenceSource | None] = {
+        key: source.model_copy(update={"block_ordinal": places[key]})
+        for key, source in sources.items()
+        if source is not None
+    }
+    request = prepare_table_pair((references, placed))
+
+    assert request is not None
+    row, labels = request.evidence
+    assert row.labels_below == ((1,) if marked else ())
+    assert ("labels_below" in row.model_dump(mode="json")) is marked
+    assert labels.labels_below == ()
+
+
+@pytest.mark.parametrize(("quote", "marked"), [("June 30, 2031", True), ("Notes follow", False)])
+def test_labels_below_a_row_are_found_in_the_same_passage(quote: str, marked: bool) -> None:
+    text = f"{TABLE_ROW}\nNotes follow\nJune 30, 2031"
+    kind = SourceLocatorKind.PDF_PAGE
+    source, row = make_document_source_and_reference(kind=kind, quote=text)
+    source = source.model_copy(update={"block_ordinal": 3})
+    cited = [
+        make_source_and_reference(text, kind=kind, quote=each)[1] for each in (TABLE_ROW, quote)
+    ]
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement=STATEMENT,
+        references=cited,
+        sources={row.retrieval_candidate_id: source},
+    )
+
+    assert request is not None
+    assert [item.labels_below for item in request.evidence] == [(1,) if marked else (), ()]
+
+
+@pytest.mark.parametrize("position", [-1, 0, 2])
+def test_labels_below_need_another_cited_quote(position: int) -> None:
+    request = prepare_table_pair(make_table_pair())
+    assert request is not None
+    row, labels = request.evidence
+
+    with pytest.raises(ValidationError, match="labels below a row"):
+        ContextualStatementSupportInput(
+            statement=STATEMENT,
+            evidence=(row.model_copy(update={"labels_below": (position,)}), labels),
+        )
+
+
+def test_labels_from_another_processing_run_do_not_mark_a_row() -> None:
+    references, sources = make_table_pair()
+    heading = sources[references[1].retrieval_candidate_id]
+    assert heading is not None and heading.document_attribution_context is not None
+    attribution = heading.document_attribution_context.model_copy(
+        update={"processing_run_id": UUID(int=777)}
+    )
+    request = prepare_table_pair(
+        make_table_pair(
+            heading_changes={
+                "processing_run_id": UUID(int=777),
+                "document_attribution_context": attribution,
+            }
+        )
+    )
+
+    assert request is not None
+    assert all(item.continued_table is None for item in request.evidence)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"document_lifecycle_state": DocumentLifecycleState.PURGE_PENDING},
+        {"document_current_version_id": UUID(int=888)},
+        {"workspace_id": UUID(int=999)},
+    ],
+)
+def test_a_stale_deleted_or_foreign_heading_rejects_the_whole_statement(
+    changes: dict[str, object],
+) -> None:
+    assert prepare_table_pair(make_table_pair(heading_changes=changes)) is None
+
+
+def test_a_mark_requires_its_labels_among_the_citations_of_the_same_version() -> None:
+    request = prepare_table_pair(make_table_pair())
+    assert request is not None
+    row, labels = request.evidence
+
+    with pytest.raises(ValidationError, match="column labels among the citations"):
+        ContextualStatementSupportInput(statement=STATEMENT, evidence=(row,))
+    other = labels.reference.model_copy(update={"structure_block_id": UUID(int=555)})
+    with pytest.raises(ValidationError, match="column labels among the citations"):
+        ContextualStatementSupportInput(
+            statement=STATEMENT, evidence=(row, labels.model_copy(update={"reference": other}))
+        )
+    text = prepare_document(*make_document_source_and_reference())
+    assert text is not None
+    with pytest.raises(ValidationError, match="continued table context requires a cited PDF page"):
+        ContextualStatementEvidence.model_validate(
+            text.evidence[0].model_dump() | {"continued_table": row.continued_table}
+        )
+
+
+def test_an_unmarked_quote_keeps_its_recorded_shape() -> None:
+    request = prepare_document(*make_document_source_and_reference())
+    assert request is not None
+    assert "continued_table" not in request.model_dump(mode="json")["evidence"][0]
+
+
+SPEECH = (
+    "Mara Olsen: Yes. I'll add a little to that. As Casey said, we expect 40 sites.\n"
+    "Casey Lin: We also hired."
+)
+
+
+def prepare_quotes(
+    text: str, *quotes: str, kind: SourceLocatorKind = SourceLocatorKind.PDF_PAGE
+) -> ContextualStatementSupportInput:
+    """Cite several exact quotes of one original block in the given order."""
+
+    source, reference = make_document_source_and_reference(kind=kind, quote=text)
+    references = tuple(
+        reference.model_copy(
+            update={
+                "start_character": text.index(quote),
+                "end_character": text.index(quote) + len(quote),
+                "exact_text": quote,
+                "text_sha256": sha256(quote.encode()).hexdigest(),
+            }
+        )
+        for quote in quotes
+    )
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement="Mara Olsen expects 40 sites.",
+        references=references,
+        sources={reference.retrieval_candidate_id: source},
+    )
+    assert request is not None
+    return request
+
+
+def test_close_quotes_carry_the_original_text_between_them() -> None:
+    label, claim = "Mara Olsen: Yes.", "As Casey said, we expect 40 sites."
+    between = PrecedingQuoteContext(evidence_index=0, text_between=" I'll add a little to that. ")
+    first, second = prepare_quotes(SPEECH, label, claim).evidence
+    assert first.preceding_quote is None
+    assert second.preceding_quote == between
+    assert (first.reference.exact_text, second.reference.exact_text) == (label, claim)
+
+    # The order of the citations does not change which quote comes first in the original.
+    second, first = prepare_quotes(SPEECH, claim, label).evidence
+    assert first.preceding_quote is None
+    assert second.preceding_quote == between.model_copy(update={"evidence_index": 1})
+
+
+def test_quotes_are_connected_with_the_nearest_one_and_show_a_change_of_speaker() -> None:
+    request = prepare_quotes(
+        SPEECH, "Mara Olsen: Yes.", "I'll add a little to that.", "As Casey said", "We also hired."
+    )
+    assert [
+        item.preceding_quote
+        and (item.preceding_quote.evidence_index, item.preceding_quote.text_between)
+        for item in request.evidence
+    ] == [None, (0, " "), (1, " "), (2, ", we expect 40 sites.\nCasey Lin: ")]
+
+
+@pytest.mark.parametrize("extra", [0, 1])
+def test_distant_quotes_stay_unconnected(extra: int) -> None:
+    text = "Start." + "x" * (TEXT_BETWEEN_QUOTES_LIMIT + extra) + "End."
+    _, last = prepare_quotes(text, "Start.", "End.").evidence
+    assert (last.preceding_quote is None) is bool(extra)
+    assert ("preceding_quote" in last.model_dump(mode="json")) is not bool(extra)
+
+
+def test_overlapping_quotes_and_quotes_of_other_blocks_stay_unconnected() -> None:
+    _, overlapping = prepare_quotes(SPEECH, "Mara Olsen: Yes. I'll", "I'll add").evidence
+    assert overlapping.preceding_quote is None
+
+    pairs = [make_document_source_and_reference(index=index) for index in (1, 2)]
+    request = build_document_contextual_support_input(
+        context=CONTEXT,
+        retrieval_run_id=RUN_ID,
+        statement=STATEMENT,
+        references=[reference for _, reference in pairs],
+        sources={reference.retrieval_candidate_id: source for source, reference in pairs},
+    )
+    assert request is not None
+    assert all(item.preceding_quote is None for item in request.evidence)
+
+
+def test_the_text_between_quotes_never_pushes_a_valid_statement_over_the_limit() -> None:
+    header = len(prepare_quotes(SPEECH, "Mara").evidence[0].attribution_context.support_text)
+    first = "a" * (M1_CONTEXT_CHARACTER_LIMIT - 2 * header - 1)
+    fits = prepare_quotes(f"{first}b", first, "b")
+    assert fits.evidence[1].preceding_quote is not None
+    full = prepare_quotes(f"{first} - b", first, "b")
+    assert full.evidence[1].preceding_quote is None
+
+
+@pytest.mark.parametrize(
+    "change", [{"evidence_index": 1}, {"evidence_index": 4}, {"text_between": "short"}]
+)
+def test_a_connection_must_match_the_cited_original_ranges(change: dict[str, object]) -> None:
+    data = prepare_quotes(SPEECH, "Mara Olsen: Yes.", "we expect 40 sites.").model_dump()
+    data["evidence"][1]["preceding_quote"].update(change)
+    with pytest.raises(ValidationError, match="same original block"):
+        ContextualStatementSupportInput.model_validate(data)
 
 
 def test_document_context_does_not_attribute_a_quote_crossing_transcript_turns() -> None:

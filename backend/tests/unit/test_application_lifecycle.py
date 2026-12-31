@@ -2,15 +2,18 @@
 
 import json
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import Mock, create_autospec
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from celery import Celery  # type: ignore[import-untyped]
 from fastapi.testclient import TestClient
 from pinecone.grpc import GrpcIndex
+from pydantic import SecretStr
 from sqlalchemy import Engine
 
 from investment_research import answer_composition
@@ -22,13 +25,20 @@ from investment_research.bootstrap import (
     build_worker_container,
 )
 from investment_research.composition_options import ApiCompositionOptions
+from investment_research.infrastructure.database.document_catalog import (
+    PostgresDocumentCatalogReader,
+)
+from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.processing_retry import PostgresProcessingRecovery
 from investment_research.infrastructure.database.unit_of_work import (
     create_answer_validation_unit_of_work_factory,
+    create_citable_source_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
+from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
     OPENAI_STATEMENT_SUPPORT_MODEL,
@@ -64,6 +74,7 @@ from investment_research.infrastructure.openai_models import (
 from investment_research.infrastructure.operations.opentelemetry import (
     OpenTelemetryOperationTracer,
 )
+from investment_research.infrastructure.parsing.client import HttpDocumentParser
 from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
 )
@@ -99,11 +110,14 @@ from investment_research.modules.evidence.support_context import (
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    PDF_SEARCH_CONTEXT_PROFILE,
     ExecuteProcessingJobService,
     GetProcessingRunService,
     ProcessDocumentService,
+    create_captured_processing_run,
 )
 from investment_research.modules.processing.indexing import IndexProcessingRunService
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.application import (
     AnswerResearchRequestService,
     GenerateValidatedAnswerService,
@@ -484,6 +498,11 @@ def test_build_api_container_qualifies_delivery_with_the_selected_processing_pro
             M0_0_PROCESSING_PROFILE if profile == "m0-regression" else M1_PROCESSING_PROFILE
         )
         assert container.capture_document_service._processing_profile is expected_profile
+        # The regression profile reads PDFs with pypdf and offers no update.
+        pdf_profile = None if profile == "m0-regression" else PDF_SEARCH_CONTEXT_PROFILE
+        assert container.capture_document_service._pdf_profile is (pdf_profile or expected_profile)
+        assert isinstance(container.processing_recovery, PostgresProcessingRecovery)
+        assert container.processing_recovery.pdf_profile is pdf_profile
         assert (
             container.retrieve_research_service._search_profile.lexical_config_version
             == expected_profile.lexical_config_version
@@ -733,7 +752,7 @@ def test_build_api_container_applies_local_rag_tuning(
         for answer_service in services.values():
             if citable_units:
                 assert answer_service._generation_profile.generation_config_version.endswith(
-                    "-evidence-10"
+                    f"-evidence-10-{TABLE_PAIR_VERSION}"
                 )
             accounting = answer_service._generation_accounting
             assert accounting is not None
@@ -763,8 +782,6 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
     )
     settings = make_m1_api_settings(tmp_path / "objects", citable_units=True)
     if sec_mode:
-        from contextlib import nullcontext
-
         from investment_research.settings import SecClientSettings, SecRuntimeSettings
         from tests.unit.test_sec_http import CONTACT
 
@@ -803,6 +820,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         factory.assert_called_once_with(
             container.session_factory,
             include_document_attribution=True,
+            include_table_pairs=True,
             include_sec_html=sec_mode == "local_html_chat",
         )
         services = container.answer_research_request_service.model_services
@@ -811,9 +829,12 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert isinstance(service._generation_input_builder, CitableGenerationInputBuilder)
             assert service._support_context_builder is build_document_contextual_support_input
             assert service._batch_contextual_support
-            assert service._generation_profile == citable_answer_profile(answer_model)
+            assert service._generation_profile == citable_answer_profile(
+                answer_model, table_pairs=True
+            )
             assert service._validation_profile.validation_config_version == (
-                f"m1-5-document-attribution-batch-validation-v11-{support_model.value}"
+                f"m1-5-document-attribution-batch-validation-v14-{support_model.value}"
+                f"-{TABLE_PAIR_VERSION}"
             )
             assert (
                 service._answer_generator
@@ -846,7 +867,8 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert support_accounting is not None
             assert support_accounting.model == support_model
             assert support_accounting.configuration_version == (
-                f"{support_config_version(support_model)}-document-attribution-batch-reason-v10"
+                f"{support_config_version(support_model)}-document-attribution-batch-reason-v13"
+                f"-{TABLE_PAIR_VERSION}"
             )
         for call in fakes.support_factory.call_args_list:
             assert call.kwargs["include_attribution_context"] is True
@@ -868,6 +890,136 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
         fakes.dense_retriever,
     ):
         provider.close.assert_called_once_with()
+
+
+@pytest.mark.parametrize(
+    ("options", "enabled"),
+    [
+        (ApiCompositionOptions(), True),
+        (ApiCompositionOptions(table_headings=False), False),
+        (ApiCompositionOptions(page_expansion=False), False),
+    ],
+)
+def test_table_headings_switch_selection_marks_and_versions_together(
+    options: ApiCompositionOptions,
+    enabled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    answers = Mock(wraps=create_answer_validation_unit_of_work_factory)
+    sources = Mock(wraps=create_citable_source_unit_of_work_factory)
+    monkeypatch.setattr(
+        answer_composition, "create_answer_validation_unit_of_work_factory", answers
+    )
+    monkeypatch.setattr(answer_composition, "create_citable_source_unit_of_work_factory", sources)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=True), options=options
+    )
+    try:
+        selector = container.retrieve_research_service._context_selector
+        assert selector.table_headings is enabled
+        assert answers.call_args.kwargs["include_table_pairs"] is enabled
+        assert sources.call_args.kwargs["include_table_pairs"] is enabled
+        services = container.answer_research_request_service.model_services
+        assert services is not None
+        for service in services.values():
+            assert service._statement_support_accounting is not None
+            versions = (
+                service._generation_profile.generation_config_version,
+                service._generation_profile.prompt_version,
+                service._validation_profile.validation_config_version,
+                service._statement_support_accounting.configuration_version,
+            )
+            assert {version.endswith("-table-pairs-v8") for version in versions} == {enabled}
+    finally:
+        container.close()
+
+
+@pytest.mark.parametrize("way_back", [False, True])
+def test_new_and_old_pdfs_use_one_profile_and_the_way_back_keeps_the_update(
+    way_back: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    expected = PDF_SEARCH_CONTEXT_PROFILE
+    if way_back:
+        expected = M1_PROCESSING_PROFILE
+        monkeypatch.setattr(bootstrap_module, "PDF_PROCESSING_PROFILE", expected)
+    container = build_api_container(make_m1_api_settings(tmp_path / "objects", citable_units=True))
+    try:
+        capture = container.capture_document_service
+        catalog = container.list_documents_service._catalog
+        recovery = container.processing_recovery
+        assert isinstance(catalog, PostgresDocumentCatalogReader)
+        assert isinstance(recovery, PostgresProcessingRecovery)
+        # Pasted text and SEC HTML keep their profile.
+        assert capture._processing_profile is catalog._profile is M1_PROCESSING_PROFILE
+        assert capture._pdf_profile is catalog._pdf_profile is recovery.pdf_profile is expected
+        assert container.retrieve_research_service._passage_labels
+    finally:
+        container.close()
+
+
+@pytest.mark.parametrize("table_headings", [False, True])
+def test_image_evidence_switches_selection_and_versions_together(
+    table_headings: bool, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=True),
+        options=ApiCompositionOptions(image_evidence=True, table_headings=table_headings),
+    )
+    try:
+        views = container.request_page_view_service
+        # The selection checks the same stored images that a citation shows later.
+        selector = container.retrieve_research_service._context_selector
+        assert isinstance(selector.cited_images, StoredCitedImageReader)
+        assert views.images is selector.cited_images
+        services = container.answer_research_request_service.model_services
+        assert services is not None
+        suffix = ("-table-pairs-v8" if table_headings else "") + "-image-evidence-v1"
+        for service in services.values():
+            assert service._statement_support_accounting is not None
+            for version in (
+                service._generation_profile.generation_config_version,
+                service._generation_profile.prompt_version,
+                service._validation_profile.validation_config_version,
+                service._statement_support_accounting.configuration_version,
+            ):
+                assert version.endswith(suffix) and len(version) <= 128
+                assert table_headings or "table-pairs" not in version
+        # Stored citations stay readable without the renderer for marked pages.
+        assert views.store is None
+    finally:
+        container.close()
+
+
+def test_table_headings_stay_off_without_citable_units(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=False)
+    container = build_api_container(
+        make_m1_api_settings(tmp_path / "objects", citable_units=False),
+        options=ApiCompositionOptions(table_headings=True, image_evidence=True),
+    )
+    try:
+        assert not container.retrieve_research_service._context_selector.table_headings
+        assert container.retrieve_research_service._context_selector.cited_images is None
+    finally:
+        container.close()
+    for option in ({"table_pairs": True}, {"image_evidence": True}):
+        with pytest.raises(ValueError, match="citable source units"):
+            answer_composition.build_answer_services(
+                settings=Mock(),
+                session_factory=Mock(),
+                company_reader=Mock(),
+                operation_tracer=Mock(),
+                provider_operation_executor=Mock(),
+                generators={},
+                evaluators={},
+                citable_units_enabled=False,
+                **option,
+            )
 
 
 @pytest.mark.parametrize("citable_units", [False, True])
@@ -1104,6 +1256,34 @@ def test_build_worker_container_wires_only_processing_resources(
         container.close()
 
 
+def test_worker_asks_the_isolated_service_for_the_recorded_parser(
+    tmp_path: Path, worker_grpc_index: Mock
+) -> None:
+    container = build_worker_container(make_worker_settings(tmp_path / "objects"))
+    try:
+        choose = container.process_document_service._parser_for_run
+        assert choose is not None
+        for profile in (M0_0_PROCESSING_PROFILE, M1_PROCESSING_PROFILE, PDF_SEARCH_CONTEXT_PROFILE):
+            run = create_captured_processing_run(
+                context=container.identity_context_provider.resolve(),
+                document_version_id=uuid4(),
+                processing_run_id=uuid4(),
+                created_at=datetime.now(UTC),
+                profile=profile,
+            )
+            parser = choose(run)
+            assert isinstance(parser, HttpDocumentParser)
+            assert (parser.parser_version, parser.parser_config_version) == (
+                profile.parser_version,
+                profile.parser_config_version,
+            )
+            assert parser.endpoint_url == "http://127.0.0.1:8100"
+        for unknown in ({"parser_version": "pypdf-0"}, {"parser_config_version": "unknown"}):
+            assert choose(run.model_copy(update=unknown)) is None
+    finally:
+        container.close()
+
+
 def test_build_worker_container_wires_credential_free_m1_acceptance(
     tmp_path: Path,
 ) -> None:
@@ -1213,6 +1393,10 @@ def test_worker_repair_enables_purge_with_existing_identity_and_processing_ceili
             enable_sec_delivery=False,
         )
         assert container.sec_executor is None
+        # Without a dense index there is nothing to clean.
+        cleanup = container.remove_unused_vectors_service
+        assert (cleanup is None) is regression
+        assert cleanup is None or cleanup.vectors is container.acceptance_dense_index
         publisher = service.repair_service.publisher
         assert isinstance(publisher, BoundedCeleryOutboxPublisher)
         assert publisher.settings.redis_url == settings.redis_url
@@ -1559,8 +1743,6 @@ def test_provider_answer_services_require_an_operation_executor(tmp_path: Path) 
 def test_sec_worker_composition_is_explicit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from contextlib import nullcontext
-
     from investment_research.modules.documents.domain import DocumentCategory
     from investment_research.settings import SecClientSettings
     from tests.unit.test_sec_http import CONTACT
@@ -1584,3 +1766,96 @@ def test_sec_worker_composition_is_explicit(
         )
     finally:
         container.close()
+
+
+@pytest.mark.parametrize(
+    ("setting", "option", "places"), [(False, None, 0), (True, None, 40), (True, 0, 0)]
+)
+def test_the_company_search_follows_the_setting_unless_a_process_overrides_it(
+    setting: bool,
+    option: int | None,
+    places: int,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    settings = make_m1_api_settings(tmp_path / "objects", citable_units=True)
+    assert not settings.company_search
+    container = build_api_container(
+        settings.model_copy(update={"company_search": setting}),
+        options=ApiCompositionOptions(company_search=option),
+    )
+    try:
+        assert container.retrieve_research_service._company_search == places
+    finally:
+        container.close()
+
+
+def test_page_views_are_wired_only_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, worker_grpc_index: Mock
+) -> None:
+    redis = Mock()
+    opened = Mock(side_effect=lambda _: nullcontext(redis))
+    monkeypatch.setattr(bootstrap_module, "open_page_view_redis", opened)
+    api_settings = make_api_settings(tmp_path / "objects")
+    worker_settings = make_worker_settings(tmp_path / "objects").model_copy(
+        update={"redis_url": api_settings.redis_url}
+    )
+
+    for enabled in (False, True):
+        change = {"pdf_page_view": enabled}
+        api = build_api_container(api_settings.model_copy(update=change))
+        try:
+            requests = api.request_page_view_service
+            # Private references live in this one instance.
+            assert requests.spans is api.resolve_evidence_span_service
+            assert (requests.store is not None) is enabled
+            assert (requests.dispatcher is not None) is enabled
+        finally:
+            api.close()
+        worker = build_worker_container(worker_settings.model_copy(update=change))
+        try:
+            rendering = worker.render_page_view_service
+            assert (rendering is not None) is enabled
+            if rendering is not None:
+                assert rendering.max_pages == worker_settings.max_pdf_pages
+        finally:
+            worker.close()
+        assert opened.call_count == (2 if enabled else 0)
+
+
+def test_image_text_is_wired_only_when_enabled(tmp_path: Path, worker_grpc_index: Mock) -> None:
+    base = make_worker_settings(tmp_path / "objects").model_copy(
+        update={"redis_url": SecretStr(LOCAL_REDIS_URL)}
+    )
+    for enabled, evidence in ((False, False), (True, False), (True, True)):
+        worker = build_worker_container(
+            base.model_copy(
+                update={
+                    "pdf_image_text": enabled,
+                    "pdf_image_evidence": evidence,
+                    "ocr_endpoint_url": "http://127.0.0.1:8200",
+                }
+            )
+        )
+        try:
+            service = worker.read_image_text_service
+            assert (service is not None) is enabled
+            if service is not None:
+                assert service.originals is worker.open_original_service
+                assert service.reader.max_pdf_pages == base.max_pdf_pages
+                assert isinstance(service.store, PostgresImageTextStore)
+                kept = worker.object_storage if evidence else None
+                assert service.store.page_images is kept
+        finally:
+            worker.close()
+
+
+def test_archive_search_reads_image_text_only_when_enabled(tmp_path: Path) -> None:
+    settings = make_api_settings(tmp_path / "objects")
+    for enabled in (False, True):
+        api = build_api_container(settings.model_copy(update={"pdf_image_text": enabled}))
+        try:
+            assert (api.search_archive_service._image_text is not None) is enabled
+        finally:
+            api.close()

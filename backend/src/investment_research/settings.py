@@ -18,6 +18,8 @@ from investment_research.settings_models import (
     DEFAULT_MAX_PDF_PAGES,
     DEFAULT_MAX_UPLOAD_BYTES,
     DEFAULT_OBJECT_STORAGE_ROOT,
+    DEFAULT_OCR_CHILD_TIMEOUT_SECONDS,
+    DEFAULT_OCR_PORT,
     DEFAULT_PARSER_CHILD_TIMEOUT_SECONDS,
     DEFAULT_PARSER_MAX_CONCURRENT_CHILDREN,
     DEFAULT_PARSER_PORT,
@@ -47,6 +49,7 @@ from investment_research.settings_models import (
     LogLevel,
     ObjectStorageProvider,
     ObjectStorageSettings,
+    OcrSettings,
     OutboxRepairSettings,
     ParserSettings,
     PineconeProviderSettings,
@@ -102,6 +105,7 @@ __all__ = (
     "LogLevel",
     "ObjectStorageProvider",
     "ObjectStorageSettings",
+    "OcrSettings",
     "OutboxRepairSettings",
     "ParserSettings",
     "PineconeProviderSettings",
@@ -570,6 +574,15 @@ def load_api_settings(
             file_values,
             "false",
         ),
+        "company_search": _configuration_value(
+            "INVESTMENT_RESEARCH_COMPANY_SEARCH", file_values, "false"
+        ),
+        "pdf_page_view": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
+        ),
+        "pdf_image_text": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT", file_values, "false"
+        ),
     }
     return ApiSettings.model_validate(values)
 
@@ -633,6 +646,18 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
         "acceptance_dense_index_path": _configuration_value(
             "INVESTMENT_RESEARCH_M1_ACCEPTANCE_DENSE_INDEX_PATH",
             file_values,
+        ),
+        "pdf_page_view": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_PAGE_VIEW", file_values, "false"
+        ),
+        "pdf_image_text": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_IMAGE_TEXT", file_values, "false"
+        ),
+        "pdf_image_evidence": _configuration_value(
+            "INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE", file_values, "false"
+        ),
+        "ocr_endpoint_url": _configuration_value(
+            "INVESTMENT_RESEARCH_OCR_ENDPOINT_URL", file_values
         ),
     }
     return WorkerSettings.model_validate(values)
@@ -700,6 +725,26 @@ def load_parser_settings() -> ParserSettings:
     return ParserSettings.model_validate(values)
 
 
+def load_ocr_settings() -> OcrSettings:
+    """Load non-secret OCR values from the process environment only."""
+
+    _reject_parser_credentials()
+    file_values: dict[str, str | None] = {}
+    values = {
+        **_runtime_values(file_values),
+        "ocr_host": _configuration_value("INVESTMENT_RESEARCH_OCR_HOST", file_values, "127.0.0.1"),
+        "ocr_port": _configuration_value(
+            "INVESTMENT_RESEARCH_OCR_PORT", file_values, str(DEFAULT_OCR_PORT)
+        ),
+        "child_timeout_seconds": _configuration_value(
+            "INVESTMENT_RESEARCH_OCR_CHILD_TIMEOUT_SECONDS",
+            file_values,
+            str(DEFAULT_OCR_CHILD_TIMEOUT_SECONDS),
+        ),
+    }
+    return OcrSettings.model_validate(values)
+
+
 @lru_cache
 def get_api_settings() -> ApiSettings:
     """Return one immutable API settings instance per process."""
@@ -719,3 +764,10 @@ def get_parser_settings() -> ParserSettings:
     """Return one immutable parser settings instance per process."""
 
     return load_parser_settings()
+
+
+@lru_cache
+def get_ocr_settings() -> OcrSettings:
+    """Return one immutable OCR settings instance per process."""
+
+    return load_ocr_settings()

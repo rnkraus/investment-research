@@ -8,6 +8,7 @@ from uuid import UUID
 from investment_research.modules.companies.contracts import (
     CompanyListPage,
     CompanyListQuery,
+    UnusedCompanies,
     UpdateCompanyDetailsCommand,
 )
 from investment_research.modules.companies.domain import Company, CompanyName
@@ -15,7 +16,11 @@ from investment_research.modules.identity.domain import WorkspaceContext
 
 
 class CompanyNameConflictError(Exception):
-    """Report an existing normalized name without exposing storage diagnostics."""
+    """Report a name or symbol already used by a company without exposing storage diagnostics."""
+
+
+class CompanyInUseError(Exception):
+    """Refuse to delete a company that a document still names."""
 
 
 class CompanyCommitUncertainError(Exception):
@@ -45,6 +50,16 @@ class CompanyRepository(Protocol):
 
     def list_companies(self, context: WorkspaceContext, query: CompanyListQuery) -> CompanyListPage:
         """Apply trusted scope and literal filtering before bounded keyset pagination."""
+
+
+class UnusedCompanyStore(Protocol):
+    """Show and remove companies that no document uses."""
+
+    def list_unused(self, context: WorkspaceContext) -> UnusedCompanies:
+        """Return a bounded list from the trusted workspace."""
+
+    def delete(self, context: WorkspaceContext, company_id: UUID) -> bool:
+        """Return whether the scoped company existed. Raise if a document uses it."""
 
 
 class CompanyUnitOfWork(Protocol):

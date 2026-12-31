@@ -328,6 +328,19 @@ export interface components {
             readonly structure_block_id: string;
         };
         /**
+         * EvidencePdfImageRegionLocator
+         * @description Part of an image on one PDF page. The quote is a machine reading of that image.
+         */
+        readonly EvidencePdfImageRegionLocator: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "PDF_IMAGE_REGION";
+            /** Page */
+            readonly page: number;
+        };
+        /**
          * EvidencePdfPageLocator
          * @description Physical one-based page inside an immutable PDF original.
          */
@@ -389,7 +402,7 @@ export interface components {
             /** Exact Text */
             readonly exact_text: string;
             /** Locator */
-            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
+            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidencePdfImageRegionLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
             /** Published At */
             readonly published_at?: string | null;
             /** Start Character */

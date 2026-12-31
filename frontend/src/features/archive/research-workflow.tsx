@@ -51,6 +51,8 @@ import {
   acceptedSpelling,
   buildResearchRequestInput,
   defaultSearchMode,
+  DEFAULT_POINTWISE_MIN_SCORE,
+  type PointwiseMinimumScore,
   incognitoHistory,
   isLunaSearchMode,
   isModelSelectionReady,
@@ -132,6 +134,7 @@ export function ResearchWorkflow({
   const questionInputId = useId();
   const spellingHeadingId = useId();
   const searchModeId = useId();
+  const minimumScoreId = useId();
   const outputModeId = useId();
   const requestController = useRef<AbortController | null>(null);
   const acceptSpellingButton = useRef<HTMLButtonElement>(null);
@@ -191,6 +194,8 @@ export function ResearchWorkflow({
   const [spellingEdits, setSpellingEdits] =
     useState<readonly QuestionSpellingEdit[]>();
   const [selectedSearchMode, setSearchMode] = useState<SearchMode>();
+  const [pointwiseMinScore, setPointwiseMinScore] =
+    useState<PointwiseMinimumScore>(DEFAULT_POINTWISE_MIN_SCORE);
   const [outputMode, setOutputMode] = useState<ResearchOutputMode>("answer");
   const [lexicalStrategy, setLexicalStrategy] = useState<LexicalSearchStrategy>(
     DEFAULT_KEYWORD_STRATEGY,
@@ -220,6 +225,7 @@ export function ResearchWorkflow({
       question,
       incognito,
       searchMode,
+      pointwiseMinScore,
       lexicalStrategy,
       generationModel,
       supportModel,
@@ -1149,6 +1155,8 @@ export function ResearchWorkflow({
               }
               custom={
                 searchMode !== defaultMode ||
+                (searchMode === "pointwise" &&
+                  pointwiseMinScore !== DEFAULT_POINTWISE_MIN_SCORE) ||
                 lexicalStrategy !== DEFAULT_KEYWORD_STRATEGY
               }
             >
@@ -1203,6 +1211,38 @@ export function ResearchWorkflow({
                               </option>
                             </>
                           ) : null}
+                        </select>
+                      </div>
+                    ) : null}
+                    {modelOptions?.luna_reranking_enabled &&
+                    searchMode === "pointwise" ? (
+                      <div>
+                        <label
+                          className="font-semibold text-muted"
+                          htmlFor={minimumScoreId}
+                        >
+                          Minimum score
+                        </label>
+                        <select
+                          id={minimumScoreId}
+                          className="rounded-lg border border-line-strong bg-surface px-3 py-2 text-sm focus:border-accent-deep focus:outline-none focus:ring-3 focus:ring-accent-tint"
+                          value={pointwiseMinScore}
+                          disabled={isBusy}
+                          onChange={(event) => {
+                            const value = Number(event.target.value);
+                            if (
+                              value === 0 ||
+                              value === 1 ||
+                              value === 2 ||
+                              value === 3
+                            )
+                              setPointwiseMinScore(value);
+                          }}
+                        >
+                          <option value="3">3 · Direct evidence only</option>
+                          <option value="2">2 · Indirect evidence</option>
+                          <option value="1">1 · Background (default)</option>
+                          <option value="0">0 · No cutoff</option>
                         </select>
                       </div>
                     ) : null}

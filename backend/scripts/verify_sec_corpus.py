@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from investment_research.modules.sec.contracts import SecResolvedDocument, normalize_cik
+from investment_research.modules.sec.html_extraction import READABLE_PARSERS
 from investment_research.modules.sec.html_transfer import (
     MAX_HTML,
     PARSER,
@@ -389,6 +390,7 @@ def inspect_html(
     *,
     layout: bool = False,
     notice_ticker: str | None = None,
+    notice_types: tuple[str, str] = ("8-K", "EX-99.1"),
     sections: bool = False,
     quality: bool = False,
     review: bool = False,
@@ -401,7 +403,7 @@ def inspect_html(
     if notice_ticker is not None:
         from scripts.verify_sec_notices import code
 
-        notice_code = code(notice_ticker)
+        notice_code = code(notice_ticker, *notice_types)
     else:
         notice_code = None
     proc = subprocess.run(
@@ -629,12 +631,7 @@ def verify(directory: Path) -> None:
         if request["parser"] in {
             "sec-text-v3.3/selectolax-1.0.2",
             "sec-text-v3.4/selectolax-1.0.2",
-            "sec-text-v3.5/selectolax-1.0.2",
-            "sec-text-v3.6/selectolax-1.0.2",
-            "sec-text-v3.7/selectolax-1.0.2",
-            "sec-text-v3.8/selectolax-1.0.2",
-            "sec-text-v3.9/selectolax-1.0.2",
-            "sec-text-v3.10/selectolax-1.0.2",
+            *(parser for _, parser in READABLE_PARSERS),
         }:
             data = {**data, "request": {**request, "parser": PARSER}}
         receipt = HtmlReceipt.model_validate(data)

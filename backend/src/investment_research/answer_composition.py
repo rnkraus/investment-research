@@ -65,6 +65,8 @@ from investment_research.modules.operations.application import (
     ExecuteProviderOperationService,
     ProviderCostPolicy,
 )
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.application import (
     AnswerGenerationAccountingProfile,
     GenerateValidatedAnswerService,
@@ -186,10 +188,14 @@ def _cost_policy(model: ResearchModel) -> ProviderCostPolicy:
     )
 
 
-def _validation_profile(model: ResearchModel, citable: bool) -> EvidenceValidationProfile:
+def _validation_profile(
+    model: ResearchModel, citable: bool, table_suffix: str
+) -> EvidenceValidationProfile:
     if citable:
         return EvidenceValidationProfile(
-            validation_config_version=f"m1-5-document-attribution-batch-validation-v11-{model.value}"
+            validation_config_version=(
+                f"m1-5-document-attribution-batch-validation-v14-{model.value}{table_suffix}"
+            )
         )
     if model is ResearchModel.TERRA:
         return M1_EVIDENCE_VALIDATION_PROFILE
@@ -208,12 +214,19 @@ def build_answer_services(
     generators: dict[ResearchModel, RuntimeAnswerGenerator],
     evaluators: dict[ResearchModel, OpenAIStatementSupportEvaluator],
     citable_units_enabled: bool,
+    table_pairs: bool = False,
+    image_evidence: bool = False,
 ) -> AnswerServices:
     """Share persistence and context builders across all generation/support pairs."""
+    if (table_pairs or image_evidence) and not citable_units_enabled:
+        raise ValueError("table pairs and rows read from images require citable source units")
+    table_suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""
+    table_suffix += f"-{IMAGE_EVIDENCE_PROMPT_VERSION}" if image_evidence else ""
     html = settings.sec is not None and settings.sec.permits_html_research(settings)
     answer_unit_of_work_factory = create_answer_validation_unit_of_work_factory(
         session_factory,
         include_document_attribution=citable_units_enabled,
+        include_table_pairs=table_pairs,
         include_sec_html=html,
     )
     generation_input_builder = (
@@ -221,7 +234,9 @@ def build_answer_services(
         if html and not citable_units_enabled
         else (
             CitableGenerationInputBuilder(
-                create_citable_source_unit_of_work_factory(session_factory, include_sec_html=html),
+                create_citable_source_unit_of_work_factory(
+                    session_factory, include_sec_html=html, include_table_pairs=table_pairs
+                ),
                 company_reader=company_reader,
             )
             if citable_units_enabled
@@ -306,7 +321,10 @@ def build_answer_services(
     for answer_model in ResearchModel:
         profile = (
             citable_answer_profile(
-                answer_model, statement_evidence_limit=generation.statement_evidence_limit
+                answer_model,
+                statement_evidence_limit=generation.statement_evidence_limit,
+                table_pairs=table_pairs,
+                image_evidence=image_evidence,
             )
             if citable_units_enabled
             else AnswerGenerationProfile(
@@ -318,12 +336,14 @@ def build_answer_services(
         for support_model in ResearchModel:
             version = support_config_version(support_model)
             if citable_units_enabled:
-                version = f"{version}-{M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION}"
+                version = f"{version}-{M1_5_DOCUMENT_ATTRIBUTION_BATCH_VERSION}{table_suffix}"
             services[answer_model, support_model] = service(
                 answer_generator=generators[answer_model],
                 support_evaluator=evaluators[support_model],
                 generation_profile=profile,
-                validation_profile=_validation_profile(support_model, citable_units_enabled),
+                validation_profile=_validation_profile(
+                    support_model, citable_units_enabled, table_suffix
+                ),
                 generation_accounting=AnswerGenerationAccountingProfile(
                     provider="openai",
                     model=answer_model.value,

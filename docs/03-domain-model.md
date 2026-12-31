@@ -8,7 +8,8 @@
 
 1. Every product record belongs to exactly one workspace unless explicitly defined as global reference data.
 2. Original evidence and document versions are immutable; corrections create new versions.
-3. Reprocessing creates new derived outputs, not new source evidence.
+3. Reprocessing creates new derived outputs, not new source evidence. The proposed, inactive
+   [image evidence](#image-evidence-proposed) would be a labeled exception.
 4. Retrieval chunks help find evidence but are not the evidence itself.
 5. Every archive-derived answer statement resolves to an eligible span in an original document version.
 6. Model output is an untrusted suggestion until schema and business-rule validation succeed.
@@ -50,6 +51,12 @@ All repository operations require an explicit `workspace_id`. Object keys, queue
 | `Company` | Economic entity followed in the archive | Canonical name and optional display ticker |
 | `SecurityListing` | Exchange-specific tradable security | Ticker, exchange, security type, optional ISIN/FIGI, validity period |
 | `WatchlistEntry` | Workspace selection of a company | Active period and user attribution |
+
+A document can have one display name set by the owner. It replaces the title on screen and in the
+title search. The captured title of the version never changes and stays the reference for models and
+for recognizing report periods. Without a display name, the original title is shown. Migration
+`0048_display_names` adds this name and the further names of a company
+([ADR-0031](adr/0031-search-companies-named-in-the-question.md)).
 
 A company is not a ticker. One company may have multiple active, historical, or exchange-specific listings.
 
@@ -170,18 +177,27 @@ retains these filters for follow-ups and evidence checks.
 | Entity | Meaning | Important properties |
 |---|---|---|
 | `ProcessingRun` | One versioned intent to process a document version | Configuration versions, state, attempt count, current execution lease, timestamps, error summary |
+| `PdfBatchMember` | One confirmed PDF replacement at a stable position in a workspace request | Request ID, position, selection digest, document version and processing run. Progress comes from the run. Purge cascades from that run. |
 | `ProcessingStage` | Independently retryable step within a run | Stage type, attempt, state, input/output references |
-| `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional geometry |
+| `StructureBlock` | Canonical parsed unit anchored to the source | Discriminated PDF-page or text-passage location, type, order, text, source offsets, optional printed positions of every number (`value_edges`) and of words beside the left side (`word_spans`), only from PDFium, never evidence |
 | `ChunkSet` | Versioned chunking result for a document version | Chunker and configuration version; active flag |
-| `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal |
-| `ChunkSourceRange` | One whole HTML source block within a chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
+| `Chunk` | Retrieval unit built from one or more blocks | Text, block references, token count, ordinal, optional [added search words](adr/0030-finding-and-citing-pdf-tables.md) that are never source text or evidence |
+| `ChunkSourceRange` | One whole source block within a mapped chunk | Scoped set, chunk, block, member ordinal and half-open chunk offsets |
 | `IndexReceipt` | Result of applying a chunk version to a vector index | Vector ID, embedding version, index state, timestamp |
+| [Image text run](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Optional reading of the images in one PDF version. Off by default | Reader and renderer version, state, tries, due time, current lease |
+| [Image text page](adr/0029-ocr-for-images-in-pdfs.md#storage-and-job) | Text read from the images of one page. It can be wrong and is neither source text nor evidence | Page, regions, state, text with gaps, boxes and linked table values |
+| [Image evidence](#image-evidence-proposed) | Proposed. Binds one block of table rows read from an image to that image. Off by default | Image text run, page, boxes of the values, unit header, image checksum and size |
+| [Document embedding cache](adr/0026-document-embedding-cache.md) | Optional rebuildable vector owned by one document version | Workspace, version, input and profile digest, checked vector payload |
 
 [ADR-0025](adr/0025-sec-html-chunk-mapping.md) defines ordered
 `ChunkSourceRange` records for the first SEC HTML chunk profile. Each
 member maps a whole block to a half-open range within a single retrieval
 chunk. The first block ID on the chunk is insufficient for citation
-resolution. PDF and pasted-text chunks retain their single-block contract.
+resolution. Legacy PDF and pasted-text chunks retain their single-block contract.
+The [offline A.11 PDF candidate](adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement)
+uses the same range records for consecutive blocks within one physical page.
+It preserves the original version, parser identity and page-relative positions.
+Each replacement has its own block IDs. Historical references retain their old IDs.
 Evidence spans remain relative to one immutable block for all profiles.
 
 Structure blocks preserve source location independently of a particular chunking strategy. This allows chunks and embeddings to change without breaking historical citations.
@@ -192,6 +208,18 @@ During M0, `ProcessingRun.attempt_count`, `lease_id`, and `lease_expires_at` pro
 canonical ownership needed for safe at-least-once Celery delivery. A terminal run has no lease. M2
 replaces this single-operation mechanism with the richer `ProcessingStage` retry and history model;
 the M0 lease does not prematurely create stage records.
+
+#### Image evidence (proposed)
+
+[ADR-0029](adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence) proposes a second kind of source.
+It is built, off by default and needs owner acceptance.
+
+- **The region of the page image is the source.** The stored text is a reading of it and always
+  carries the label "Read from image".
+- The rows have their own `ProcessingRun`, `ChunkSet` and blocks with the locator
+  `PDF_IMAGE_REGION`. They never enter embeddings or the normal search.
+- The page image is a derived object, kept with its checksum. Permanent deletion removes it.
+- A row is eligible only beside the active text layer of the same document version.
 
 In the local M1 profile a failed run remains terminal for ordinary queue delivery.
 An explicit [indexing retry](17-sec-edgar-implementation-plan.md#8143--retry-processing)
@@ -255,7 +283,9 @@ substitutions:
 Company names are recognized only through the workspace's registered companies (exact
 normalized name or ticker), never from capitalization; tickers shorter than three characters
 need a `$` prefix. A recognized name only lets a rule copy it into the search question. It never
-becomes a company filter, so third-party sources about the company stay eligible. Typographic
+becomes a company filter, so third-party sources about the company stay eligible. The inactive
+[search of named companies](adr/0031-search-companies-named-in-the-question.md) has its own rule,
+which also accepts short names, and only adds candidates. Typographic
 apostrophes, hyphens, and spaces are read as plain characters. Questions that point back through
 continuation words, demonstratives such as "this" (but not "this year") or "that", "the other
 one", pronouns without an earlier antecedent, a singular reference to a referent with several
@@ -348,6 +378,13 @@ quotation or context window may bridge a withheld interval. Treat an
 empty cell warning (`text_free_indent`) separately from omitted text.
 Whole-document review and partial publication are mutually exclusive.
 
+A blocked CSS-only review can be retried explicitly with a newer parser
+when the stored run and receipt match a supported older pair, the original
+still matches and no chunk set or provider operation exists. Retain the old
+diagnostics and create a fresh run. The same parser, sparse text, unknown
+profiles and inconsistent bindings remain ineligible. A published document
+uses the separate replacement flow below.
+
 A confirmed local SEC HTML parser upgrade binds `processing_runs.replaces_run_id`
 to a searchable predecessor in the same workspace and immutable version.
 The workspace and request UUID determine the new run ID. Replays must match
@@ -357,7 +394,9 @@ candidates cannot displace the active catalog status. After dense visibility
 checks, recheck source, lease and predecessor, then switch the two sets and
 mark the successor searchable in one transaction. Failure preserves the
 old set. Historical citations retain their original run and block IDs.
-Inactive vectors remain subject to canonical filtering and document purge.
+Inactive vectors remain subject to canonical filtering until the repair tick
+removes them. `processing_runs.vectors_removed_at` is the receipt that their
+absence was confirmed. Blocks, chunks and evidence spans of the run stay.
 
 The shared `StructureBlock` and evidence contracts recognize `HTML_BLOCK`.
 The block ID identifies its immutable processing run. Evidence must match
@@ -532,7 +571,8 @@ Model extraction creates suggestions, never silently accepted facts or relations
 4. A chunk must resolve to source blocks in exactly one document version.
 5. A vector-search result is unusable until its chunk is active, authorized, and not deleted in canonical state.
 6. An archive-derived answer statement has at least one validated evidence link.
-7. An evidence span resolves to exact source text in the cited immutable version.
+7. An evidence span resolves to exact source text in the cited immutable version. A span read
+   from an image would resolve to the reading and its image region (proposed).
 8. Conversation history and model output are not evidence.
 9. Missing evidence is represented as insufficient coverage, not a negative real-world fact.
 10. Conflicting evidence remains attributable to each source.

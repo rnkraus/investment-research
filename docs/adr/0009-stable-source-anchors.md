@@ -4,6 +4,9 @@
 
 **Date:** 2026-09-17
 
+**Proposed addition:** [regions of page images](#proposed-addition-regions-of-page-images), built
+and switched off. It needs owner acceptance.
+
 **Scope:** M1 original-text normalization, parsed block locations, evidence locators, and citation
 viewer behavior
 
@@ -237,3 +240,23 @@ Before M1 is complete, tests must prove:
 Reconsider the locator union only when another accepted original media type cannot be represented
 without weakening these invariants. Add a new discriminator variant; do not reinterpret an existing
 one.
+
+## Proposed addition: regions of page images
+
+[ADR-0029](./0029-ocr-for-images-in-pdfs.md#labeled-evidence) adds the locator kind
+`PDF_IMAGE_REGION` for table values that exist only in an image. Existing kinds and spans do not
+change.
+
+| Kind | `page_number` | source start/end |
+| --- | --- | --- |
+| `PDF_IMAGE_REGION` | required | both null |
+
+- **The image is the source.** The block text is a machine reading of it and can be wrong. The
+  rule "an evidence span resolves to exact source text" therefore does not hold for this kind.
+  The span resolves to the exact reading and to the region of the image.
+- Offsets stay relative to the block. `image_evidence` binds every value to its box on the page,
+  the image checksum and the OCR run.
+- The API exposes `{ "kind": "PDF_IMAGE_REGION", "page": 14 }`. The viewer labels the citation
+  "Read from image" and shows the stored page image with the marked value.
+- A block of this kind belongs to its own processing run. It never mixes with blocks of the
+  text layer.

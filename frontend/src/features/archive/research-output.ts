@@ -41,9 +41,7 @@ export function describeContextGaps(
 export function sourceLocationHref(hit: ResearchSourceHit): string | undefined {
   if (hit.source_locator_kind === "HTML_BLOCK") return undefined;
   const path = `/documents/${encodeURIComponent(hit.document_id)}/versions/${encodeURIComponent(hit.document_version_id)}`;
-  return hit.source_locator_kind === "PDF_PAGE" && hit.page_number != null
-    ? `${path}?page=${hit.page_number}`
-    : path;
+  return hit.page_number != null ? `${path}?page=${hit.page_number}` : path;
 }
 
 /** Show the publication date only; it is never a reporting period. */

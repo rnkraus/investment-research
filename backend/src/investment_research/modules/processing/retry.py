@@ -19,6 +19,15 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
 )
 from investment_research.modules.processing.domain import ProcessingRun, ProcessingState
+from investment_research.modules.processing.pdf_batch import (
+    ConfirmPdfBatch,
+    PdfBatchPreview,
+    PdfBatchResult,
+    PdfSelection,
+)
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
+
+from .preview_layout import PREVIEW_CHUNKER
 
 
 class RetryProcessing(BaseModel):
@@ -39,6 +48,29 @@ class ProcessingRecovery(BaseModel):
 
 
 class ProcessingRecoveryService(Protocol):
+    def preview_pdf_batch(
+        self, context: WorkspaceContext, selection: PdfSelection, budget: ProviderBudgetPolicy
+    ) -> PdfBatchPreview: ...
+    def queue_pdf_batch(
+        self, context: WorkspaceContext, command: ConfirmPdfBatch, budget: ProviderBudgetPolicy
+    ) -> PdfBatchResult: ...
+    def pdf_batch_status(self, context: WorkspaceContext, request_id: UUID) -> PdfBatchResult: ...
+
+    def queue_pdf(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        budget: ProviderBudgetPolicy,
+        command: ConfirmPdfUpgrade,
+    ) -> UUID: ...
+
+    def preview_pdf(
+        self,
+        context: WorkspaceContext,
+        version: UUID,
+        expected_run: UUID,
+        budget: ProviderBudgetPolicy,
+    ) -> PdfLayoutPreview: ...
     def preview_html(
         self, context: WorkspaceContext, version: UUID, budget: ProviderBudgetPolicy
     ) -> dict[str, str | int | bool]: ...
@@ -65,6 +97,7 @@ def retry_allowed(run: ProcessingRun, event: OutboxEvent | None) -> bool:
     profile = M1_PROCESSING_PROFILE
     return (
         run.state == ProcessingState.FAILED
+        and run.chunker_version != PREVIEW_CHUNKER
         and run.attempt_count < profile.maximum_attempts
         and run.embedding_config_version == profile.embedding_config_version
         and run.dense_index_config_version == profile.dense_index_config_version

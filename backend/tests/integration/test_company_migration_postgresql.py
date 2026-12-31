@@ -171,7 +171,10 @@ def test_ticker_migration_preserves_existing_company_and_guards_rollback(
                     (id, workspace_id, name, normalized_name, created_by, created_at)
                 VALUES (:id, :workspace_id, :name, :normalized_name, :created_by, :created_at)
             """),
-            {**company.model_dump(exclude={"ticker"}), "normalized_name": company.normalized_name},
+            {
+                **company.model_dump(exclude={"ticker", "also_known_as"}),
+                "normalized_name": company.normalized_name,
+            },
         )
     command.upgrade(config, "head")
     with Session(engine) as session, session.begin():
@@ -185,3 +188,30 @@ def test_ticker_migration_preserves_existing_company_and_guards_rollback(
     with Session(engine) as session:
         stored = SqlAlchemyCompanyRepository(session).get_by_id(source.context, company.id)
         assert stored is not None and stored.ticker == "NVDA"
+
+
+@pytest.mark.parametrize(
+    ("stored", "message"),
+    [("alias", "further company names exist"), ("title", "document display names exist")],
+)
+def test_display_name_migration_refuses_to_discard_names(
+    company_migration_database: tuple[Engine, Config], stored: str, message: str
+) -> None:
+    engine, config = company_migration_database
+    source = seed_legacy_run(engine, ProcessingState.CAPTURED)
+    command.upgrade(config, "head")
+    company = make_company(source.context)
+    with Session(engine) as session, session.begin():
+        if stored == "alias":
+            repository = SqlAlchemyCompanyRepository(session)
+            repository.add(source.context, company)
+            session.flush()
+            repository.update_details(
+                source.context, company.id, UpdateCompanyDetailsCommand(also_known_as=("Alias",))
+            )
+        else:
+            session.get_one(DocumentRow, source.document.id).display_name = "Own name"
+
+    with pytest.raises(RuntimeError, match=message):
+        command.downgrade(config, "0047_image_evidence")
+    command.check(config)

@@ -213,6 +213,13 @@ time. Desired vectors include active output and retained unfinished candidates. 
 output is never new evidence, even before stale vectors are removed. Reconciliation uses exact
 scoped IDs and bounded pagination; candidate vectors are not orphans merely because not active.
 
+Implemented for stale vectors on 2026-12-30: the repair tick removes the vectors of finished runs
+without active text. One absence receipt per run, `processing_runs.vectors_removed_at`, replaces a row
+per vector, because the exact IDs follow from the canonical chunks. An outage has no attempt ceiling: the
+next tick repeats the deletion, which makes no embedding or model request. A rejected request fails the
+tick visibly. Missing vectors and
+vectors without a canonical chunk are not reconciled yet.
+
 ### Implemented storage boundary (2026-10-14)
 
 The first Step 1 block implements generation-zero processing intent, its strict value/port/table

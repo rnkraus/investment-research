@@ -8,8 +8,9 @@ opt-in issuer and filing searches, [document selection](#810--document-selection
 [archive integration](#814--archive-integration). [Local HTML import](#8141--local-html-archive-import)
 and [HTML chat](#8142--local-sec-html-chat) are separate local opt-ins.
 The standard runtime keeps SEC access off.
-The [Step 9 desktop acceptance](#step-9--desktop-acceptance) is pending a
-complete runtime pass.
+The [Step 10 closeout](#step-10--stabilization) supersedes earlier implementation
+notes. Local P3.1 text acceptance passed on `545fc621`. Earlier measurements are
+historical and do not authorize a new live run or product activation.
 
 **Goal:** Find a company, choose a filing or an individual exhibit, import it into
 the current workspace and open the exact passage cited by a research answer.
@@ -33,6 +34,7 @@ before moving on.
 | 7. Research and citations | Make eligible imported documents searchable through the shared research path. | Open a citation at the exact source passage in a safe view. Verify that deleted, foreign and temporally ineligible sources cannot enter new answers. |
 | 8. Website | Add SEC EDGAR to the existing document import flow. | Select a company, filing and individual documents. Confirm import, inspect progress and handle duplicates or errors without losing selection. |
 | 9. Acceptance | Verify the complete desktop workflow and document its limits. | Pass the scenarios below and the existing PDF and pasted-text regression checks. Record results and open limitations. |
+| 10. Stabilization | Protect business text, budget final requests, update recovery and align verification. | Pass the full runtime suite and record the current profile replay separately. |
 
 ## Step 1 — Browse first, import selected documents
 
@@ -3008,7 +3010,7 @@ are complementary checks, not a live browser-to-EDGAR run.
 | Discovery and errors | [Form contracts](../backend/tests/unit/test_sec_filing_contracts.py) include all five forms. Desktop discovery covers both exhibits, unavailable services, throttling and disabled files. |
 | Source display and regressions | [Conversations](../frontend/e2e/conversations.spec.ts) highlights the exact occurrence without executing markup. Keep the M1 PDF and pasted-text journey and the draft-preservation test in the same gate. |
 
-**Verification record.** The offline run passed 5,136 backend and 244 frontend
+**Historical Step 9 verification.** The offline run passed 5,136 backend and 244 frontend
 unit tests, Python and TypeScript checks, lint and an isolated frontend build.
 The backend request schema accepted the three synthetic manifests produced by
 the frontend selection and confirmation functions. Playwright collected 101
@@ -3099,7 +3101,7 @@ showed no aggregate gain. The broad About signal occurred in 12 documents
 and matched a filtered About block in four. Reviewing the remaining contexts
 would require labeled examples before relaxing the rules. Exclusions can
 split packing runs, so fewer characters did not reduce the chunk count.
-The full runtime gate remains pending.
+The runtime gate was still open at 9.1. See [Step 10](#step-10--stabilization) for the final result.
 
 ### 9.2 — Evaluate contextual SEC boilerplate classification
 
@@ -3256,6 +3258,59 @@ The probe verified a billed Luna response within USD 0.01, both contact and
 disclaimer labels, retained issuer risk text and matching reader and chunk
 coverage. The withheld count measures parser exclusions only. This run
 did not exercise paid embeddings or activate the local archive overlay.
+
+## Step 10 — Stabilization
+
+The current text gate uses the [revised walkthroughs](#walkthroughs-to-verify-during-implementation).
+The original 10-Q row-and-period example is deferred to P3.1C and P3.4.
+Keep physical cells literal, limit originals to 4 MiB and surface withheld
+content. P3.1A–C are roadmap items. No PDF migration, OCR or financial
+association is enabled here.
+
+| Block | Current contract and check |
+| --- | --- |
+| 10.1 | Require a whole-line contact signal for an optional Luna exclusion. Protect business sentences and unlabelled numbers. Replay v5 and v6 snapshots separately. |
+| 10.2 | Count UTF-8 bytes for the final metadata envelope, including typed blocks and separators. Keep direct hits first. Use the same policy for the disposable holdout. |
+| 10.3 | Permit an explicit retry of CSS-only failures on matched v3.5–v3.10 receipts with no prior chunks or provider work. Preserve ownership, digest, failure, claim and concurrency checks. Keep reviewed layouts from silently falling back to v4 on upgrade. |
+| 10.4 | Independently check all retained source blocks and only searchable chunk members. Preserve ordinal gaps, pinned references, rank thresholds and the frozen 7.12 contract. |
+| 10.5 | Include the synthetic offline SEC HTML import after parser isolation in the full local command. Run the command-sequence tests locally and in CI. |
+| 10.6 | Consolidate historical receipt validation around supported parser pairs and reuse the product metadata serializer in QA. Keep offline-only v3.3 and v3.4 receipt support separate. |
+| 10.7 | Align the domain model, ADR index, development guide and roadmap with local opt-ins and the [v6 policy](adr/0025-sec-html-chunk-mapping.md#step-10--local-v6-notice-review). |
+| 10.8 | Run the checks below and record unresolved runtime limits before closure. |
+
+### Diagnostic ownership
+
+Keep the synthetic import and purge probe in CI. Keep metadata, transport,
+annual-size, isolated browser and CSS experiments opt-in. They exercise
+different contracts. The CSS pilot cannot publish a decision. Corpus tools
+check pinned digests, mapping and retrieval. The notice holdout uses
+separate public inputs and accounting. Never replay a historical experiment
+as a production upgrade. Retain the old evidence readers and profiles.
+
+### Verification record
+
+- Before the ASML correction, 5,223 backend unit tests, Ruff, mypy, both
+  OpenAPI exports, 244 frontend unit tests, TypeScript, ESLint, formatting
+  (environment files excluded), both schema checks, five verification-sequence
+  tests and the isolated Webpack build passed. The synthetic import retained
+  the contact line as evidence and excluded ordinal 2 from retrieval.
+- The project owner confirmed that `pnpm check:full` passed locally on
+  `545fc621` after the ASML correction. This closes the P3.1 text gate.
+  Earlier sandbox runs stopped at OSV or Docker access.
+- The separate offline replay with `python -m scripts.verify_sec_html_import --references`
+  passed for all 24 retained originals using parser v3.11 and deterministic
+  v4 filtering. Seven succeeded without warnings and 17 with warnings.
+  All 24 reported successful purge. The parser withheld 114 blocks and
+  omitted 76 images. Of 50,201 published blocks, eight were excluded from
+  retrieval, leaving 50,193 searchable members in 3,784 chunks.
+- The 7.12.1 lexical replay ranked 19 references first and five second,
+  with no misses or reduced cases across 59,868 units and 46,409 boundaries.
+  This measures lexical retrieval only. It does not evaluate live embeddings,
+  reranking or model answers.
+- ASML (case 16) changed from success to success with warnings across
+  parser revisions. The probe checks the recorded parser revision before
+  comparing warnings. Same-revision status and current parser replay must
+  still match. A transition to or from review is never a warning-only change.
 
 ## Later work
 

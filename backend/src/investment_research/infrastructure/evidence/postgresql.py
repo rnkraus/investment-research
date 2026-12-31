@@ -1,14 +1,22 @@
 """PostgreSQL reader for canonical evidence-validation source state."""
 
+from dataclasses import replace
 from uuid import UUID
 
 from sqlalchemy import and_, cast, func, or_, select
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Session
 
-from investment_research.infrastructure.database.document_titles import display_title
+from investment_research.infrastructure.database.document_titles import (
+    display_title,
+    original_title,
+)
 from investment_research.infrastructure.evidence.sec_members import selected_members
-from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.documents.domain import (
+    PAGE_LOCATORS,
+    DocumentCategory,
+    SourceLocatorKind,
+)
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentSourceAttributionRow,
@@ -24,6 +32,7 @@ from investment_research.modules.evidence.contracts import (
     BoundCandidate,
     CanonicalEvidenceSource,
     CanonicalEvidenceSpanSource,
+    ImageRowSource,
     OriginalSupportContext,
     OriginalSupportRange,
 )
@@ -34,6 +43,18 @@ from investment_research.modules.evidence.support_context import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
+from investment_research.modules.processing.image_evidence_persistence import (
+    ImageEvidenceRow,
+    text_layer_run,
+)
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_CHUNK_LIMIT,
+    TABLE_PAIR_PAGES,
+    PdfTablePair,
+    TablePart,
+    has_table_row,
+    read_table_pair,
+)
 from investment_research.modules.processing.pdf_table_units import (
     PDF_TABLE_PAGE_BLOCK_LIMIT,
     has_table_number_rows,
@@ -45,6 +66,7 @@ from investment_research.modules.processing.persistence import (
     ProcessingRunRow,
     StructureBlockRow,
 )
+from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
 from investment_research.modules.processing.transcript_context import (
     TRANSCRIPT_CONTEXT_BLOCK_LIMIT,
     TranscriptSourceContext,
@@ -181,9 +203,11 @@ class PostgresCanonicalEvidenceSourceReader:
         include_document_attribution: bool = False,
         include_transcript_context: bool = False,
         include_pdf_table_units: bool = False,
+        include_table_pairs: bool = False,
         include_sec_html: bool = False,
     ) -> None:
         self._session = session
+        self._include_table_pairs = include_table_pairs
         self._include_sec_html = include_sec_html
         self._bindings: dict[tuple[UUID, UUID], dict[UUID, BoundCandidate]] = {}
         self._include_document_attribution = include_document_attribution
@@ -196,7 +220,7 @@ class PostgresCanonicalEvidenceSourceReader:
             tuple[UUID, UUID, UUID], dict[UUID, tuple[TranscriptSourceContext, ...]]
         ] = {}
 
-    def _pdf_table_unit_header(self, block: StructureBlockRow) -> str | None:
+    def _pdf_table_unit_header(self, block: StructureBlockRow | StructureBlock) -> str | None:
         page = block.page_number
         if (
             block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
@@ -221,7 +245,72 @@ class PostgresCanonicalEvidenceSourceReader:
             self._table_unit_headers[key] = pdf_page_table_unit_header(texts)
         return self._table_unit_headers[key]
 
-    def _transcript_context(self, block: StructureBlockRow) -> tuple[TranscriptSourceContext, ...]:
+    def _pdf_table_pair(self, block: StructureBlockRow) -> PdfTablePair | None:
+        """Find the column labels from the original blocks, not from the selected sources."""
+        page = block.page_number
+        if (
+            block.source_locator_kind is not SourceLocatorKind.PDF_PAGE
+            or page is None
+            or not has_table_row(block.text)
+        ):
+            return None
+        earlier = (
+            self._session.execute(
+                select(
+                    StructureBlockRow.id,
+                    StructureBlockRow.page_number,
+                    StructureBlockRow.text,
+                    StructureBlockRow.value_edges,
+                    StructureBlockRow.word_spans,
+                )
+                .where(
+                    StructureBlockRow.workspace_id == block.workspace_id,
+                    StructureBlockRow.document_version_id == block.document_version_id,
+                    StructureBlockRow.processing_run_id == block.processing_run_id,
+                    StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                    StructureBlockRow.page_number.between(page - TABLE_PAIR_PAGES, page),
+                    StructureBlockRow.ordinal.between(
+                        block.ordinal - TABLE_PAIR_CHUNK_LIMIT, block.ordinal - 1
+                    ),
+                )
+                .order_by(StructureBlockRow.ordinal)
+            )
+            .tuples()
+            .all()
+        )
+        return read_table_pair(
+            [
+                TablePart(each, number or 0, text, edges, words)
+                for each, number, text, edges, words in earlier
+            ],
+            TablePart(block.id, page, block.text, block.value_edges, block.word_spans),
+        )
+
+    def _image_row(
+        self, block: StructureBlockRow, retrieval_run: RetrievalRunRow
+    ) -> ImageRowSource | None:
+        """Require the page image and the text layer that the retrieval run searched."""
+        embedding = retrieval_run.embedding_config_version
+        dense_index = retrieval_run.dense_index_config_version
+        if embedding is None or dense_index is None:
+            return None
+        evidence = self._session.get(ImageEvidenceRow, (block.workspace_id, block.id))
+        text_run_id = self._session.scalar(
+            text_layer_run(
+                block.workspace_id,
+                block.document_version_id,
+                lexical_config_version=retrieval_run.lexical_config_version,
+                embedding_config_version=embedding,
+                dense_index_config_version=dense_index,
+            )
+        )
+        if evidence is None or text_run_id is None:
+            return None
+        return ImageRowSource(text_run_id=text_run_id, unit_header=evidence.unit_header)
+
+    def _transcript_context(
+        self, block: StructureBlockRow | StructureBlock
+    ) -> tuple[TranscriptSourceContext, ...]:
         """Parse one version and processing run at most once in this canonical read scope."""
         key = (block.workspace_id, block.document_version_id, block.processing_run_id)
         if key not in self._transcripts:
@@ -258,11 +347,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 StructureBlockRow.processing_run_id == processing_run_id,
             )
             .order_by(StructureBlockRow.ordinal)
-            .limit(
-                PDF_ATTRIBUTION_BLOCK_LIMIT
-                if source_locator_kind is SourceLocatorKind.PDF_PAGE
-                else 1
-            )
+            .limit(PDF_ATTRIBUTION_BLOCK_LIMIT if source_locator_kind in PAGE_LOCATORS else 1)
         ).all()
         ranges: list[OriginalSupportRange] = []
         remaining = M1_5_SUPPORT_CONTEXT_CHARACTER_LIMIT
@@ -283,7 +368,7 @@ class PostgresCanonicalEvidenceSourceReader:
             remaining -= end - start + 2  # Separate the original ranges with a blank line.
         if not ranges:
             return None
-        if source_locator_kind is SourceLocatorKind.PDF_PAGE and blocks[0].page_number == 1:
+        if source_locator_kind in PAGE_LOCATORS and blocks[0].page_number == 1:
             for block in blocks:
                 if block.page_number != 2:
                     continue
@@ -373,6 +458,7 @@ class PostgresCanonicalEvidenceSourceReader:
                 ProcessingRunRow,
                 StructureBlockRow,
                 DocumentVersionRow,
+                original_title(),
                 display_title(),
                 DocumentRow,
                 document_source_attribution_columns()[0],
@@ -466,12 +552,14 @@ class PostgresCanonicalEvidenceSourceReader:
             structure_block,
             document_version,
             title,
+            shown_title,
             document,
             author_name,
         ) = row
         binding = None
-        if structure_block.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
-            if not self._include_sec_html or candidate.selection_rank is None:
+        html = structure_block.source_locator_kind == SourceLocatorKind.HTML_BLOCK
+        if html or processing_run.chunker_version == PREVIEW_CHUNKER:
+            if (html and not self._include_sec_html) or candidate.selection_rank is None:
                 return None
             try:
                 # The reader is scoped to one transaction. Persistence gets a fresh reader.
@@ -493,8 +581,34 @@ class PostgresCanonicalEvidenceSourceReader:
                     return None
             except ValueError, TypeError, KeyError, SecSourceUnavailableError:
                 return None
+        image_row = None
+        if structure_block.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION:
+            image_row = self._image_row(structure_block, retrieval_run)
+            if image_row is None:
+                return None
+        table_block: StructureBlockRow | StructureBlock = structure_block
+        is_transcript = (
+            self._include_transcript_context
+            and document.document_type == DocumentCategory.TRANSCRIPT
+        )
+        if binding is not None and not html:
+            # All members are on one verified page. The first can be a heading.
+            if self._include_pdf_table_units:
+                for member in binding.members:
+                    if has_table_number_rows(member.block.text):
+                        table_block = member.block
+                        break
+            if is_transcript:
+                binding = replace(
+                    binding,
+                    members=tuple(
+                        replace(member, transcript_contexts=self._transcript_context(member.block))
+                        for member in binding.members
+                    ),
+                )
         return CanonicalEvidenceSource(
             html_binding=binding,
+            image_row=image_row,
             workspace_id=context.workspace_id,
             retrieval_candidate_id=candidate.id,
             retrieval_selector_config_version=retrieval_run.selector_config_version,
@@ -508,15 +622,27 @@ class PostgresCanonicalEvidenceSourceReader:
             processing_state=processing_run.state,
             processing_run_id=processing_run.id,
             table_unit_header=(
-                self._pdf_table_unit_header(structure_block)
-                if self._include_pdf_table_units
+                None
+                if not self._include_pdf_table_units
+                else image_row.unit_header
+                if image_row is not None
+                else self._pdf_table_unit_header(table_block)
+            ),
+            table_pair=(
+                self._pdf_table_pair(structure_block)
+                if self._include_table_pairs and binding is None
+                else None
+            ),
+            block_ordinal=(
+                structure_block.ordinal
+                if self._include_table_pairs
+                and binding is None
+                and structure_block.source_locator_kind is SourceLocatorKind.PDF_PAGE
                 else None
             ),
             transcript_contexts=(
                 self._transcript_context(structure_block)
-                if self._include_transcript_context
-                and binding is None
-                and document.document_type == DocumentCategory.TRANSCRIPT
+                if is_transcript and binding is None
                 else ()
             ),
             document_attribution_context=(
@@ -524,7 +650,8 @@ class PostgresCanonicalEvidenceSourceReader:
                     context,
                     document.id,
                     document_version.id,
-                    processing_run.id,
+                    # A reading of an image does not name its document. The text layer does.
+                    processing_run.id if image_row is None else image_row.text_run_id,
                     structure_block.source_locator_kind,
                 )
                 if self._include_document_attribution
@@ -538,6 +665,7 @@ class PostgresCanonicalEvidenceSourceReader:
             document_current_version_id=document.current_version_id,
             document_version_id=document_version.id,
             document_title=title,
+            shown_title=shown_title,
             document_category=document.document_type,
             text_source_author=(
                 author_name

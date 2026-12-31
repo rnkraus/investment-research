@@ -23,6 +23,7 @@ from investment_research.modules.processing.domain import (
     ProcessingRun,
     StructureBlock,
 )
+from investment_research.modules.processing.pdf_reread import RereadAllowance
 
 
 class DocumentParserError(Exception):
@@ -61,6 +62,8 @@ class ProcessingOriginal:
 
     content: BinaryIO
     media_type: ParserMediaType
+    # Title of the immutable document version, for profiles that make it searchable.
+    title: str | None = None
 
 
 class DocumentParser(Protocol):
@@ -120,6 +123,13 @@ class ProcessingRepository(Protocol):
         processing_run_id: UUID,
     ) -> Sequence[Chunk]:
         """Read chunks for the claimed indexing run, including its pending replacement."""
+
+    def get_reread_allowance(
+        self,
+        context: WorkspaceContext,
+        processing_run_id: UUID,
+    ) -> RereadAllowance | None:
+        """Return the confirmed limits of a PDF read again, or None for any other run."""
 
     def add_lexical_output(
         self,

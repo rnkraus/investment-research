@@ -2,8 +2,10 @@
 
 from dataclasses import replace
 from datetime import timedelta
-from uuid import uuid4
+from math import log
+from uuid import UUID, uuid4
 
+import pytest
 from sqlalchemy import Engine, event, select, text
 
 from investment_research.infrastructure.database.session import (
@@ -169,6 +171,101 @@ def test_pdf_neighbors_respect_physical_page_and_document_scope(
     assert excluded == ()
 
 
+def test_nearby_pdf_chunks_stay_in_the_page_window_and_eligible_scope(
+    integration_database_engine: Engine,
+) -> None:
+    def searchable(source: ResearchSource) -> ResearchSource:
+        """Spread five chunks over the pages 1, 2, 3, 3 and 4."""
+        blocks = tuple(
+            source.blocks[0].model_copy(
+                update={"id": uuid4(), "ordinal": ordinal, "page_number": page}
+            )
+            for ordinal, page in enumerate((1, 2, 3, 3, 4))
+        )
+        return replace(
+            source,
+            processing_run=source.processing_run.model_copy(
+                update={
+                    "state": ProcessingState.SEARCHABLE,
+                    "embedding_config_version": M1_PROCESSING_PROFILE.embedding_config_version,
+                    "dense_index_config_version": M1_PROCESSING_PROFILE.dense_index_config_version,
+                }
+            ),
+            blocks=blocks,
+            chunks=tuple(
+                source.chunks[0].model_copy(
+                    update={
+                        "id": uuid4(),
+                        "ordinal": block.ordinal,
+                        "structure_block_id": block.id,
+                    }
+                )
+                for block in blocks
+            ),
+        )
+
+    source = searchable(make_research_source(label="Earlier PDF chunks"))
+    foreign = searchable(make_research_source(label="Foreign earlier PDF chunks"))
+    persist_research_source(integration_database_engine, source)
+    persist_research_source(integration_database_engine, foreign)
+    query = make_query(source, "What were net other items?")
+    index = DenseQualificationRequest(
+        provider_hits=(),
+        filters=query.filters,
+        lexical_config_version=query.lexical_config_version,
+        embedding_config_version=source.processing_run.embedding_config_version,
+        dense_index_config_version=source.processing_run.dense_index_config_version,
+    )
+    ids = [chunk.id for chunk in source.chunks]
+    anchors = (ids[0], ids[3], ids[4], foreign.chunks[4].id)
+    outside_scope = RetrievalFilters(document_ids=(uuid4(),))
+    session_factory = create_session_factory(integration_database_engine)
+    with session_factory() as session:
+        reader = PostgresLexicalSearch(session)
+        found = reader.earlier_pdf_chunks(source.context, query, index, anchors)
+        assert reader.earlier_pdf_chunks(source.context, query, index, ()) == ()
+        assert (
+            reader.earlier_pdf_chunks(
+                source.context,
+                query.model_copy(update={"filters": outside_scope}),
+                index.model_copy(update={"filters": outside_scope}),
+                anchors,
+            )
+            == ()
+        )
+        assert reader.earlier_pdf_chunks(foreign.context, query, index, ids) == ()
+        following = reader.later_pdf_chunks(source.context, query, index, anchors)
+        assert reader.later_pdf_chunks(source.context, query, index, ()) == ()
+        assert reader.later_pdf_chunks(foreign.context, query, index, ids) == ()
+
+    # Page 4 is more than two pages after page 1, and nothing follows the last chunk.
+    assert {(item.anchor_id, item.distance, item.hit.chunk_id) for item in following} == {
+        (ids[0], 1, ids[1]),
+        (ids[0], 2, ids[2]),
+        (ids[0], 3, ids[3]),
+        (ids[3], 1, ids[4]),
+    }
+    assert {(item.anchor_id, item.distance, item.hit.chunk_id) for item in found} == {
+        (ids[3], 1, ids[2]),
+        (ids[3], 2, ids[1]),
+        (ids[3], 3, ids[0]),
+        # Page 1 is more than two pages before page 4.
+        (ids[4], 1, ids[3]),
+        (ids[4], 2, ids[2]),
+        (ids[4], 3, ids[1]),
+    }
+    assert {item.hit.page_number for item in found} == {1, 2, 3}
+
+    with transactional_session(session_factory) as session:
+        document = session.get(DocumentRow, source.document.id)
+        assert document is not None
+        document.lifecycle_state = DocumentLifecycleState.PURGE_PENDING
+    with session_factory() as session:
+        reader = PostgresLexicalSearch(session)
+        assert reader.earlier_pdf_chunks(source.context, query, index, anchors) == ()
+        assert reader.later_pdf_chunks(source.context, query, index, anchors) == ()
+
+
 def test_quarter_followup_reads_only_eligible_report_titles_and_passages(
     integration_database_engine: Engine,
 ) -> None:
@@ -293,6 +390,35 @@ def test_research_lexical_strategies_respect_scope_and_weight_rare_terms(
     assert hits[0].raw_score > 2 * hits[1].raw_score
     assert {hit.chunk_id for hit in plain_hits} == {chunk.id for chunk in rare.chunks}
     assert websearch_hits == ()
+
+
+def test_added_words_count_half_and_never_reach_the_text(
+    integration_database_engine: Engine,
+) -> None:
+    source = with_chunk_texts(
+        make_research_source(label="Weighted OR context"),
+        ("Zentral orders 910 820", "Margins improved."),
+    )
+    # The first chunk has one word in its text and one in the added words.
+    first = source.chunks[0].model_copy(update={"search_context": "Quillfeather zentral"})
+    with_context = replace(source, chunks=(first, *source.chunks[1:]))
+    persist_research_source(integration_database_engine, with_context)
+    scope = RetrievalFilters(document_ids=(source.document.id,))
+
+    def scores(question: str) -> dict[UUID, float]:
+        query = make_query(source, question, filters=scope)
+        with create_session_factory(integration_database_engine)() as session:
+            hits = PostgresLexicalSearch(session, strategy="weighted_or").search(
+                source.context, query
+            )
+        assert all("Quillfeather" not in hit.text for hit in hits)
+        return {hit.chunk_id: hit.raw_score for hit in hits}
+
+    # One of two chunks holds "zentral", none holds "quillfeather" in its text.
+    rare, absent = log(1 + 1.5 / 1.5), log(1 + 2.5 / 0.5)
+    assert scores("zentral") == {first.id: pytest.approx(rare)}
+    assert scores("quillfeather") == {first.id: pytest.approx(absent / 2)}
+    assert scores("quillfeather zentral") == {first.id: pytest.approx(rare + absent / 2)}
 
 
 def test_or_strategies_preserve_explicit_phrase_and_exclusion(

@@ -11,6 +11,7 @@ This module owns exact source spans, statement-to-source relationships, and immu
 | `domain.py`      | Defines exact spans, relationships, validation rules, hashes, and invariants.      |
 | `ports.py`       | Defines canonical source, citation-read, statement-support, and persistence ports. |
 | `support_context.py` | Builds bounded, source-separated original attribution context for M1.5 support checks. |
+| `page_view.py` | Authorizes, queues and renders disposable marked PDF pages. Off by default, never evidence. Also shows the stored image behind a citation read from an image. |
 | `persistence.py` | Maps three PostgreSQL tables and implements workspace-scoped repository behavior.  |
 
 ## Evidence chain
@@ -45,6 +46,11 @@ without depending on a chunk. A `PDF_PAGE` span requires a physical page number 
 source offsets. A `TEXT_PASSAGE` span has no page number and carries the absolute start and end
 characters in the plain-text original. Domain validation and PostgreSQL constraints reject mixed
 shapes such as a text passage with an invented page number.
+
+A `PDF_IMAGE_REGION` span has the shape of a `PDF_PAGE` span, but its text is a machine reading of
+an image. It is eligible only if the run recorded the switch, the reading and its page image exist
+and the searched text layer of the same document is active. It is proposed and off by default, see
+[ADR-0029](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence).
 
 ```mermaid
 flowchart LR
@@ -172,6 +178,26 @@ accepted decision to canonical statements, exact spans, supporting relationships
 validation records in one unit of work. Insufficient and rejected outcomes persist their terminal
 answer and validation findings without creating usable statements or citations.
 
+## Tables that continue from an earlier page
+
+With the option `table_headings`, on by default, the canonical source reader looks for the column labels
+of a PDF row in the original blocks of the same processing run. It stores their position as a
+`PdfTablePair`. The support context passes a pair on only if the same statement cites the row and
+the complete labels. It then names the block with the labels and adds the text lines between
+them and the row, also those inside the quote, up to 1,500 characters. It also adds the names of
+the columns and the values assigned to them. Without
+a completely cited row with assigned values, the quote gets no mark. The pair is a mark for the
+check and never evidence.
+
+If the blocks have printed positions (`value_edges`), the columns on both pages must stand below
+each other. Otherwise there is no pair. There is also none if words above the row (`word_spans`) name
+other columns. The positions then assign every value, also in rows with an
+empty cell, and the mark carries `checked_columns`. Only such a mark can name the unit at the head of
+the table, and only if the statement cites it.
+The reader also returns the place of each PDF passage in its document. With it the support context
+marks cited column labels that stand below a cited row. See step 3 of
+[ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md).
+
 ## Citation resolution
 
 ```mermaid
@@ -198,8 +224,8 @@ an unknown identifier from inaccessible or stale evidence.
 and optional publication timestamp from that same immutable document version. Metadata is returned
 only after the existing authorization and eligibility checks pass; no catalog lookup is needed.
 An unknown publication date remains unknown rather than falling back to capture time. The
-HTTP layer maps its immutable source locator to the discriminated `PDF_PAGE` or `TEXT_PASSAGE`
-result and constructs `/sources/{evidence_span_id}` because URLs are a transport concern rather
+HTTP layer maps its immutable source locator to the discriminated `PDF_PAGE`, `PDF_IMAGE_REGION` or
+`TEXT_PASSAGE` result and constructs `/sources/{evidence_span_id}` because URLs are a transport concern rather
 than an Evidence domain value. It never exposes a storage URL or places exact source text in the
 viewer URL.
 

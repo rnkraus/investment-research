@@ -11,12 +11,16 @@ This module owns reproducible retrieval records and ranked candidates from eligi
 | `contracts.py`   | Defines immutable lexical and provider-neutral retrieval boundary values.      |
 | `domain.py`      | Defines retrieval runs, filter snapshots, candidates, origins, and invariants. |
 | `indexing.py`    | Orchestrates bounded embedding, deterministic writes, and vector readiness.    |
+| `vector_cleanup.py` | Removes the vectors of replaced runs and failed replacements on each repair tick. |
 | `ports.py`       | Defines lexical, embedding, dense, reranking, and repository contracts.        |
 | `persistence.py` | Maps retrieval records and implements workspace-scoped repository behavior.    |
 | `selection.py`   | Applies deterministic lexical-first M1 context selection and deduplication.    |
 | `fusion_contracts.py` | Defines versioned RRF contributions, fusion ranks, and context limits. |
 | `fusion.py` | Calculates opt-in M1.5 RRF and bounded context without provider or database calls. |
 | `reranking_contracts.py` | Freezes BGE input bounds, RRF-plus-rerank policy, correlation, and context invariants. |
+| `image_text.py` | Finds pages by the text in their images for the archive search. Never for answers. Off by default. |
+| `image_evidence.py` | Ranks table rows read from images and adds at most two to a selection. Off by default. |
+| `table_headings.py` | Adds the chunk with the column labels or the continued rows of a selected PDF table. |
 | `reranking.py` | Prepares deduplicated RRF inputs and applies a complete reranking response without external calls. |
 
 ## Ownership and relationships
@@ -38,6 +42,10 @@ Keyword mode applies the configured lexical profile and canonical workspace, act
 company, and publication filters. PostgreSQL ranks keywords and quoted phrases. The
 endpoint returns up to 20 passage previews with original identifiers and PDF pages.
 Keyword mode creates no records and makes no provider calls.
+
+With `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT`, keyword and hybrid searches also return `image_pages`.
+These pages were found by text that software read from images. They form their own list, and the
+UI labels them "Found in image". The field is absent if there are none.
 
 The response also provides separate `companies` and `documents` groups, each capped at 20.
 Company matches require the entire stored display ticker and are scoped to the selected
@@ -74,6 +82,13 @@ The application retains the user's raw question on `ResearchRequest` and `Retrie
 `normalize_lexical_query` derives a deterministic search-only form. It applies Unicode NFKC
 normalization, collapses whitespace, and case-folds text. The normalized value, effective filters,
 lexical configuration version, and bounded candidate limit form `LexicalSearchQuery`.
+
+The internal A.14 research experiment adds a transient, non-serialized
+`report_question` for ticker case and explicit report references. Only
+`ApiCompositionOptions(report_scope=True)` with page-context RRF enables it.
+Archive discovery and planner-generated subqueries keep their ordinary ranking.
+The [experiment contract](../../../../../eval/pdf-shared-ranking.md#a14-report-selection-in-research)
+describes scope limits, merging and the selector version.
 
 ```mermaid
 flowchart LR

@@ -77,11 +77,13 @@ from investment_research.modules.search.contracts import (
     RerankRequest,
     RerankResponse,
     RerankResult,
+    SelectedRetrievalCandidate,
 )
 from investment_research.modules.search.domain import (
     RetrievalFilters,
     RetrievalMode,
     RetrievalOrigin,
+    SearchRelationshipError,
 )
 from investment_research.modules.search.fusion_contracts import (
     COMPANY_PAGE_RRF_SELECTOR_VERSION,
@@ -92,6 +94,7 @@ from investment_research.modules.search.fusion_contracts import (
 from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION, PdfNeighbor
 from investment_research.modules.search.persistence import SqlAlchemyRetrievalRepository
 from investment_research.modules.search.ports import (
+    CitedImageCheck,
     DenseCandidateQualifier,
     DenseRetriever,
     EmbeddingProvider,
@@ -109,6 +112,7 @@ from investment_research.modules.search.reranking_contracts import (
     BGE_RERANK_MODEL,
     RrfRerankingProfile,
 )
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import (
     TEXT_NEIGHBOR_SELECTOR_VERSION,
     TextNeighbor,
@@ -153,6 +157,9 @@ class RecordingUnitOfWork:
         self.retrieval = cast(RetrievalRepository, self.retrieval_mock)
         self.lexical_search_mock.search.return_value = lexical_hits
         self.lexical_search_mock.pdf_neighbors.return_value = ()
+        self.lexical_search_mock.earlier_pdf_chunks.return_value = ()
+        self.lexical_search_mock.later_pdf_chunks.return_value = ()
+        self.lexical_search_mock.image_evidence.return_value = ()
         self.dense_qualifier_mock.qualify.return_value = dense_hits
         self.events = events if events is not None else []
         self.enter_count = 0
@@ -204,8 +211,10 @@ def test_decomposition_fuses_keyword_hits_under_the_same_scope_and_limit() -> No
         candidate_limit=1,
     )
 
+    query = query.model_copy(update={"report_question": "How did sales and profitability develop?"})
     assert search_lexical_queries(reader, make_context(), query, ("sales", "margin")) == (repeated,)
     searches = [call.args[1] for call in reader.search.call_args_list]
+    assert [item.report_question for item in searches] == [query.report_question, None, None]
     assert [item.normalized_query for item in searches] == [
         query.normalized_query,
         "sales",
@@ -351,6 +360,12 @@ def make_service(
     sleeper: Mock | None = None,
     provider_operation_executor: Mock | None = None,
     selection_profile: M1SelectionProfile | RrfSelectionProfile | RrfRerankingProfile | None = None,
+    report_scope: bool = False,
+    company_search: int = 0,
+    companies: tuple[UUID, ...] = (),
+    passage_labels: bool = False,
+    table_headings: bool = False,
+    cited_images: CitedImageCheck | None = None,
     lexical_limit: int = 10,
     dense_limit: int = 10,
     reranking: AccountedRerankingService | None = None,
@@ -399,6 +414,12 @@ def make_service(
         ),
         clock=clock_values.__next__,
         identifier_factory=identifier_values.__next__,
+        report_scope=report_scope,
+        company_search=company_search,
+        passage_labels=passage_labels,
+        company_search_reader=Mock(companies_to_search=Mock(return_value=companies)),
+        table_headings=table_headings,
+        cited_images=cited_images,
         expand_text_neighbors=expand_text_neighbors,
         expand_page_context=expand_page_context,
         company_priority=company_priority,
@@ -2047,14 +2068,18 @@ def test_luna_preparation_rejects_a_non_rrf_profile_without_assert() -> None:
             Mock(),
             Mock(),
             M1SelectionProfile(),
-            False,
+            None,
             None,
         )
     uow.lexical_search_mock.search.assert_not_called()
 
 
 @pytest.mark.parametrize("valid", [True, False])
-def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) -> None:
+@pytest.mark.parametrize("minimum", [None, 0, 2, 3])
+@pytest.mark.parametrize("report_scope", [False, True])
+def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(
+    valid: bool, minimum: int | None, report_scope: bool
+) -> None:
     lexical = tuple(
         make_lexical_hit().model_copy(update={"chunk_id": UUID(int=500 + i)}) for i in range(20)
     )
@@ -2070,8 +2095,8 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) 
     usage = ProviderUsage(input_units=100, output_units=10)
     grade = Mock(
         side_effect=[
-            PointwiseGrades((0, 3) + (0,) * 18, usage),
-            PointwiseGrades((0,) * 19 + ((3,) if valid else (4,)), usage),
+            PointwiseGrades((0, 1) + (0,) * 18, usage),
+            PointwiseGrades((0,) * 19 + ((2,) if valid else (4,)), usage),
         ]
     )
     executor = make_provider_operation_executor()
@@ -2087,24 +2112,288 @@ def test_pointwise_promotes_beyond_top_twenty_or_restores_baseline(valid: bool) 
         selection_profile=RrfSelectionProfile(context_chunk_limit=2),
         expand_page_context=True,
         luna_reranker=reranker,
+        report_scope=report_scope,
         identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=1500 + i) for i in range(40))),
     )
     result = service.retrieve(
         make_context(),
         ResearchRetrievalInput(
-            question="What is the result?", rerank_with_luna=True, luna_strategy="pointwise"
+            question="What is the result?",
+            rerank_with_luna=True,
+            luna_strategy="pointwise",
+            pointwise_min_score=minimum,
         ),
     )
     assert grade.call_count == 2
     assert executor.execute.call_count == 2
+    expected = [last.chunk_id, dense_hits[0].chunk_id]
+    if minimum == 2:
+        expected = [last.chunk_id]
+    elif minimum == 3:
+        expected = []
     assert [s.chunk_id for s in result.sources] == (
-        [dense_hits[0].chunk_id, last.chunk_id]
-        if valid
-        else [lexical[0].chunk_id, dense_hits[0].chunk_id]
+        expected if valid else [lexical[0].chunk_id, dense_hits[0].chunk_id]
     )
+    cutoff = 1 if minimum is None else minimum
+    version = (
+        f"m1-5-rrf-page-luna-pointwise-min{cutoff}-v2"
+        if cutoff
+        else "m1-5-rrf-page-luna-pointwise-v1"
+    )
+    expected_version = version if valid else PAGE_SELECTOR_VERSION
+    if report_scope:
+        expected_version += ":pdf-report-v1"
+    assert result.retrieval_run.selector_config_version == expected_version
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("rerank", [False, True])
+def test_table_headings_complete_the_final_selection(enabled: bool, rerank: bool) -> None:
+    first = make_lexical_hit()
+    row = first.model_copy(
+        update={"chunk_id": UUID(int=850), "page_number": 9, "text": "Net other items (12) 35"}
+    )
+    heading = first.model_copy(
+        update={
+            "chunk_id": UUID(int=851),
+            "structure_block_id": UUID(int=852),
+            "page_number": 8,
+            "text": "Three Months Ended June 30,\n2031 2030\nGross sales 910 820",
+        }
+    )
+    uow = RecordingUnitOfWork(lexical_hits=(first, row))
+    uow.lexical_search_mock.earlier_pdf_chunks.return_value = (
+        NearbyPdfChunk(row.chunk_id, 1, heading),
+    )
+    embedding, dense = make_provider_mocks()
+    provider = Mock(
+        return_value=ListwiseRanking((2, 1), ProviderUsage(input_units=10, output_units=3))
+    )
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        table_headings=enabled,
+        luna_reranker=AccountedLunaReranker(
+            provider,
+            make_provider_operation_executor(),
+            "gpt-6-luna",
+            ProviderCostPolicy(100_000, 500_000),
+        ),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(question="What were net other items?", rerank_with_luna=rerank),
+    )
+
+    version = LUNA_RERANK_SELECTOR_VERSION if rerank else PAGE_SELECTOR_VERSION
+    found = [item.chunk_id for item in result.sources]
+    read = uow.lexical_search_mock.earlier_pdf_chunks
+    if not enabled:
+        read.assert_not_called()
+        assert result.retrieval_run.selector_config_version == version
+        assert found == (
+            [row.chunk_id, first.chunk_id] if rerank else [first.chunk_id, row.chunk_id]
+        )
+        return
+    assert result.retrieval_run.selector_config_version == f"{version}:pdf-table-heading-v4"
+    # Only the chunk with a table row is looked up, after the reranking.
+    read.assert_called_once()
+    assert read.call_args.args[3] == (row.chunk_id,)
+    # The heading displaces the lower-ranked passage, never a better one.
+    assert found == ([heading.chunk_id, row.chunk_id] if rerank else [first.chunk_id, row.chunk_id])
+    if rerank:
+        assert provider.call_args.args[1:] == (2, 2)
+        added = next(item for item in result.candidates if item.chunk_id == heading.chunk_id)
+        assert added.origin is RetrievalOrigin.STRUCTURED
+        assert added.fused_rank is None
+
+
+def test_a_selected_heading_gets_the_later_row_that_the_question_names() -> None:
+    first = make_lexical_hit()
+    heading = first.model_copy(
+        update={"page_number": 8, "text": "June 30,\n2031 2030\nGross sales 910 820"}
+    )
+    row = first.model_copy(
+        update={
+            "chunk_id": UUID(int=850),
+            "structure_block_id": UUID(int=852),
+            "page_number": 9,
+            "text": "Net other items (12) 35",
+        }
+    )
+    uow = RecordingUnitOfWork(lexical_hits=(heading,))
+    uow.lexical_search_mock.later_pdf_chunks.return_value = (
+        NearbyPdfChunk(heading.chunk_id, 1, row),
+    )
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        table_headings=True,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What were net other items?")
+    )
+
+    assert [item.chunk_id for item in result.sources] == [heading.chunk_id, row.chunk_id]
+    assert uow.lexical_search_mock.later_pdf_chunks.call_args.args[3] == (heading.chunk_id,)
+
+
+def make_image_hit(number: int, document_id: UUID = DOCUMENT_ID) -> LexicalSearchHit:
+    """Build one table row that was read from an image."""
+
+    return make_lexical_hit().model_copy(
+        update={
+            "chunk_id": UUID(int=number),
+            "document_id": document_id,
+            "structure_block_id": UUID(int=number + 1_000),
+            "source_locator_kind": SourceLocatorKind.PDF_IMAGE_REGION,
+            "page_number": 14,
+            "text": "Services margin | March 2026: 75.4%",
+        }
+    )
+
+
+def make_image_check(*missing: LexicalSearchHit) -> CitedImageCheck:
+    """Report every page image as unchanged except those of the given rows."""
+
+    blocks = {hit.structure_block_id for hit in missing}
+    check = create_autospec(CitedImageCheck, instance=True)
+    check.is_intact.side_effect = lambda _, block_id: block_id not in blocks
+    return cast(CitedImageCheck, check)
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_rows_from_images_come_last_and_are_recorded(enabled: bool) -> None:
+    first = make_lexical_hit()
+    second = first.model_copy(update={"chunk_id": UUID(int=850), "text": "Orders grew."})
+    row = make_image_hit(860)
+    uow = RecordingUnitOfWork(lexical_hits=(first, second))
+    uow.lexical_search_mock.image_evidence.return_value = (row,)
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=2),
+        expand_page_context=True,
+        cited_images=make_image_check() if enabled else None,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(4))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What was the services margin?")
+    )
+
+    found = [item.chunk_id for item in result.sources]
+    if not enabled:
+        uow.lexical_search_mock.image_evidence.assert_not_called()
+        assert found == [first.chunk_id, second.chunk_id]
+        assert result.retrieval_run.selector_config_version == PAGE_SELECTOR_VERSION
+        return
+    assert found == [first.chunk_id, row.chunk_id]
     assert result.retrieval_run.selector_config_version == (
-        "m1-5-rrf-page-luna-pointwise-v1" if valid else PAGE_SELECTOR_VERSION
+        f"{PAGE_SELECTOR_VERSION}:pdf-image-evidence-v1"
     )
+    added = next(item for item in result.candidates if item.chunk_id == row.chunk_id)
+    assert added.origin is RetrievalOrigin.STRUCTURED
+    assert added.fused_rank is None and added.selection_rank == 2
+
+
+@pytest.mark.parametrize("scope", ["one_company", "two_companies", "unreviewed", "filter"])
+def test_rows_from_images_stay_with_the_company_of_the_question(scope: str) -> None:
+    first = make_lexical_hit()
+    own, foreign = make_image_hit(860, UUID(int=870)), make_image_hit(861, UUID(int=871))
+    uow = RecordingUnitOfWork(lexical_hits=(first,))
+    uow.lexical_search_mock.search_pages.return_value = ()
+    uow.lexical_search_mock.image_evidence.return_value = (foreign, own)
+    embedding, dense = make_provider_mocks()
+    company_priority = create_autospec(CompanyPriorityReader, instance=True)
+    company_priority.resolve.return_value = {
+        "one_company": CompanyPriorityMatch(
+            frozenset({own.document_id}), "preferred_documents_found", 1
+        ),
+        # The company is known, but no document with a hit is reviewed for it.
+        "unreviewed": CompanyPriorityMatch(frozenset(), "no_reviewed_candidate_documents", 1),
+    }.get(scope, CompanyPriorityMatch(frozenset(), "ambiguous_company_mention", 2))
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=8),
+        expand_page_context=True,
+        cited_images=make_image_check(),
+        company_priority=company_priority,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(5))),
+    )
+
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What was the margin of Northstar?",
+            company_id=UUID(int=805) if scope == "filter" else None,
+        ),
+    )
+
+    found = [
+        item.document_id
+        for item in result.sources
+        if item.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
+    ]
+    expected = {"one_company": [own.document_id], "unreviewed": []}
+    assert found == expected.get(scope, [foreign.document_id, own.document_id])
+
+
+def test_a_row_without_its_page_image_never_reaches_the_answer() -> None:
+    rows = tuple(make_image_hit(number) for number in range(860, 864))
+    uow = RecordingUnitOfWork(lexical_hits=(make_lexical_hit(),))
+    uow.lexical_search_mock.search_pages.return_value = ()
+    uow.lexical_search_mock.image_evidence.return_value = rows
+    embedding, dense = make_provider_mocks()
+    check = make_image_check(rows[0])
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(context_chunk_limit=8),
+        expand_page_context=True,
+        cited_images=check,
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=900 + index) for index in range(5))),
+    )
+
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What was the services margin?")
+    )
+
+    assert [item.chunk_id for item in result.sources][1:] == [rows[1].chunk_id, rows[2].chunk_id]
+    # Every check reads one image, so it stops as soon as the limit is reached.
+    assert cast(Mock, check).is_intact.call_count == 3
+
+
+def test_table_headings_need_page_selection() -> None:
+    uow = RecordingUnitOfWork()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        table_headings=True,
+        cited_images=make_image_check(),
+    )
+
+    assert not service._context_selector.table_headings
+    assert service._context_selector.cited_images is None
 
 
 def test_follow_up_propagates_one_effective_query_through_both_lanes_and_reranker() -> None:
@@ -2171,3 +2460,179 @@ def test_incognito_dual_lane_redacts_before_and_after_provider_calls() -> None:
     stored = uow.research_mock.add_request.call_args.args[1]
     run = uow.retrieval_mock.add_result.call_args.args[1]
     assert stored.question == run.query_text == run.normalized_query == "[incognito]"
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_report_scope_is_internal_versioned_and_keeps_original_case(enabled: bool) -> None:
+    uow = RecordingUnitOfWork(lexical_hits=())
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        report_scope=enabled,
+    )
+    question = "What did CDRI discuss in its Q2 2025 earnings call?"
+    result = service.retrieve(make_context(), ResearchRetrievalInput(question=question))
+    query = uow.lexical_search_mock.search.call_args.args[1]
+    assert query.report_question == (question if enabled else None)
+    assert "report_question" not in query.model_dump()
+    assert result.retrieval_run.selector_config_version == (
+        PAGE_SELECTOR_VERSION + (":pdf-report-v1" if enabled else "")
+    )
+
+
+def company_search_setup(
+    archive_size: int = 1,
+) -> tuple[RecordingUnitOfWork, UUID, LexicalSearchHit, QualifiedDenseHit]:
+    """Answer the archive and the company scope with different canonical passages."""
+
+    company = UUID(int=4_000)
+    archive = tuple(
+        make_lexical_hit().model_copy(update={"chunk_id": UUID(int=4_100 + index)})
+        for index in range(archive_size)
+    )
+    lexical = make_lexical_hit().model_copy(update={"chunk_id": UUID(int=4_500)})
+    dense = make_qualified_dense_hit(
+        chunk_id=UUID(int=4_600), page_number=3, text="company evidence", raw_score=0.4
+    )
+    uow = RecordingUnitOfWork()
+    uow.lexical_search_mock.search.side_effect = lambda _context, query: (
+        (lexical,) if query.filters.company_id == company else archive
+    )
+    uow.dense_qualifier_mock.qualify.side_effect = lambda _context, request: (
+        (dense,) if request.filters.company_id == company else ()
+    )
+    uow.lexical_search_mock.eligible_versions.return_value = (VERSION_ID,)
+    return uow, company, lexical, dense
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+def test_company_search_adds_hits_from_both_lanes(enabled: bool) -> None:
+    uow, company, lexical, qualified = company_search_setup()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        lexical_limit=20,
+        dense_limit=20,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_search=30 if enabled else 0,
+        companies=(company,),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=4_700 + i) for i in range(5))),
+    )
+    result = service.retrieve(
+        make_context(), ResearchRetrievalInput(question="What did Halden say?")
+    )
+    found = {candidate.chunk_id for candidate in result.candidates}
+    run = result.retrieval_run
+    embedding.embed.assert_called_once()
+    # The company is a search scope of this run, not a filter the user chose.
+    assert run.filters.company_id is None
+    assert UUID(int=4_100) in found
+    if not enabled:
+        assert found == {UUID(int=4_100)}
+        assert dense.retrieve.call_count == 1
+        assert (run.lexical_candidate_limit, run.dense_candidate_limit) == (20, 20)
+        assert run.selector_config_version == PAGE_SELECTOR_VERSION
+        return
+    assert {lexical.chunk_id, qualified.chunk_id} <= found
+    scoped = dense.retrieve.call_args_list[1].args[1]
+    assert scoped.document_version_ids == (VERSION_ID,)
+    assert scoped.candidate_limit == 30
+    assert (run.lexical_candidate_limit, run.dense_candidate_limit) == (50, 50)
+    assert run.selector_config_version == PAGE_SELECTOR_VERSION + ":company-search-v1"
+    # The repository rebuilds the fusion ranks and accepts the longer lanes for this run only.
+    repository = SqlAlchemyRetrievalRepository(Mock())
+    repository.add_result(make_context(), run, result.candidates)
+    with pytest.raises(SearchRelationshipError, match="bounded dual-lane"):
+        repository.add_result(
+            make_context(),
+            run.model_copy(update={"selector_config_version": PAGE_SELECTOR_VERSION}),
+            result.candidates,
+        )
+
+
+@pytest.mark.parametrize("reason", ["no company", "no documents", "own filter"])
+def test_company_search_leaves_other_questions_unchanged(reason: str) -> None:
+    uow, company, _, _ = company_search_setup()
+    if reason == "no documents":
+        uow.lexical_search_mock.eligible_versions.return_value = ()
+    embedding, dense = make_provider_mocks()
+    service = make_service(
+        uow,
+        embedding_provider=embedding,
+        dense_retriever=dense,
+        selection_profile=RrfSelectionProfile(),
+        expand_page_context=True,
+        company_search=40,
+        companies=() if reason == "no company" else (company,),
+        identifiers=(REQUEST_ID, RUN_ID, *(UUID(int=4_700 + i) for i in range(5))),
+    )
+    result = service.retrieve(
+        make_context(),
+        ResearchRetrievalInput(
+            question="What did Halden say?",
+            company_id=UUID(int=4_001) if reason == "own filter" else None,
+        ),
+    )
+    assert dense.retrieve.call_count == 1
+    assert result.retrieval_run.lexical_candidate_limit == 10
+    assert "company-search" not in result.retrieval_run.selector_config_version
+
+
+def test_company_search_rejects_an_unbounded_limit() -> None:
+    embedding, dense = make_provider_mocks()
+    with pytest.raises(ValueError, match="at most 40"):
+        make_service(
+            RecordingUnitOfWork(),
+            embedding_provider=embedding,
+            dense_retriever=dense,
+            company_search=41,
+        )
+
+
+@pytest.mark.parametrize("company_search", [False, True])
+def test_pointwise_cuts_the_lowest_ranks_only_after_a_company_search(company_search: bool) -> None:
+    pool = tuple(
+        SelectedRetrievalCandidate(
+            **make_lexical_hit().model_copy(update={"chunk_id": UUID(int=5_000 + i)}).model_dump(),
+            origin=RetrievalOrigin.LEXICAL,
+            rank=i + 1,
+            selection_rank=1,
+        )
+        for i in range(130)
+    )
+    grade = Mock(
+        side_effect=lambda _payload, count: PointwiseGrades(
+            (0,) * (count - 1) + (3,), ProviderUsage(input_units=10, output_units=1)
+        )
+    )
+    reranker = AccountedLunaReranker(
+        Mock(),
+        make_provider_operation_executor(),
+        "gpt-6-luna",
+        ProviderCostPolicy(100000, 500000),
+        grade,
+    )
+    selected = reranker.pointwise(
+        make_context(),
+        REQUEST_ID,
+        "What did Halden say?",
+        pool,
+        chunk_limit=8,
+        character_limit=24_000,
+        minimum_score=1,
+        company_search=company_search,
+    )
+    if not company_search:
+        assert selected is None
+        grade.assert_not_called()
+        return
+    assert selected is not None
+    assert grade.call_count == 6
+    assert [item.rank for item in selected] == [20, 40, 60, 80, 100, 120]

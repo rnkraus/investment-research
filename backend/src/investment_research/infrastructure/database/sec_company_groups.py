@@ -106,7 +106,10 @@ def confirm_group(
         )
         created = session.scalar(
             insert(CompanyRow)
-            .values(**company.model_dump(), normalized_name=company.normalized_name)
+            .values(
+                **company.model_dump(exclude={"also_known_as"}),
+                normalized_name=company.normalized_name,
+            )
             .on_conflict_do_nothing(
                 index_elements=[CompanyRow.workspace_id, CompanyRow.normalized_name]
             )

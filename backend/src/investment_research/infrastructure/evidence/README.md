@@ -9,6 +9,7 @@ persist, authorize, or publish generated answer content.
 | File               | Responsibility                                                             |
 | ------------------ | -------------------------------------------------------------------------- |
 | `__init__.py`      | Identifies the evidence-adapter package without exporting implementations. |
+| `cited_images.py` | Checks and reads the stored page image behind text that was read from an image. |
 | `deterministic.py` | Implements the explicit synthetic M0.0 statement-to-evidence support rule. |
 | `openai.py`        | Implements bounded individual and batched OpenAI statement checks.       |
 | `postgresql.py`    | Reloads scoped candidate sources and already-persisted citation sources.   |
@@ -111,7 +112,7 @@ and releases content only when the complete aggregate passes.
 The M1.5 source-ID API uses `evaluate_contextual_batch` for all eligible statements in one
 request, with their own exact quotes and document context. It requires one judgment and
 bounded reason per submitted ordinal. Missing, repeated, or unexpected ordinals invalidate
-the batch. The same-document context can identify the company, report, or date. The v10 checker also receives
+the batch. The same-document context can identify the company, report, or date. The v13 checker also receives
 the canonical archive title for the cited version when available. It can identify a
 named document, including the company label, reporting period and document type.
 It cannot establish authorship, publication date or factual claims. Conflicts and
@@ -119,6 +120,38 @@ ambiguous attribution still require rejection. A speaker name is only required
 for claims about a specific speaker, and ambiguous pronouns still need evidence. Each other
 factual detail requires exact quoted support. Standalone M1.5 evaluation retains individual
 `attribution` and `document_attribution` options.
+
+The v14 batch validation profile includes physical PDF page numbers with the quotes.
+The checker must reject unclear column alignment, conflicting reporting bases and ambiguous
+chart labels. For a single `from $X million ... to $Y million` pair with matching scales,
+`claim_arithmetic` provides the signed decimal result of Y minus X. Supported scales are
+thousand, million, billion and trillion. This hint comes from the claim. The checker must
+separately establish both values, periods, metric and units from the cited passages.
+
+With the option `table_headings`, on by default, a quote can carry `continued_table`. It names the cited
+block with the column labels on an earlier page and lists the text lines between them and the row, also
+if the quote contains them. `columns` names
+the columns from left to right, and `unclear_rows` lists rows with more or fewer values than columns.
+Only then does the checker get rules that allow labels from another page. It must reject the claim if
+the columns do not fit, the value stands in an unclear row or another table starts in between.
+`assigned_values` pairs the values of quoted rows that share a number with
+the statement with their columns, so the checker need not count. It is no evidence.
+
+With `checked_columns`, the printed positions on both pages agree. The checker then gets other rules:
+it takes the column from `assigned_values`, looks for another table only in these lines
+and may use `unit`, the
+cited unit at the head of the same table. Without it, the labels supply no unit. A quote with rows
+can also carry `labels_below`, the positions of cited column labels that stand after these rows in the
+document. They never apply to the rows. The validation and accounting versions get the suffix
+`-table-pairs-v8` while the option is on.
+
+If a claim cites several quotes of one original block with at most 300 characters between them, the
+later quote carries `preceding_quote` with the original text in between. Only then does the checker
+get rules for it. The text shows who is speaking and what a reference points to. It is no evidence.
+
+The checker rejects a written-out metric with several meanings, such as ARR, unless the evidence
+states that meaning. The bare abbreviation passes.
+
 For recognized observation-date questions, the API also supplies the original bounded question.
 Document-support prompt v2 rejects a merely related historical value as an answer to another
 observation date. The question is untrusted data and supplies no evidence. Other explicitly

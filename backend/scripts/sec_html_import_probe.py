@@ -54,7 +54,7 @@ from investment_research.modules.sec.confirmation import ConfirmSecImportService
 from investment_research.modules.sec.contracts import SecDocumentSelection, SecResolvedDocument
 from investment_research.modules.sec.downloads import SecTransferBudget
 from investment_research.modules.sec.execution import ExecuteSecFilingService
-from investment_research.modules.sec.html_extraction import ExtractRequest
+from investment_research.modules.sec.html_extraction import PARSER, READABLE_PARSERS, ExtractRequest
 from investment_research.modules.sec.html_transfer import MAX_HTML
 from investment_research.modules.sec.import_contracts import SecImportRequest
 from investment_research.modules.sec.persistence import (
@@ -76,7 +76,8 @@ from scripts.sec_research_probe import Measurement, accepted, measure
 SYNTHETIC = (
     b"<DOCUMENT><TYPE>EX-99.2\n<SEQUENCE>2\n<FILENAME>letter.htm\n<TEXT>"
     b"<html><body><p>Revenue &amp; profit</p><p hidden>omitted</p>"
-    b'<img src="page.jpg"><table><tr><td>12%</td></tr></table></body></html>'
+    b'<img src="page.jpg"><table><tr><td>12%</td></tr></table>'
+    b"<p>Media: news@example.com</p></body></html>"
     b"</TEXT></DOCUMENT>"
 ).ljust(2048, b" ")
 
@@ -134,12 +135,37 @@ class Transfer(SecOriginalDownloader):
         return self.raw
 
 
+def check_replay_status(version: str, expected: str, actual: str, replayed: str) -> None:
+    """Compare exact current results and preserve historical publication boundaries."""
+    assert version in {value for _, value in READABLE_PARSERS} | {
+        "sec-text-v3.3/selectolax-1.0.2",
+        "sec-text-v3.4/selectolax-1.0.2",
+    }
+    assert actual == replayed
+    if actual != expected:
+        successes = {"SUCCESS", "SUCCESS_WITH_WARNINGS"}
+        assert version != PARSER
+        assert expected in successes and actual in successes
+        print(
+            json.dumps(
+                dict(
+                    baseline_parser=version,
+                    baseline_status=expected,
+                    current_parser=PARSER,
+                    current_status=actual,
+                )
+            ),
+            flush=True,
+        )
+
+
 def verify(
     container: WorkerContainer,
     live: bool,
     *,
     sample: bytes | None = None,
     expected_status: str | None = None,
+    expected_parser: str | None = None,
     research_position: int | None = None,
     labelled: bool = False,
     notices: bool = False,
@@ -327,20 +353,24 @@ def verify(
         result = extraction.extract(context, run)
     assert result == extraction.extract(context, run)
     prepared = extraction.prepare_for_chunking(context, run)
-    review = sample is not None and expected_status == "REVIEW_REQUIRED"
     if sample is not None:
-        assert body == sample and result.status == expected_status
-    assert result.block_count == 0 if review else result.block_count > 0
+        assert body == sample
     replay = parser.extract(
         body, ExtractRequest.create(len(body), digest, MAX_HTML, 2000000), deadline=monotonic() + 30
     )
+    if sample is None:
+        assert replay.status == result.status
+    else:
+        assert expected_parser is not None and expected_status is not None
+        check_replay_status(expected_parser, expected_status, result.status, replay.status)
+    review = sample is not None and result.status == "REVIEW_REQUIRED"
+    assert result.block_count == 0 if review else result.block_count > 0
     text = "\n".join(b.text for b in replay.blocks)
     with sessions() as db:
         record = db.scalars(select(SecHtmlExtractionRow)).one()
         assert record.original_sha256 == digest and record.processing_run_id == run
         blocks = db.scalars(select(StructureBlockRow).order_by(StructureBlockRow.ordinal)).all()
         assert len(blocks) == result.block_count and db.scalar(select(ChunkRow)) is None
-        assert replay.status == result.status
         withheld = set(replay.diagnostics.withheld_ordinals)
         assert record.diagnostics["withheld_ordinals"] == sorted(withheld)
         eligible = [] if review else [b for b in replay.blocks if b.ordinal not in withheld]
@@ -364,7 +394,11 @@ def verify(
             assert any(b.block_type == "PARAGRAPH" and b.text.strip() for b in blocks)
         if not live and sample is None:
             assert (
-                body == SYNTHETIC and result.omitted_images == 1 and text == "Revenue & profit\n12%"
+                body == SYNTHETIC
+                and result.omitted_images == 1
+                and text == "Revenue & profit\n12%\nMedia: news@example.com"
+                and prepared
+                and prepared.standard_ordinals == frozenset({2})
             )
     chunk_count = 0
     if notices:
@@ -388,12 +422,16 @@ def verify(
             for n in range(1, page.pages):
                 marked.update(read_page(db, staged, result, n).standard_ordinals)
             assert marked == prepared.standard_ordinals
-            assert any(entry["section_v5"] == "contact" for entry in staged.block_manifest)
-            assert any(entry["section_v5"] == "disclaimer" for entry in staged.block_manifest)
+            assert any(entry["section_v6"] == "contact" for entry in staged.block_manifest)
+            assert any(entry["section_v6"] == "disclaimer" for entry in staged.block_manifest)
             assert any("Caterpillar\u2019s actual results" in chunk.text for chunk in stored_chunks)
     if not live:
         batch = publish_html_chunks(extraction, context, run)
         assert (batch is None) == review
+        # Retained evidence includes standard sections. Retrieval must skip
+        # precisely the labelled ordinals and preserve the resulting gaps.
+        excluded = (prepared.standard_ordinals or frozenset()) if prepared else frozenset()
+        searchable = [b for b in eligible if b.ordinal not in excluded]
         reference = chunks(
             [
                 Block(
@@ -403,7 +441,7 @@ def verify(
                     cell=(b.cell[0], b.cell[1], b.cell[2]) if b.cell else None,
                     continuation=b.continues_paragraph,
                 )
-                for b in eligible
+                for b in searchable
             ],
             2000,
             64,
@@ -416,7 +454,7 @@ def verify(
                 .join(ChunkRow, ChunkRow.id == ChunkSourceRangeRow.chunk_id)
                 .order_by(ChunkRow.ordinal, ChunkSourceRangeRow.ordinal)
             ).all()
-            assert len(ranges) == len(eligible)
+            assert len(ranges) == len(searchable)
             cursor = 0
             for chunk, group in zip(stored, reference, strict=True):
                 assert chunk.chunk_set_id == batch
@@ -501,7 +539,8 @@ def replay_corpus(
     for index in range(count):
         size = int.from_bytes(stream.read(4))
         assert 0 < size <= MAX_HTML
-        status = stream.readline(40).decode("ascii").strip()
+        version, status = json.loads(stream.readline(128))
+        assert isinstance(version, str) and isinstance(status, str)
         assert status in {"SUCCESS", "SUCCESS_WITH_WARNINGS", "REVIEW_REQUIRED"}
         sample = stream.read(size)
         assert len(sample) == size
@@ -513,6 +552,7 @@ def replay_corpus(
                 False,
                 sample=sample,
                 expected_status=status,
+                expected_parser=version,
                 research_position=index + 1 if research else None,
                 labelled=labelled,
             )
@@ -524,11 +564,14 @@ def replay_corpus(
         fixture.verify_closed()
     assert not stream.read(1)
     if research:
-        passed = accepted(results, labelled=labelled)
+        passed = accepted(results, labelled=labelled, current=True)
         print(
             json.dumps(
                 dict(
                     documents=len(results),
+                    chunks=sum(r.chunks for r in results),
+                    members=sum(r.members for r in results),
+                    withheld=sum(r.withheld for r in results),
                     evaluation="7.12.1" if labelled else "7.12",
                     top_one=sum(r.rank == 1 for r in results),
                     top_five=sum(r.rank is not None for r in results),

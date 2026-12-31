@@ -1114,6 +1114,23 @@ def test_unsafe_company_switches_require_clarification(
     assert result.search_question is None
 
 
+@pytest.mark.parametrize("mention", ["CRVS", "$CRVS", "Quillmap"])
+def test_further_name_switches_to_the_company_under_its_registered_name(mention: str) -> None:
+    corvane = KnownCompany(COMPANY_B, "Corvane Systems", None, ("CRVS", "Quillmap"))
+
+    result = resolve(f"What about {mention}?", turn(HALDEN_2026), **known(HALDEN, corvane))
+
+    assert result.search_question == "What did Corvane Systems say about fleet costs in 2026?"
+
+
+def test_further_name_in_lowercase_is_an_ordinary_word() -> None:
+    corvane = KnownCompany(COMPANY_B, "Corvane Systems", None, ("CRVS", "Quillmap"))
+
+    result = resolve("What about quillmap?", turn(HALDEN_2026), **known(HALDEN, corvane))
+
+    assert result.decision is FollowUpDecision.CLARIFICATION_REQUIRED
+
+
 def test_explicit_company_filter_change_still_conflicts_with_a_switch() -> None:
     prior = turn(HALDEN_2026, scope=ResearchScope(company_id=COMPANY_A))
 

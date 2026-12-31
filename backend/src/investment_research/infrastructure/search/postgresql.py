@@ -6,7 +6,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date
-from typing import cast
+from typing import Any, Literal, cast
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
@@ -49,11 +49,31 @@ from investment_research.modules.documents.persistence import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.processing.image_evidence import (
+    IMAGE_EVIDENCE_CHUNKER,
+    IMAGE_EVIDENCE_PROFILE,
+)
+from investment_research.modules.processing.image_evidence_persistence import (
+    ImageEvidenceRow,
+    text_layer_run,
+)
+from investment_research.modules.processing.pdf_table_pairs import (
+    TABLE_PAIR_CHUNK_LIMIT,
+    TABLE_PAIR_PAGES,
+)
 from investment_research.modules.processing.persistence import (
     ChunkRow,
     ChunkSetRow,
     ProcessingRunRow,
     StructureBlockRow,
+)
+from investment_research.modules.research.report_scope import (
+    LOCAL_LIMIT,
+    PROTECTED,
+    Issuer,
+    Report,
+    resolve,
+    supplement,
 )
 from investment_research.modules.search.archive import (
     ARCHIVE_SEARCH_LIMIT,
@@ -66,9 +86,11 @@ from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     LexicalSearchQuery,
     LexicalSearchStrategy,
+    PassageLabel,
     QualifiedDenseHit,
 )
 from investment_research.modules.search.domain import FocusVersion, RetrievalFilters
+from investment_research.modules.search.image_evidence import ImageRowWords, rank_image_rows
 from investment_research.modules.search.observation_dates import contains_observation_date
 from investment_research.modules.search.page_context import (
     PAGE_CONTEXT_SLOTS,
@@ -83,10 +105,17 @@ from investment_research.modules.search.quarter_context import (
     QuarterPassage,
     QuarterReport,
 )
+from investment_research.modules.search.report_source_context import requested_citation_report
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_RADIUS, TextNeighbor
 
+type LexicalStatement = Select[
+    tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]
+]
 TICKER_ADAPTER = TypeAdapter(CompanyTicker)
 WEIGHTED_OR_TERM_LIMIT = 16
+# A word that stands only in the added search context counts half. See ADR-0030.
+CONTEXT_WEIGHT = 0.5
 _EXPLICIT_WEBSEARCH_SYNTAX = re.compile(r'"|(?:^|\s)-|\bor\b')
 _QUARTER_TITLE_PATTERN = r"\m(q[1-4]|[1-4]q[0-9]*|(first|second|third|fourth)[ -]quarter)\M"
 _ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
@@ -95,7 +124,7 @@ _ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
 @contextmanager
 def _weighted_or_query_scope(
     session: Session,
-    statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+    statement: LexicalStatement,
 ) -> Iterator[None]:
     """Keep the measured join order local to an unfiltered Weighted OR select."""
     if not statement.get_execution_options().get(_ORDER_WEIGHTED_OR_JOINS):
@@ -106,6 +135,31 @@ def _weighted_or_query_scope(
         yield
         # Rolling back the read-only savepoint restores the caller's prior planner setting.
         scope.rollback()
+
+
+def term_query(term: str) -> ColumnElement[str]:
+    """Let PostgreSQL quote one already stemmed word as a query."""
+    return func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY)
+
+
+def within_filters[Statement: Select[Any]](
+    statement: Statement, filters: RetrievalFilters
+) -> Statement:
+    """Limit documents and versions of a statement to the explicit filters of a search."""
+    statement = statement.where(*publication_date_predicates(filters))
+    if filters.document_ids:
+        statement = statement.where(DocumentRow.id.in_(filters.document_ids))
+    if filters.has_attribution:
+        statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
+    statement = statement.where(*document_selection_predicates(filters))
+    if filters.available_at_cutoff is not None:
+        statement = statement.where(
+            DocumentVersionRow.available_at.is_not(None),
+            DocumentVersionRow.available_at <= filters.available_at_cutoff,
+        )
+    if filters.captured_at_cutoff is not None:
+        statement = statement.where(DocumentVersionRow.captured_at <= filters.captured_at_cutoff)
+    return statement
 
 
 class PostgresLexicalSearch:
@@ -132,6 +186,42 @@ class PostgresLexicalSearch:
             for document_id, version_id in self._session.execute(statement)
         )
 
+    def eligible_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, limit: int
+    ) -> tuple[UUID, ...]:
+        """Apply the same eligibility as the search, so the vector search gets a closed scope."""
+
+        eligible = (
+            self._eligible_chunks(context, query)
+            .with_only_columns(DocumentVersionRow.id, DocumentVersionRow.published_at)
+            .distinct()
+            .subquery()
+        )
+        return tuple(
+            self._session.scalars(
+                select(eligible.c.id)
+                .order_by(eligible.c.published_at.desc().nulls_last(), eligible.c.id)
+                .limit(limit)
+            )
+        )
+
+    def passage_labels(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, chunk_ids: Sequence[UUID]
+    ) -> dict[UUID, PassageLabel]:
+        """The search words of a chunk start with its title. Further lines are the heading."""
+
+        statement = (
+            self._eligible_chunks(context, query)
+            .with_only_columns(ChunkRow.id, display_title(), ChunkRow.search_context)
+            .where(ChunkRow.id.in_(chunk_ids))
+        )
+        return {
+            chunk_id: PassageLabel(
+                report=title, heading=(words or "").partition("\n")[2].strip() or None
+            )
+            for chunk_id, title, words in self._session.execute(statement)
+        }
+
     def search(
         self,
         context: WorkspaceContext,
@@ -139,7 +229,87 @@ class PostgresLexicalSearch:
     ) -> tuple[LexicalSearchHit, ...]:
         """Return bounded hits after all canonical eligibility predicates pass."""
 
-        statement = self.ranked_statement(context, query)
+        statement, terms = self._ranking(context, query)
+        hits = self._read_lexical(context, statement)
+        question = query.report_question
+        if (
+            not terms
+            or len(hits) <= PROTECTED
+            or question is None
+            or requested_citation_report(question) is None
+        ):
+            return hits
+        _, version = resolve(question, self._pdf_reports(context, query), distinguish_calls=True)
+        if version is None:
+            return hits
+        local = self._read_lexical(
+            context, self.build_weighted_or_statement(context, query, terms, report_version=version)
+        )
+        # Retain global scores on overlap. Only lane positions contribute to RRF.
+        by_id = {hit.chunk_id: hit for hit in (*local, *hits)}
+        order = supplement([hit.chunk_id for hit in hits], [hit.chunk_id for hit in local])
+        return tuple(by_id[key] for key in order)
+
+    def _pdf_reports(self, context: WorkspaceContext, query: LexicalSearchQuery) -> list[Report]:
+        """Resolve against all eligible PDFs, including titles outside the lexical top K."""
+        link = DocumentCompanyRow
+        eligible = (
+            self._eligible_chunks(context, query)
+            .where(StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE)
+            .with_only_columns(
+                DocumentVersionRow.id,
+                DocumentVersionRow.title,
+                DocumentVersionRow.document_id,
+                DocumentRow.document_type,
+            )
+            .distinct()
+            .subquery()
+        )
+        rows = self._session.execute(
+            select(
+                eligible.c.id,
+                eligible.c.title,
+                eligible.c.document_type,
+                CompanyRow.id,
+                CompanyRow.normalized_name,
+                CompanyRow.ticker,
+            )
+            .select_from(eligible)
+            .join(
+                link,
+                and_(
+                    link.workspace_id == context.workspace_id,
+                    link.document_id == eligible.c.document_id,
+                    link.review_status == "REVIEWED",
+                ),
+            )
+            .join(
+                CompanyRow,
+                and_(
+                    CompanyRow.workspace_id == link.workspace_id, CompanyRow.id == link.company_id
+                ),
+            )
+            .order_by(eligible.c.id, CompanyRow.id)
+            .limit(QUARTER_REPORT_LIMIT + 1)
+        ).all()
+        # A truncated set could turn an ambiguous issuer or title into a unique match.
+        if len(rows) > QUARTER_REPORT_LIMIT:
+            return []
+        issuers: dict[UUID, list[Issuer]] = defaultdict(list)
+        titles: dict[UUID, tuple[str, DocumentCategory]] = {}
+        for version, title, category, company, name, ticker in rows:
+            if category not in DocumentCategory:
+                return []
+            titles[version] = (title, DocumentCategory(category))
+            issuers[version].append(Issuer(company, name, ticker))
+        return [
+            Report(version, title, category, tuple(issuers[version]))
+            for version, (title, category) in titles.items()
+        ]
+
+    def _read_lexical(
+        self, context: WorkspaceContext, statement: LexicalStatement
+    ) -> tuple[LexicalSearchHit, ...]:
         with _weighted_or_query_scope(self._session, statement):
             rows = self._session.execute(statement).tuples().all()
         return tuple(
@@ -167,8 +337,13 @@ class PostgresLexicalSearch:
 
     def ranked_statement(
         self, context: WorkspaceContext, query: LexicalSearchQuery
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+    ) -> LexicalStatement:
         """Build the selected lexical ranking for both research and archive discovery."""
+        return self._ranking(context, query)[0]
+
+    def _ranking(
+        self, context: WorkspaceContext, query: LexicalSearchQuery
+    ) -> tuple[LexicalStatement, tuple[str, ...]]:
         strategy = query.lexical_strategy or self._strategy
         if strategy != "websearch" and _EXPLICIT_WEBSEARCH_SYNTAX.search(query.normalized_query):
             strategy = "websearch"
@@ -182,8 +357,8 @@ class PostgresLexicalSearch:
                 or ()
             )
             if 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT:
-                return self.build_weighted_or_statement(context, query, terms)
-        return self.build_statement(context, query, use_disjunction=strategy == "plain_or")
+                return self.build_weighted_or_statement(context, query, terms), terms
+        return self.build_statement(context, query, use_disjunction=strategy == "plain_or"), ()
 
     @classmethod
     def build_statement(
@@ -192,7 +367,7 @@ class PostgresLexicalSearch:
         query: LexicalSearchQuery,
         *,
         use_disjunction: bool = False,
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+    ) -> LexicalStatement:
         """Build one query that filters canonical state before ranking and limiting."""
 
         if use_disjunction:
@@ -213,30 +388,40 @@ class PostgresLexicalSearch:
 
     @classmethod
     def build_weighted_or_statement(
-        cls, context: WorkspaceContext, query: LexicalSearchQuery, terms: tuple[str, ...]
-    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]]:
+        cls,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        terms: tuple[str, ...],
+        *,
+        report_version: UUID | None = None,
+    ) -> LexicalStatement:
         """Rank partial chunk matches with IDF from the same eligible scope."""
         if not 0 < len(terms) <= WEIGHTED_OR_TERM_LIMIT or len(set(terms)) != len(terms):
             raise ValueError("weighted OR requires bounded distinct lexemes")
 
-        # PostgreSQL serializes each already stemmed lexeme as one quoted tsquery operand.
-        term_predicates = tuple(
-            ChunkRow.search_vector.bool_op("@@")(
-                func.array_to_tsvector(array([term])).cast(Text).cast(TSQUERY)
-            )
-            for term in terms
-        )
+        operands = tuple(term_query(term) for term in terms)
+        term_predicates = tuple(ChunkRow.search_vector.bool_op("@@")(term) for term in operands)
+        context_predicates = tuple(ChunkRow.context_vector.bool_op("@@")(term) for term in operands)
         eligible = cls._eligible_chunks(context, query)
+        limit = query.candidate_limit
+        if report_version is not None:
+            eligible = eligible.where(
+                DocumentVersionRow.id == report_version,
+                StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+            )
+            limit = min(limit, LOCAL_LIMIT)
         # Reuse the same eligible matches for frequencies and ranking, without materializing text.
         scoped_matches = (
             eligible.with_only_columns(
                 ChunkRow.id.label("chunk_id"),
                 *(predicate.label(f"term_{i}") for i, predicate in enumerate(term_predicates)),
+                *(added.label(f"context_{i}") for i, added in enumerate(context_predicates)),
             )
             .cte("scoped_lexeme_matches")
             .prefix_with("MATERIALIZED")
         )
         matches = tuple(scoped_matches.c[f"term_{i}"] for i in range(len(terms)))
+        context_matches = tuple(scoped_matches.c[f"context_{i}"] for i in range(len(terms)))
         frequencies = (
             select(
                 func.count().label("total"),
@@ -246,22 +431,18 @@ class PostgresLexicalSearch:
             .cte("scoped_lexeme_frequencies")
         )
         score: ColumnElement[float] = literal(0.0)
-        for i, match in enumerate(matches):
+        for i, (match, in_context) in enumerate(zip(matches, context_matches, strict=True)):
+            # Only the text decides how rare a word is. A title repeats its words in every chunk.
             frequency = frequencies.c[f"df_{i}"]
-            score = score + case(
-                (
-                    match,
-                    func.ln(1.0 + (frequencies.c.total - frequency + 0.5) / (frequency + 0.5)),
-                ),
-                else_=0.0,
-            )
+            rarity = func.ln(1.0 + (frequencies.c.total - frequency + 0.5) / (frequency + 0.5))
+            score = score + case((match, rarity), (in_context, CONTEXT_WEIGHT * rarity), else_=0.0)
         raw_score = score.label("raw_score")
         ranked = (
             select(scoped_matches.c.chunk_id, raw_score)
             .select_from(scoped_matches.join(frequencies, true()))
-            .where(or_(*matches))
+            .where(or_(*matches, *context_matches))
             .order_by(raw_score.desc(), scoped_matches.c.chunk_id.asc())
-            .limit(query.candidate_limit)
+            .limit(limit)
             .subquery()
         )
         statement = (
@@ -341,26 +522,9 @@ class PostgresLexicalSearch:
                     (ProcessingState.LEXICAL_READY, ProcessingState.SEARCHABLE)
                 ),
                 ProcessingRunRow.lexical_config_version == query.lexical_config_version,
-                *publication_date_predicates(query.filters),
             )
         )
-
-        if query.filters.document_ids:
-            statement = statement.where(DocumentRow.id.in_(query.filters.document_ids))
-        if query.filters.has_attribution:
-            statement = statement.outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
-        statement = statement.where(*document_selection_predicates(query.filters))
-        if query.filters.available_at_cutoff is not None:
-            statement = statement.where(
-                DocumentVersionRow.available_at.is_not(None),
-                DocumentVersionRow.available_at <= query.filters.available_at_cutoff,
-            )
-        if query.filters.captured_at_cutoff is not None:
-            statement = statement.where(
-                DocumentVersionRow.captured_at <= query.filters.captured_at_cutoff,
-            )
-
-        return statement
+        return within_filters(statement, query.filters)
 
     @staticmethod
     def _searchable_chunks(
@@ -490,6 +654,146 @@ class PostgresLexicalSearch:
                 self._session.execute(statement).tuples()
             )
         )
+
+    def earlier_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> tuple[NearbyPdfChunk, ...]:
+        """Read the preceding chunks of the same chunk set from up to two pages before."""
+        return self._nearby_pdf_chunks(context, query, index, anchors, step=-1)
+
+    def later_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> tuple[NearbyPdfChunk, ...]:
+        """Read the following chunks of the same chunk set from up to two pages after."""
+        return self._nearby_pdf_chunks(context, query, index, anchors, step=1)
+
+    def _nearby_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+        *,
+        step: Literal[-1, 1],
+    ) -> tuple[NearbyPdfChunk, ...]:
+        """Read the chunks on one side of each anchor. A negative step reads backwards."""
+        if not anchors:
+            return ()
+        anchor = aliased(ChunkRow)
+        anchor_block = aliased(StructureBlockRow)
+        # Bound the lookup by anchor and ordinal before joining the eligibility tables.
+        distance_limits = sorted((step, step * TABLE_PAIR_CHUNK_LIMIT))
+        page_limits = sorted((0, step * TABLE_PAIR_PAGES))
+        nearby_keys = (
+            select(
+                anchor.id.label("anchor_id"),
+                func.abs(ChunkRow.ordinal - anchor.ordinal).label("distance"),
+                ChunkRow.id.label("chunk_id"),
+                anchor_block.page_number.label("page_number"),
+            )
+            .select_from(anchor)
+            .join(
+                anchor_block,
+                and_(
+                    anchor_block.workspace_id == anchor.workspace_id,
+                    anchor_block.id == anchor.structure_block_id,
+                    anchor_block.document_version_id == anchor.document_version_id,
+                    anchor_block.processing_run_id == anchor.processing_run_id,
+                    anchor_block.text == anchor.text,
+                ),
+            )
+            .join(
+                ChunkRow,
+                and_(
+                    ChunkRow.workspace_id == anchor.workspace_id,
+                    ChunkRow.chunk_set_id == anchor.chunk_set_id,
+                    ChunkRow.ordinal.between(
+                        anchor.ordinal + distance_limits[0], anchor.ordinal + distance_limits[1]
+                    ),
+                    ChunkRow.document_version_id == anchor.document_version_id,
+                    ChunkRow.processing_run_id == anchor.processing_run_id,
+                ),
+            )
+            .where(
+                anchor.workspace_id == context.workspace_id,
+                anchor.id.in_(anchors),
+                anchor_block.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+            )
+            .cte("nearby_pdf_chunk_keys")
+            .prefix_with("MATERIALIZED")
+        )
+        statement = (
+            self._searchable_chunks(context, query, index)
+            .join_from(ChunkRow, nearby_keys, ChunkRow.id == nearby_keys.c.chunk_id)
+            .where(
+                StructureBlockRow.source_locator_kind == SourceLocatorKind.PDF_PAGE,
+                StructureBlockRow.page_number.between(
+                    nearby_keys.c.page_number + page_limits[0],
+                    nearby_keys.c.page_number + page_limits[1],
+                ),
+            )
+            .add_columns(nearby_keys.c.anchor_id, nearby_keys.c.distance)
+        )
+        return tuple(
+            NearbyPdfChunk(
+                anchor_id,
+                distance,
+                _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0),
+            )
+            for chunk_id, document_id, version, block, kind, page, body, anchor_id, distance in (
+                self._session.execute(statement).tuples()
+            )
+        )
+
+    def image_evidence(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
+    ) -> tuple[LexicalSearchHit, ...]:
+        """Compare the question with the rows and with all words of their page."""
+        terms = tuple(
+            self._session.scalar(
+                select(func.tsvector_to_array(func.to_tsvector("english", query.normalized_query)))
+            )
+            or ()
+        )
+        if not terms:
+            return ()
+        # The configuration of the text layer decides, also for the readings beside it.
+        eligible = ImageRowReader.eligible(context, index)
+        page_vector = ChunkRow.search_vector.concat(ChunkRow.context_vector)
+        found: dict[UUID, ImageRowWords] = {
+            chunk_id: ImageRowWords(
+                *(
+                    frozenset(term for term, match in zip(terms, matches, strict=True) if match)
+                    for matches in (rows, page)
+                )
+            )
+            for chunk_id, rows, page in self._session.execute(
+                eligible.with_only_columns(
+                    ChunkRow.id,
+                    *(
+                        array([vector.bool_op("@@")(term_query(term)) for term in terms])
+                        for vector in (ChunkRow.search_vector, page_vector)
+                    ),
+                )
+            )
+        }
+        weights = term_weights(frozenset(terms), (words.page for words in found.values()))
+        scores = rank_image_rows(found, weights)
+        if not scores:
+            return ()
+        hits = {
+            row[0]: _page_hit(*row, scores[row[0]])
+            for row in self._session.execute(eligible.where(ChunkRow.id.in_(scores))).tuples()
+        }
+        return tuple(hits[key] for key in scores if key in hits)
 
     def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
@@ -698,6 +1002,53 @@ def _page_hit(
     )
 
 
+class ImageRowReader(PostgresLexicalSearch):
+    """Select table rows read from images. No other search returns them."""
+
+    _locators = (SourceLocatorKind.PDF_IMAGE_REGION,)
+
+    @classmethod
+    def eligible(
+        cls, context: WorkspaceContext, index: DenseQualificationRequest
+    ) -> Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str]]:
+        """Require the active reading, its page image and the active text layer beside it."""
+        request = index.model_copy(update={"lexical_config_version": IMAGE_EVIDENCE_PROFILE})
+        text_layer = text_layer_run(
+            ChunkRow.workspace_id,
+            ChunkRow.document_version_id,
+            lexical_config_version=index.lexical_config_version,
+            embedding_config_version=index.embedding_config_version,
+            dense_index_config_version=index.dense_index_config_version,
+        )
+        return cls._eligible_chunks(context, request).where(
+            ProcessingRunRow.chunker_version == IMAGE_EVIDENCE_CHUNKER,
+            ProcessingRunRow.state == ProcessingState.LEXICAL_READY,
+            ChunkRow.text == StructureBlockRow.text,
+            select(ImageEvidenceRow.structure_block_id)
+            .where(
+                ImageEvidenceRow.workspace_id == ChunkRow.workspace_id,
+                ImageEvidenceRow.structure_block_id == ChunkRow.structure_block_id,
+            )
+            .exists(),
+            text_layer.exists(),
+        )
+
+    def qualify(
+        self, context: WorkspaceContext, request: DenseQualificationRequest
+    ) -> dict[UUID, QualifiedDenseHit]:
+        """Check again which of the given chunks are still eligible rows."""
+        scores = {hit.chunk_id: hit.raw_score for hit in request.provider_hits}
+        if not scores:
+            return {}
+        rows = self._session.execute(
+            self.eligible(context, request).where(ChunkRow.id.in_(scores))
+        ).tuples()
+        return {
+            row[0]: QualifiedDenseHit.model_validate(_page_hit(*row, scores[row[0]]).model_dump())
+            for row in rows
+        }
+
+
 class PostgresArchiveSearchReader:
     """Read passage metadata together with canonical search eligibility."""
 
@@ -785,7 +1136,7 @@ class PostgresArchiveSearchReader:
     @staticmethod
     def _read_candidates[Hit: LexicalSearchHit | QualifiedDenseHit](
         session: Session,
-        statement: Select[tuple[UUID, UUID, UUID, UUID, SourceLocatorKind, int | None, str, float]],
+        statement: LexicalStatement,
         hit_type: type[Hit],
     ) -> tuple[ArchiveSearchCandidate[Hit], ...]:
         """Attach original metadata to either canonical lane in the same database query."""

@@ -5,7 +5,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import Engine, update
+from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
 from investment_research.api.dependencies import get_workspace_context
@@ -128,6 +128,63 @@ def make_service(engine: Engine) -> ListDocumentsService:
     return ListDocumentsService(
         catalog=PostgresDocumentCatalogReader(create_session_factory(engine))
     )
+
+
+def test_document_name_is_scoped_and_never_changes_the_captured_title(
+    integration_database_engine: Engine,
+    integration_api_settings: ApiSettings,
+    tmp_path: Path,
+) -> None:
+    factory = create_session_factory(integration_database_engine)
+    with transactional_session(factory) as session:
+        owner = add_workspace(session)
+        foreign = add_workspace(session)
+        document = add_document(session, owner, media_type=OriginalMediaType.PLAIN_TEXT)
+        foreign_document = add_document(session, foreign)
+        pending = add_document(session, owner)
+        session.flush()
+        session.execute(
+            update(DocumentRow)
+            .where(DocumentRow.id == pending.id)
+            .values(lifecycle_state=DocumentLifecycleState.PURGE_PENDING)
+        )
+
+    def captured() -> str | None:
+        with factory() as session:
+            return session.scalar(
+                select(DocumentVersionRow.title).where(
+                    DocumentVersionRow.document_id == document.id
+                )
+            )
+
+    original = captured()
+    application = create_app(
+        integration_api_settings.model_copy(update={"object_storage_root": tmp_path / "objects"})
+    )
+    application.dependency_overrides[get_workspace_context] = lambda: owner
+    with TestClient(application) as client:
+
+        def shown() -> str:
+            (entry,) = client.get("/api/v1/documents").json()["items"]
+            return str(entry["title"])
+
+        path = f"/api/v1/documents/{document.id}/title"
+        for unavailable_id in (foreign_document.id, pending.id, uuid4()):
+            response = client.put(
+                f"/api/v1/documents/{unavailable_id}/title", json={"title": "Own name"}
+            )
+            assert response.status_code == 404
+        for invalid in ({}, {"title": " "}, {"title": "x" * 301}, {"title": "a\nb"}):
+            assert client.put(path, json=invalid).status_code == 422
+        response = client.put(path, json={"title": " Quarter notes "})
+        assert response.json() == {"document_id": str(document.id), "title": "Quarter notes"}
+        assert shown() == "Quarter notes"
+        for term in ("quarter notes", original):
+            hits = client.post("/api/v1/archive-search", json={"query": term})
+            assert [hit["title"] for hit in hits.json()["documents"]] == ["Quarter notes"]
+        assert captured() == original
+        assert client.put(path, json={"title": None}).json()["title"] == original
+        assert shown() == original
 
 
 def test_document_category_edit_and_list_filter_are_workspace_scoped(
@@ -594,3 +651,54 @@ def test_document_catalog_api_paginates_statuses_and_hides_foreign_sources(
         assert response.headers["cache-control"] == "private, no-store"
         for private_field in ("workspace_id", "storage_key", "checksum_sha256", "parser_version"):
             assert private_field not in response.text
+
+
+def test_version_filter_uses_active_output_before_pagination(
+    integration_database_engine: Engine,
+) -> None:
+    from investment_research.modules.processing.domain import ProcessingState
+    from tests.integration.test_processing_postgresql import make_lexical_output, make_run
+
+    engine = integration_database_engine
+    sessions = create_session_factory(engine)
+    with transactional_session(sessions) as session:
+        context = add_workspace(session)
+        foreign = add_workspace(session)
+        published = add_document(session, context)
+        missing = add_document(session, context, created_at=CREATED_AT + timedelta(days=1))
+        add_document(session, foreign)
+    active = make_run(context, published.current_version_id, state=ProcessingState.LEXICAL_READY)
+    block, batch, chunk = make_lexical_output(context, active)
+    with transactional_session(sessions) as session:
+        repo = SqlAlchemyProcessingRepository(session)
+        repo.add_run(context, active)
+        session.flush()
+        repo.add_lexical_output(context, [block], batch, [chunk])
+    with transactional_session(sessions) as session:
+        newer = create_captured_processing_run(
+            context=context,
+            document_version_id=published.current_version_id,
+            processing_run_id=uuid4(),
+            created_at=CREATED_AT + timedelta(days=2),
+        )
+        SqlAlchemyProcessingRepository(session).add_run(context, newer)
+    service = make_service(engine)
+    page = service.list_documents(
+        context, DocumentListQuery(version_status="OUTDATED", page_size=1)
+    )
+    (entry,) = page.items
+    assert page.next_cursor is None and entry.document_id == published.id
+    assert entry.processing and entry.processing.processing_run_id == newer.id
+    versions = entry.processing_versions
+    assert versions and versions.active_run_id == active.id and versions.active
+    assert versions.active.parser_version == active.parser_version
+    assert versions.target.embedding_dimensions == 1536
+    assert versions.status == "OUTDATED"
+    assert not service.list_documents(foreign, DocumentListQuery(version_status="OUTDATED")).items
+    (empty,) = service.list_documents(context, DocumentListQuery(version_status="NO_ACTIVE")).items
+    assert empty.document_id == missing.id and empty.processing_versions
+    assert empty.processing_versions.active is None
+    assert all(
+        e.processing_versions is None
+        for e in service.list_documents(context, DocumentListQuery()).items
+    )

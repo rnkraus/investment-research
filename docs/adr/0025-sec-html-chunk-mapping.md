@@ -19,7 +19,7 @@ duplicate search, eligibility and deletion logic.
 Use the shared chunk set and a versioned, ordered mapping for SEC HTML.
 Keep the existing single-block path for PDFs and pasted text. Keep
 `sec-html-blocks-v1` as the chunker. New HTML runs default to
-`sec-html-2000-64-v4` unless local v5 review is enabled. Existing v1, v2 and v3 runs retain their
+`sec-html-2000-64-v4` unless local notice review is enabled (v6 for new runs). Existing v1, v2 and v3 runs retain their
 original coverage and remain readable with a matching chunk set. Never relabel a previously captured run.
 Use a new run for reprocessing. Reject unknown or mismatched profiles.
 
@@ -99,6 +99,22 @@ Only deterministic v4 footer labels survive independently of the model.
 Store the final ordinal labels with the extraction. Recheck source identity
 and ownership after the external step. Never call a model on reader or
 chunk replay. Do not infer labels for a missing snapshot.
+
+### Step 10 — Local v6 notice review
+
+Bind new opt-in runs to `sec-html-2000-64-v6`, `section_v6` and policy
+`sec-notice-meta-v3`. Keep the v2 prompt, model, one-call reservation,
+About treatment and v5 safeguards. Budget the actual UTF-8 envelope, including
+issuer metadata, block types, escaped text and separators. Admit direct hits
+before neighbors. Skip whole blocks that do not fit. No second request.
+
+A contact proposal requires a full-line contact heading, email address or
+explicit phone format. Context alone, a bare number and sentences mentioning
+a contact function remain searchable. This prioritizes retention over removing
+unmarked names or phone numbers. Old v5 snapshots replay with their original
+key. Unstaged v5 runs use the deterministic footer fallback without calling
+the new policy. A disabled overlay cannot downgrade reviewed layouts during
+an upgrade. The historical v5 pilot does not establish v6 accuracy.
 
 ### Packing
 
@@ -182,3 +198,91 @@ of later chunk sets.
 Verify the [implementation gates](../17-sec-edgar-implementation-plan.md#block-734--chunk-mapping-decision)
 before enabling any new path. Keep [ADR-0024](0024-sec-html-isolation.md)
 in force, including inert display, omitted content and explicit product approval.
+
+## P3.1A.11 — Offline PDF replacement
+
+The approved offline trial extends ordered membership to PDFs using
+`shared-blocks-preview-v2`. Pasted text and all existing single-block runs keep
+their previous contract. Production continues to use the M1 PDF target.
+Only synthetic tests supply both the admission switch and the worker callback.
+A.13 requires separate quality acceptance and product authorization.
+
+The free preview reads one active, searchable PDF from the current workspace.
+It shows the unchanged embedding configuration, counts and conservative cost.
+Confirmation binds a request ID to the version, predecessor and layout. The
+server recomputes the quote under the document lock, checks the embedding
+configuration, price and available budget, then inserts the replacement run
+and outbox event together. A replay returns the same run. A competing update
+cannot create a second pending candidate. Deletion or loss of access prevents replay.
+
+Copy immutable page blocks under fresh IDs. Pack consecutive blocks only on
+the same physical page and record every range, including singletons. A newline
+separates adjacent PDF blocks. A quote must fit entirely inside one member.
+The mixed reader checks page, text, order and offsets before citation replay.
+Do not reparse the original or reuse vector IDs across processing runs.
+
+The budget ledger reserves each provider attempt. The estimate covers one
+indexing pass including the existing per-batch provider retries. An expired
+indexing lease or exhausted provider retries require a new confirmation before
+another paid pass. Keep the candidate inactive until every vector is visible.
+Under the same lease recheck the original checksum, layout, current document
+and predecessor, then switch the active sets and searchable state atomically.
+Retain previous blocks for historical citations and failed runs for purge.
+
+## P3.1A.12 — Offline PDF batches
+
+Apply the A.11 switch independently to each explicitly selected PDF. Cap one
+request at 20 distinct versions to bound the number of layouts read and
+documents locked per transaction. Preview a consistent snapshot with one
+monthly balance. Sum the per-document estimates after rounding each provider
+batch. The estimate includes retries and excludes vector database fees.
+Preview and confirmation reserve no funds. Each paid attempt still requires
+its own budget reservation.
+
+Bind confirmation to the ordered versions, active runs, target configurations
+and quoted prices. Lock the workspace and documents in a stable order and
+recompute the quote. Reject the entire selection on conflict or insufficient
+remaining budget. Commit membership, candidates and outbox events atomically.
+A repeated request with the same payload reads progress. Reject changed
+payloads under the same request ID. Each worker promotes only its own verified
+replacement. Failure leaves that PDF's prior search and citations available.
+
+Reuse immutable page text for layout changes. For an embedding-only change,
+require the existing shared layout and lexical configuration to match, and
+allow only a trusted historical embedding and dense index pair. Both versions
+must differ from the destination. Verify the saved chunk boundaries, text and
+source ranges, then remap the same ranges to fresh block IDs. Never repack or
+mix vector spaces. A reranker or prompt change alone creates no embedding work.
+
+Keep submission and worker execution disabled in the product through A.12.
+The historical pair list defaults to empty. Only offline fixtures enable
+these paths. A.13 requires separate quality checks and explicit activation.
+
+## P3.1A.13 — PDF citation context
+
+Keep transcript turns on their verified original blocks. For generation,
+shift each turn by its member's start in the joined candidate. Reject turns
+crossing a member boundary. For support validation, select the cited block
+by ID and use the original turn offsets. Two blocks can have identical local
+offsets and different speakers.
+
+For a verified single-page PDF candidate, check every member for numeric
+table rows until the first match. Apply the existing bounded page-level
+unit lookup even when the candidate starts with a heading. Retain the
+ambiguity checks and attach the unit during validation only to a qualifying
+numeric quote. Page units and transcript context remain supporting metadata.
+A citation still resolves to an exact span in one original block.
+
+The [acceptance comparison](../../eval/pdf-shared-ranking.md#a13--pdf-only-acceptance)
+keeps the existing profile active. Resolve regressions from the paired
+answer check and obtain separate owner authorization before activation.
+
+### A.13.1–4 clarification
+
+Make physical page boundaries and document-version scope explicit in the
+generation input. Check table labels against their own page and table.
+Prefer an unambiguous narrative passage where possible. These instructions
+guide model judgment. The exact-span check alone cannot establish column
+alignment. A signed delta computed from a proposed statement can assist
+arithmetic review only. Both endpoints still require independent evidence.
+These changes preserve all source anchors and require no new embeddings.

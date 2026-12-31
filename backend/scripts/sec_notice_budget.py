@@ -47,8 +47,8 @@ def main() -> None:
             or not 0 < luna.cost_policy.cost_for(maximum) <= 10000
         ):
             raise SystemExit(2)
-        version = "sec-notice-meta-v2-acceptance-9.6"
-        question = "Technical SEC notice acceptance 9.6 (isolated import)."
+        version = "sec-notice-meta-v3-acceptance-10"
+        question = "Technical SEC notice acceptance 10 (isolated import)."
         request = ResearchRequest(
             id=uuid5(NAMESPACE_URL, f"{version}/{ctx.workspace_id}"),
             workspace_id=ctx.workspace_id,

@@ -4,17 +4,20 @@ import json
 import unicodedata
 from datetime import UTC, datetime
 from hashlib import sha256
-from typing import Final, Literal, Self
+from typing import Annotated, Final, Literal, Self
 from uuid import UUID
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from investment_research.modules.companies.domain import (
+    COMPANY_ALIAS_LIMIT,
     Company,
+    CompanyAlias,
     CompanyName,
     CompanyTicker,
     company_name_key,
+    unique_aliases,
 )
 
 COMPANY_LIST_ORDER_VERSION: Final = "companies-name-v1"
@@ -38,17 +41,31 @@ class UpdateCompanyTickerCommand(BaseModel):
 
 
 class UpdateCompanyDetailsCommand(BaseModel):
-    """Change supplied fields only. A null ticker clears the symbol."""
+    """Change supplied fields only. A null ticker or an empty list of names clears the field."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
 
     name: CompanyName | SkipJsonSchema[None] = None
     ticker: CompanyTicker | None = None
+    also_known_as: (
+        Annotated[tuple[CompanyAlias, ...], Field(max_length=COMPANY_ALIAS_LIMIT)]
+        | SkipJsonSchema[None]
+    ) = None
+
+    @field_validator("also_known_as")
+    @classmethod
+    def drop_repeated_names(
+        cls, value: tuple[CompanyAlias, ...] | None
+    ) -> tuple[CompanyAlias, ...] | None:
+        return None if value is None else unique_aliases(value)
 
     @model_validator(mode="after")
     def require_valid_changes(self) -> Self:
-        if not self.model_fields_set or ("name" in self.model_fields_set and self.name is None):
-            raise ValueError("provide a name or ticker change and keep the company name nonempty")
+        if not self.model_fields_set or any(
+            field in self.model_fields_set and getattr(self, field) is None
+            for field in ("name", "also_known_as")
+        ):
+            raise ValueError("provide a change and keep the company name nonempty")
         return self
 
 
@@ -60,6 +77,9 @@ class CompanySummary(BaseModel):
     company_id: UUID
     name: CompanyName
     ticker: CompanyTicker | None = None
+    also_known_as: tuple[CompanyAlias, ...] = Field(
+        default_factory=tuple, exclude_if=lambda names: not names
+    )
     created_at: AwareDatetime
 
     @classmethod
@@ -68,6 +88,7 @@ class CompanySummary(BaseModel):
             company_id=company.id,
             name=company.name,
             ticker=company.ticker,
+            also_known_as=company.also_known_as,
             created_at=company.created_at,
         )
 
@@ -77,6 +98,15 @@ class CompanySummary(BaseModel):
         """Expose the creation instant in canonical UTC."""
 
         return value.astimezone(UTC)
+
+
+class UnusedCompanies(BaseModel):
+    """Companies without any linked document. A long list is cut and says so."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    items: tuple[CompanySummary, ...] = Field(max_length=100)
+    has_more: bool
 
 
 class CompanyListCursor(BaseModel):

@@ -1,5 +1,6 @@
 import type { components } from "./generated/schema";
 import { conversationApi, type Admission } from "./conversations.ts";
+import { pdfBatches, isPdfQuote } from "./pdf-batches.ts";
 import { secApi } from "./sec.ts";
 export {
   joinPages,
@@ -18,6 +19,8 @@ import {
   type DocumentAccepted,
   type DocumentCategory,
   type DocumentCategoryResult,
+  type DocumentNameResult,
+  type UnusedCompanies,
   type DocumentSourceAttribution,
   type ReplaceDocumentSourceAttribution,
   type SourceAttributionPage,
@@ -36,6 +39,7 @@ import {
   type DocumentListFilters,
   type ResearchModelOptions,
   type ResearchStreamEvent,
+  type EvidencePageViewResult,
   type EvidenceSpanResult,
   type OriginalSource,
   type CaptureDocumentInput,
@@ -59,6 +63,7 @@ import {
   isSourceAttributionCursor,
   isSourceAttributionPage,
   isDocumentCatalogPage,
+  isEvidencePageViewResult,
   isEvidenceSpanResult,
 } from "./response-guards.ts";
 import {
@@ -88,6 +93,8 @@ export type {
   DocumentCatalogPage,
   DocumentCategory,
   DocumentCategoryResult,
+  DocumentNameResult,
+  UnusedCompanies,
   DocumentCompanyAssignment,
   DocumentDeletionInput,
   DocumentDeletionResult,
@@ -95,9 +102,11 @@ export type {
   DocumentListCursor,
   DocumentListFilters,
   DocumentSourceAttribution,
+  EvidencePageViewResult,
   EvidenceSpanResult,
   LexicalSearchStrategy,
   OriginalSource,
+  PdfPageImage,
   PastedTextDocumentInput,
   ProcessingRunResult,
   QuestionSpellingEdit,
@@ -118,7 +127,7 @@ export type {
   SourceAttributionPage,
   UpdateCompanyDetailsCommand,
 } from "./contracts.ts";
-export { COMPANY_ASSIGNMENT_LIMIT } from "./contracts.ts";
+export { COMPANY_ALIAS_LIMIT, COMPANY_ASSIGNMENT_LIMIT } from "./contracts.ts";
 export {
   ApiProtocolError,
   ApiRequestError,
@@ -127,6 +136,7 @@ export {
   requireLocalSourcePath,
 } from "./transport.ts";
 
+export type PdfLayoutPreview = components["schemas"]["PdfLayoutPreview"];
 export type ProcessingRecovery = components["schemas"]["ProcessingRecovery"];
 type RetryCommand = components["schemas"]["RetryProcessing"];
 
@@ -172,6 +182,7 @@ export function createApiClient(
   return {
     conversations: conversationApi(fetchImplementation),
     sec: secApi(fetchImplementation),
+    pdfBatches: pdfBatches(fetchImplementation),
     async listCompanies(
       query: string,
       cursor?: string,
@@ -196,6 +207,34 @@ export function createApiClient(
         throw new ApiProtocolError("The company list did not advance.");
       }
       return page;
+    },
+
+    listUnusedCompanies(signal?: AbortSignal): Promise<UnusedCompanies> {
+      return requestJson(
+        fetchImplementation,
+        "/api/v1/companies/unused",
+        (value): value is UnusedCompanies =>
+          isRecord(value) &&
+          Array.isArray(value.items) &&
+          value.items.length <= 100 &&
+          value.items.every(isCompanySummary) &&
+          typeof value.has_more === "boolean",
+        { cache: "no-store", signal },
+      );
+    },
+
+    /** The server refuses a company that a document uses. */
+    async deleteCompany(companyId: string): Promise<void> {
+      if (!isUuid(companyId))
+        throw new ApiProtocolError("The company identifier is invalid.");
+      await withRequestTimeout(undefined, 30_000, async (signal) => {
+        const response = await fetchImplementation(
+          `/api/v1/companies/${companyId}`,
+          { method: "DELETE", signal },
+        );
+        if (!response.ok) throw await requestError(response);
+        if (response.status !== 204) throw new ApiProtocolError();
+      });
     },
 
     createCompany(name: string, ticker?: string): Promise<CompanySummary> {
@@ -250,6 +289,30 @@ export function createApiClient(
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ document_type: category }),
+        },
+      );
+    },
+
+    /** Null restores the original title. */
+    async renameDocument(
+      documentId: string,
+      title: string | null,
+    ): Promise<DocumentNameResult> {
+      if (!isUuid(documentId))
+        throw new ApiProtocolError("The document identifier is invalid.");
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/documents/${documentId}/title`,
+        (value): value is DocumentNameResult =>
+          isRecord(value) &&
+          value.document_id === documentId.toLowerCase() &&
+          typeof value.title === "string" &&
+          value.title.length > 0 &&
+          (title === null || value.title === title),
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ title }),
         },
       );
     },
@@ -482,6 +545,7 @@ export function createApiClient(
         throw new ApiProtocolError("The document list cursor is invalid.");
       }
       const query = new URLSearchParams({ page_size: "20" });
+      query.set("include_processing_versions", "true");
       for (const key of [
         "company_id",
         "published_from",
@@ -489,6 +553,7 @@ export function createApiClient(
         "document_type",
         "media_type",
         "processing_state",
+        "version_status",
         "source_attribution",
         "source_attribution_kind",
       ] as const) {
@@ -575,6 +640,61 @@ export function createApiClient(
         },
         EXTENDED_TIMEOUT_MS,
         CAPTURE_TIMEOUT_MESSAGE,
+      );
+    },
+
+    async previewPdfLayout(
+      versionId: string,
+      runId: string,
+      signal?: AbortSignal,
+    ): Promise<PdfLayoutPreview> {
+      if (!isUuid(versionId) || !isUuid(runId)) throw new ApiProtocolError();
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/processing-runs/by-version/${versionId}/pdf-layout-preview?expected_run=${runId}`,
+        (v): v is PdfLayoutPreview => isPdfQuote(v, versionId, runId),
+        { signal },
+      );
+    },
+
+    async confirmPdfLayout(
+      quote: PdfLayoutPreview,
+      requestId: string,
+      signal?: AbortSignal,
+    ): Promise<components["schemas"]["PdfUpgradeAccepted"]> {
+      const version = quote.document_version_id;
+      if (
+        !quote.can_submit ||
+        quote.pending_run_id !== null ||
+        !isUuid(version) ||
+        !isUuid(quote.active_run_id) ||
+        !isUuid(requestId) ||
+        quote.with_retries_micro_usd > quote.remaining_micro_usd
+      )
+        throw new ApiProtocolError();
+      const confirmation: components["schemas"]["ConfirmPdfUpgrade"] = {
+        request_id: requestId,
+        expected_run: quote.active_run_id,
+        preview_config: quote.preview_config,
+        embedding_config_version: quote.embedding_config_version,
+        with_retries_micro_usd: quote.with_retries_micro_usd,
+        confirmed: true,
+      };
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/processing-runs/by-version/${version}/pdf-layout-upgrade`,
+        (v): v is components["schemas"]["PdfUpgradeAccepted"] =>
+          isRecord(v) &&
+          v.request_id === requestId &&
+          v.document_version_id === version &&
+          isUuid(v.processing_run_id) &&
+          v.processing_run_id !== quote.active_run_id,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(confirmation),
+          signal,
+        },
       );
     },
 
@@ -746,6 +866,26 @@ export function createApiClient(
         `/api/v1/evidence-spans/${encodeURIComponent(evidenceSpanId)}`,
         isEvidenceSpanResult,
         { signal },
+      );
+    },
+
+    /** Queue or read a marked page. Repeat the call while the state is PENDING. */
+    requestPageView(
+      evidenceSpanId: string,
+      signal?: AbortSignal,
+    ): Promise<EvidencePageViewResult> {
+      if (!isUuid(evidenceSpanId)) {
+        return Promise.reject(
+          new ApiProtocolError("The citation identifier is invalid."),
+        );
+      }
+      return requestJson(
+        fetchImplementation,
+        `/api/v1/evidence-spans/${encodeURIComponent(evidenceSpanId)}/page-view`,
+        (value): value is EvidencePageViewResult =>
+          isEvidencePageViewResult(value) &&
+          value.evidence_span_id === evidenceSpanId,
+        { method: "POST", mode: "same-origin", cache: "no-store", signal },
       );
     },
 

@@ -59,7 +59,8 @@ context. The application rechecks that the span belongs to the current version o
 document and is linked to a validated statement in a streamed answer. Unknown, foreign, stale, and
 unlinked identifiers share one `404 NOT_FOUND` response. The result contains the canonical
 block-relative character range, exact text, and hash plus one required discriminated locator: a
-physical `PDF_PAGE` or an absolute `TEXT_PASSAGE` range. Its protected
+physical `PDF_PAGE`, a `PDF_IMAGE_REGION` whose text was read from an image on that page, or an
+absolute `TEXT_PASSAGE` range. Its protected
 `/sources/{evidence_span_id}` viewer
 URL contains no exact text, storage key, or direct object-storage location. Storage keys and
 filesystem paths never cross the API boundary.

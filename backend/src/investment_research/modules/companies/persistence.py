@@ -8,16 +8,21 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKeyConstraint,
+    Index,
+    SmallInteger,
     String,
     UniqueConstraint,
+    and_,
+    delete,
     func,
+    insert,
     or_,
     select,
     tuple_,
     update,
 )
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm import Mapped, Session, foreign, mapped_column, relationship
 from sqlalchemy.sql import ColumnElement
 
 from investment_research.infrastructure.database.base import Base
@@ -38,8 +43,35 @@ from investment_research.modules.companies.domain import (
     CompanyScopeError,
     company_name_key,
 )
-from investment_research.modules.companies.ports import InvalidCompanyCursorError
+from investment_research.modules.companies.ports import (
+    CompanyNameConflictError,
+    InvalidCompanyCursorError,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
+
+
+class CompanyAliasRow(Base):
+    """A further name or symbol of one company. A workspace uses each of them only once."""
+
+    __tablename__ = "company_aliases"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "company_id"],
+            ["companies.workspace_id", "companies.id"],
+            ondelete="CASCADE",
+        ),
+        CheckConstraint("char_length(name) > 1 AND name = btrim(name)", name="valid_name"),
+        CheckConstraint("position >= 0", name="valid_position"),
+        Index(None, "workspace_id", "company_id"),
+    )
+
+    workspace_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), primary_key=True)
+    normalized_name: Mapped[str] = mapped_column(
+        String(COMPANY_NAME_KEY_MAX_LENGTH, collation="C"), primary_key=True
+    )
+    company_id: Mapped[UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(String(COMPANY_NAME_MAX_LENGTH), nullable=False)
+    position: Mapped[int] = mapped_column(SmallInteger, nullable=False)
 
 
 class CompanyRow(Base):
@@ -69,6 +101,17 @@ class CompanyRow(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # Without an explicit join SQLAlchemy resolves every foreign key of this table. That fails in
+    # a process that has not loaded the workspaces, such as a maintenance command.
+    aliases: Mapped[list[CompanyAliasRow]] = relationship(
+        primaryjoin=lambda: and_(
+            CompanyRow.workspace_id == foreign(CompanyAliasRow.workspace_id),
+            CompanyRow.id == foreign(CompanyAliasRow.company_id),
+        ),
+        lazy="selectin",
+        order_by=CompanyAliasRow.position,
+        viewonly=True,
+    )
 
     @classmethod
     def from_domain(cls, company: Company) -> Self:
@@ -92,6 +135,7 @@ class CompanyRow(Base):
             workspace_id=self.workspace_id,
             name=self.name,
             ticker=self.ticker,
+            also_known_as=tuple(alias.name for alias in self.aliases),
             created_by=self.created_by,
             created_at=self.created_at,
         )
@@ -112,6 +156,9 @@ class SqlAlchemyCompanyRepository:
 
         if company.workspace_id != context.workspace_id or company.created_by != context.user_id:
             raise CompanyScopeError("company write is outside the trusted context")
+        self._require_free_names(
+            context, company.id, names=(company.name, company.ticker), aliases=()
+        )
         self._session.add(CompanyRow.from_domain(company))
 
     def get_by_id(self, context: WorkspaceContext, company_id: UUID) -> Company | None:
@@ -155,6 +202,7 @@ class SqlAlchemyCompanyRepository:
                 term is not None
                 and term not in anchor.normalized_name
                 and term not in (anchor.ticker or "").lower()
+                and not any(term in alias.normalized_name for alias in anchor.aliases)
             ):
                 raise InvalidCompanyCursorError("company cursor is invalid")
 
@@ -166,6 +214,13 @@ class SqlAlchemyCompanyRepository:
                 or_(
                     CompanyRow.normalized_name.contains(term, autoescape=True),
                     func.lower(CompanyRow.ticker).contains(term, autoescape=True),
+                    select(CompanyAliasRow.company_id)
+                    .where(
+                        CompanyAliasRow.workspace_id == CompanyRow.workspace_id,
+                        CompanyAliasRow.company_id == CompanyRow.id,
+                        CompanyAliasRow.normalized_name.contains(term, autoescape=True),
+                    )
+                    .exists(),
                 )
             )
         if anchor is not None:
@@ -187,15 +242,92 @@ class SqlAlchemyCompanyRepository:
     def update_details(
         self, context: WorkspaceContext, company_id: UUID, command: UpdateCompanyDetailsCommand
     ) -> Company | None:
+        self._require_free_names(
+            context,
+            company_id,
+            names=(command.name, command.ticker),
+            aliases=command.also_known_as or (),
+        )
         changes: dict[str, str | None] = {}
         if command.name is not None:
             changes.update(name=command.name, normalized_name=company_name_key(command.name))
         if "ticker" in command.model_fields_set:
             changes["ticker"] = command.ticker
-        row = self._session.scalars(
-            update(CompanyRow)
-            .where(CompanyRow.workspace_id == context.workspace_id, CompanyRow.id == company_id)
-            .values(**changes)
-            .returning(CompanyRow)
-        ).one_or_none()
-        return None if row is None else row.to_domain()
+        owned = (CompanyRow.workspace_id == context.workspace_id, CompanyRow.id == company_id)
+        if changes:
+            self._session.execute(
+                update(CompanyRow)
+                .where(*owned)
+                .values(**changes)
+                .execution_options(synchronize_session=False)
+            )
+        # The lock lets two edits of the same company replace its names one after the other.
+        row = self._session.scalar(select(CompanyRow).where(*owned).with_for_update())
+        if row is None:
+            return None
+        if command.also_known_as is not None:
+            self._session.execute(
+                delete(CompanyAliasRow)
+                .where(
+                    CompanyAliasRow.workspace_id == context.workspace_id,
+                    CompanyAliasRow.company_id == company_id,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if command.also_known_as:
+                self._session.execute(
+                    insert(CompanyAliasRow),
+                    [
+                        {
+                            "workspace_id": context.workspace_id,
+                            "company_id": company_id,
+                            "normalized_name": company_name_key(name),
+                            "name": name,
+                            "position": position,
+                        }
+                        for position, name in enumerate(command.also_known_as)
+                    ],
+                )
+            self._session.expire(row, ["aliases"])
+        return row.to_domain()
+
+    def _require_free_names(
+        self,
+        context: WorkspaceContext,
+        company_id: UUID,
+        *,
+        names: tuple[str | None, ...],
+        aliases: tuple[str, ...],
+    ) -> None:
+        """Reject a name that would make it unclear which company a question means.
+
+        The database arbitrates equal names and equal aliases. This covers the pairs between.
+        """
+
+        alias_keys = {company_name_key(alias) for alias in aliases}
+        name_keys = {company_name_key(name) for name in names if name is not None}
+        taken = self._session.scalar(
+            select(
+                or_(
+                    select(CompanyAliasRow.company_id)
+                    .where(
+                        CompanyAliasRow.workspace_id == context.workspace_id,
+                        CompanyAliasRow.company_id != company_id,
+                        CompanyAliasRow.normalized_name.in_(alias_keys | name_keys),
+                    )
+                    .exists(),
+                    select(CompanyRow.id)
+                    .where(
+                        CompanyRow.workspace_id == context.workspace_id,
+                        CompanyRow.id != company_id,
+                        or_(
+                            CompanyRow.normalized_name.in_(alias_keys),
+                            func.lower(CompanyRow.ticker).in_(alias_keys),
+                        ),
+                    )
+                    .exists(),
+                )
+            )
+        )
+        if taken:
+            raise CompanyNameConflictError("company name already exists")

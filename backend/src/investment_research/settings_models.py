@@ -41,6 +41,9 @@ MAX_CONFIGURABLE_PARSER_CHILD_TIMEOUT_SECONDS = 295
 DEFAULT_PARSER_MAX_CONCURRENT_CHILDREN = 2
 MAX_CONFIGURABLE_PARSER_CONCURRENT_CHILDREN = 16
 DEFAULT_PARSER_PORT = 8100
+DEFAULT_OCR_PORT = 8200
+DEFAULT_OCR_CHILD_TIMEOUT_SECONDS = 40
+MAX_CONFIGURABLE_OCR_CHILD_TIMEOUT_SECONDS = 120
 DEFAULT_EMBEDDING_MODEL: Literal["text-embedding-3-small"] = "text-embedding-3-small"
 DEFAULT_EMBEDDING_DIMENSIONS: Literal[1536] = 1_536
 DEFAULT_EMBEDDING_CONFIG_VERSION: Literal["openai-text-embedding-3-small-1536-v1"] = (
@@ -106,6 +109,12 @@ def _is_container_bind_host(value: str) -> bool:
     """Return whether a service may bind to this address inside its container."""
 
     return _is_loopback_host(value) or value == "0.0.0.0"
+
+
+def _is_listener_host(value: str, location: RuntimeLocation) -> bool:
+    """Return whether a private service may listen on this address."""
+
+    return _is_container_bind_host(value) if location == "container" else _is_loopback_host(value)
 
 
 def _resolve_private_object_storage_root(value: Path) -> Path:
@@ -582,6 +591,9 @@ class ApiSettings(ObjectStorageSettings):
     acceptance_dense_index_path: Path | None = None
     local_model_failure_output: bool = False
     langsmith_api_key: SecretStr | None = None
+    company_search: bool = False
+    pdf_page_view: bool = False
+    pdf_image_text: bool = False
 
     @field_validator("langsmith_api_key")
     @classmethod
@@ -738,6 +750,11 @@ class WorkerSettings(ObjectStorageSettings):
     )
     indexing_providers: DenseProviderSettings | None = None
     acceptance_dense_index_path: Path | None = None
+    pdf_page_view: bool = False
+    pdf_image_text: bool = False
+    # Also keep page images, so that values read from them can be cited.
+    pdf_image_evidence: bool = False
+    ocr_endpoint_url: str | None = None
 
     @model_validator(mode="after")
     def restrict_regression_processing_profile(self) -> WorkerSettings:
@@ -828,31 +845,47 @@ class WorkerSettings(ObjectStorageSettings):
     def require_supported_parser_endpoint(self) -> WorkerSettings:
         """Restrict parser traffic to the isolated local runtime endpoint."""
 
-        if self.parser_endpoint_url is None:
-            return self
+        if self.parser_endpoint_url is not None:
+            self._require_private_service("parser_endpoint_url", self.parser_endpoint_url, "parser")
+        return self
+
+    @model_validator(mode="after")
+    def require_supported_ocr_endpoint(self) -> WorkerSettings:
+        """Restrict page images to the isolated OCR service, which image text needs."""
+
+        if self.ocr_endpoint_url is not None:
+            self._require_private_service("ocr_endpoint_url", self.ocr_endpoint_url, "ocr")
+        elif self.pdf_image_text:
+            raise ValueError("pdf_image_text requires ocr_endpoint_url")
+        if self.pdf_image_evidence and not self.pdf_image_text:
+            raise ValueError("pdf_image_evidence requires pdf_image_text")
+        return self
+
+    def _require_private_service(self, name: str, url: str, service: str) -> None:
+        """Accept only the named Compose service, or this machine outside a container."""
+
         try:
-            endpoint = urlsplit(self.parser_endpoint_url)
+            endpoint = urlsplit(url)
             port = endpoint.port
         except ValueError as error:
-            raise ValueError("parser_endpoint_url must be a valid HTTP URL") from error
+            raise ValueError(f"{name} must be a valid HTTP URL") from error
         if endpoint.scheme != "http":
-            raise ValueError("parser_endpoint_url must use HTTP")
+            raise ValueError(f"{name} must use HTTP")
         if endpoint.username or endpoint.password:
-            raise ValueError("parser_endpoint_url must not contain credentials")
+            raise ValueError(f"{name} must not contain credentials")
         if endpoint.path not in {"", "/"} or endpoint.query or endpoint.fragment:
-            raise ValueError("parser_endpoint_url must not contain a path, query, or fragment")
+            raise ValueError(f"{name} must not contain a path, query, or fragment")
         if port is not None and port < 1:
-            raise ValueError("parser_endpoint_url port must be between 1 and 65535")
+            raise ValueError(f"{name} port must be between 1 and 65535")
 
         if self.runtime_location == "container":
-            valid_host = endpoint.hostname == "parser"
-            target = "the Compose parser service"
+            valid_host = endpoint.hostname == service
+            target = f"the Compose {service} service"
         else:
             valid_host = endpoint.hostname is not None and _is_loopback_host(endpoint.hostname)
             target = "localhost or a loopback IP address"
         if not valid_host:
-            raise ValueError(f"parser_endpoint_url must target {target}")
-        return self
+            raise ValueError(f"{name} must target {target}")
 
     def require_parser_endpoint_url(self) -> str:
         """Return the internal endpoint only for workers using isolated parsing."""
@@ -904,10 +937,26 @@ class ParserSettings(RuntimeSettings):
     def require_supported_parser_host(self) -> ParserSettings:
         """Permit the internal listener only on an appropriate local bind address."""
 
-        if self.runtime_location == "container":
-            valid = _is_container_bind_host(self.parser_host)
-        else:
-            valid = _is_loopback_host(self.parser_host)
-        if not valid:
+        if not _is_listener_host(self.parser_host, self.runtime_location):
             raise ValueError("parser_host is not allowed for the selected runtime location")
+        return self
+
+
+class OcrSettings(RuntimeSettings):
+    """Non-secret configuration available to the isolated OCR process."""
+
+    ocr_host: str = "127.0.0.1"
+    ocr_port: int = Field(default=DEFAULT_OCR_PORT, ge=1024, le=65535)
+    child_timeout_seconds: int = Field(
+        default=DEFAULT_OCR_CHILD_TIMEOUT_SECONDS,
+        ge=1,
+        le=MAX_CONFIGURABLE_OCR_CHILD_TIMEOUT_SECONDS,
+    )
+
+    @model_validator(mode="after")
+    def require_supported_ocr_host(self) -> OcrSettings:
+        """Permit the internal listener only on an appropriate local bind address."""
+
+        if not _is_listener_host(self.ocr_host, self.runtime_location):
+            raise ValueError("ocr_host is not allowed for the selected runtime location")
         return self

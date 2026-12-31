@@ -9,6 +9,7 @@ export type DocumentCompanyAssignment =
 export type ReplaceDocumentCompaniesCommand =
   components["schemas"]["ReplaceDocumentCompaniesCommand"];
 export const COMPANY_ASSIGNMENT_LIMIT = 20;
+export const COMPANY_ALIAS_LIMIT = 20;
 export const COMPANY_PAGE_SIZE = 20;
 
 export type DocumentAccepted = components["schemas"]["DocumentAccepted"];
@@ -21,6 +22,8 @@ export type DocumentCatalogEntry = Omit<
   readonly companies?: readonly CompanySummary[];
 };
 export type DocumentCategory = components["schemas"]["DocumentCategory"];
+export type UnusedCompanies = components["schemas"]["UnusedCompanies"];
+export type DocumentNameResult = components["schemas"]["DocumentNameResult"];
 export type DocumentCategoryResult =
   components["schemas"]["DocumentCategoryResult"];
 export type DocumentSourceAttribution =
@@ -77,7 +80,7 @@ export type ArchiveFilters = Pick<
 >;
 export type DocumentListFilters = Pick<
   NonNullable<paths["/api/v1/documents"]["get"]["parameters"]["query"]>,
-  "document_type" | "media_type" | "processing_state"
+  "document_type" | "media_type" | "processing_state" | "version_status"
 >;
 export type ResearchModel = components["schemas"]["ResearchModel"];
 export type ResearchModelOptions =
@@ -106,6 +109,9 @@ export type ResearchPromptExport =
   components["schemas"]["ResearchPromptExport"];
 export type RetrievalUsage = components["schemas"]["RetrievalUsage"];
 export type EvidenceSpanResult = components["schemas"]["EvidenceSpanResult"];
+export type EvidencePageViewResult =
+  components["schemas"]["EvidencePageViewResult"];
+export type PdfPageImage = components["schemas"]["PdfPageImage"];
 export type ApiErrorCode = components["schemas"]["ErrorCode"];
 
 export type OriginalSource =

@@ -14,6 +14,7 @@ import { formatSourceAttribution } from "./source-attribution";
 import { readSecSource, type VerifiedSecSource } from "./sec-source";
 import { SecSourceView } from "./sec-source-view";
 import { archiveCopy } from "./copy";
+import { PdfSource } from "./pdf-source";
 import { type VerifiedTextAnchor, verifyTextAnchor } from "./source-anchor";
 
 interface SourceViewerProps {
@@ -31,6 +32,7 @@ type SourceViewerState =
       readonly attribution?: string;
       readonly exactText: string;
       readonly page: number;
+      readonly readFromImage: boolean;
       readonly viewerUrl: string;
     }
   | {
@@ -89,7 +91,10 @@ export function SourceViewer({
         }
 
         const attribution = formatSourceAttribution(source);
-        if (source.locator.kind === "PDF_PAGE") {
+        if (
+          source.locator.kind === "PDF_PAGE" ||
+          source.locator.kind === "PDF_IMAGE_REGION"
+        ) {
           if (original.kind !== "PDF") {
             throw new ApiProtocolError("The source media type does not match.");
           }
@@ -99,7 +104,9 @@ export function SourceViewer({
             attribution,
             exactText: source.exact_text,
             page: source.locator.page,
-            viewerUrl: `${objectUrl}#page=${source.locator.page}`,
+            readFromImage: source.locator.kind === "PDF_IMAGE_REGION",
+            // Fill the width and hide the thumbnails, so the text is as large as possible.
+            viewerUrl: `${objectUrl}#page=${source.locator.page}&view=FitH&navpanes=0`,
           });
           return;
         }
@@ -147,7 +154,7 @@ export function SourceViewer({
         embedded ? undefined : "min-h-screen px-5 py-6 sm:px-8 lg:px-12"
       }
     >
-      <div className="mx-auto max-w-6xl">
+      <div className={embedded ? undefined : "mx-auto max-w-7xl"}>
         {!embedded && (
           <header className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
             <div>
@@ -209,15 +216,30 @@ export function SourceViewer({
                   <p className="mt-5 text-xs font-bold tracking-wide text-subtle uppercase">
                     {archiveCopy.source.exactEvidence}
                   </p>
-                  <blockquote className="mt-2 border-l-2 border-accent-deep pl-4 text-sm leading-6 wrap-anywhere text-muted">
+                  <blockquote className="mt-2 border-l-2 border-accent-deep pl-4 text-base leading-7 wrap-anywhere text-muted">
                     {state.exactText}
                   </blockquote>
                 </article>
               )}
-              <iframe
-                className={`w-full rounded-xl border border-line-strong bg-surface ${embedded ? "h-[55vh]" : "h-[72vh]"}`}
-                src={state.viewerUrl}
-                title={`${archiveCopy.source.pdfHeading}, ${archiveCopy.source.pageLabel} ${state.page}`}
+              {state.readFromImage && (
+                <div className="rounded-xl border border-warning-line bg-warning-tint p-4 text-sm leading-6 text-warning">
+                  <p>
+                    <strong>{archiveCopy.imageEvidence.label}.</strong>{" "}
+                    {archiveCopy.imageEvidence.note}
+                  </p>
+                  {embedded && (
+                    <blockquote className="mt-2 border-l-2 border-warning-line pl-3 wrap-anywhere">
+                      {state.exactText}
+                    </blockquote>
+                  )}
+                </div>
+              )}
+              <PdfSource
+                embedded={embedded}
+                evidenceSpanId={evidenceSpanId}
+                exactText={state.exactText}
+                page={state.page}
+                viewerUrl={state.viewerUrl}
               />
             </div>
           ) : null}
@@ -239,7 +261,7 @@ export function SourceViewer({
               {state.attribution && (
                 <p className="mt-2 text-sm text-muted">{state.attribution}</p>
               )}
-              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-sm leading-7 whitespace-pre-wrap text-ink">
+              <pre className="mt-6 overflow-x-auto rounded-2xl bg-canvas p-5 font-mono text-base leading-8 whitespace-pre-wrap text-ink">
                 {state.anchor.before}
                 <mark
                   className="rounded-sm bg-amber-300 px-0.5 text-slate-950"

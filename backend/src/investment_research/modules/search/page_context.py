@@ -12,6 +12,7 @@ from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.search.contracts import (
     LexicalSearchHit,
     SelectedRetrievalCandidate,
+    selector_variants,
 )
 from investment_research.modules.search.domain import RetrievalOrigin
 from investment_research.modules.search.observation_dates import (
@@ -42,7 +43,7 @@ PAGE_SELECTOR_VERSIONS = frozenset(
         "m1-5-rrf-k60-page-context-v18",
         "m1-5-rrf-k60-page-context-v19",
         "m1-5-rrf-k60-page-context-v20",
-        PAGE_SELECTOR_VERSION,
+        *selector_variants(PAGE_SELECTOR_VERSION),
     }
 )
 PAGE_CONTEXT_SLOTS = 4
@@ -159,7 +160,7 @@ def add_pdf_neighbor(
                 continue
             kept.pop(remove)
         if sum(len(item.text) for item in kept) + len(hit.text) <= character_limit:
-            kept.insert(index + 1, _structured(hit))
+            kept.insert(index + 1, structured_hit(hit))
             return _fit(kept, chunk_limit, character_limit)
     return selected
 
@@ -206,7 +207,7 @@ def add_page_context(
     """Reserve the first half of the context for RRF and deduplicate page additions."""
     split = (chunk_limit + 1) // 2
     return _fit(
-        (*selected[:split], *map(_structured, hits), *selected[split:]),
+        (*selected[:split], *map(structured_hit, hits), *selected[split:]),
         chunk_limit,
         character_limit,
     )
@@ -226,7 +227,7 @@ def add_observation_context(
         if prefix_length >= 0:
             prefix = selected[:prefix_length]
             if sum(len(item.text) for item in prefix) + len(hit.text) <= character_limit:
-                return _fit((*prefix, _structured(hit)), chunk_limit, character_limit)
+                return _fit((*prefix, structured_hit(hit)), chunk_limit, character_limit)
     return selected
 
 
@@ -258,7 +259,7 @@ def reserve_context_passages(
             original.origin is not RetrievalOrigin.STRUCTURED
             and original.selection_rank > next_ranked_position
         ):
-            promoted.append(_structured(nominee))
+            promoted.append(structured_hit(nominee))
             continue
         promoted.append(original)
         if original.origin is not RetrievalOrigin.STRUCTURED:
@@ -279,7 +280,7 @@ def reserve_context_passages(
     return tuple(result)
 
 
-def _structured(hit: LexicalSearchHit) -> SelectedRetrievalCandidate:
+def structured_hit(hit: LexicalSearchHit) -> SelectedRetrievalCandidate:
     return SelectedRetrievalCandidate(
         **hit.model_dump(), origin=RetrievalOrigin.STRUCTURED, rank=1, selection_rank=1
     )

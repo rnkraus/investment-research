@@ -1,5 +1,7 @@
 """HTTP endpoint for workspace-scoped processing status."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from uuid import UUID
 
 from fastapi import APIRouter, Response, status
@@ -23,6 +25,13 @@ from investment_research.modules.processing.application import (
     ProcessingRunConflictError,
     ProcessingRunUnavailableError,
 )
+from investment_research.modules.processing.pdf_batch import (
+    ConfirmPdfBatch,
+    PdfBatchPreview,
+    PdfBatchResult,
+    PdfSelection,
+)
+from investment_research.modules.processing.pdf_preview import ConfirmPdfUpgrade, PdfLayoutPreview
 from investment_research.modules.processing.retry import ProcessingRecovery, RetryProcessing
 
 router = APIRouter(prefix="/api/v1/processing-runs", tags=["processing"])
@@ -167,6 +176,29 @@ def _upgrade_budget(container: ContainerDependency, response: Response) -> Provi
     return ProviderBudgetPolicy(limit)
 
 
+@router.get("/by-version/{version_id}/pdf-layout-preview")
+def preview_pdf_layout(
+    version_id: UUID,
+    expected_run: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfLayoutPreview:
+    """Estimate a shared layout from one active PDF. Never enqueue or reserve funds."""
+    try:
+        return container.processing_recovery.preview_pdf(
+            context, version_id, expected_run, _upgrade_budget(container, response)
+        )
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="Preview unavailable."
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Preview unavailable."
+        ) from error
+
+
 @html_router.get(_UPGRADE)
 def preview_html_upgrade(
     version_id: UUID,
@@ -230,4 +262,106 @@ def confirm_html_upgrade(
     except SQLAlchemyError as error:
         raise ApiError(
             status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Check processing status."
+        ) from error
+
+
+class PdfUpgradeAccepted(StrictContract):
+    document_version_id: UUID
+    processing_run_id: UUID
+    request_id: UUID
+
+
+@router.post("/by-version/{version_id}/pdf-layout-upgrade", status_code=202)
+def confirm_pdf_upgrade(
+    version_id: UUID,
+    command: ConfirmPdfUpgrade,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfUpgradeAccepted:
+    """Queue only the confirmed PDF layout upgrade, preserving the active search version."""
+    try:
+        run = container.processing_recovery.queue_pdf(
+            context,
+            version_id,
+            _upgrade_budget(container, response),
+            command,
+        )
+        return PdfUpgradeAccepted(
+            document_version_id=version_id, processing_run_id=run, request_id=command.request_id
+        )
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="Upgrade unavailable."
+        ) from error
+    except ProcessingRunConflictError as error:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Refresh the preview before confirming.",
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Check processing status."
+        ) from error
+
+
+@router.post("/pdf-batches/preview")
+def preview_pdf_batch(
+    selection: PdfSelection,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfBatchPreview:
+    """Quote every selected current version without creating any work."""
+    with _batch_errors():
+        return container.processing_recovery.preview_pdf_batch(
+            context, selection, _upgrade_budget(container, response)
+        )
+
+
+@router.post("/pdf-batches", status_code=202)
+def confirm_pdf_batch(
+    command: ConfirmPdfBatch,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfBatchResult:
+    """Accept the complete reviewed selection or queue nothing."""
+    with _batch_errors():
+        return container.processing_recovery.queue_pdf_batch(
+            context, command, _upgrade_budget(container, response)
+        )
+
+
+@router.get("/pdf-batches/{request_id}")
+def pdf_batch_status(
+    request_id: UUID,
+    container: ContainerDependency,
+    context: WorkspaceContextDependency,
+    response: Response,
+) -> PdfBatchResult:
+    """List current, accessible members of the confirmed selection in order."""
+    response.headers["cache-control"] = "private, no-store"
+    with _batch_errors():
+        return container.processing_recovery.pdf_batch_status(context, request_id)
+
+
+@contextmanager
+def _batch_errors() -> Iterator[None]:
+    try:
+        yield
+    except ProcessingRunUnavailableError as error:
+        raise ApiError(
+            status_code=404, code=ErrorCode.NOT_FOUND, message="PDF batch unavailable."
+        ) from error
+    except ProcessingRunConflictError as error:
+        raise ApiError(
+            status_code=409,
+            code=ErrorCode.CONFLICT,
+            message="Refresh the preview before confirming.",
+        ) from error
+    except SQLAlchemyError as error:
+        raise ApiError(
+            status_code=500, code=ErrorCode.INTERNAL_ERROR, message="Check PDF batch status."
         ) from error

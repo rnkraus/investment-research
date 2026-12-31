@@ -146,6 +146,28 @@
         "title": "EvidenceHtmlBlockLocator",
         "type": "object"
       },
+      "EvidencePdfImageRegionLocator": {
+        "additionalProperties": false,
+        "description": "Part of an image on one PDF page. The quote is a machine reading of that image.",
+        "properties": {
+          "kind": {
+            "const": "PDF_IMAGE_REGION",
+            "default": "PDF_IMAGE_REGION",
+            "title": "Kind",
+            "type": "string"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "title": "EvidencePdfImageRegionLocator",
+        "type": "object"
+      },
       "EvidencePdfPageLocator": {
         "additionalProperties": false,
         "description": "Physical one-based page inside an immutable PDF original.",
@@ -269,6 +291,7 @@
             "discriminator": {
               "mapping": {
                 "HTML_BLOCK": "#/components/schemas/EvidenceHtmlBlockLocator",
+                "PDF_IMAGE_REGION": "#/components/schemas/EvidencePdfImageRegionLocator",
                 "PDF_PAGE": "#/components/schemas/EvidencePdfPageLocator",
                 "TEXT_PASSAGE": "#/components/schemas/EvidenceTextPassageLocator"
               },
@@ -277,6 +300,9 @@
             "oneOf": [
               {
                 "$ref": "#/components/schemas/EvidencePdfPageLocator"
+              },
+              {
+                "$ref": "#/components/schemas/EvidencePdfImageRegionLocator"
               },
               {
                 "$ref": "#/components/schemas/EvidenceTextPassageLocator"

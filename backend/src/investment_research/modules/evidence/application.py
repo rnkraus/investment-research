@@ -39,12 +39,14 @@ from investment_research.modules.evidence.ports import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROFILE
 from investment_research.modules.research.citable_unit_contracts import CitableUnitError
 from investment_research.modules.research.contracts import (
     UnvalidatedEvidenceReference,
     UnvalidatedGeneratedAnswer,
 )
 from investment_research.modules.research.domain import CoverageStatus
+from investment_research.modules.search.contracts import selects_image_evidence
 from investment_research.modules.search.domain import RetrievalMode, RetrievalOrigin
 from investment_research.modules.search.fusion_contracts import (
     COMPANY_PAGE_RRF_SELECTOR_VERSIONS,
@@ -53,20 +55,55 @@ from investment_research.modules.search.fusion_contracts import (
 from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSIONS
 from investment_research.modules.search.text_neighbors import TEXT_NEIGHBOR_SELECTOR_VERSIONS
 
+_EXPANDING_SELECTORS = frozenset(
+    {
+        *PAGE_SELECTOR_VERSIONS,
+        *COMPANY_PAGE_RRF_SELECTOR_VERSIONS,
+        *LUNA_RERANK_SELECTOR_VERSIONS,
+    }
+)
+
 
 def eligible_dual_lane_origin(
     origin: RetrievalOrigin, selector: str | None, locator: SourceLocatorKind
 ) -> bool:
-    """Only legacy PDF and text hits may come from structured context expansion."""
+    """Only legacy PDF and text hits may come from structured context expansion.
+
+    Rows read from images can only come from there, and only if the run added them.
+    """
+    if locator is SourceLocatorKind.PDF_IMAGE_REGION:
+        return (
+            origin is RetrievalOrigin.STRUCTURED
+            and selector in _EXPANDING_SELECTORS
+            and selects_image_evidence(selector)
+        )
     if origin in (RetrievalOrigin.LEXICAL, RetrievalOrigin.DENSE):
         return True
     if origin != RetrievalOrigin.STRUCTURED or locator not in RESEARCH_LOCATORS:
         return False
-    return selector in {
-        *PAGE_SELECTOR_VERSIONS,
-        *COMPANY_PAGE_RRF_SELECTOR_VERSIONS,
-        *LUNA_RERANK_SELECTOR_VERSIONS,
-    } or (selector in TEXT_NEIGHBOR_SELECTOR_VERSIONS and locator == SourceLocatorKind.TEXT_PASSAGE)
+    return selector in _EXPANDING_SELECTORS or (
+        selector in TEXT_NEIGHBOR_SELECTOR_VERSIONS and locator == SourceLocatorKind.TEXT_PASSAGE
+    )
+
+
+def _is_image_row_eligible(source: CanonicalEvidenceSource, retrieval_run_id: UUID) -> bool:
+    """Accept a row of the active reading only beside the text layer that this run searched.
+
+    The canonical reader sets image_row only if the page image and that text layer exist.
+    """
+    return (
+        source.image_row is not None
+        and source.retrieval_run_id == retrieval_run_id
+        and source.retrieval_mode is RetrievalMode.DUAL_LANE
+        and source.selection_rank is not None
+        and source.chunk_set_is_active
+        and source.chunk_set_lexical_config_version == IMAGE_EVIDENCE_PROFILE
+        and source.processing_lexical_config_version == IMAGE_EVIDENCE_PROFILE
+        and source.processing_state is ProcessingState.LEXICAL_READY
+        and eligible_dual_lane_origin(
+            source.origin, source.retrieval_selector_config_version, source.source_locator_kind
+        )
+    )
 
 
 class EvidenceSpanUnavailableError(Exception):
@@ -78,6 +115,8 @@ def _span_adjacency(
 ) -> EvidenceSpanAdjacency | None:
     if (
         block is None
+        # Each row read from an image has its own places on the page, so it is shown alone.
+        or span.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
         or block.id != span.structure_block_id
         or block.workspace_id != span.workspace_id
         or block.document_version_id != span.document_version_id
@@ -157,7 +196,8 @@ class ResolveEvidenceSpanService:
 
         if (
             source is None
-            or source.span.source_locator_kind not in RESEARCH_LOCATORS
+            or source.span.source_locator_kind
+            not in (*RESEARCH_LOCATORS, SourceLocatorKind.PDF_IMAGE_REGION)
             or source.span.id != span_id
             or source.span.workspace_id != context.workspace_id
             or source.document_lifecycle_state is not DocumentLifecycleState.ACTIVE
@@ -236,6 +276,7 @@ class ValidateGeneratedAnswerService:
         generated_answer: UnvalidatedGeneratedAnswer,
         *,
         observation_question: str | None = None,
+        fulfillment_question: str | None = None,
         expected_unsupported: frozenset[int] = frozenset(),
     ) -> EvidenceValidationDecision:
         """Return only content that survives every server-side evidence rule."""
@@ -284,9 +325,13 @@ class ValidateGeneratedAnswerService:
             )
             prepared.append(_PreparedStatement(statement.text, tuple(validated_references), rules))
             if support_input is not None:
-                if observation_question is not None:
+                if observation_question is not None or fulfillment_question is not None:
                     support_input = ContextualStatementSupportInput.model_validate(
-                        support_input.model_dump() | {"observation_question": observation_question}
+                        support_input.model_dump()
+                        | {
+                            "observation_question": observation_question,
+                            "fulfillment_question": fulfillment_question,
+                        }
                     )
                 contextual_inputs[ordinal] = support_input
             elif self._support_context_builder is None and len(validated_references) == len(
@@ -496,6 +541,8 @@ class ValidateGeneratedAnswerService:
     ) -> bool:
         """Accept only canonical candidates eligible for their recorded retrieval mode."""
 
+        if source.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION:
+            return _is_image_row_eligible(source, retrieval_run_id)
         if (
             (
                 source.source_locator_kind not in RESEARCH_LOCATORS
@@ -545,7 +592,10 @@ class ValidateGeneratedAnswerService:
 
         if source is None:
             return None
-        if source.source_locator_kind is SourceLocatorKind.HTML_BLOCK:
+        if (
+            source.source_locator_kind is SourceLocatorKind.HTML_BLOCK
+            or source.html_binding is not None
+        ):
             if source.html_binding is None:
                 return None
             try:

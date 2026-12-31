@@ -14,6 +14,7 @@ PostgreSQL, or parse document content.
 | `archive-passage-search.tsx`    | Owns the archive query, search controls and request lifecycle.                         |
 | `archive-matches.tsx`           | Filters returned matches, expands passages and previews the selected original.         |
 | `archive-match-text.ts`         | Prepares literal highlights and bounded text previews.                                 |
+| `page-location.ts`              | Names the page of a passage and says if its text was read from an image.               |
 | `keyword-strategy-select.tsx`   | Shares the keyword strategy choices and default between both views.                    |
 | `document-selection.ts`         | Keeps bounded selection and empty-scope admission independent of React.                |
 | `document-deletion.ts`          | Tracks explicit deletion IDs and bounded, cancellation-aware receipt reads.            |
@@ -30,6 +31,7 @@ PostgreSQL, or parse document content.
 | `sec-documents.tsx`             | Loads a filing index on demand and displays the ordered selection.                     |
 | `sec-selection.ts`              | Derives checkbox state and selection limits from the current draft and API hints.      |
 | `sec-discovery.ts`              | Validates page transitions and builds mutually exclusive history queries.              |
+| `processing-versions.tsx`       | Compares the active document output with the configured target for each stage.         |
 | `processing-state.ts`           | Coordinates cancellable status reads for uploads and SEC imports.                      |
 | `publication-date.ts`           | Formats the user's local calendar day for the editable publication-date default.       |
 | `research-session.ts`           | Reduces validated SSE events into one ordered, fail-closed UI result.                  |
@@ -41,10 +43,14 @@ PostgreSQL, or parse document content.
 | `research-model-settings.tsx`   | Renders the generation and support model selects.                                      |
 | `research-progress.tsx`         | Shows the running research stages.                                                     |
 | `research-citation.tsx`         | Renders one grouped citation with its original link and cited text.                    |
-| `citation-preview.tsx`          | Shows the cited original beside the answer on wide screens.                            |
+| `citation-preview.tsx`          | Shows the cited original in a large panel on wide screens.                             |
+| `company-details-form.tsx`      | Edits the name, ticker and further names of one company.                               |
+| `sidebar-dialogs.tsx`           | Opens the company form and renames one document.                                       |
 | `retrieval-context.tsx`         | Displays ordered selected passages separately from validated answer citations.         |
 | `source-anchor.ts`              | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
 | `source-viewer.tsx`             | Resolves and renders an authorized immutable PDF or pasted-text source.                |
+| `pdf-source.tsx`                | Shows the original PDF and the optional marked page.                                   |
+| `page-view.ts`                  | Waits a bounded time for a marked page.                                                |
 | `original-viewer.tsx`           | Opens a complete authorized original without claiming citation validation.             |
 
 ## Workspace presentation
@@ -57,6 +63,22 @@ active PDF/text uploads and their processing polls are preserved. The workspace 
 the catalog after capture and observed processing transitions. On automatic refresh,
 revalidate selected and focused document versions across pages with the active filters.
 An unavailable selection blocks a scoped question until the user resolves it.
+
+The three-dot menu of a company group opens its name, ticker and further names. The menu of a
+document renames this one document; renaming several at once is not offered. **Unused companies**
+below the list shows companies without documents and deletes them one by one after a confirmation. On wide screens, a
+citation opens in a large panel over the workspace. Smaller screens open the full source view.
+
+**Update status** filters the document list independently of **Processing status**.
+Open **Edit document info → Processing versions** to compare active and target settings.
+A pending replacement can coexist with an older active output. After a processing status
+transition, refresh the list for a new comparison. The panel never triggers reprocessing.
+
+For a searchable PDF, **Preview PDF embedding cost** requests a free estimate
+for that active run. It shows the projected chunk count, embedding batches and
+conservative first-pass and retry costs against the remaining monthly budget.
+The preview uses saved text and never reserves funds. The shared PDF layout
+is experimental. The target column still describes the current runtime.
 
 **New document → SEC EDGAR** checks the local API only while that source is open.
 Closing the panel or switching sources cancels the check. Returning or choosing **Check again**
@@ -297,8 +319,9 @@ and locator with an expandable exact quotation. On wide screens a citation opens
 the verified original beside the answer, with a link to its full view. For PDFs, the preview
 opens at the cited page and the quotation stays with the answer. On narrow screens the citation
 opens the full view directly. Both views use the same PDF page and text-anchor checks.
-An **Unverified statement** warning appears above each unsupported claim and its reviewed
-excerpts in the original order. Only confirmed statements receive numbered citations.
+An **Unverified statement** line with a warning sign appears above each unsupported claim, which
+keeps its original position. Expanding it shows the reason and the reviewed excerpts below the
+claim. Only confirmed statements receive numbered citations.
 Mixed results show **Partially verified answer**. Reopening a saved chat restores the
 warnings in proposal order when the original passages are still available and unchanged.
 Warnings never enter follow-up context. Incognito keeps them only for the open chat.
@@ -495,6 +518,7 @@ flowchart LR
     SOURCE --> ORIGINAL[Authorized immutable original]
     ORIGINAL --> LOCATOR{Locator kind}
     LOCATOR -->|PDF_PAGE| PAGE[PDF blob at stored physical page]
+    LOCATOR -->|PDF_IMAGE_REGION| IMAGE[Stored page image with marked value<br/>and Read from image label]
     LOCATOR -->|TEXT_PASSAGE| TEXT[Verified exact-range highlight]
     SESSION -->|insufficient evidence| EMPTY[Explicit empty result]
     SESSION -->|evidence rejection includes diagnostics| DIAGNOSTIC[Unvalidated claims and selected excerpts]

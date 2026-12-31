@@ -35,7 +35,7 @@ flowchart LR
 
 Only the composition root may select concrete adapters. Domain and application code must not depend on FastAPI routes, database implementations, or provider SDKs. Module dependency rules are enforced by backend tests.
 The worker is the only application process allowed to bridge canonical backend services and the
-isolated parser network. The parser receives bounded PDF bytes and versioned non-secret limits, not
+isolated parser and OCR networks. The OCR service receives page images only. The parser receives bounded PDF bytes and versioned non-secret limits, not
 workspace identifiers, object keys, or service credentials.
 
 ## Container image
@@ -57,6 +57,7 @@ and grants no additional write permissions. Production targets do not include th
 | `migration` | Alembic `upgrade head`                       | Applies reviewed schema history before application startup.    |
 | `worker`    | Celery processing worker                     | Claims queued runs and owns canonical storage and persistence. |
 | `parser`    | Private Uvicorn parser application           | Parses bounded PDF bytes without canonical-service secrets.    |
+| `ocr`       | Private Uvicorn OCR application              | Reads page images. Off unless the Compose profile is set.      |
 
 The migration target receives only PostgreSQL configuration, exits after Alembic reaches `head`,
 and never seeds data. Repeated execution is safe because Alembic applies only revisions that the
@@ -64,8 +65,8 @@ database has not recorded yet.
 
 The API image checks its aggregate `/ready` endpoint, which requires the exact database migration,
 the Celery broker, and the configured S3 bucket. The worker image instead runs a bounded Celery
-control ping addressed to its own node name. The parser checks only its credential-free internal
-HTTP endpoint. The one-shot migration target correctly declares no healthcheck.
+control ping addressed to its own node name. The parser and the OCR service check only their
+credential-free internal HTTP endpoint. The one-shot migration target correctly declares no healthcheck.
 
 No application configuration or credential is accepted as a build argument. Required values are
 injected only when a container starts. The build context uses a positive allowlist, so environment

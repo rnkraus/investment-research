@@ -57,6 +57,7 @@ from investment_research.modules.operations.ports import (
     ProviderOperationUnitOfWork,
     ProviderOperationUnitOfWorkFactory,
 )
+from investment_research.modules.processing.domain import ProcessingRun
 from investment_research.modules.processing.persistence import SqlAlchemyProcessingRepository
 from investment_research.modules.processing.ports import (
     ProcessingReadUnitOfWork,
@@ -188,6 +189,7 @@ def sqlalchemy_citable_source_unit_of_work(
     session_factory: SessionFactory,
     *,
     include_sec_html: bool = False,
+    include_table_pairs: bool = False,
 ) -> Iterator[CitableSourceUnitOfWork]:
     with session_factory() as session:
         yield SqlAlchemyCitableSourceRepositories(
@@ -195,6 +197,7 @@ def sqlalchemy_citable_source_unit_of_work(
                 session,
                 include_transcript_context=True,
                 include_pdf_table_units=True,
+                include_table_pairs=include_table_pairs,
                 include_sec_html=include_sec_html,
             )
         )
@@ -204,12 +207,15 @@ def create_citable_source_unit_of_work_factory(
     session_factory: SessionFactory,
     *,
     include_sec_html: bool = False,
+    include_table_pairs: bool = False,
 ) -> CitableSourceUnitOfWorkFactory:
     """Bind the opt-in source catalog to short canonical reads, not provider calls."""
 
     def create_unit_of_work() -> AbstractContextManager[CitableSourceUnitOfWork]:
         return sqlalchemy_citable_source_unit_of_work(
-            session_factory, include_sec_html=include_sec_html
+            session_factory,
+            include_sec_html=include_sec_html,
+            include_table_pairs=include_table_pairs,
         )
 
     return create_unit_of_work
@@ -272,15 +278,28 @@ def sqlalchemy_processing_unit_of_work(
     """Commit one processing state change and its related output atomically."""
 
     with transactional_session(session_factory) as session:
+        from investment_research.modules.processing.preview_layout import PREVIEW_CHUNKER
+
+        from .pdf_reread import pdf_original
+        from .pdf_upgrade import lock_current_pdf
         from .sec_extraction import html_original
+
+        def lock_current(run: ProcessingRun) -> bool:
+            if run.chunker_version == PREVIEW_CHUNKER:
+                return lock_current_pdf(session, run)
+            # Each statement returns only its own media type.
+            return any(
+                session.scalar(
+                    original(run.workspace_id, run.document_version_id).with_for_update(nowait=True)
+                )
+                is not None
+                for original in (html_original, pdf_original)
+            )
 
         yield SqlAlchemyProcessingRepositories(
             processing=SqlAlchemyProcessingRepository(
                 session,
-                lock_current=lambda scope, version: (
-                    session.scalar(html_original(scope, version).with_for_update(nowait=True))
-                    is not None
-                ),
+                lock_current=lock_current,
             ),
         )
 
@@ -336,6 +355,7 @@ def sqlalchemy_answer_validation_unit_of_work(
     *,
     include_sec_html: bool = False,
     include_document_attribution: bool = False,
+    include_table_pairs: bool = False,
 ) -> Iterator[AnswerValidationUnitOfWork]:
     """Validate canonical evidence and commit its complete answer aggregate atomically."""
 
@@ -346,6 +366,7 @@ def sqlalchemy_answer_validation_unit_of_work(
             evidence_sources=PostgresCanonicalEvidenceSourceReader(
                 session,
                 include_document_attribution=include_document_attribution,
+                include_table_pairs=include_table_pairs,
                 include_sec_html=include_sec_html,
             ),
             _session=session,
@@ -439,6 +460,7 @@ def create_answer_validation_unit_of_work_factory(
     *,
     include_sec_html: bool = False,
     include_document_attribution: bool = False,
+    include_table_pairs: bool = False,
 ) -> AnswerValidationUnitOfWorkFactory:
     """Bind answer-validation transaction creation to one process-wide session factory."""
 
@@ -446,6 +468,7 @@ def create_answer_validation_unit_of_work_factory(
         return sqlalchemy_answer_validation_unit_of_work(
             session_factory,
             include_document_attribution=include_document_attribution,
+            include_table_pairs=include_table_pairs,
             include_sec_html=include_sec_html,
         )
 

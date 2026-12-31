@@ -1,0 +1,200 @@
+"""Compare local OCR tools by the exact numbers they read from the same page images.
+
+The default checks synthetic pages. --archive reads the pages of a local reference file from
+the running app and needs separate approval. --sample uses the pages of a later image
+survey sample, without the rejected Tesseract. Nothing is indexed. The console shows counts
+only. The recognized text stays in the ignored local-docs folder.
+"""
+
+import argparse
+import json
+import subprocess
+import sys
+from collections import Counter
+from pathlib import Path
+from typing import Any, NamedTuple
+
+from investment_research.modules.processing.image_text import Line, check_lines, holds_center
+from investment_research.modules.processing.table_positions import numbers
+from scripts import compare_pdf_parsers as trial
+from scripts.pdf_extractor_trial import FIXTURES
+from scripts.pdf_image_survey import SAMPLES
+
+IMAGE = "investment-research-pdf-comparison:b2-ocr"
+# Tool and longest image side in pixels. A second size shows which numbers are unstable.
+RUNS = {
+    "rapidocr": ("rapidocr", 2_000),
+    "rapidocr-1500": ("rapidocr", 1_500),
+    "tesseract": ("tesseract", 2_000),
+}
+LOCAL = Path(__file__).resolve().parents[2] / "local-docs"
+
+
+class Page(NamedTuple):
+    name: str
+    original: bytes
+    kind: str
+    number: int
+    texts: list[str]
+    # A complete transcription also allows counting numbers that are not on the page.
+    complete: bool
+
+
+def inside(line: list[Any], regions: list[list[float]]) -> bool:
+    return any(holds_center(region, line[1:5]) for region in regions)
+
+
+def agreed(first: list[list[Any]], second: list[list[Any]], aspect: float) -> Counter[str]:
+    """Count the numbers that pass the rules of the application."""
+    large, small = ([Line._make([*line[:5], line[6]]) for line in each] for each in (first, second))
+    return Counter(number for line in check_lines(large, small, aspect) for number in line.accepted)
+
+
+def read(image: str, page: Page, engine: str, longest_side: int) -> dict[str, Any]:
+    request = json.dumps(
+        {
+            "page": page.number,
+            "type": page.kind,
+            "engine": engine,
+            "longest_side": longest_side,
+        }
+    ).encode()
+    answer: dict[str, Any] = json.loads(
+        trial.isolated(image, request + b"\n" + page.original, "ocr")
+    )
+    return answer
+
+
+def relevant(page: Page, answer: dict[str, Any]) -> list[list[Any]]:
+    lines: list[list[Any]] = answer["lines"]
+    if page.complete:
+        return [line for line in lines if inside(line, answer["regions"])]
+    return lines
+
+
+def score(page: Page, answer: dict[str, Any], actual: Counter[str] | None = None) -> dict[str, Any]:
+    expected = numbers(page.texts)
+    if actual is None:
+        actual = numbers([line[0] for line in relevant(page, answer)])
+    return {
+        "page": page.name,
+        "numbers": expected.total(),
+        "found": (expected & actual).total(),
+        "missing": sorted((expected - actual).elements()),
+        "accepted": sorted(actual.elements()),
+        "wrong": sorted((actual - expected).elements()) if page.complete else None,
+        "seconds": answer["seconds"],
+        "peak_mib": answer["peak_mib"],
+        "regions": answer["regions"],
+        "aspect": answer["aspect"],
+        "lines": answer["lines"],
+    }
+
+
+def synthetic() -> list[Page]:
+    surfaces = json.loads((FIXTURES / "visual-v1.json").read_bytes())["surfaces"]
+    pages = []
+    for surface in surfaces:
+        file, number = surface["file"], surface.get("page", 1)
+        texts = [region[0] for region in surface["regions"].values()]
+        kind = "pdf" if file.endswith(".pdf") else "jpeg"
+        original = (FIXTURES / file).read_bytes()
+        pages.append(Page(f"{file} {number}", original, kind, number, texts, False))
+    return pages
+
+
+def archive(reference_file: str) -> list[Page]:
+    """Load only the reviewed pages. PDF numbers are those of the image survey."""
+    reference = json.loads((LOCAL / reference_file).read_bytes())["pages"]
+    docs, _, files = trial.inputs()
+    pdfs = [doc for doc in docs if doc.blocks[0].document_version_id in files]
+    pages = []
+    for entry in reference:
+        doc = pdfs[entry["pdf"] - 1]
+        original = trial.original(doc, *files[doc.blocks[0].document_version_id])
+        name = f"PDF {entry['pdf']} page {entry['page']}"
+        pages.append(Page(name, original, "pdf", entry["page"], entry["texts"], True))
+    return pages
+
+
+def compare(image: str, pages: list[Page], *, tesseract: bool = True) -> dict[str, dict[str, Any]]:
+    result: dict[str, dict[str, Any]] = {}
+    for run, (engine, longest_side) in RUNS.items():
+        if engine == "tesseract" and not tesseract:
+            continue
+        rows, failed = [], []
+        for page in pages:
+            try:
+                rows.append(score(page, read(image, page, engine, longest_side)))
+            except subprocess.SubprocessError as error:
+                failed.append(f"{page.name}: {type(error).__name__}")
+        result[run] = {"pages": rows, "failed": failed}
+    # Combine the stored answers of both sizes. This needs no further OCR run.
+    small = {row["page"]: row for row in result["rapidocr-1500"]["pages"]}
+    checked = []
+    for page in pages:
+        row = next((r for r in result["rapidocr"]["pages"] if r["page"] == page.name), None)
+        other = small.get(page.name)
+        if row and other:
+            kept = agreed(relevant(page, row), relevant(page, other), row["aspect"])
+            both = row | {
+                "seconds": round(row["seconds"] + other["seconds"], 2),
+                "peak_mib": max(row["peak_mib"], other["peak_mib"]),
+            }
+            checked.append(score(page, both, kept))
+    result["rapidocr-checked"] = {
+        "pages": checked,
+        "failed": result["rapidocr"]["failed"] + result["rapidocr-1500"]["failed"],
+    }
+    return result
+
+
+DETAILS = ("accepted", "regions", "aspect", "lines")
+
+
+def summary(result: dict[str, Any]) -> dict[str, Any]:
+    """Count without repeating document content."""
+    rows = [
+        {key: value for key, value in row.items() if key not in DETAILS}
+        | {
+            "missing": len(row["missing"]),
+            "wrong": None if row["wrong"] is None else len(row["wrong"]),
+        }
+        for row in result["pages"]
+    ]
+    return {
+        "numbers": sum(row["numbers"] for row in rows),
+        "found": sum(row["found"] for row in rows),
+        "wrong": sum(row["wrong"] or 0 for row in rows),
+        "slowest_seconds": max((row["seconds"] for row in rows), default=None),
+        "peak_mib": max((row["peak_mib"] for row in rows), default=None),
+        "failed": result["failed"],
+        "pages": rows,
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--archive", action="store_true")
+    parser.add_argument("--sample", choices=SAMPLES, default="first")
+    args = parser.parse_args()
+    if args.sample != "first" and not args.archive:
+        parser.error("--sample needs --archive")
+    suffix = "" if args.sample == "first" else f"-{args.sample}"
+    image = trial.image_id(IMAGE)
+    pages = archive(f"pdf-ocr-reference{suffix}.json") if args.archive else synthetic()
+    result = compare(image, pages, tesseract=args.sample == "first")
+    details = LOCAL / f"pdf-ocr-{f'archive{suffix}' if args.archive else 'synthetic'}.json"
+    details.parent.mkdir(exist_ok=True)
+    details.write_text(json.dumps(result, ensure_ascii=False, indent=1))
+    details.chmod(0o600)
+    print(json.dumps({engine: summary(each) for engine, each in result.items()}, indent=1))
+    if any(each["failed"] for each in result.values()):
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        sys.exit(f"OCR comparison stopped ({type(error).__name__}). No retry.")

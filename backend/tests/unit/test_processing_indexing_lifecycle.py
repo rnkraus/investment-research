@@ -22,6 +22,7 @@ from investment_research.modules.processing.domain import (
     ProcessingState,
 )
 from investment_research.modules.processing.indexing import IndexProcessingRunService
+from investment_research.modules.processing.pdf_reread import RereadAllowance
 from investment_research.modules.processing.ports import (
     ProcessingRepository,
     ProcessingUnitOfWork,
@@ -107,6 +108,7 @@ class InMemoryProcessingRepository:
         self.chunks = tuple(chunks)
         self.updates: list[ProcessingRun] = []
         self.active_chunk_reads = 0
+        self.reread_allowance: RereadAllowance | None = None
 
     def add_run(self, context: WorkspaceContext, run: ProcessingRun) -> None:
         raise AssertionError("indexing must not create processing runs")
@@ -141,6 +143,11 @@ class InMemoryProcessingRepository:
             return ()
         self.active_chunk_reads += 1
         return self.chunks
+
+    def get_reread_allowance(
+        self, context: WorkspaceContext, processing_run_id: UUID
+    ) -> RereadAllowance | None:
+        return self.reread_allowance if self._scoped_run(context, processing_run_id) else None
 
     def add_lexical_output(self, *args: object, **kwargs: object) -> None:
         raise AssertionError("indexing must not replace canonical lexical output")
@@ -283,6 +290,25 @@ def test_transient_indexing_failure_expires_lease_and_requests_retry() -> None:
     assert repository.run.lease_expires_at == COMPLETED_AT
     assert repository.run.completed_at is None
     assert unit_of_work_factory.transaction_count == 2
+
+
+def test_pdf_read_again_never_starts_a_second_paid_pass() -> None:
+    repository = InMemoryProcessingRepository(make_run())
+    repository.reread_allowance = RereadAllowance(1_000, 1)
+    service, _, _ = make_service(
+        repository, indexing_error=SearchProviderTransientError("sensitive provider detail")
+    )
+    with pytest.raises(SearchProviderTransientError):
+        service.index(make_context(), PROCESSING_RUN_ID, owned_lease_id=LEASE_ID)
+    assert repository.run.state is ProcessingState.FAILED
+
+    interrupted = InMemoryProcessingRepository(
+        make_run(ProcessingState.INDEXING, lease_expires_at=NOW)
+    )
+    interrupted.reread_allowance = RereadAllowance(1_000, 1)
+    service, indexing_service, _ = make_service(interrupted)
+    assert service.index(make_context(), PROCESSING_RUN_ID).state is ProcessingState.FAILED
+    indexing_service.index.assert_not_called()
 
 
 def test_transient_failure_at_attempt_limit_becomes_terminal() -> None:

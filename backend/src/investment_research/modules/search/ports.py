@@ -1,6 +1,6 @@
 """Application-owned persistence contracts for reproducible retrieval."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Protocol
 from uuid import UUID
@@ -17,6 +17,7 @@ from investment_research.modules.search.contracts import (
     EmbeddingResult,
     LexicalSearchHit,
     LexicalSearchQuery,
+    PassageLabel,
     QualifiedDenseHit,
     RerankRequest,
     RerankResponse,
@@ -24,6 +25,7 @@ from investment_research.modules.search.contracts import (
 from investment_research.modules.search.domain import FocusVersion, RetrievalCandidate, RetrievalRun
 from investment_research.modules.search.page_context import PdfNeighbor
 from investment_research.modules.search.quarter_context import QuarterPassage, QuarterReport
+from investment_research.modules.search.table_headings import NearbyPdfChunk
 from investment_research.modules.search.text_neighbors import TextNeighbor
 
 
@@ -49,6 +51,13 @@ class SearchProviderUnavailableError(SearchProviderError):
     """Raised when a later-milestone search provider is intentionally unavailable."""
 
 
+class CitedImageCheck(Protocol):
+    """Prove that a reader can compare a passage with the image it was read from."""
+
+    def is_intact(self, context: WorkspaceContext, structure_block_id: UUID) -> bool:
+        """Return whether the stored page image is present and unchanged."""
+
+
 class LexicalSearch(Protocol):
     """Select bounded, eligible PostgreSQL full-text candidates."""
 
@@ -57,12 +66,22 @@ class LexicalSearch(Protocol):
     ) -> tuple[FocusVersion, ...]:
         """Resolve eligible versions in document order without matching query terms."""
 
+    def eligible_versions(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, limit: int
+    ) -> tuple[UUID, ...]:
+        """Return the newest document versions in the scope, without matching query terms."""
+
     def search(
         self,
         context: WorkspaceContext,
         query: LexicalSearchQuery,
     ) -> Sequence[LexicalSearchHit]:
         """Return eligible hits in deterministic descending relevance order."""
+
+    def passage_labels(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, chunk_ids: Sequence[UUID]
+    ) -> Mapping[UUID, PassageLabel]:
+        """Read the report title and a carried table heading of eligible chunks."""
 
     def text_neighbors(
         self,
@@ -88,6 +107,29 @@ class LexicalSearch(Protocol):
         anchors: Sequence[UUID],
     ) -> Sequence[PdfNeighbor]:
         """Read immediate eligible neighbors on the same physical PDF page."""
+
+    def earlier_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> Sequence[NearbyPdfChunk]:
+        """Read the eligible chunks before each anchor that could hold its table heading."""
+
+    def later_pdf_chunks(
+        self,
+        context: WorkspaceContext,
+        query: LexicalSearchQuery,
+        index: DenseQualificationRequest,
+        anchors: Sequence[UUID],
+    ) -> Sequence[NearbyPdfChunk]:
+        """Read the eligible chunks after each anchor that could continue its table."""
+
+    def image_evidence(
+        self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest
+    ) -> Sequence[LexicalSearchHit]:
+        """Rank the table rows read from images of the documents in the eligible scope."""
 
     def quarter_reports(
         self, context: WorkspaceContext, query: LexicalSearchQuery, index: DenseQualificationRequest

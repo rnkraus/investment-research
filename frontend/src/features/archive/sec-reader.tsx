@@ -191,7 +191,7 @@ function Reader({
           close();
         }
       }}
-      className="m-auto h-[88dvh] w-[min(94vw,58rem)] overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-2xl backdrop:bg-black/60"
+      className="m-auto h-[94dvh] w-[min(96vw,72rem)] overflow-hidden rounded-2xl border border-line bg-surface text-ink shadow-2xl backdrop:bg-black/60"
     >
       <div className="flex h-full flex-col">
         <header className="space-y-3 border-b border-line px-5 py-4">
@@ -330,7 +330,7 @@ function Reader({
               This reading view is unavailable. Close it and reopen the source.
             </p>
           ) : (
-            <article className="mx-auto max-w-3xl px-6 py-7 text-base leading-7 wrap-anywhere">
+            <article className="mx-auto max-w-4xl px-6 py-7 text-lg leading-8 wrap-anywhere">
               {earlier && (
                 <p className="mb-5 text-xs text-muted">
                   {showAll

@@ -14,6 +14,8 @@ canonical source of `ProcessingRun` state, derived output, and deletion receipts
 | `outbox_transport.py` | Private bounded stdin protocol and retry-disabled Celery publication. |
 | `tasks.py` | Validates broker payloads, defers active redeliveries, and invokes the application-owned job executor. |
 | `deletion_tasks.py` | Validates purge payloads and invokes canonical cleanup with bounded retries and per-attempt time limits. |
+| `page_view_tasks.py` | Validates ID-only page view jobs. Off by default, never retried, see [ADR-0028](../../../../../docs/adr/0028-pdf-page-citation-view.md). |
+| `image_text_tasks.py` | Validates ID-only image text jobs. Off by default, never retried, see [ADR-0029](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md). |
 | `../../worker.py` | Composes the Celery entry point and owns lazy process-local worker resources. |
 
 ## Publication flow
@@ -150,6 +152,10 @@ limit. Malformed or unauthorized jobs are rejected. The periodic worker and manu
 command can republish eligible pending work after the 420-second grace period. For tracked
 deletions, all deliveries share a durable ceiling of five automatic cleanup starts.
 Exhaustion leaves the document excluded and its receipt pending for explicit retry.
+
+After its other work, the repair tick also removes the vectors of replaced runs and failed
+replacements. It stores a receipt per run only after confirmed absence, so an interrupted tick
+is repeated.
 
 Processing and purge reuse the same lazy process-local container and storage/vector clients.
 Task definitions are registered on their own Celery application rather than shared between app

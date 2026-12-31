@@ -14,8 +14,15 @@ import { formatPublicationDate } from "./publication-date";
 
 type Hit =
   | ArchiveSearchResult["items"][number]
-  | ArchiveSearchResult["documents"][number];
-const categories = ["All", "Companies", "Documents", "Passages"] as const;
+  | ArchiveSearchResult["documents"][number]
+  | NonNullable<ArchiveSearchResult["image_pages"]>[number];
+const categories = [
+  "All",
+  "Companies",
+  "Documents",
+  "Passages",
+  "Images",
+] as const;
 type Category = (typeof categories)[number];
 
 function originalPath(hit: Hit) {
@@ -91,13 +98,18 @@ export function ArchiveMatches({
   const selectedIds = filters.company_id
     ? [filters.company_id]
     : (filters.company_ids ?? []);
+  const imagePages = result.image_pages ?? [];
   const total =
-    result.companies.length + result.documents.length + result.items.length;
+    result.companies.length +
+    result.documents.length +
+    result.items.length +
+    imagePages.length;
   const counts = {
     All: total,
     Companies: result.companies.length,
     Documents: result.documents.length,
     Passages: result.items.length,
+    Images: imagePages.length,
   };
   const pattern = mode === "semantic" ? undefined : highlightPattern(query);
   const passageLabel =
@@ -115,6 +127,7 @@ export function ArchiveMatches({
 
   function resultRow(hit: Hit) {
     const passage = "passage" in hit;
+    const image = "excerpt" in hit;
     const date = formatPublicationDate(hit.published_at);
     const doc = documents.find(
       (d) =>
@@ -126,17 +139,25 @@ export function ArchiveMatches({
       doc?.original_url === null ||
       (passage
         ? hit.source_locator_kind === "HTML_BLOCK"
-        : hit.original_available === false);
+        : !image && hit.original_available === false);
     const location = restricted
       ? archiveCopy.catalog.html
       : passage
         ? hit.page_number
           ? "Page " + hit.page_number
           : "Pasted text"
-        : undefined;
+        : image
+          ? "Page " + hit.page_number
+          : undefined;
     return (
       <li
-        key={passage ? hit.chunk_id : hit.document_version_id}
+        key={
+          passage
+            ? hit.chunk_id
+            : image
+              ? hit.document_version_id + ":" + hit.page_number
+              : hit.document_version_id
+        }
         className="group py-4"
       >
         <h4>
@@ -189,6 +210,7 @@ export function ArchiveMatches({
           </p>
         )}
         {passage && <Passage text={hit.passage} pattern={pattern} />}
+        {image && <Passage text={hit.excerpt} pattern={pattern} />}
       </li>
     );
   }
@@ -223,27 +245,30 @@ export function ArchiveMatches({
               aria-label="Filter results"
               className="flex shrink-0 flex-wrap gap-x-4 border-b border-line px-1"
             >
-              {categories.map((name) => (
-                <button
-                  type="button"
-                  key={name}
-                  aria-pressed={category === name}
-                  disabled={counts[name] === 0}
-                  onClick={() => {
-                    setCategory(name);
-                    list.current?.scrollTo(0, 0);
-                  }}
-                  className="-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent py-2.5 text-sm font-medium text-muted hover:text-ink focus-visible:outline-accent disabled:opacity-45 aria-pressed:border-accent aria-pressed:text-accent"
-                >
-                  {name}
-                  <span className="text-xs tabular-nums">
-                    {counts[name]}
-                    {result.has_more && (name === "All" || name === "Passages")
-                      ? "+"
-                      : ""}
-                  </span>
-                </button>
-              ))}
+              {categories
+                .filter((name) => name !== "Images" || imagePages.length > 0)
+                .map((name) => (
+                  <button
+                    type="button"
+                    key={name}
+                    aria-pressed={category === name}
+                    disabled={counts[name] === 0}
+                    onClick={() => {
+                      setCategory(name);
+                      list.current?.scrollTo(0, 0);
+                    }}
+                    className="-mb-px inline-flex items-center gap-1.5 border-b-2 border-transparent py-2.5 text-sm font-medium text-muted hover:text-ink focus-visible:outline-accent disabled:opacity-45 aria-pressed:border-accent aria-pressed:text-accent"
+                  >
+                    {name}
+                    <span className="text-xs tabular-nums">
+                      {counts[name]}
+                      {result.has_more &&
+                      (name === "All" || name === "Passages")
+                        ? "+"
+                        : ""}
+                    </span>
+                  </button>
+                ))}
             </div>
             <div
               ref={list}
@@ -327,6 +352,19 @@ export function ArchiveMatches({
                       Refine the search to narrow the passage matches.
                     </p>
                   )}
+                </div>
+              )}
+              {visible("Images") && (
+                <div className="mt-5">
+                  <h3 className="text-xs font-semibold tracking-wide text-subtle uppercase">
+                    {archiveCopy.imageMatches.heading}
+                  </h3>
+                  <p className="mt-1 text-xs leading-5 text-muted">
+                    {archiveCopy.imageMatches.note}
+                  </p>
+                  <ol className="divide-y divide-line">
+                    {imagePages.map(resultRow)}
+                  </ol>
                 </div>
               )}
             </div>

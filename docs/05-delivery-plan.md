@@ -513,7 +513,9 @@ Category edits update the logical document and retain its original, current vers
   One call is accounted against the existing monthly budget and a configurable workspace cap
   of 5,000 attempts per UTC month (`retrieval.luna_monthly_request_limit` in `config/rag.toml`).
   The experimental pointwise option scores the full pool in up to four calls against the
-  same limits. It retains the existing context budgets.
+  same limits. Search settings offer an inclusive minimum score of 3, 2, 1 (default)
+  or 0 (unfiltered). Only qualifying passages compete for the existing context budgets.
+  A successful ranking can leave the context empty.
   An unavailable, invalid, or over-budget ranking leaves the standard selection in use.
 - If the selected hybrid context exceeds a source-unit budget, answer preparation removes
   the lowest-ranked passage and rechecks the remaining canonical sources locally before

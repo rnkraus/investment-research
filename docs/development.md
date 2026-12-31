@@ -214,7 +214,7 @@ imports and start the local stack with migration 0042.
 INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
 ```
 
-New eligible runs can send one bounded public window with filing metadata
+New eligible runs use the [v6 policy](adr/0025-sec-html-chunk-mapping.md#step-10--local-v6-notice-review) and can send one bounded public window with filing metadata
 to Luna. The worker charges the shared monthly budget. Omit the final
 overlay to return new runs to v4. Existing snapshots remain unchanged.
 
@@ -233,7 +233,10 @@ return to the filtered list. A newly searchable document is then visible under
 **Searchable** or **All statuses**.
 
 The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
-It cannot override review, retry limits, partial provider success or an unknown outcome.
+A confirmed formatting retry can start a new extraction for eligible v3.5–v3.10
+CSS failures. The current parser must independently pass publication checks.
+Keep the review overlay enabled when upgrading reviewed layouts. Retry limits,
+partial provider success and unknown outcomes still block recovery.
 
 ### Background repair
 
@@ -272,6 +275,13 @@ them to its unchanged internal IDs, resolves their exact original ranges, and
 still validates every claim. All four answer/support model pairs and the existing monthly budget
 remain available. Existing `SEARCHABLE` sources need no upload, migration, or reindexing merely
 because the research profile changes. Worker and parser behavior is unchanged.
+
+`INVESTMENT_RESEARCH_COMPANY_SEARCH=true` in the owner-managed `.env` also searches the companies
+named in a question, as described in
+[ADR-0031](./adr/0031-search-companies-named-in-the-question.md). It is off by default and needs the
+`m1-5-citable-units` profile. Restart the API with the command above after changing it. Companies
+are recognized by their registered name and ticker. Reranking then usually takes four calls per
+question instead of two and uses more of the monthly budget and request limit.
 
 Use the existing website to ask one answerable question about an approved public/synthetic PDF and
 one about pasted text. Open each citation: the PDF must open at the correct physical page and the
@@ -312,8 +322,8 @@ raw unmatched paths, headers, credentials, exception messages, and traceback tex
 these application events.
 
 A failed statement-support check shows an **Unverified statement** warning above the
-affected claim and its reviewed passages. The local source-ID profile uses one batched
-support call. The other claims keep their validated citations when the canonical recheck
+affected claim. Expanding it shows the reason and the reviewed passages. The local
+source-ID profile uses one batched support call. The other claims keep their validated citations when the canonical recheck
 confirms the same result. The supported subset receives partial coverage.
 Saved chats retain support warnings separately from validated content. Incognito keeps
 them only in memory. Default logs exclude the proposed text and checker explanations.
@@ -521,7 +531,7 @@ After installing dependencies, run one command from the repository root.
 | Command | Scope |
 | --- | --- |
 | `pnpm --silent check` | Validate the pre-commit configuration, run all hooks on tracked files, then run frontend tests and build. |
-| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser isolation, queue recovery, M0 and M1 runtime journeys and cleanup. |
+| `pnpm --silent check:full` | Run the same checks, then verify Docker connectivity, PostgreSQL, backend images, object storage, parser and OCR isolation, offline SEC HTML import, queue recovery, M0 and M1 runtime journeys and cleanup. |
 
 The hooks cover backend formatting, lint, types and unit tests, OpenAPI, and
 frontend formatting, lint and types. Stage new files to include them in Git-based
@@ -587,7 +597,7 @@ uv run --locked python -m scripts.verify_object_storage
 ```
 
 Verify the pinned non-root backend image targets from `backend/`. This command builds the API,
-migration, seed, worker, and parser targets, checks their runtime contents and image metadata,
+migration, seed, worker, parser, and OCR targets, checks their runtime contents and image metadata,
 starts the API against a freshly migrated disposable PostgreSQL database, verifies `/health` and
 `/ready`, and removes all resources it created:
 
@@ -603,6 +613,15 @@ limit failures, and removes its disposable resources:
 ```shell
 uv run --locked python -m scripts.verify_parser_isolation
 ```
+
+Verify the optional OCR service in the same way. The worker reads a synthetic scan through the
+real parser and OCR service. Damaged and hostile images must not stop the service:
+
+```shell
+uv run --locked python -m scripts.verify_ocr_isolation
+```
+
+The OCR libraries belong to the dependency group `ocr`. `uv sync` does not install them locally.
 
 Verify the complete automatic M0 fixture journey from `backend/`. The command creates a fresh
 disposable runtime with random loopback ports and credentials, starts the containerized web, API,
@@ -667,6 +686,13 @@ run from the repository root:
 ```shell
 pnpm --filter @investment-research/frontend test:browser e2e/research-output-modes.spec.ts
 ```
+
+Each Playwright invocation writes to `frontend/test-results/run-<runner-pid>/`.
+CI HTML reports use `frontend/playwright-report/run-<runner-pid>/`. This keeps
+concurrent runs from clearing each other's recordings. Use the trace path printed
+by the failing run. By default, `--last-failed` follows the most recently
+finished run. To retain separate retry lists, pass a different
+`--last-failed-file` to each invocation and reuse that path for its retry.
 
 ### Compare individual and batched evidence checks
 
@@ -817,8 +843,10 @@ The approved `pypdf==7.4.2` exception admits artifacts before 2026-12-20 UTC to 
 the [ASCII85Decode memory limit](https://github.com/py-pdf/pypdf/security/advisories/GHSA-rv89-cpj4-746j)
 as well as the earlier CMap fixes. Retain the seven-day default for other packages.
 Drain queued parsing work before switching versions. Old runs with published chunks can
-retry eligible indexing failures using those chunks. A pending parse bound to an older
-parser cannot run under the new version. Never overwrite the recorded version.
+retry eligible indexing failures using those chunks. A pending parse bound to another version of the
+same library cannot run under the new version. Never overwrite the recorded version.
+New PDFs use PDFium. pypdf stays installed for waiting runs and the
+[way back](18-pdfium-activation-plan.md#5-work-blocks).
 
 For new PDF pages the adapter separates adjacent digits when the second text run is
 smaller and raised in the same axis-aligned text frame. Apply spacing only if the
@@ -837,12 +865,14 @@ prompts, or private document content.
 
 - `frontend/` contains the Next.js, TypeScript, and Tailwind CSS web application.
 - `backend/` contains the shared FastAPI, Celery worker, parser, and application package and tests.
-- `backend/Dockerfile` provides reproducible non-root API, Celery worker, and private parser targets.
+- `backend/Dockerfile` provides reproducible non-root API, Celery worker, and private parser and
+  OCR targets.
 - `compose.yaml` provides PostgreSQL, authenticated Redis, the Celery worker, the credential-free
   parser, the API, and internally isolated SeaweedFS master, volume, filer, S3 gateway, and one-shot
   bucket bootstrap services. PostgreSQL has no normal host port and the backend network is internal.
   The API alone bridges the loopback-facing frontend network to backend and storage-data; the worker
-  alone bridges backend, storage-data, and parser. `compose.test.yaml` adds a separate test-only
+  alone bridges backend, storage-data, parser, and the optional OCR service, which only the profile
+  `image-text` starts. `compose.test.yaml` adds a separate test-only
   bridge and loopback database port for isolated host-driven verification. `compose.m1-live.yaml`
   adds the approved live M1 provider configuration, role-scoped secret mounts, and a dedicated
   outbound network for the worker's OpenAI and Pinecone calls. The parser stays on its internal

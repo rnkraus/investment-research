@@ -42,9 +42,14 @@ from investment_research.infrastructure.database.document_companies import (
 from investment_research.infrastructure.database.document_deletion import (
     create_document_deletion_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.document_name import PostgresDocumentNameWriter
 from investment_research.infrastructure.database.document_source_attribution import (
     PostgresDocumentSourceAttributionWriter,
 )
+from investment_research.infrastructure.database.embedding_cache import (
+    PostgresDocumentEmbeddingCache,
+)
+from investment_research.infrastructure.database.image_text import PostgresImageTextStore
 from investment_research.infrastructure.database.metadata import get_model_metadata
 from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
@@ -73,6 +78,9 @@ from investment_research.infrastructure.database.unit_of_work import (
     create_provider_operation_unit_of_work_factory,
     create_research_retrieval_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.unused_companies import PostgresUnusedCompanies
+from investment_research.infrastructure.database.vector_cleanup import PostgresUnusedVectorStore
+from investment_research.infrastructure.evidence.cited_images import StoredCitedImageReader
 from investment_research.infrastructure.evidence.openai import (
     OPENAI_STATEMENT_SUPPORT_MAX_OUTPUT_TOKENS,
     OPENAI_STATEMENT_SUPPORT_TIMEOUT_SECONDS,
@@ -115,10 +123,20 @@ from investment_research.infrastructure.operations.opentelemetry import (
     OpenTelemetryOperationTracer,
     create_operation_tracer,
 )
+from investment_research.infrastructure.page_view_store import (
+    RedisPageViewStore,
+    open_page_view_redis,
+)
 from investment_research.infrastructure.parsing.client import HttpDocumentParser
+from investment_research.infrastructure.parsing.ocr_client import (
+    OCR_REQUEST_TIMEOUT_SECONDS,
+    HttpImageReader,
+)
 from investment_research.infrastructure.queue.celery import (
     CeleryBrokerReadinessProbe,
     CeleryDocumentPurgeDispatcher,
+    CeleryImageTextDispatcher,
+    CeleryPageViewDispatcher,
     create_celery_app,
 )
 from investment_research.infrastructure.queue.outbox import BoundedCeleryOutboxPublisher
@@ -126,6 +144,7 @@ from investment_research.infrastructure.search.company_priority import PostgresC
 from investment_research.infrastructure.search.deterministic_index import (
     DeterministicSqliteDenseIndex,
 )
+from investment_research.infrastructure.search.image_text import PostgresImageTextSearch
 from investment_research.infrastructure.search.openai import (
     OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OpenAIEmbeddingProvider,
@@ -144,6 +163,7 @@ from investment_research.infrastructure.sec_continuations import RedisSecContinu
 from investment_research.infrastructure.sec_download import SecOriginalDownloader
 from investment_research.infrastructure.sec_readiness import SecDeliverySignal
 from investment_research.modules.companies.application import CompanyService
+from investment_research.modules.companies.ports import UnusedCompanyStore
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.delivery.dispatch import DispatchCapturedProcessingService
 from investment_research.modules.delivery.repair import (
@@ -165,9 +185,17 @@ from investment_research.modules.documents.deletion import (
 from investment_research.modules.documents.deletion_ports import OriginalPurger
 from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.listing import ListDocumentsService
-from investment_research.modules.documents.ports import DocumentCategoryWriter, ObjectStorage
+from investment_research.modules.documents.ports import (
+    DocumentCategoryWriter,
+    DocumentNameWriter,
+    ObjectStorage,
+)
 from investment_research.modules.documents.source_attribution import DocumentSourceAttributionWriter
 from investment_research.modules.evidence.application import ResolveEvidenceSpanService
+from investment_research.modules.evidence.page_view import (
+    RenderPageViewService,
+    RequestPageViewService,
+)
 from investment_research.modules.identity.application import (
     FixedLocalIdentityContextProvider,
     IdentityContextProvider,
@@ -184,12 +212,17 @@ from investment_research.modules.operations.application import (
 from investment_research.modules.processing.application import (
     M0_0_PROCESSING_PROFILE,
     M1_PROCESSING_PROFILE,
+    PDF_PROCESSING_PROFILE,
+    RUNNABLE_PARSERS,
     ExecuteProcessingJobService,
     GetProcessingRunService,
     ProcessDocumentService,
     ProcessingProfile,
 )
 from investment_research.modules.processing.contracts import ParserLimits
+from investment_research.modules.processing.domain import ProcessingRun
+from investment_research.modules.processing.image_reading import DocumentImageReader
+from investment_research.modules.processing.image_text_runs import ReadImageTextService
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.ports import DocumentParser, ProcessingDispatcher
 from investment_research.modules.processing.retry import ProcessingRecoveryService
@@ -216,12 +249,14 @@ from investment_research.modules.search.archive import (
     SearchArchiveService,
 )
 from investment_research.modules.search.contracts import (
+    COMPANY_SEARCH_LIMIT,
     M1_LANE_CANDIDATE_LIMIT,
     DenseRetrievalProfile,
     LexicalSearchProfile,
     M1SelectionProfile,
 )
 from investment_research.modules.search.fusion_contracts import RrfSelectionProfile
+from investment_research.modules.search.image_text import SearchImageTextService
 from investment_research.modules.search.indexing import (
     DocumentEmbeddingAccountingProfile,
     IndexActiveChunksService,
@@ -231,6 +266,7 @@ from investment_research.modules.search.ports import (
     EmbeddingProvider,
 )
 from investment_research.modules.search.query_embedding import AccountedQueryEmbedding
+from investment_research.modules.search.vector_cleanup import RemoveUnusedVectorsService
 from investment_research.modules.sec.application import SecCompanyService, SecFilingService
 from investment_research.modules.sec.confirmation import ConfirmSecImportService
 from investment_research.modules.sec.execution import ExecuteSecFilingService
@@ -382,6 +418,8 @@ class ApiContainer:
     capture_document_service: CaptureDocumentService
     open_original_service: OpenOriginalService
     document_category_writer: DocumentCategoryWriter
+    document_name_writer: DocumentNameWriter
+    unused_company_store: UnusedCompanyStore
     source_attribution_writer: DocumentSourceAttributionWriter
     list_documents_service: ListDocumentsService
     search_archive_service: SearchArchiveService
@@ -396,6 +434,7 @@ class ApiContainer:
     answer_research_request_service: AnswerResearchRequestService
     research_usage_service: ReadResearchUsageService | None
     resolve_evidence_span_service: ResolveEvidenceSpanService
+    request_page_view_service: RequestPageViewService
     manage_conversations_service: ManageConversationsService
     read_conversation_history_service: ReadConversationHistoryService
     company_mention_reader: CompanyMentionReader
@@ -438,6 +477,9 @@ class WorkerContainer:
 
     sec_executor: ExecuteSecFilingService | None = None
     sec_delivery: SecDeliverySignal | None = None
+    render_page_view_service: RenderPageViewService | None = None
+    read_image_text_service: ReadImageTextService | None = None
+    remove_unused_vectors_service: RemoveUnusedVectorsService | None = None
 
     def close(self) -> None:
         """Release process-wide resources owned by the worker container."""
@@ -681,6 +723,7 @@ def _build_research_planning(
     luna_reranker = AccountedLunaReranker(
         provider=luna_adapter,
         grade_provider=luna_adapter.grade,
+        labeled_grade_provider=luna_adapter.grade_labeled,
         executor=provider_operation_executor,
         model=ResearchModel.LUNA_6,
         cost_policy=luna_cost_policy,
@@ -727,6 +770,11 @@ def _assemble_api_container(
         M0_0_PROCESSING_PROFILE
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
+    )
+    pdf_profile = (
+        PDF_PROCESSING_PROFILE
+        if processing_profile is M1_PROCESSING_PROFILE
+        else processing_profile
     )
     database = _build_database_resources(settings, resources)
     queue_application = create_celery_app(settings)
@@ -786,6 +834,10 @@ def _assemble_api_container(
     m1_query_retrieval = providers.m1_query_retrieval
     generators = providers.generators
     evaluators = providers.evaluators
+    page_expansion = citable_units_enabled and options.page_expansion
+    table_headings = page_expansion and options.table_headings
+    image_evidence = page_expansion and options.image_evidence
+    cited_images = StoredCitedImageReader(database.session_factory, object_storage.adapter)
     query_planner = None
     luna_reranker = None
     follow_up_rewriter = None
@@ -800,6 +852,9 @@ def _assemble_api_container(
         else "websearch"
     )
     company_reader = PostgresCompanyPriorityReader(database.session_factory)
+    company_search = options.company_search
+    if company_search is None:
+        company_search = COMPANY_SEARCH_LIMIT if settings.company_search else 0
     html = settings.sec is not None and settings.sec.permits_html(settings)
     retrieve_research_service = RetrieveResearchService(
         unit_of_work_factory=create_research_retrieval_unit_of_work_factory(
@@ -817,7 +872,13 @@ def _assemble_api_container(
         luna_reranker=luna_reranker,
         company_priority=company_reader if options.company_priority else None,
         expand_text_neighbors=citable_units_enabled and options.text_neighbors,
-        expand_page_context=citable_units_enabled and options.page_expansion,
+        expand_page_context=page_expansion,
+        report_scope=options.report_scope,
+        company_search=company_search,
+        company_search_reader=company_reader,
+        passage_labels=options.passage_labels,
+        table_headings=table_headings,
+        cited_images=cited_images if image_evidence else None,
         tracer=operation_tracer,
     )
     answers = build_answer_services(
@@ -829,6 +890,8 @@ def _assemble_api_container(
         generators=generators,
         evaluators=evaluators,
         citable_units_enabled=citable_units_enabled,
+        table_pairs=table_headings,
+        image_evidence=image_evidence,
     )
     open_original_service = OpenOriginalService(
         object_storage=object_storage.adapter,
@@ -858,6 +921,19 @@ def _assemble_api_container(
                     html=html,
                 )
             ),
+        )
+    resolve_evidence_span_service = ResolveEvidenceSpanService(
+        create_evidence_read_unit_of_work_factory(database.session_factory)
+    )
+    # Stored citations from images stay readable, also after image evidence is switched off.
+    request_page_view_service = RequestPageViewService(
+        resolve_evidence_span_service, images=cited_images
+    )
+    if settings.pdf_page_view:
+        request_page_view_service = replace(
+            request_page_view_service,
+            store=RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
+            dispatcher=CeleryPageViewDispatcher(queue_application),
         )
     return ApiContainer(
         sec=sec_services,
@@ -889,6 +965,7 @@ def _assemble_api_container(
             max_upload_bytes=settings.max_upload_bytes,
             processing_dispatcher=processing_dispatcher,
             processing_profile=processing_profile,
+            pdf_profile=pdf_profile,
         ),
         open_original_service=open_original_service,
         document_company_service=create_document_company_service(database.session_factory),
@@ -902,8 +979,16 @@ def _assemble_api_container(
         ),
         source_attribution_writer=PostgresDocumentSourceAttributionWriter(database.session_factory),
         document_category_writer=PostgresDocumentCategoryWriter(database.session_factory),
+        document_name_writer=PostgresDocumentNameWriter(database.session_factory),
+        unused_company_store=PostgresUnusedCompanies(database.session_factory),
         list_documents_service=ListDocumentsService(
-            catalog=PostgresDocumentCatalogReader(database.session_factory, include_sec_html=html),
+            catalog=PostgresDocumentCatalogReader(
+                database.session_factory,
+                include_sec_html=html,
+                profile=processing_profile,
+                pdf_profile=pdf_profile,
+                review_notices=bool(settings.sec and settings.sec.review_notices),
+            ),
         ),
         search_archive_service=SearchArchiveService(
             reader=(MixedArchiveSearchReader if html else PostgresArchiveSearchReader)(
@@ -923,6 +1008,11 @@ def _assemble_api_container(
                 if m1_query_retrieval is not None
                 else None
             ),
+            image_text=(
+                SearchImageTextService(PostgresImageTextSearch(database.session_factory))
+                if settings.pdf_image_text
+                else None
+            ),
         ),
         submit_document_deletion_service=SubmitDocumentDeletionService(
             request_service=RequestDocumentDeletionService(
@@ -938,6 +1028,7 @@ def _assemble_api_container(
             enabled=settings.processing_profile == "m1",
             include_sec_html=html,
             review_sec_notices=bool(settings.sec and settings.sec.review_notices),
+            pdf_profile=pdf_profile if settings.processing_profile == "m1" else None,
         ),
         get_processing_run_service=GetProcessingRunService(
             unit_of_work_factory=create_processing_read_unit_of_work_factory(
@@ -959,9 +1050,8 @@ def _assemble_api_container(
             if answers.by_model is not None
             else None
         ),
-        resolve_evidence_span_service=ResolveEvidenceSpanService(
-            create_evidence_read_unit_of_work_factory(database.session_factory)
-        ),
+        resolve_evidence_span_service=resolve_evidence_span_service,
+        request_page_view_service=request_page_view_service,
         manage_conversations_service=ManageConversationsService(
             create_conversation_unit_of_work_factory(database.session_factory)
         ),
@@ -986,11 +1076,24 @@ class SecWorkerOptions:
     upload_limit: int
 
 
+def _recorded_parser(service: HttpDocumentParser, run: ProcessingRun) -> HttpDocumentParser | None:
+    """Address the same isolated service with the parser this run recorded."""
+
+    if (run.parser_version, run.parser_config_version) not in RUNNABLE_PARSERS:
+        return None
+    return replace(
+        service,
+        parser_version=run.parser_version,
+        parser_config_version=run.parser_config_version,
+    )
+
+
 def build_worker_container(
     settings: WorkerSettings,
     *,
     parser: DocumentParser | None = None,
     sec: SecWorkerOptions | None = None,
+    document_embedding_cache: bool = False,
 ) -> WorkerContainer:
     """Wire document processing without constructing API-only services."""
 
@@ -998,6 +1101,11 @@ def build_worker_container(
         M0_0_PROCESSING_PROFILE
         if settings.processing_profile == "m0-regression"
         else M1_PROCESSING_PROFILE
+    )
+    pdf_profile = (
+        PDF_PROCESSING_PROFILE
+        if processing_profile is M1_PROCESSING_PROFILE
+        else processing_profile
     )
     with _startup_resources() as resources:
         database = _build_database_resources(settings, resources)
@@ -1084,6 +1192,11 @@ def build_worker_container(
                 dense_index_writer=active_dense_index_writer,
                 provider_operation_executor=provider_operation_executor,
                 embedding_accounting=embedding_accounting,
+                embedding_cache=(
+                    PostgresDocumentEmbeddingCache(database.session_factory)
+                    if document_embedding_cache and embedding_provider is not None
+                    else None
+                ),
             )
             index_processing_run_service = IndexProcessingRunService(
                 indexing_service=index_active_chunks_service,
@@ -1116,6 +1229,11 @@ def build_worker_container(
         process_document_service = ProcessDocumentService(
             html_processor=partial(process_claimed_html, extraction) if extraction else None,
             parser=active_parser,
+            parser_for_run=(
+                partial(_recorded_parser, active_parser)
+                if isinstance(active_parser, HttpDocumentParser)
+                else None
+            ),
             original_provider=open_original_service,
             unit_of_work_factory=create_processing_unit_of_work_factory(database.session_factory),
             parser_limits=ParserLimits(
@@ -1124,14 +1242,15 @@ def build_worker_container(
             ),
             profile=processing_profile,
         )
+        vector_purger = (
+            acceptance_dense_index if acceptance_dense_index is not None else dense_index_writer
+        )
         purge_document_service = PurgeDocumentService(
             unit_of_work_factory=create_document_deletion_unit_of_work_factory(
                 database.session_factory
             ),
             originals=object_storage.purger,
-            vectors=acceptance_dense_index
-            if acceptance_dense_index is not None
-            else dense_index_writer,
+            vectors=vector_purger,
         )
         sec_executor = None
         sec_delivery = None
@@ -1152,6 +1271,7 @@ def build_worker_container(
                     sessions, settings, processing_profile, identity_context_provider
                 ),
                 processing_profile=processing_profile,
+                pdf_profile=pdf_profile,
                 review_sec_notices=bool(settings.sec and settings.sec.review_notices),
             )
             sec_executor = ExecuteSecFilingService(
@@ -1171,7 +1291,54 @@ def build_worker_container(
                 sec.category,
                 allow_html=html_parser is not None,
             )
+        render_page_view_service = None
+        if settings.pdf_page_view:
+            if not isinstance(active_parser, HttpDocumentParser):
+                raise ValueError("PDF page views require the isolated parser")
+            render_page_view_service = RenderPageViewService(
+                identity_context_provider=identity_context_provider,
+                unit_of_work_factory=create_evidence_read_unit_of_work_factory(
+                    database.session_factory
+                ),
+                originals=open_original_service,
+                renderer=active_parser,
+                store=RedisPageViewStore(resources.enter_context(open_page_view_redis(settings))),
+                max_pages=settings.max_pdf_pages,
+            )
+        read_image_text_service = None
+        if settings.pdf_image_text:
+            if not isinstance(active_parser, HttpDocumentParser) or not settings.ocr_endpoint_url:
+                raise ValueError("PDF image text requires the isolated parser and OCR service")
+            image_text_queue = create_celery_app(settings)
+            resources.callback(image_text_queue.close)
+            read_image_text_service = ReadImageTextService(
+                identity_context_provider=identity_context_provider,
+                store=PostgresImageTextStore(
+                    database.session_factory,
+                    object_storage.adapter if settings.pdf_image_evidence else None,
+                ),
+                originals=open_original_service,
+                reader=DocumentImageReader(
+                    source=active_parser,
+                    reader=HttpImageReader(
+                        settings.ocr_endpoint_url, timeout_seconds=OCR_REQUEST_TIMEOUT_SECONDS
+                    ),
+                    max_pdf_pages=settings.max_pdf_pages,
+                ),
+                dispatcher=CeleryImageTextDispatcher(image_text_queue),
+            )
         return WorkerContainer(
+            render_page_view_service=render_page_view_service,
+            read_image_text_service=read_image_text_service,
+            remove_unused_vectors_service=(
+                RemoveUnusedVectorsService(
+                    identity_context_provider=identity_context_provider,
+                    store=PostgresUnusedVectorStore(database.session_factory),
+                    vectors=vector_purger,
+                )
+                if vector_purger is not None
+                else None
+            ),
             sec_executor=sec_executor,
             sec_delivery=sec_delivery,
             _resources=resources,

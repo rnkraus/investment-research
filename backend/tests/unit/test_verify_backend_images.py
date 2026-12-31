@@ -77,8 +77,9 @@ def test_image_verification_builds_checks_and_cleans_every_target(
         "seed",
         "worker",
         "parser",
+        "ocr",
     ]
-    assert len([label for label, _ in calls if label == "Verify minimal non-root runtime"]) == 5
+    assert len([label for label, _ in calls if label == "Verify minimal non-root runtime"]) == 6
     assert api_checks == [
         (
             "investment-research-backend-check-api:12345678",
@@ -90,6 +91,7 @@ def test_image_verification_builds_checks_and_cleans_every_target(
         command[-1] for label, command in calls if label == "Remove verification image"
     ]
     assert [target_from_image(image) for image in cleanup_images] == [
+        "ocr",
         "parser",
         "worker",
         "seed",

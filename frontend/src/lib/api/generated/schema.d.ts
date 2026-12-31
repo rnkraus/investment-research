@@ -48,6 +48,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/companies/unused": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * List Unused Companies
+         * @description List companies that no document uses.
+         */
+        readonly get: operations["list_unused_companies_api_v1_companies_unused_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/companies/{company_id}": {
         readonly parameters: {
             readonly query?: never;
@@ -58,12 +78,16 @@ export interface paths {
         readonly get?: never;
         readonly put?: never;
         readonly post?: never;
-        readonly delete?: never;
+        /**
+         * Delete Unused Company
+         * @description Delete one company. A company with documents is refused.
+         */
+        readonly delete: operations["delete_unused_company_api_v1_companies__company_id__delete"];
         readonly options?: never;
         readonly head?: never;
         /**
          * Update Company Details
-         * @description Update the supplied display fields of a company in the active workspace.
+         * @description Update the supplied names and symbols of a company in the active workspace.
          */
         readonly patch: operations["update_company_details_api_v1_companies__company_id__patch"];
         readonly trace?: never;
@@ -364,6 +388,26 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/documents/{document_id}/title": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Rename Document
+         * @description Change the shown name of one active document. The captured original stays unchanged.
+         */
+        readonly put: operations["rename_document_api_v1_documents__document_id__title_put"];
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/documents/{document_id}/versions/{version_id}/original": {
         readonly parameters: {
             readonly query?: never;
@@ -404,6 +448,66 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/v1/evidence-spans/{evidence_span_id}/page-view": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Request Page View
+         * @description Return a marked page image or queue it. Repeat the call while the state is PENDING.
+         */
+        readonly post: operations["request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Preview Pdf Layout
+         * @description Estimate a shared layout from one active PDF. Never enqueue or reserve funds.
+         */
+        readonly get: operations["preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/by-version/{version_id}/pdf-layout-upgrade": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm Pdf Upgrade
+         * @description Queue only the confirmed PDF layout upgrade, preserving the active search version.
+         */
+        readonly post: operations["confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/v1/processing-runs/by-version/{version_id}/retry": {
         readonly parameters: {
             readonly query?: never;
@@ -422,6 +526,66 @@ export interface paths {
          * @description Queue the confirmed attempt using archived HTML or previously published chunks.
          */
         readonly post: operations["retry_processing_api_v1_processing_runs_by_version__version_id__retry_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/pdf-batches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Confirm Pdf Batch
+         * @description Accept the complete reviewed selection or queue nothing.
+         */
+        readonly post: operations["confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/pdf-batches/preview": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Preview Pdf Batch
+         * @description Quote every selected current version without creating any work.
+         */
+        readonly post: operations["preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/v1/processing-runs/pdf-batches/{request_id}": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Pdf Batch Status
+         * @description List current, accessible members of the confirmed selection in order.
+         */
+        readonly get: operations["pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get"];
+        readonly put?: never;
+        readonly post?: never;
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -789,6 +953,8 @@ export interface components {
             readonly documents: readonly components["schemas"]["ArchiveDocumentHit"][];
             /** Has More */
             readonly has_more: boolean;
+            /** Image Pages */
+            readonly image_pages?: readonly components["schemas"]["ImageTextHit"][];
             /** Items */
             readonly items: readonly components["schemas"]["ArchiveSearchHit"][];
         };
@@ -890,6 +1056,8 @@ export interface components {
          * @description Expose company identity and display metadata without internal comparison keys.
          */
         readonly CompanySummary: {
+            /** Also Known As */
+            readonly also_known_as?: readonly string[];
             /**
              * Company Id
              * Format: uuid
@@ -904,6 +1072,49 @@ export interface components {
             readonly name: string;
             /** Ticker */
             readonly ticker?: string | null;
+        };
+        /** ConfirmPdfBatch */
+        readonly ConfirmPdfBatch: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            readonly confirmed: true;
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfTarget"][];
+            /** Quote Digest */
+            readonly quote_digest: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
+        };
+        /** ConfirmPdfUpgrade */
+        readonly ConfirmPdfUpgrade: {
+            /**
+             * Confirmed
+             * @constant
+             */
+            readonly confirmed: true;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /**
+             * Expected Run
+             * Format: uuid
+             */
+            readonly expected_run: string;
+            /** Preview Config */
+            readonly preview_config: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
         };
         /**
          * ContextPassage
@@ -1257,6 +1468,7 @@ export interface components {
             /** Original Url */
             readonly original_url: string | null;
             readonly processing: components["schemas"]["ProcessingRunResult"] | null;
+            readonly processing_versions?: components["schemas"]["VersionComparison"] | null;
             /** Published At */
             readonly published_at?: string | null;
             /** Sec Sidebar Title */
@@ -1433,6 +1645,27 @@ export interface components {
             readonly username: string | null;
         };
         /**
+         * DocumentNameInput
+         * @description An own name for a document. Null restores the original title.
+         */
+        readonly DocumentNameInput: {
+            /** Title */
+            readonly title: string | null;
+        };
+        /**
+         * DocumentNameResult
+         * @description The title that the archive now shows for the document.
+         */
+        readonly DocumentNameResult: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /** Title */
+            readonly title: string;
+        };
+        /**
          * DocumentSourceAttribution
          * @description The effective attribution saved for the requested document version.
          */
@@ -1509,6 +1742,36 @@ export interface components {
             readonly structure_block_id: string;
         };
         /**
+         * EvidencePageViewResult
+         * @description Optional reading aid. Keep the original PDF unless the state is READY.
+         */
+        readonly EvidencePageViewResult: {
+            /**
+             * Evidence Span Id
+             * Format: uuid
+             */
+            readonly evidence_span_id: string;
+            readonly image?: components["schemas"]["PdfPageImage"] | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "READY" | "PENDING" | "UNAVAILABLE";
+        };
+        /**
+         * EvidencePdfImageRegionLocator
+         * @description Part of an image on one PDF page. The quote is a machine reading of that image.
+         */
+        readonly EvidencePdfImageRegionLocator: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            readonly kind: "PDF_IMAGE_REGION";
+            /** Page */
+            readonly page: number;
+        };
+        /**
          * EvidencePdfPageLocator
          * @description Physical one-based page inside an immutable PDF original.
          */
@@ -1576,7 +1839,7 @@ export interface components {
             /** Exact Text */
             readonly exact_text: string;
             /** Locator */
-            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
+            readonly locator: components["schemas"]["EvidencePdfPageLocator"] | components["schemas"]["EvidencePdfImageRegionLocator"] | components["schemas"]["EvidenceTextPassageLocator"] | components["schemas"]["EvidenceHtmlBlockLocator"];
             /** Published At */
             readonly published_at?: string | null;
             /** Start Character */
@@ -1695,6 +1958,30 @@ export interface components {
             readonly statements: readonly components["schemas"]["HistoryStatement"][];
         };
         /**
+         * ImageTextHit
+         * @description One page whose images hold words of the question.
+         */
+        readonly ImageTextHit: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            readonly document_id: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Excerpt */
+            readonly excerpt: string;
+            /** Page Number */
+            readonly page_number: number;
+            /** Published At */
+            readonly published_at: string | null;
+            /** Title */
+            readonly title: string;
+        };
+        /**
          * IncognitoResolution
          * @description Return temporary rewrite costs without persisting any conversation content.
          */
@@ -1753,6 +2040,173 @@ export interface components {
             /** Username */
             readonly username?: string | null;
         };
+        /** PdfBatchPreview */
+        readonly PdfBatchPreview: {
+            /** Can Submit */
+            readonly can_submit: boolean;
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfLayoutPreview"][];
+            /** Quote Digest */
+            readonly quote_digest: string;
+            /** Remaining Micro Usd */
+            readonly remaining_micro_usd: number;
+            /** Single Pass Micro Usd */
+            readonly single_pass_micro_usd: number;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
+        };
+        /** PdfBatchResult */
+        readonly PdfBatchResult: {
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfBatchResultItem"][];
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+        };
+        /** PdfBatchResultItem */
+        readonly PdfBatchResultItem: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            readonly state: components["schemas"]["ProcessingState"];
+        };
+        /** PdfLayoutPreview */
+        readonly PdfLayoutPreview: {
+            /**
+             * Action
+             * @default layout
+             * @enum {string}
+             */
+            readonly action: "layout" | "embedding" | "reread";
+            /**
+             * Active Run Id
+             * Format: uuid
+             */
+            readonly active_run_id: string;
+            /** Batches */
+            readonly batches: number;
+            /**
+             * Can Submit
+             * @default false
+             */
+            readonly can_submit: boolean;
+            /** Current Chunks */
+            readonly current_chunks: number;
+            /**
+             * Dense Index Config Version
+             * @default pinecone-serverless-cosine-1536-aws-us-east-1-v1
+             */
+            readonly dense_index_config_version: string;
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /** Embedding Bytes */
+            readonly embedding_bytes: number;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /** Pending Run Id */
+            readonly pending_run_id?: string | null;
+            /** Preview Chunker */
+            readonly preview_chunker: string;
+            /** Preview Config */
+            readonly preview_config: string;
+            /**
+             * Preview Cost Micro Usd
+             * @default 0
+             * @constant
+             */
+            readonly preview_cost_micro_usd: 0;
+            /** Projected Chunks */
+            readonly projected_chunks: number | null;
+            /** Remaining Micro Usd */
+            readonly remaining_micro_usd: number;
+            /** Single Pass Micro Usd */
+            readonly single_pass_micro_usd: number;
+            /** With Retries Micro Usd */
+            readonly with_retries_micro_usd: number;
+        };
+        /**
+         * PdfPageImage
+         * @description One page image. Regions exist only if the passage was found exactly once.
+         */
+        readonly PdfPageImage: {
+            /** Height */
+            readonly height: number;
+            /** Page */
+            readonly page: number;
+            /**
+             * Passage
+             * @enum {string}
+             */
+            readonly passage: "LOCATED" | "NOT_FOUND" | "AMBIGUOUS";
+            /** Png Base64 */
+            readonly png_base64: string;
+            /** Regions */
+            readonly regions: readonly components["schemas"]["PdfPageRegion"][];
+            /** Width */
+            readonly width: number;
+        };
+        /**
+         * PdfPageRegion
+         * @description Fractions of the displayed page from its top left.
+         */
+        readonly PdfPageRegion: {
+            /** Bottom */
+            readonly bottom: number;
+            /** Left */
+            readonly left: number;
+            /** Right */
+            readonly right: number;
+            /** Top */
+            readonly top: number;
+        };
+        /** PdfSelection */
+        readonly PdfSelection: {
+            /** Items */
+            readonly items: readonly components["schemas"]["PdfTarget"][];
+        };
+        /** PdfTarget */
+        readonly PdfTarget: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Expected Run
+             * Format: uuid
+             */
+            readonly expected_run: string;
+        };
+        /** PdfUpgradeAccepted */
+        readonly PdfUpgradeAccepted: {
+            /**
+             * Document Version Id
+             * Format: uuid
+             */
+            readonly document_version_id: string;
+            /**
+             * Processing Run Id
+             * Format: uuid
+             */
+            readonly processing_run_id: string;
+            /**
+             * Request Id
+             * Format: uuid
+             */
+            readonly request_id: string;
+        };
         /** ProcessingRecovery */
         readonly ProcessingRecovery: {
             /**
@@ -1795,6 +2249,31 @@ export interface components {
          * @enum {string}
          */
         readonly ProcessingState: "CAPTURED" | "PARSING" | "LEXICAL_READY" | "INDEXING" | "SEARCHABLE" | "FAILED";
+        /** ProcessingVersions */
+        readonly ProcessingVersions: {
+            /** Chunker Version */
+            readonly chunker_version: string;
+            /** Chunking Config Version */
+            readonly chunking_config_version: string;
+            /** Dense Index Config Version */
+            readonly dense_index_config_version: string;
+            /** Embedding Config Version */
+            readonly embedding_config_version: string;
+            /** Embedding Dimensions */
+            readonly embedding_dimensions: number | null;
+            /** Embedding Model */
+            readonly embedding_model: string | null;
+            /** Lexical Config Version */
+            readonly lexical_config_version: string;
+            /** Ocr Version */
+            readonly ocr_version?: null;
+            /** Parser Config Version */
+            readonly parser_config_version: string;
+            /** Parser Version */
+            readonly parser_version: string;
+            /** Table Version */
+            readonly table_version?: null;
+        };
         /**
          * ProviderOperationKind
          * @description External provider operations attributable to a workspace.
@@ -2260,6 +2739,8 @@ export interface components {
              * @default answer
              */
             readonly mode: components["schemas"]["ResearchOutputMode"];
+            /** Pointwise Min Score */
+            readonly pointwise_min_score?: number | null;
             readonly query_decomposition_mode?: components["schemas"]["QueryDecompositionMode"] | null;
             /** Question */
             readonly question: string;
@@ -2624,7 +3105,7 @@ export interface components {
          * @description Stable ways to locate exact content inside an immutable original.
          * @enum {string}
          */
-        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK";
+        readonly SourceLocatorKind: "PDF_PAGE" | "TEXT_PASSAGE" | "HTML_BLOCK" | "PDF_IMAGE_REGION";
         readonly StoredMediaType: components["schemas"]["OriginalMediaType"] | "text/html";
         /** SupportWarning[WarningPassage] */
         readonly SupportWarning_WarningPassage_: {
@@ -2644,10 +3125,22 @@ export interface components {
          */
         readonly TemporalMode: "CURRENT" | "PUBLIC_KNOWLEDGE" | "PERSONAL_ARCHIVE";
         /**
+         * UnusedCompanies
+         * @description Companies without any linked document. A long list is cut and says so.
+         */
+        readonly UnusedCompanies: {
+            /** Has More */
+            readonly has_more: boolean;
+            /** Items */
+            readonly items: readonly components["schemas"]["CompanySummary"][];
+        };
+        /**
          * UpdateCompanyDetailsCommand
-         * @description Change supplied fields only. A null ticker clears the symbol.
+         * @description Change supplied fields only. A null ticker or an empty list of names clears the field.
          */
         readonly UpdateCompanyDetailsCommand: {
+            /** Also Known As */
+            readonly also_known_as?: readonly string[];
             /** Name */
             readonly name?: string;
             /** Ticker */
@@ -2680,6 +3173,23 @@ export interface components {
          * @enum {string}
          */
         readonly ValidationRule: "WORKSPACE_SCOPE" | "ACTIVE_DOCUMENT_VERSION" | "TEMPORAL_ELIGIBILITY" | "RETRIEVAL_CANDIDATE" | "EXACT_SOURCE_SPAN" | "STATEMENT_SUPPORT" | "COVERAGE";
+        /** VersionComparison */
+        readonly VersionComparison: {
+            readonly active: components["schemas"]["ProcessingVersions"] | null;
+            /** Active Run Id */
+            readonly active_run_id: string | null;
+            readonly active_state: components["schemas"]["ProcessingState"] | null;
+            /** Changed Stages */
+            readonly changed_stages: readonly components["schemas"]["VersionStage"][];
+            /** Review Reason */
+            readonly review_reason: ("protected_sec_review" | "unknown_embedding" | "inconsistent_layout") | null;
+            readonly status: components["schemas"]["VersionStatus"];
+            readonly target: components["schemas"]["ProcessingVersions"];
+        };
+        /** @enum {string} */
+        readonly VersionStage: "parser" | "chunking" | "embedding" | "lexical_index" | "dense_index";
+        /** @enum {string} */
+        readonly VersionStatus: "NO_ACTIVE" | "CURRENT" | "OUTDATED" | "REVIEW_REQUIRED";
         /** WarningPassage */
         readonly WarningPassage: {
             /** Page Number */
@@ -2870,6 +3380,100 @@ export interface operations {
             };
         };
     };
+    readonly list_unused_companies_api_v1_companies_unused_get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UnusedCompanies"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly delete_unused_company_api_v1_companies__company_id__delete: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly company_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     readonly update_company_details_api_v1_companies__company_id__patch: {
         readonly parameters: {
             readonly query?: never;
@@ -2967,6 +3571,15 @@ export interface operations {
             };
             /** @description Not Found */
             readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
                 headers: {
                     readonly [name: string]: unknown;
                 };
@@ -3330,6 +3943,8 @@ export interface operations {
                 readonly document_type?: components["schemas"]["DocumentCategory"] | null;
                 readonly media_type?: components["schemas"]["StoredMediaType"] | null;
                 readonly processing_state?: components["schemas"]["ProcessingState"] | "NO_STATUS" | null;
+                readonly include_processing_versions?: boolean;
+                readonly version_status?: components["schemas"]["VersionStatus"] | null;
                 readonly after_created_at?: string | null;
                 readonly after_document_id?: string | null;
             };
@@ -3969,6 +4584,68 @@ export interface operations {
             };
         };
     };
+    readonly rename_document_api_v1_documents__document_id__title_put: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly document_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["DocumentNameInput"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["DocumentNameResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Content Too Large */
+            readonly 413: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     readonly open_original_api_v1_documents__document_id__versions__version_id__original_get: {
         readonly parameters: {
             readonly query?: never;
@@ -4069,6 +4746,123 @@ export interface operations {
             };
         };
     };
+    readonly request_page_view_api_v1_evidence_spans__evidence_span_id__page_view_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly evidence_span_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["EvidencePageViewResult"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Internal Server Error */
+            readonly 500: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    readonly preview_pdf_layout_api_v1_processing_runs_by_version__version_id__pdf_layout_preview_get: {
+        readonly parameters: {
+            readonly query: {
+                readonly expected_run: string;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfLayoutPreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly confirm_pdf_upgrade_api_v1_processing_runs_by_version__version_id__pdf_layout_upgrade_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly version_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmPdfUpgrade"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfUpgradeAccepted"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     readonly inspect_processing_retry_api_v1_processing_runs_by_version__version_id__retry_get: {
         readonly parameters: {
             readonly query?: never;
@@ -4122,6 +4916,103 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ProcessingRecovery"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly confirm_pdf_batch_api_v1_processing_runs_pdf_batches_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ConfirmPdfBatch"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 202: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchResult"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly preview_pdf_batch_api_v1_processing_runs_pdf_batches_preview_post: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PdfSelection"];
+            };
+        };
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchPreview"];
+                };
+            };
+            /** @description Validation Error */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    readonly pdf_batch_status_api_v1_processing_runs_pdf_batches__request_id__get: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly request_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description Successful Response */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PdfBatchResult"];
                 };
             };
             /** @description Validation Error */

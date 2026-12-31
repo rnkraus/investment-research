@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .html_sections import _LEGAL, Section, SectionBlock
 from .html_sections_v4 import classify_sections
 
-PROFILE = "sec-notice-meta-v2"
+PROFILE = "sec-notice-meta-v3"
 MODEL = "gpt-6-luna"
 MAX_BLOCKS = 96
 MAX_BYTES = 48_000
@@ -24,6 +24,19 @@ CONTACT = re.compile(
     r"\b(?:investor relations|(?:investor|media|press) contacts?|media relations|"
     r"public relations|for (?:further|more) information|contact information)\b|"
     r"[\w.+-]+@[\w.-]+\.[a-z]{2,}",
+    re.I,
+)
+# Candidate signals are intentionally broader than evidence for removal.
+_CONTACT_LINE = re.compile(
+    r"(?:(?:investors?|investor relations|media|press|media relations|public relations|"
+    r"contact information|contacts?)(?: contacts?)?[: ]*)?"
+    r"(?:(?:e-?mail[: ]+)?[\w.+-]+@[\w.-]+\.[a-z]{2,}|"
+    r"(?:(?:tel|phone)[: ]+\+?|\+)\d[\d ().-]{5,24}\d)",
+    re.I,
+)
+_CONTACT_HEADING = re.compile(
+    r"(?:(?:investors?|investor relations|media|press|media relations|public relations)"
+    r"(?: contacts?)?|contacts?|contact information):?",
     re.I,
 )
 ABOUT = re.compile(r"^(?:about\s+\w|company (?:overview|profile)\b)", re.I)
@@ -68,18 +81,21 @@ class NoticeMetadata:
     ticker: str | None = None
     company_aliases: tuple[str, ...] = ()
 
-    def payload(self, window: Window) -> str:
-        data = json.dumps(
+    def serialize(self, blocks: Sequence[SectionBlock]) -> str:
+        return json.dumps(
             dict(
                 ticker=self.ticker,
                 company_aliases=self.company_aliases,
                 filing_type=self.filing_type,
                 document_type=self.document_type,
                 published_block_count=self.published_block_count,
-                blocks=[dict(case=b.ordinal, type=b.kind, text=b.text) for b in window.blocks],
+                blocks=[_typed_row(b) for b in blocks],
             ),
             ensure_ascii=False,
         )
+
+    def payload(self, window: Window) -> str:
+        data = self.serialize(window.blocks)
         if not 1 <= len(window.blocks) <= MAX_BLOCKS or len(data.encode()) > MAX_BYTES:
             raise ValueError("Invalid notice window")
         return data
@@ -89,7 +105,13 @@ def _row(block: SectionBlock) -> dict[str, int | str]:
     return {"case": block.ordinal, "text": block.text}
 
 
-def candidates(blocks: Sequence[SectionBlock], names: Sequence[str]) -> Window:
+def _typed_row(block: SectionBlock) -> dict[str, int | str]:
+    return dict(case=block.ordinal, type=block.kind, text=block.text)
+
+
+def candidates(
+    blocks: Sequence[SectionBlock], names: Sequence[str], *, metadata: NoticeMetadata | None = None
+) -> Window:
     """Prioritize direct matches. Never step across a withheld source interval."""
     aliases = "|".join(re.escape(s.strip()) for s in (*names, "us", "the company") if s.strip())
     about = re.compile(r"\b(?:about\s+(?:" + aliases + r")|company (?:overview|profile))\b", re.I)
@@ -98,7 +120,7 @@ def candidates(blocks: Sequence[SectionBlock], names: Sequence[str]) -> Window:
         raise ValueError("Invalid source order")
     seeds = [i for i, b in by_id.items() if any(p.search(b.text) for p in (NOTICE, CONTACT, about))]
     chosen: set[int] = set()
-    size = 2
+    size = len(metadata.serialize(()).encode()) if metadata else 2
     for offset in (0, 1, -1, 2, 3, 4):
         for i in seeds:
             if len(chosen) == MAX_BLOCKS:
@@ -106,7 +128,8 @@ def candidates(blocks: Sequence[SectionBlock], names: Sequence[str]) -> Window:
             n = i + offset
             if n in chosen or any(j not in by_id for j in range(min(i, n), max(i, n) + 1)):
                 continue
-            length = len(json.dumps(_row(by_id[n]), ensure_ascii=False).encode()) + 2
+            row = _typed_row(by_id[n]) if metadata else _row(by_id[n])
+            length = len(json.dumps(row, ensure_ascii=False).encode()) + (2 if chosen else 0)
             if size + length <= MAX_BYTES:
                 chosen.add(n)
                 size += length
@@ -134,6 +157,10 @@ def proposals(window: Window, answer: Ranking | None) -> dict[int, Section]:
         ):
             continue
         # Context helps classification but is not itself a reason to suppress a block.
+        if label == "contact":
+            line = b.text.strip()
+            if not (_CONTACT_HEADING.fullmatch(line) or _CONTACT_LINE.fullmatch(line)):
+                continue
         if label == "disclaimer" and not (
             NOTICE.search(b.text) or _LEGAL.search(b.text.casefold())
         ):
@@ -174,10 +201,12 @@ def review_sections(
     blocks: Sequence[SectionBlock],
     names: Sequence[str],
     review: Callable[[Window], Ranking | None] | None,
+    *,
+    metadata: NoticeMetadata | None = None,
 ) -> dict[int, Section]:
     """One bounded optional call before staging. No inference during replay."""
     footer = frozenset(i for i, v in classify_sections(blocks).items() if v == "footer")
-    window = candidates(blocks, names)
+    window = candidates(blocks, names, metadata=metadata)
     answer = None
     if review and window.blocks:
         try:

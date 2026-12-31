@@ -15,6 +15,7 @@ from pydantic import TypeAdapter, ValidationError
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.search.contracts import (
     M1_EMBEDDING_DIMENSIONS,
+    M1_EMBEDDING_MODEL,
     EmbeddingRequest,
     EmbeddingResult,
     EmbeddingVector,
@@ -26,7 +27,7 @@ from investment_research.modules.search.ports import (
     SearchProviderTransientError,
 )
 
-OPENAI_EMBEDDING_MODEL = "text-embedding-3-small"
+OPENAI_EMBEDDING_MODEL = M1_EMBEDDING_MODEL
 OPENAI_EMBEDDING_TIMEOUT_SECONDS = 30.0
 OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS = 20_000
 

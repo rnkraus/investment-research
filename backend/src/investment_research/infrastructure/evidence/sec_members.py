@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
+from investment_research.infrastructure.search.postgresql import ImageRowReader
 from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.application import eligible_dual_lane_origin
@@ -57,6 +58,7 @@ from investment_research.modules.research.member_citations import (
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     DenseRetrievalHit,
+    selects_image_evidence,
 )
 from investment_research.modules.search.domain import RetrievalMode
 from investment_research.modules.search.limits import MAX_CONTEXT_CHUNKS
@@ -107,7 +109,10 @@ def selected_members(
         embedding_config_version=run.embedding_config_version,
         dense_index_config_version=run.dense_index_config_version,
     )
-    current = MixedRetrievalProbe(db).qualify(context, request)
+    eligible = {hit.chunk_id: hit for hit in MixedRetrievalProbe(db).qualify(context, request)}
+    if run.selector_config_version and selects_image_evidence(run.selector_config_version):
+        eligible |= ImageRowReader(db).qualify(context, request)
+    current = [eligible[item.chunk_id] for item in selected if item.chunk_id in eligible]
     if len(current) != len(selected) or sum(len(hit.text) for hit in current) > (
         run.context_character_limit or 0
     ):
@@ -210,6 +215,25 @@ def _members(
             if not rows:
                 raise CitableUnitError("missing HTML member")
             by_run[rows[0][1].processing_run_id].append(source)
+        elif (
+            source.source_locator_kind == SourceLocatorKind.PDF_PAGE and source.chunk_id in grouped
+        ):
+            # selected_members already checked complete ranges, scope, order and page.
+            members = tuple(
+                BoundMember(mapping.ordinal, mapping.chunk_start, block)
+                for mapping, block in grouped[source.chunk_id]
+            )
+            if (
+                members[0].block.id != source.structure_block_id
+                or "\n".join(m.block.text for m in members) != source.text
+                or any(
+                    m.block.page_number != source.page_number
+                    or m.block.source_locator_kind != SourceLocatorKind.PDF_PAGE
+                    for m in members
+                )
+            ):
+                raise CitableUnitError("invalid PDF membership")
+            bound[source.chunk_id] = BoundCandidate(source, members)
         else:
             block = singles[source.structure_block_id]
             if source.text != block.text or source.chunk_id in grouped:

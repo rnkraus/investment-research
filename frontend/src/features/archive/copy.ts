@@ -52,6 +52,14 @@ export const archiveCopy = {
     empty: "No eligible passages were selected for this question.",
     openOriginal: "Open original",
   },
+  imageMatches: {
+    heading: "Found in image",
+    note: "This text was read from images and can be wrong. Check it on the original page. [?] marks a number that could not be confirmed.",
+  },
+  imageEvidence: {
+    label: "Read from image",
+    note: "Software read this text from an image on this page, so it can be wrong. Compare it with the page.",
+  },
   safetyNote: "Use only public, synthetic, or non-sensitive research.",
   upload: {
     heading: "Add a source",
@@ -398,7 +406,7 @@ export const archiveCopy = {
     decomposedSearch: "Query decomposition (experimental)",
     pointwiseSearch: "Luna pointwise (experimental)",
     pointwiseHint:
-      "Scores each passage in the full candidate pool in up to four paid Luna calls. Uses the standard selection if scoring fails.",
+      "Luna scores passages from 0 to 3 in up to four paid calls. Only passages at or above the minimum qualify. If scoring is unavailable, standard search applies without a cutoff.",
     lunaRerankedSearch: "Luna reranking (experimental)",
     lunaRerankedSearchHint:
       "Sends retrieved passages to Luna for selection before answering. Uses the standard selection if reranking is unavailable.",
@@ -554,6 +562,11 @@ export const archiveCopy = {
     textHeading: "Original pasted text",
     exactEvidence: "Exact cited evidence",
     pageLabel: "Physical PDF page",
+    markedPage: "Marked page",
+    markedPageDescription: "with the cited passage marked",
+    markedPassage: "Marked passage",
+    showMarkedPage: "Show marked page",
+    showOriginalPdf: "Show original PDF",
     textRangeLabel: "Canonical character range",
     backToArchive: "Back to research archive",
     preview: "Source preview",

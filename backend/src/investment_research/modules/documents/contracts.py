@@ -31,6 +31,7 @@ from investment_research.modules.documents.domain import (
 )
 from investment_research.modules.documents.publication import PublicationDateBounds
 from investment_research.modules.processing.domain import ProcessingState, SafeErrorSummary
+from investment_research.modules.processing.version_status import VersionComparison, VersionStatus
 
 OriginalFilename = Annotated[
     str,
@@ -130,6 +131,8 @@ class DocumentListQuery(ImmutableContract, PublicationDateBounds, SourceAttribut
     document_type: DocumentCategory | None = None
     media_type: StoredMediaType | None = None
     processing_state: CatalogProcessingState | None = None
+    include_processing_versions: bool = False
+    version_status: VersionStatus | None = None
 
 
 SOURCE_ATTRIBUTION_PAGE_SIZE = 20
@@ -173,6 +176,9 @@ class DocumentListEntry(CaptureMetadata):
     created_at: AwareDatetime
     captured_at: AwareDatetime
     processing: DocumentProcessingSnapshot | None = None
+    processing_versions: VersionComparison | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     company_revision: int = Field(default=0, ge=0)
     sec_sidebar_title: str | None = Field(
         default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None

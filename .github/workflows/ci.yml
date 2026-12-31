@@ -75,6 +75,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile --strict-peer-dependencies
 
+      - name: Check local verification sequence
+        run: node --test scripts/check.test.mjs
+
       - name: Check formatting
         run: pnpm format
 
@@ -304,6 +307,9 @@ jobs:
 
       - name: Verify parser isolation
         run: uv run --locked python -m scripts.verify_parser_isolation
+
+      - name: Verify OCR isolation
+        run: uv run --locked python -m scripts.verify_ocr_isolation
 
       - name: Verify isolated SEC HTML capture, extraction and purge offline
         run: uv run --locked python -m scripts.verify_sec_html_import --offline

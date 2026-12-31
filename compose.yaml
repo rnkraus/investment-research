@@ -210,6 +210,28 @@ services:
     cpus: 1.0
     pids_limit: 64
 
+  # Reads page images for ADR-0029. Only the image-text profile starts it.
+  ocr:
+    <<: *backend-runtime
+    profiles:
+      - image-text
+    image: investment-research-backend-ocr:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: ocr
+    environment:
+      INVESTMENT_RESEARCH_ENVIRONMENT: development
+      INVESTMENT_RESEARCH_RUNTIME_LOCATION: container
+      INVESTMENT_RESEARCH_LOG_LEVEL: ${INVESTMENT_RESEARCH_LOG_LEVEL:-INFO}
+      INVESTMENT_RESEARCH_OCR_HOST: 0.0.0.0
+      INVESTMENT_RESEARCH_OCR_PORT: 8200
+    networks:
+      - ocr
+    mem_limit: 1536m
+    cpus: 1.0
+    pids_limit: 64
+
   api:
     <<: *backend-runtime
     tmpfs:
@@ -226,6 +248,9 @@ services:
       INVESTMENT_RESEARCH_API_HOST: 0.0.0.0
       INVESTMENT_RESEARCH_API_PORT: 8000
       INVESTMENT_RESEARCH_WEB_PORT: ${INVESTMENT_RESEARCH_WEB_PORT:-3000}
+      INVESTMENT_RESEARCH_COMPANY_SEARCH: ${INVESTMENT_RESEARCH_COMPANY_SEARCH:-false}
+      INVESTMENT_RESEARCH_PDF_PAGE_VIEW: ${INVESTMENT_RESEARCH_PDF_PAGE_VIEW:-false}
+      INVESTMENT_RESEARCH_PDF_IMAGE_TEXT: ${INVESTMENT_RESEARCH_PDF_IMAGE_TEXT:-false}
       POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env or the shell}
       POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env or the shell}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
@@ -331,9 +356,16 @@ services:
       INVESTMENT_RESEARCH_MAX_PDF_PAGES: ${INVESTMENT_RESEARCH_MAX_PDF_PAGES:-250}
       INVESTMENT_RESEARCH_MAX_EXTRACTED_CHARACTERS: ${INVESTMENT_RESEARCH_MAX_EXTRACTED_CHARACTERS:-2000000}
       INVESTMENT_RESEARCH_PROCESSING_TIMEOUT_SECONDS: ${INVESTMENT_RESEARCH_PROCESSING_TIMEOUT_SECONDS:-30}
+      INVESTMENT_RESEARCH_PDF_PAGE_VIEW: ${INVESTMENT_RESEARCH_PDF_PAGE_VIEW:-false}
+      INVESTMENT_RESEARCH_PDF_IMAGE_TEXT: ${INVESTMENT_RESEARCH_PDF_IMAGE_TEXT:-false}
+      INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE: ${INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE:-false}
+      INVESTMENT_RESEARCH_OCR_ENDPOINT_URL: http://ocr:8200
     depends_on:
       migration:
         condition: service_completed_successfully
+      ocr:
+        condition: service_healthy
+        required: false
       parser:
         condition: service_healthy
       postgres:
@@ -351,6 +383,7 @@ services:
       - backend
       - storage-data
       - parser
+      - ocr
     mem_limit: 768m
     cpus: 1.0
     pids_limit: 128
@@ -515,6 +548,8 @@ networks:
   backend:
     internal: true
   parser:
+    internal: true
+  ocr:
     internal: true
   storage-control:
     internal: true

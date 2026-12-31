@@ -13,7 +13,60 @@ historical M0.0 PDF runs and new media-aware M1 runs.
 | `domain.py`      | Defines processing lifecycle snapshots, source blocks, chunk sets, chunks, and their invariants. |
 | `indexing.py`    | Orchestrates canonical claims, retries, and completion around derived dense indexing.            |
 | `ports.py`       | Defines parser, verified-original-provider, repository, and processing unit-of-work contracts.   |
+| `search_context.py` | Adds the report title and missing table headings as search words. No active profile uses it. |
+| `pdf_table_pairs.py` | Links PDF table rows to their column labels in an earlier chunk, or refuses if in doubt. Off by default. |
+| `pdf_table_values.py` | Assigns the values of continued PDF table rows to their columns, by printed position if known, and finds the row a question names. Off by default. |
+| `value_positions.py` | Printed right edge of every number of a PDF page, and the comparison of columns. Never evidence. |
+| `page_images.py` | Defines the contracts for finding and rendering images without readable text. Off by default. |
+| `image_reading.py` | Lists the pages with unread images and reads one page in both sizes. |
+| `image_text_runs.py` | Defines the run, its retries and the job that does one step per message. Off by default. |
+| `image_text_persistence.py` | Maps the runs and pages of image text. Answers must not import it. |
+| `image_text.py` | Accepts numbers only if both sizes agree. Shows every other number as a gap. |
+| `image_evidence.py` | Defines citable table rows, their marks and the stored page image. Off by default. |
+| `image_evidence_build.py` | Writes one line per table row and leaves out values that the text layer covers. |
+| `image_evidence_persistence.py` | Binds each block of rows to its image. Finds the text layer it depends on. |
+| `table_positions.py` | Links a number to row label and column heading by position. |
 | `persistence.py` | Maps four PostgreSQL tables, generated lexical vectors, indexes, and scoped repository behavior. |
+
+## Text in PDF images
+
+`DocumentImageReader` asks the parser for pages with unread images. It then gets each page at
+2,000 and 1,500 pixels and has both images read by the OCR service. The result is derived text.
+It is not a source block, a chunk or evidence. Only checked table rows can become
+[labeled evidence](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md#labeled-evidence), in
+their own processing run and only with `INVESTMENT_RESEARCH_PDF_IMAGE_EVIDENCE`.
+
+- A number counts only if both sizes read it alike at the same place. A raised sign in the line
+  or an almost touching number rejects it. It then appears as `[?]`.
+- A table value is linked only if its row label and column heading have no gap.
+- `ReadImageTextService` does one step per message: list the pages, or read one page. The stored
+  run says what comes next, so a lost message or a stopped worker loses nothing.
+- An unreadable page does not stop the others. If a service does not answer, the step is tried
+  three times. Two such pages in a row stop the run.
+- At most 60 pages are read. Failed and skipped pages stay visible in the table.
+
+The worker registers the job only with `INVESTMENT_RESEARCH_PDF_IMAGE_TEXT`, which is off by
+default. PDFs that were in the archive before need the command
+`python -m investment_research.request_image_text`. See
+[ADR-0029](../../../../../docs/adr/0029-ocr-for-images-in-pdfs.md).
+
+## PDF cost preview (P3.1A.10)
+
+`GET /api/v1/processing-runs/by-version/{version_id}/pdf-layout-preview?expected_run={run_id}`
+requires an enabled M1 profile with a configured monthly budget. Only the
+current, active, searchable PDF in the caller's workspace qualifies. Verify
+the artifact checksum and complete one-to-one block mapping in a read-only
+snapshot. Return an unavailable response for stale or inconsistent layouts.
+Bound the on-demand read to 20,000 blocks, the parser's maximum character
+count and 4,000 characters per block. This limit applies to previews only.
+
+Use the saved blocks and current document category for the shared layout.
+Preserve page boundaries. The estimate uses the indexer's batch sizes,
+UTF-8 reservation units, per-request rounding and maximum provider attempts.
+It assumes a full pass without reuse. The remaining monthly budget includes
+outstanding reservations. The projection excludes vector-store charges and
+any subsequent job resubmissions. It never authorizes or schedules an update,
+changes processing versions, sends source text or reserves money.
 
 ## Ownership and provenance
 
@@ -151,8 +204,8 @@ The capture use case asks this module's `create_captured_processing_run` factory
 initial durable intent. The caller supplies the active versioned profile and trusted workspace
 context, so the documents module does not duplicate processing configuration knowledge. API
 captures now use the M1 media-aware profile; historical tests and records retain the explicit M0.0
-profile. The processing service requires its configured parser version to match the recorded
-profile rather than silently substituting different parsing semantics.
+profile. The worker asks the parser service for the parser that a run recorded. It refuses a run
+whose parser is not available rather than silently substituting different parsing semantics.
 
 M1 runs with `m1-source-block-config-v2` replace NUL characters in derived PDF blocks with
 spaces before PostgreSQL persistence. This preserves page-relative character offsets and
@@ -180,8 +233,8 @@ the `DocumentParser` port and cannot leak library-specific page objects into dom
 code. The parser does not create blocks, chunks, or evidence spans; those require application-level
 versioning and provenance rules.
 
-The isolated parser runtime uses the BSD-3-Clause-licensed `pypdf` adapter in
-`infrastructure/parsing`. It opens PDFs in strict mode, rejects encrypted documents, checks the page
+The isolated parser runtime reads new PDFs with the PDFium adapter in `infrastructure/parsing`. The
+BSD-3-Clause-licensed `pypdf` adapter stays for waiting runs, the M0 regression profile and the way back. It opens PDFs in strict mode, rejects encrypted documents, checks the page
 limit before extraction, and checks the cumulative extracted-character limit after every page. The
 processing profile records the exact locked parser version. `INVESTMENT_RESEARCH_MAX_PDF_PAGES` and
 `INVESTMENT_RESEARCH_MAX_EXTRACTED_CHARACTERS` configure the active bounds, while the contracts
@@ -376,3 +429,45 @@ Unknown and foreign run identifiers both return an empty sequence. A resumed `LE
 the original again or trusting vector-provider state.
 
 PostgreSQL derives `chunks.search_vector` from `chunks.text` using the explicit English configuration and stores it as a generated column. A GIN index supports lexical candidate lookup. The application never writes the vector directly, and the configuration version records which retrieval behavior produced the active set.
+
+### Confirmed PDF layout trial
+
+Under `/api/v1/processing-runs/by-version/{version_id}`, read
+`GET /pdf-layout-preview?expected_run={active_run_id}` for the embedding version,
+estimated costs, pending run and submission availability. This read never
+queues work. For a current PDF there is nothing to update.
+
+Confirm with `POST /pdf-layout-upgrade` and
+`confirmed=true`, a fresh `request_id`, `expected_run`, `preview_config`,
+`embedding_config_version` and `with_retries_micro_usd` from the reviewed quote.
+Reuse the request ID after ambiguous delivery. The 202 response identifies the
+candidate for `GET /api/v1/processing-runs/{processing_run_id}`.
+Refresh after a 409 conflict. Disabled or inaccessible upgrades return 404.
+[ADR-0025](../../../../../docs/adr/0025-sec-html-chunk-mapping.md#p31a11--offline-pdf-replacement)
+defines the switch and retry boundaries.
+
+### Selected PDF updates
+
+Under `/api/v1/processing-runs/pdf-batches`, use `POST /preview` with
+`items` containing 1–20 distinct `document_version_id` and `expected_run`
+pairs. The free quote reports the action, target embedding version and cost
+per PDF, the aggregate retry ceiling and the shared remaining budget.
+Changing the selection invalidates the quote and consent.
+
+Confirm with a POST to the collection. It needs the same
+ordered items plus `request_id`, `quote_digest`, `with_retries_micro_usd`
+and `confirmed=true`. The 202 response and `GET /{request_id}` return progress
+in selection order for accessible current members. Reuse the same request ID
+and body after ambiguous submission. Refresh the selection on conflict.
+
+With the action `reread` the worker reads the immutable original again with another
+profile. `projected_chunks` is then `null`, and `embedding_bytes` is the most text the
+confirmation pays for. A run with more text fails before any provider request. The
+application offers this for PDFs that were read with an earlier profile, see the
+[activation plan](../../../../../docs/18-pdfium-activation-plan.md).
+
+One hour after a run finished without active text, the worker removes its vectors
+([`vector_cleanup.py`](../search/vector_cleanup.py)). Its blocks and chunks stay.
+
+The archive dialog can resume tracking while mounted. Closing it does not
+cancel processing. Missing members must never be treated as completed work.

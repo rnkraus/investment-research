@@ -307,6 +307,8 @@ test("streamResearch rejects malformed or misplaced rejection diagnostics", asyn
 test("streamResearch retains exact selected passages and accepts empty context", async () => {
   const event = contextEvent();
   assert.deepEqual(await collectResearch(contextClient(event)), [event]);
+  event.sources[0].source_locator_kind = "PDF_IMAGE_REGION";
+  assert.deepEqual(await collectResearch(contextClient(event)), [event]);
   event.sources[0].source_locator_kind = "HTML_BLOCK";
   await assert.rejects(collectResearch(contextClient(event)), ApiProtocolError);
   event.sources[0].page_number = null;
@@ -413,6 +415,42 @@ test("document category edits validate the returned document and category", asyn
     mismatched.replaceDocumentCategory(DOCUMENT_ID, "transcript"),
     ApiProtocolError,
   );
+});
+
+test("deleting a company requires an empty success response", async () => {
+  const calls = [];
+  const client = createApiClient(async (path, init) => {
+    calls.push([path, init.method]);
+    return new Response(null, { status: 204 });
+  });
+  await client.deleteCompany(DOCUMENT_ID);
+  assert.deepEqual(calls, [[`/api/v1/companies/${DOCUMENT_ID}`, "DELETE"]]);
+  await assert.rejects(client.deleteCompany("x"), ApiProtocolError);
+  const used = createApiClient(async () =>
+    jsonResponse({ error: { code: "CONFLICT", message: "Used" } }, 409),
+  );
+  await assert.rejects(
+    used.deleteCompany(DOCUMENT_ID),
+    (error) => error.status === 409,
+  );
+});
+
+test("renaming a document validates the returned document and title", async () => {
+  const bodies = [];
+  const client = createApiClient(async (path, init) => {
+    assert.equal(path, `/api/v1/documents/${DOCUMENT_ID}/title`);
+    assert.equal(init.method, "PUT");
+    bodies.push(JSON.parse(init.body));
+    return jsonResponse({ document_id: DOCUMENT_ID, title: "Own name" });
+  });
+  await client.renameDocument(DOCUMENT_ID, "Own name");
+  await client.renameDocument(DOCUMENT_ID, null);
+  assert.deepEqual(bodies, [{ title: "Own name" }, { title: null }]);
+  await assert.rejects(
+    client.renameDocument(DOCUMENT_ID, "Another name"),
+    ApiProtocolError,
+  );
+  await assert.rejects(client.renameDocument("x", "Own name"));
 });
 
 test("captureDocument sends the exact multipart API fields", async () => {
@@ -638,9 +676,10 @@ test("research model options reject unapproved or inconsistent values", async ()
   }
 });
 
-test("evidence spans accept PDF-page and text-passage locators", async () => {
+test("evidence spans accept PDF-page, image and text-passage locators", async () => {
   const locators = [
     { kind: "PDF_PAGE", page: 2 },
+    { kind: "PDF_IMAGE_REGION", page: 2 },
     { kind: "TEXT_PASSAGE", start_character: 11, end_character: 29 },
   ];
 
@@ -1414,4 +1453,150 @@ test("processing recovery validates version, failed attempt and receipt before r
     client.processingRecovery(VERSION_ID, request),
     ApiProtocolError,
   );
+});
+
+test("PDF cost preview only accepts a free read for the requested version and active run", async () => {
+  const view = {
+    document_version_id: VERSION_ID,
+    active_run_id: PROCESSING_RUN_ID,
+    current_chunks: 40,
+    can_submit: false,
+    pending_run_id: null,
+    projected_chunks: 20,
+    embedding_bytes: 48001,
+    batches: 2,
+    preview_config: "shared-report-2000-64-preview-v2",
+    preview_chunker: "shared-blocks-preview-v2",
+    embedding_config_version: "embedding-v1",
+    single_pass_micro_usd: 961,
+    with_retries_micro_usd: 1922,
+    remaining_micro_usd: 0,
+    preview_cost_micro_usd: 0,
+  };
+  let reply = view;
+  const client = createApiClient(async (path, init) => {
+    assert.equal(
+      path,
+      `/api/v1/processing-runs/by-version/${VERSION_ID}/pdf-layout-preview?expected_run=${PROCESSING_RUN_ID}`,
+    );
+    assert.equal(init.method ?? "GET", "GET");
+    assert.equal(init.body, undefined);
+    return jsonResponse(reply);
+  });
+  const preview = () => client.previewPdfLayout(VERSION_ID, PROCESSING_RUN_ID);
+  assert.deepEqual(await preview(), view);
+  for (const changes of [
+    { active_run_id: DOCUMENT_ID },
+    { document_version_id: DOCUMENT_ID },
+    { batches: 0 },
+    { projected_chunks: 41 },
+    { can_submit: true },
+    { pending_run_id: PROCESSING_RUN_ID },
+    { preview_cost_micro_usd: 1 },
+    { remaining_micro_usd: -1 },
+    { with_retries_micro_usd: 960 },
+    { single_pass_micro_usd: 1.5 },
+  ]) {
+    reply = { ...view, ...changes };
+    await assert.rejects(preview(), ApiProtocolError);
+  }
+  // Only a PDF that is read again has an unknown number of new chunks.
+  const reread = { ...view, action: "reread", projected_chunks: null };
+  reply = reread;
+  assert.deepEqual(await preview(), reread);
+  for (const changes of [
+    { projected_chunks: 20 },
+    { batches: 0 },
+    { action: "layout" },
+  ]) {
+    reply = { ...reread, ...changes };
+    await assert.rejects(preview(), ApiProtocolError);
+  }
+  await assert.rejects(
+    client.previewPdfLayout(VERSION_ID, "../run"),
+    ApiProtocolError,
+  );
+});
+
+test("PDF batch totals, source runs and progress stay bound to the reviewed documents", async () => {
+  const targets = [
+    { document_version_id: VERSION_ID, expected_run: PROCESSING_RUN_ID },
+  ];
+  const item = {
+    document_version_id: VERSION_ID,
+    active_run_id: PROCESSING_RUN_ID,
+    action: "embedding",
+    current_chunks: 2,
+    projected_chunks: 2,
+    can_submit: true,
+    pending_run_id: null,
+    batches: 1,
+    embedding_bytes: 200,
+    preview_config: "report",
+    preview_chunker: "shared",
+    embedding_config_version: "embedding-v1",
+    dense_index_config_version: "dense-v1",
+    single_pass_micro_usd: 4,
+    with_retries_micro_usd: 8,
+    remaining_micro_usd: 10,
+    preview_cost_micro_usd: 0,
+  };
+  const quote = {
+    items: [item],
+    quote_digest: "a".repeat(64),
+    single_pass_micro_usd: 4,
+    with_retries_micro_usd: 8,
+    remaining_micro_usd: 10,
+    can_submit: true,
+  };
+  let reply = quote;
+  let calls = 0;
+  const api = createApiClient(async () => {
+    calls++;
+    return jsonResponse(reply);
+  }).pdfBatches;
+  for (const invalid of [[], [...targets, ...targets]])
+    await assert.rejects(api.preview(invalid), ApiProtocolError);
+  await assert.rejects(
+    api.confirm(targets, { ...quote, with_retries_micro_usd: 1 }, DOCUMENT_ID),
+    ApiProtocolError,
+  );
+  assert.equal(calls, 0);
+  reply = {
+    ...quote,
+    items: [{ ...item, action: "reread", projected_chunks: null }],
+  };
+  assert.deepEqual(await api.preview(targets), reply);
+  reply = quote;
+  assert.deepEqual(await api.preview(targets), quote);
+  for (const changes of [
+    { items: [{ ...item, projected_chunks: 1 }] },
+    { items: [{ ...item, active_run_id: DOCUMENT_ID }] },
+    { single_pass_micro_usd: 3 },
+    { remaining_micro_usd: 5 },
+    { quote_digest: "" },
+  ]) {
+    reply = { ...quote, ...changes };
+    await assert.rejects(api.preview(targets), ApiProtocolError);
+  }
+  const row = {
+    document_version_id: VERSION_ID,
+    processing_run_id: STATEMENT_ID,
+    state: "INDEXING",
+  };
+  const progress = { request_id: DOCUMENT_ID, items: [row] };
+  reply = progress;
+  assert.deepEqual(await api.confirm(targets, quote, DOCUMENT_ID), progress);
+  for (const changes of [
+    { items: [] },
+    { request_id: RESEARCH_REQUEST_ID },
+    { items: [{ ...row, processing_run_id: RESEARCH_REQUEST_ID }] },
+    { items: [{ ...row, document_version_id: DOCUMENT_ID }] },
+  ]) {
+    reply = { ...progress, ...changes };
+    await assert.rejects(
+      api.status(targets, DOCUMENT_ID, progress),
+      ApiProtocolError,
+    );
+  }
 });

@@ -1,0 +1,4 @@
+# Keep the frozen fixture digests stable across checkout platforms.
+*.pdf binary
+*.htm text eol=lf
+*.json text eol=lf

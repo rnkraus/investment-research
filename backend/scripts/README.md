@@ -36,6 +36,9 @@ This directory contains small, reviewable development utilities. Scripts support
 | `verify_m1_5_live_baseline.py` | Defaults to free preflight; paid evaluation requires explicit execution and confirmations. |
 | `verify_object_storage.py`    | Exercises SeaweedFS S3 contracts in an isolated internal Docker network.                 |
 | `verify_parser_isolation.py`  | Exercises the final parser image, protocol, resources, and network isolation.            |
+| `verify_ocr_isolation.py`     | Reads a synthetic scan through the real parser and OCR service and checks the isolation of the latter. |
+| `compare_pdf_paths.py` and `pdf_path_probe.py` | Compare the PDF path of today with the new parts, from import to checked answer, in [disposable projects](../../eval/visual-evidence.md#whole-path-old-against-new). `--round 2` asks the [second set](../../eval/visual-evidence.md#second-round). `--live` needs separate approval. |
+| `compare_company_search.py` | Counts the needed pages that the search finds with and without the [search of named companies](../../eval/visual-evidence.md#company-search). `--pypdf` uses the PDF path of the application today. `--luna` also compares which pages Luna selects. `--live` calls OpenAI and needs separate approval. |
 | `verify_sec_html_import.py`   | Runs the [private SEC HTML acceptance](../../docs/17-sec-edgar-implementation-plan.md#blocks-6266--text-import-behind-the-activation-gate) in a disposable Compose project. |
 | `sec_html_import_probe.py`    | Checks capture, reuse, retained text and purge inside the acceptance worker only. |
 | `verify_sec_corpus.py` and `sec_corpus_fetch.py` | Collect a fixed sample of public filings with explicit approval and verify the [local SEC corpus](../../docs/17-sec-edgar-implementation-plan.md#block-67--local-sec-test-corpus) offline. |
@@ -405,7 +408,9 @@ or repository mount. Active probes verify that `/app` is not writable, `/tmp` re
 connections to Redis and the external network fail. A worker-image probe must still parse the
 repository-owned PDF through `POST /internal/v1/parse`, then parse canonical UTF-8 text through
 `POST /internal/v2/parse` and verify every returned text slice against the source. Request-size and
-extracted-text limits fail with typed, safe outcomes. The unique Compose project and temporary
+extracted-text limits fail with typed, safe outcomes. The probe also uses the inactive PDFium
+profile to parse, survey, render and mark the PDF. A damaged PDF must fail without stopping the
+service. The unique Compose project and temporary
 secrets are removed even when a check fails.
 
 ## Queue-recovery verification

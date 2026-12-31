@@ -14,11 +14,12 @@ from pydantic import (
     model_validator,
 )
 
-from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.documents.domain import PAGE_LOCATORS, SourceLocatorKind
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.search.domain import (
     ConfigurationVersion,
     NormalizedQuery,
+    QueryText,
     RetrievalFilters,
     RetrievalOrigin,
 )
@@ -33,8 +34,12 @@ DenseVectorId = Annotated[
 
 M1_EMBEDDING_BATCH_LIMIT = 16
 M1_EMBEDDING_CHARACTER_LIMIT = 32_000
+M1_EMBEDDING_MODEL = "text-embedding-3-small"
 M1_EMBEDDING_DIMENSIONS = 1_536
 M1_LANE_CANDIDATE_LIMIT = 20
+# Additional candidates per lane from the documents of companies named in the question.
+COMPANY_SEARCH_LIMIT = 40
+COMPANY_LANE_CANDIDATE_LIMIT = M1_LANE_CANDIDATE_LIMIT + COMPANY_SEARCH_LIMIT
 M1_PROVIDER_MAX_ATTEMPTS = 2
 M1_PROVIDER_RETRY_DELAY_SECONDS = 0.25
 M1_SELECTOR_CONFIG_VERSION = "m1-lexical-first-round-robin-v1"
@@ -71,6 +76,53 @@ class LexicalSearchQuery(ImmutableSearchContract):
     candidate_limit: int = Field(ge=1, le=100)
     lexical_strategy: LexicalSearchStrategy | None = None
 
+    # Internal only. Company lookup needs the original ticker capitalization.
+    report_question: QueryText | None = Field(default=None, exclude=True, repr=False)
+
+
+def report_selector_version(base: str) -> str:
+    return f"{base}:pdf-report-v1"
+
+
+def table_heading_selector_version(base: str) -> str:
+    return f"{base}:pdf-table-heading-v4"
+
+
+_IMAGE_EVIDENCE_STEP = ":pdf-image-evidence-v1"
+
+
+def image_evidence_selector_version(base: str) -> str:
+    return f"{base}{_IMAGE_EVIDENCE_STEP}"
+
+
+def selects_image_evidence(selector: str) -> bool:
+    return _IMAGE_EVIDENCE_STEP in selector
+
+
+_COMPANY_SEARCH_STEP = ":company-search-v1"
+
+
+def company_search_selector_version(base: str) -> str:
+    return f"{base}{_COMPANY_SEARCH_STEP}"
+
+
+def lane_limit(selector: str) -> int:
+    """Only a run that also searched single companies may hold longer lanes."""
+    if selector.endswith(_COMPANY_SEARCH_STEP):
+        return COMPANY_LANE_CANDIDATE_LIMIT
+    return M1_LANE_CANDIDATE_LIMIT
+
+
+def selector_variants(base: str) -> frozenset[str]:
+    """Return a selector with each combination of its optional steps."""
+    # v1 added only headings. v2 added every continued row before a missing heading. v3 read a
+    # range as a row.
+    versions = [base, table_heading_selector_version(base)]
+    versions += (f"{base}:pdf-table-heading-{version}" for version in ("v1", "v2", "v3"))
+    versions += map(image_evidence_selector_version, tuple(versions))
+    versions += map(report_selector_version, tuple(versions))
+    return frozenset((*versions, *map(company_search_selector_version, versions)))
+
 
 class LexicalSearchHit(ImmutableSearchContract):
     """One eligible canonical chunk selected by lexical ranking."""
@@ -97,12 +149,22 @@ class LexicalSearchHit(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> LexicalSearchHit:
         """Require a physical page only for PDF-backed search hits."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE search hit requires page_number")
+                raise ValueError(f"{self.source_locator_kind} search hit requires page_number")
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE search hit must not define page_number")
         return self
+
+
+class PassageLabel(ImmutableSearchContract):
+    """Words that place a passage. They help to rank it and are never evidence.
+
+    The heading was carried over from an earlier chunk and can belong to another table.
+    """
+
+    report: str = Field(min_length=1)
+    heading: str | None = Field(default=None, min_length=1)
 
 
 class EmbeddingInput(ImmutableSearchContract):
@@ -333,9 +395,11 @@ class QualifiedDenseHit(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> QualifiedDenseHit:
         """Require a physical page only for PDF-backed qualified hits."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE qualified dense hit requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} qualified dense hit requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE qualified dense hit must not define page_number")
         return self
@@ -390,9 +454,11 @@ class SelectedRetrievalCandidate(ImmutableSearchContract):
     def require_media_appropriate_locator(self) -> SelectedRetrievalCandidate:
         """Require a physical page only for PDF-backed selected candidates."""
 
-        if self.source_locator_kind is SourceLocatorKind.PDF_PAGE:
+        if self.source_locator_kind in PAGE_LOCATORS:
             if self.page_number is None:
-                raise ValueError("PDF_PAGE selected candidate requires page_number")
+                raise ValueError(
+                    f"{self.source_locator_kind} selected candidate requires page_number"
+                )
         elif self.page_number is not None:
             raise ValueError("TEXT_PASSAGE selected candidate must not define page_number")
         return self

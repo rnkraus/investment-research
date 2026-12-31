@@ -148,16 +148,18 @@ _DESCRIPTION = re.compile(
 _GLOSSARY = re.compile(r'["“](?:outlook|will|guidance|anticipate|expected)["”]')
 SECTION_KEY = "section_v3"
 V4_KEY = "section_v4"
-REVIEW_KEY = "section_v5"
+V5_KEY = "section_v5"
+REVIEW_KEY = "section_v6"
+REVIEW_KEYS = (V5_KEY, REVIEW_KEY)
 
 
 def excludes_section(key: str | None, label: object) -> bool:
     """Retain About in the experimental reader and search until P3.6."""
-    return bool(label) and not (key == REVIEW_KEY and label == "about")
+    return bool(label) and not (key in REVIEW_KEYS and label == "about")
 
 
 def section_key(entry: dict[str, object]) -> str | None:
-    keys = entry.keys() & {SECTION_KEY, V4_KEY, REVIEW_KEY}
+    keys = entry.keys() & {SECTION_KEY, V4_KEY, *REVIEW_KEYS}
     if len(keys) > 1:
         raise ValueError("mixed SEC section layouts")
     return next(iter(keys), None)

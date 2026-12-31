@@ -41,9 +41,13 @@ from investment_research.modules.operations.domain import (
     ProviderOperationState,
     ProviderUsage,
 )
+from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.citable_unit_contracts import CitableAnswerGenerationInput
 from investment_research.modules.research.contracts import AnswerGenerationResult, ResearchModel
-from investment_research.modules.search.contracts import DenseRetrievalHit
+from investment_research.modules.search.contracts import (
+    DenseRetrievalHit,
+    table_heading_selector_version,
+)
 from investment_research.modules.search.page_context import PAGE_SELECTOR_VERSION
 from investment_research.settings import ApiSettings
 from tests.integration.factories import persist_research_source
@@ -303,7 +307,7 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
         workspace_id=source.context.workspace_id,
         research_request_id=request_id,
     )
-    assert run.selector_config_version == PAGE_SELECTOR_VERSION
+    assert run.selector_config_version == table_heading_selector_version(PAGE_SELECTOR_VERSION)
     assert {candidate.chunk_id for candidate in candidates} == {source.chunks[0].id}
     assert len(embedding.requests) == len(dense.queries) == 1
     assert (
@@ -340,7 +344,7 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
     assert (
         generation.configuration_version
         == citable_answer_profile(
-            generation_model, statement_evidence_limit=10
+            generation_model, statement_evidence_limit=10, table_pairs=True
         ).generation_config_version
     )
     support = next(
@@ -351,7 +355,8 @@ def test_citable_api_resolves_selected_occurrence_with_context_and_accounting(
     assert support.model == support_model.value
     assert (
         support.configuration_version
-        == f"{support_config_version(support_model)}-document-attribution-batch-reason-v10"
+        == f"{support_config_version(support_model)}-document-attribution-batch-reason-v13"
+        f"-{TABLE_PAIR_VERSION}"
     )
     assert embedding.closed and dense.closed
     assert all(provider.closed for provider in generators.values())

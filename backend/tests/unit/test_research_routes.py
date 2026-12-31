@@ -1057,6 +1057,29 @@ def test_luna_reranking_requires_runtime_support_and_is_forwarded(
     ]
 
 
+def test_pointwise_threshold_is_strict_and_only_forwarded_for_pointwise(
+    research_client: tuple[TestClient, FakeAnswerResearchRequestService],
+) -> None:
+    client, service = research_client
+    service.retrieval_service.luna_reranking_enabled = True
+    path = "/api/v1/research-requests"
+    body = {"question": QUESTION, "rerank_with_luna": True, "luna_strategy": "pointwise"}
+    for invalid in (-1, 4, True, 1.0, "2"):
+        assert client.post(path, json={**body, "pointwise_min_score": invalid}).status_code == 422
+    for other in ("listwise", None):
+        assert (
+            client.post(
+                path, json={**body, "luna_strategy": other, "pointwise_min_score": 0}
+            ).status_code
+            == 422
+        )
+    assert not service.calls
+    for score in (None, 0, 1, 2, 3):
+        data = {} if score is None else {"pointwise_min_score": score}
+        assert client.post(path, json={**body, **data}).status_code == 200
+        assert service.calls[-1][1].pointwise_cutoff == (1 if score is None else score)
+
+
 def test_incognito_citation_opens_in_preview_and_full_view_without_a_saved_answer(
     research_client: tuple[TestClient, FakeAnswerResearchRequestService],
 ) -> None:

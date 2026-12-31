@@ -9,6 +9,7 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `application.py`            | Connects retrieval and answer validation and preserves existing application imports.      |
 | `retrieval.py`              | Runs lexical or dual-lane retrieval and persists qualified candidates.                    |
 | `context_selection.py`      | Selects qualified passages and expands context within the active retrieval limits.        |
+| `company_search.py`         | Searches the companies named in a question in addition to the archive. Off by default.    |
 | `query_planning.py`         | Detects explicit search goals and merges bounded, accounted lexical refinements.           |
 | `reranking.py`              | Reserves quota/cost, validates one reranking attempt, and finalizes usage outside retrieval transactions. |
 | `answer_validation.py`      | Accounts for generation and support, validates evidence, and saves terminal answers.      |
@@ -17,7 +18,7 @@ This module owns immutable research requests, versioned answer lifecycles, and v
 | `errors.py`                 | Defines the safe provider failure shared by retrieval and answer generation.              |
 | `contracts.py`              | Defines strict retrieval, generation, and validated-answer boundary values.               |
 | `citable_unit_contracts.py` | Defines immutable source snapshots, exact range identities, and bounded request catalogs. |
-| `citable_units.py`          | Prepares exact source units and resolves selected IDs to unvalidated evidence references. |
+| `citable_units.py`          | Prepares exact source units and resolves selected IDs to unvalidated evidence references. A table row read from an image is always one whole unit. |
 | `citable_generation.py`     | Reloads eligible canonical blocks in a short read scope and builds detached generation input. |
 | `domain.py`                 | Defines requests, temporal modes, answer states, coverage, statements, and invariants.    |
 | `ports.py`                  | Defines repositories, units of work, and the answer-generator contract.                   |
@@ -176,7 +177,8 @@ always counts as focus. An unexpected version of that document fails closed.
 each group's target, then uses remaining capacity in rank order. Membership changes while
 the original ranking stays auditable. Page and text expansions are checked again against
 the same policy. The lexical-only path caps focused results at eight and 24,000 characters.
-RRF and M1 use the active profile limits. BGE and pointwise Luna use all validated scores.
+RRF and M1 use the active profile limits. BGE uses all validated scores. Pointwise
+Luna applies its minimum score before focus allocation, including backfill.
 Listwise Luna receives a bounded, balanced pool and retains only IDs the model chose. Its
 output can therefore be single-scope. An unavailable Luna selection retains the baseline.
 
@@ -256,6 +258,27 @@ It can join the context when it contains a quantity and a two-word phrase from t
 that is missing from the selected passages of that version. At most one PDF neighbor can be
 added. The first four selections and the context limits are protected. A trailing passage that
 contains the only occurrence of a question phrase is protected from replacement as well.
+
+The process-local option `table_headings` is on by default and implements step 2 of
+[ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). After any Luna reranking,
+it adds the chunk with the column labels if the rows of a selected PDF chunk continue a table
+from up to two pages before. If a selected chunk holds the labels, it adds the chunk with a later
+row whose whole label stands in the question. The part for the row that the question names best comes
+first. A question gets at most two such chunks, stored as
+structured selections next to their partner. They displace only lower-ranked chunks that belong to no
+pair, and none if the question pins documents. The selector version then ends in
+`:pdf-table-heading-v4`, before an optional `:pdf-report-v1`.
+
+The setting `INVESTMENT_RESEARCH_COMPANY_SEARCH` is off by default and implements
+[ADR-0031](../../../../../docs/adr/0031-search-companies-named-in-the-question.md). It adds up to
+40 candidates per lane from the companies named in the question. All archive candidates stay. A
+company, author or focus document that the user chose turns it off for that question. The selector
+version then ends in `:company-search-v1`.
+
+The process-local option `passage_labels` is on by default and implements step 4 of
+[ADR-0030](../../../../../docs/adr/0030-finding-and-citing-pdf-tables.md). The pointwise reranking
+then also gets the document title and any table heading carried from an earlier page. The answer
+model and the evidence check do not get them. The selector version contains `:luna-labels-v1`.
 
 When the question identifies exactly two reporting quarters and the scoped archive has eligible
 reports for both, a local lexical follow-up looks for evidence of the requested metric in each
@@ -360,10 +383,17 @@ stays available for ranking. If the request still cannot fit, the standard conte
 With `rerank_with_luna=true` and `luna_strategy="pointwise"`, Luna grades the full
 deduplicated fused pool plus standard passages in up to four separately accounted calls.
 Each group holds up to 20 passages and 52,000 serialized UTF-8 bytes. Groups are planned
-before the first call. Scores range from 0 to 3. Higher scores come first, ties preserve
-input order, and there is no minimum score. Selection skips passages that exceed the
-remaining character budget and respects the chunk limit. If planning or any group fails,
-the entire standard selection stays in use. Earlier calls can still incur costs.
+before the first call. The optional request field `pointwise_min_score` accepts integers
+from 0 to 3 only in this mode. The default 1 includes relevant background, 2 requires
+at least indirect evidence, and 3 requires direct evidence or a contradiction. Zero
+restores the original unfiltered v1 selector. Each positive cutoff has a distinct v2
+selector version. The grading prompt and billing configuration stay the same.
+
+Higher scores come first and ties preserve input order. Selection skips passages
+that exceed the remaining character budget and respects the chunk limit. When no
+graded passage qualifies or fits, the selected context is empty. If scoring is
+unavailable, the pool has fewer than two candidates, planning fails or any group
+fails, standard selection still applies without a cutoff. Earlier calls can incur costs.
 
 An explicit observation date in the question is preserved in lexical query refinements and
 required for added neighbor text. The v9 answer prompt applies date-precision guidance to
