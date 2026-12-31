@@ -106,7 +106,7 @@ export function DocumentInfo({
       {document.media_type === "text/html" &&
         processing?.state === "SEARCHABLE" && (
           <SecReader
-            key={version}
+            key={"reading-" + version}
             version={version}
             run={processing.processing_run_id}
             title={document.title}
@@ -116,7 +116,7 @@ export function DocumentInfo({
         document.html_chat_enabled &&
         processing?.state === "SEARCHABLE" && (
           <SecReprocessing
-            key={version}
+            key={"reprocessing-" + version}
             version={version}
             run={processing.processing_run_id}
             onChange={onProcessingChanged}

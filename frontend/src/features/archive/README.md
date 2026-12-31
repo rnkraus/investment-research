@@ -711,6 +711,19 @@ notices without changing the index. A cited paragraph stays visible.
 **Find in document** loads the remaining text and searches visible sections locally. Use Enter
 or Shift+Enter to cycle through literal, case-insensitive matches. A phrase
 can span parts of a split paragraph but cannot cross separate paragraphs,
-table cells or withheld ranges. Cell labels describe physical positions.
+table cells or withheld ranges. Hover over a cell to see its physical coordinates.
 Gap notices count withheld blocks. The image count covers the document as
 a whole. The reader never renders the source HTML or downloads its images.
+
+The reader splits long passages at sentence boundaries and indents existing
+bullets. Short lines can look like headings. These are visual hints. A highlight
+crossing a visual break retains every character of the original selection.
+
+Tables can scroll horizontally. After pages are joined, two or more numeric
+rows with a unique most common value count define a display grid. Year headings
+do not vote. Cell 1 is reserved for the row label. Standalone signs can share a
+display cell with a value, but search and citations keep the source cells
+separate. Only complete rows with exactly the expected count are aligned.
+Other rows span the table, and ambiguous tables stay in reading order as text.
+This count-based layout implies no financial relationship between headings,
+periods and values. It cannot reconstruct missing row or column spans.

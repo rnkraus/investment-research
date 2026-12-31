@@ -367,6 +367,12 @@ are no longer required. Keep quality comparisons separate from evidence.
 
 - Keep source order and block boundaries. Do not stitch across excluded
   regions, hidden facts or disconnected XBRL continuations.
+- The SEC reader may style or split an unchanged text unit for display and
+  align complete table rows by value count. Cell coordinates are physical
+  positions, without row or column spans. This display-only assignment
+  infers no financial relationship. Never infer a period, unit or grouping
+  for evidence, search or model input. Keep uncertain rows unaligned and
+  omissions visible. Intersect marks with the original character ranges.
 - Return scoped typed data through FastAPI. Build the viewer with application
   components and escaped text nodes. No raw HTML response, iframe, HTML
   injection, direct storage link, embedded resource or source-controlled URL.

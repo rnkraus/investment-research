@@ -603,6 +603,11 @@ test.describe("SEC discovery", () => {
   test("SEC reading view searches across pages and shows withheld ranges", async ({
     page,
   }) => {
+    const duplicateKeys: string[] = [];
+    page.on("console", (message) => {
+      if (message.text().includes("two children with the same key"))
+        duplicateKeys.push(message.text());
+    });
     await page.route("**/api/v1/documents?*", (route) =>
       route.fulfill({
         json: {
@@ -676,7 +681,11 @@ test.describe("SEC discovery", () => {
     await dialog.getByRole("button", { name: "Next match" }).click();
     await expect(dialog.getByRole("status")).toHaveText("2 of 2");
     await expect(dialog.locator("mark")).toBeInViewport();
-    await expect(dialog).toContainText("Table 1 · Row 2 · Cell 3");
+    await expect(dialog.getByRole("table")).toHaveCount(0);
+    const cell = dialog.getByTitle("Table 1 · Row 2 · Cell 3");
+    await expect(cell).toHaveText("Revenue $500");
+    await expect(cell.locator("mark")).toHaveText("Revenue");
+    expect(duplicateKeys).toEqual([]);
     // Include a gap immediately before the collapsed disclaimer and one after it.
     const gaps = dialog.getByText("1 text block omitted here");
     await expect(gaps).toHaveCount(4);
