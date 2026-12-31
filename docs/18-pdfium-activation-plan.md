@@ -2,7 +2,7 @@
 
 **Status:** On 2026-12-31 the owner accepted the remaining limit with wrong headings and approved the change
 of the default. The local application was rebuilt on the same day, and its archive is read again, see
-[the result](#result-of-block-5). Open: known questions about tables, and the end of the rollback period.
+[the result](#result-of-block-5). Open: the end of the rollback period.
 
 **Goal:** The application reads PDFs with PDFium and answers from tables that continue on the next
 page. Existing answers keep opening the same passage. The switch can be undone.
@@ -148,6 +148,12 @@ neither parser accepts.
 Afterwards all 53 different citations of the last 20 saved chats opened: 41 of PDFs and pasted text with an
 unchanged text checksum, and 12 of SEC HTML. Four keyword searches returned passages of the named companies first.
 No question was sent to a model for this check.
+
+The owner then asked three known questions in the chat with GPT-6 Luna. All requested values were right, and every
+citation led to the passage with the value. One question used a table with its column names on page 6 and its rows on
+page 7 (Marvell). One compared the quarterly revenue of two companies (IREN and Cipher Digital). The third asked for
+the sites of IREN. It listed all of them, but the evidence check refused one correct extra statement. Three questions
+are a spot check, not a measurement.
 
 **Way back.** Point `PDF_PROCESSING_PROFILE` back to `M1_PROCESSING_PROFILE`, turn off the two options and
 rebuild. The reading again stays on by itself. Documents already read with PDFium stay usable, and the same
