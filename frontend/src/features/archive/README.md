@@ -319,8 +319,9 @@ and locator with an expandable exact quotation. On wide screens a citation opens
 the verified original beside the answer, with a link to its full view. For PDFs, the preview
 opens at the cited page and the quotation stays with the answer. On narrow screens the citation
 opens the full view directly. Both views use the same PDF page and text-anchor checks.
-An **Unverified statement** warning appears above each unsupported claim and its reviewed
-excerpts in the original order. Only confirmed statements receive numbered citations.
+An **Unverified statement** line with a warning sign appears above each unsupported claim, which
+keeps its original position. Expanding it shows the reason and the reviewed excerpts below the
+claim. Only confirmed statements receive numbered citations.
 Mixed results show **Partially verified answer**. Reopening a saved chat restores the
 warnings in proposal order when the original passages are still available and unchanged.
 Warnings never enter follow-up context. Incognito keeps them only for the open chat.

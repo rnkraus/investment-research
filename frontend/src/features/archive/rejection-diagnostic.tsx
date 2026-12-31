@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import type {
   DocumentCatalogEntry,
   ResearchRejectionDiagnostic,
@@ -172,6 +172,7 @@ export function WarningQuote({
   );
 }
 
+/** Mark the claim itself and keep the reason and the reviewed passages one click away. */
 export function WarningCard({
   reason,
   text,
@@ -181,17 +182,58 @@ export function WarningCard({
   text: string;
   children: ReactNode;
 }) {
+  const [expanded, setExpanded] = useState(false);
+  const detailsId = useId();
   return (
-    <aside
-      className="rounded-xl border border-warning-line bg-warning-tint px-4 py-3 text-ink"
-      aria-label="Unverified statement"
-    >
-      <h4 className="text-sm font-semibold text-warning">
+    <div role="group" aria-label="Unverified statement">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={detailsId}
+        onClick={() => setExpanded(!expanded)}
+        className="inline-flex items-center gap-1.5 rounded-lg py-1 text-xs font-medium text-warning hover:underline focus-visible:outline-2 focus-visible:outline-accent"
+      >
+        <svg
+          aria-hidden="true"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          <path d="M8 2 14.5 13.5h-13z" />
+          <path d="M8 6.5v3M8 11.5v.01" />
+        </svg>
         Unverified statement
-      </h4>
-      <p className="mt-1 text-sm leading-5 text-warning">{reason}</p>
-      <p className="mt-3 whitespace-pre-wrap break-words leading-7">{text}</p>
-      {children}
-    </aside>
+        <svg
+          className={expanded ? "rotate-180" : ""}
+          aria-hidden="true"
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+        >
+          <path
+            d="m4 6 4 4 4-4"
+            stroke="currentColor"
+            fill="none"
+            strokeWidth="1.5"
+          />
+        </svg>
+      </button>
+      <p className="whitespace-pre-wrap break-words text-base leading-7 text-ink">
+        {text}
+      </p>
+      <div
+        id={detailsId}
+        hidden={!expanded}
+        className="mt-1 border-l-2 border-warning-line pl-3 text-sm leading-6"
+      >
+        <p className="whitespace-pre-wrap break-words text-warning">{reason}</p>
+        {children}
+      </div>
+    </div>
   );
 }

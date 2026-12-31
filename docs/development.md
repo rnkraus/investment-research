@@ -322,8 +322,8 @@ raw unmatched paths, headers, credentials, exception messages, and traceback tex
 these application events.
 
 A failed statement-support check shows an **Unverified statement** warning above the
-affected claim and its reviewed passages. The local source-ID profile uses one batched
-support call. The other claims keep their validated citations when the canonical recheck
+affected claim. Expanding it shows the reason and the reviewed passages. The local
+source-ID profile uses one batched support call. The other claims keep their validated citations when the canonical recheck
 confirms the same result. The supported subset receives partial coverage.
 Saved chats retain support warnings separately from validated content. Incognito keeps
 them only in memory. Default logs exclude the proposed text and checker explanations.

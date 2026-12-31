@@ -551,7 +551,7 @@ for (const mixed of [false, true]) {
       await submit.click();
 
       await expect(page.getByText("Research stopped safely")).toHaveCount(0);
-      const failure = page.getByRole("complementary", {
+      const failure = page.getByRole("group", {
         name: "Unverified statement",
       });
       if (mixed) {
@@ -567,6 +567,12 @@ for (const mixed of [false, true]) {
       await expect(
         failure.getByText("An unvalidated claim.", { exact: true }),
       ).toBeVisible();
+      await expect(
+        failure.getByText(evidenceText, { exact: true }),
+      ).toBeHidden();
+      await failure
+        .getByRole("button", { name: "Unverified statement", expanded: false })
+        .click();
       await expect(
         failure.getByText(evidenceText, { exact: true }),
       ).toBeVisible();
