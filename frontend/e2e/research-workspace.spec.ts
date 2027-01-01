@@ -808,6 +808,15 @@ test("the document sidebar groups sources and shares selections across company g
     .locator("fieldset details")
     .filter({ has: page.locator("ul") });
   await expect(groups).toHaveCount(4);
+  const authorName = groups.getByTitle("Sam Lee (@SamResearch)", {
+    exact: true,
+  });
+  const companyName = northstar.getByTitle("Northstar (NSTR)", { exact: true });
+  await expect(authorName).toBeVisible();
+  await expect(companyName).toBeVisible();
+  expect(await authorName.evaluate((el) => el.clientWidth)).toBe(
+    await companyName.evaluate((el) => el.clientWidth),
+  );
   await expect(page.getByLabel(/^Actions for group /)).toHaveCount(2);
   await expect(groups.locator(":scope > summary")).toHaveCount(4);
   await expect(

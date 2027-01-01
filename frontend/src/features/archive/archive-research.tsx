@@ -218,7 +218,7 @@ export function ArchiveResearch({
     ...(others ?? []),
     ...(currentDoc && outsideStatusFilter ? [currentDoc] : []),
   ]);
-  // Share the available width across rows, starting with five letters and one digit.
+  // Reserve the same space even for groups without a ticker.
   const tickerAndCountWidth = groups.reduce(
     (width, group) =>
       Math.max(
@@ -806,13 +806,9 @@ export function ArchiveResearch({
                             </span>
                             <span
                               className="flex shrink-0 items-baseline gap-1 tabular-nums"
-                              style={
-                                group.ticker
-                                  ? {
-                                      minWidth: `calc(${tickerAndCountWidth} * max(1ch, 0.61em) + 0.25rem)`,
-                                    }
-                                  : undefined
-                              }
+                              style={{
+                                minWidth: `calc(${tickerAndCountWidth} * max(1ch, 0.61em) + 0.25rem)`,
+                              }}
                             >
                               {group.ticker && (
                                 <span className="font-mono">
