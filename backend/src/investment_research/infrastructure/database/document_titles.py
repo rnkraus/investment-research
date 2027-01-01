@@ -36,33 +36,51 @@ def _owner_name() -> ScalarSelect[str | None]:
 
 
 def display_title() -> ColumnElement[str]:
-    """Show the owner's name for a document, or its original title without one."""
+    """Show the owner's name, or the company with the short title, or the original title."""
+    short = _filing_title(CompanyRow.name + literal(" · ") + SecDocumentSourceRow.title)
+    title: ColumnElement[str] = func.coalesce(
+        _owner_name(), short, original_title(), type_=String()
+    )
+    return title.label("title")
+
+
+def graded_title() -> ColumnElement[str]:
+    """Name a report for the model that grades passages. Short titles are for people only."""
     title: ColumnElement[str] = func.coalesce(_owner_name(), original_title(), type_=String())
     return title.label("title")
 
 
 def original_title() -> ColumnElement[str]:
-    """Name only verified, linked filings. Preserve captured titles for ambiguous sources."""
-    version = DocumentVersionRow
-    source = SecDocumentSourceRow
-    issuer = SecSourceIssuerRow
-    group = SecCompanyGroupRow
-    link = DocumentCompanyRow
-    company = CompanyRow
+    """Name verified, linked filings by form and month. Models and checks read this title."""
+    source, issuer = SecDocumentSourceRow, SecSourceIssuerRow
     description = case(_REPORTS, value=issuer.form, else_=issuer.form)
     exhibit = case(
         (source.document_type == issuer.form, ""),
         else_=literal(" · ") + source.document_type,
     )
     title = (
-        company.name
+        CompanyRow.name
         + " "
         + description
         + " "
         + func.to_char(issuer.filing_date, "YYYY-MM", type_=String())
         + exhibit
     )
-    named = (
+    original: ColumnElement[str] = func.coalesce(
+        _filing_title(title), DocumentVersionRow.title, type_=String()
+    )
+    return original.label("original_title")
+
+
+def _filing_title(title: ColumnElement[str]) -> ScalarSelect[str | None]:
+    """Name only verified, linked filings. Ambiguous sources keep their captured title."""
+    version = DocumentVersionRow
+    source = SecDocumentSourceRow
+    issuer = SecSourceIssuerRow
+    group = SecCompanyGroupRow
+    link = DocumentCompanyRow
+    company = CompanyRow
+    return (
         select(func.min(func.left(title, 300, type_=String())))
         .select_from(source)
         .join(
@@ -91,7 +109,6 @@ def original_title() -> ColumnElement[str]:
         .correlate(version)
         .scalar_subquery()
     )
-    return func.coalesce(named, version.title).label("original_title")
 
 
 def sec_catalog_metadata() -> FromClause:
@@ -110,6 +127,7 @@ def sec_catalog_metadata() -> FromClause:
     return (
         select(
             case((func.min(title) == func.max(title), func.min(title))).label("sidebar_title"),
+            func.min(source.title).label("short_title"),
             func.json_build_object(
                 "filing_date",
                 case(

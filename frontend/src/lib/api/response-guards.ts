@@ -552,6 +552,10 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
       (value.media_type !== "text/plain" &&
         isNonEmptyString(value.sec_sidebar_title) &&
         value.sec_sidebar_title.length <= 100)) &&
+    (value.sec_title == null ||
+      (value.media_type !== "text/plain" &&
+        isNonEmptyString(value.sec_title) &&
+        Array.from(value.sec_title).length <= 250)) &&
     (value.html_chat_enabled == null ||
       (value.media_type === "text/html" && value.html_chat_enabled === true)) &&
     (value.media_type === "text/html"

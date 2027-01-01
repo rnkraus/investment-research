@@ -15,6 +15,11 @@ from investment_research.infrastructure.database.document_catalog import (
 from investment_research.infrastructure.database.document_companies import (
     create_document_company_service,
 )
+from investment_research.infrastructure.database.document_titles import (
+    display_title,
+    graded_title,
+    original_title,
+)
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.sec_company_groups import SecGroupReader
@@ -38,6 +43,7 @@ from investment_research.modules.sec.contracts import SecCompany, SecCompanyPage
 from investment_research.modules.sec.import_contracts import SecGroupChoice, SecImportRequest
 from investment_research.modules.sec.persistence import SecDocumentSourceRow, SecSourceIssuerRow
 from investment_research.modules.sec.sources import SecSourceClaim, SecSourceReuse
+from investment_research.modules.sec.titles import SEC_TITLE_RULES
 from tests.fakes import RecordingProcessingDispatcher
 from tests.integration.test_company_postgresql import make_company
 from tests.integration.test_sec_capture_postgresql import BODY, SyntheticHtml
@@ -143,6 +149,27 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
             s, ctx, RetrievalFilters(), "Current Report"
         )
         assert hit.title == document.title
+    # A short title changes what people read. Models keep the title by form and month.
+    with sessions.begin() as s:
+        s.execute(
+            update(SecDocumentSourceRow)
+            .where(SecDocumentSourceRow.workspace_id == ctx.workspace_id)
+            .values(title="Q3 2026 Results", title_rules=SEC_TITLE_RULES)
+        )
+    (named,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
+    assert (named.title, named.sec_title) == ("Example · Q3 2026 Results", "Q3 2026 Results")
+    assert named.sec_sidebar_title == document.sec_sidebar_title
+    with sessions() as s:
+        assert s.execute(
+            select(original_title(), graded_title(), display_title()).where(
+                DocumentVersionRow.id == archive.version.id
+            )
+        ).one() == (document.title, document.title, named.title)
+        for term in ("q3 2026 results", "Current Report 2026-12"):
+            (hit,) = PostgresArchiveSearchReader(sessions)._find_documents(
+                s, ctx, RetrievalFilters(), term
+            )
+            assert hit.title == named.title
     create_document_company_service(sessions).replace(
         ctx,
         archive.document.id,
@@ -173,12 +200,18 @@ def test_joint_filing_dates_are_independent_of_title_and_conflicts(
             .values(display_name="My report")
         )
         s.execute(
+            update(SecDocumentSourceRow)
+            .where(SecDocumentSourceRow.workspace_id == ctx.workspace_id)
+            .values(title="Q3 2026 Results", title_rules=SEC_TITLE_RULES)
+        )
+        s.execute(
             update(SecSourceIssuerRow)
             .where(SecSourceIssuerRow.workspace_id == ctx.workspace_id)
             .values(acceptance_datetime=datetime(2026, 7, 1, 21, 32, tzinfo=UTC))
         )
     (item,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
-    assert item.title == "My report" and item.sec_sidebar_title is None
+    assert item.title == "My report"
+    assert item.sec_sidebar_title is None and item.sec_title is None
     assert item.sec_dates and item.sec_dates.filing_date == SELECTION.filing_date
     assert item.sec_dates.acceptance_datetime == datetime(2026, 7, 1, 21, 32, tzinfo=UTC)
     with sessions.begin() as s:

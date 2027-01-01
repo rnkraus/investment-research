@@ -251,6 +251,29 @@ An application version from before these categories cannot read the new values. 
 with `--restore-legacy` before starting such a version. It sets every newer category to **Earnings
 release** and does not remember the previous one.
 
+### Titles of SEC documents
+
+HTML filings get a short title when their text is stored.
+[Fixed rules](../backend/src/investment_research/modules/sec/titles.py) make it without a model:
+
+| SEC document | Title below the company |
+| --- | --- |
+| 10-Q, 10-K, 20-F | Report and end of its period, such as "Quarterly Report · quarter ended Oct 25, 2026" |
+| EX-99 with results | Quarter and "Results", such as "Q1 FY2027 Results" |
+| EX-99 presentation | Quarter or month with "Investor Presentation" |
+| Other EX-99 | Its own headline without the company at the start |
+| 8-K | Topics of its item numbers, such as "Results and Company Update" |
+| Other exhibits | Name of the contract, such as "First Supplemental Indenture" |
+| 6-K and unclear documents | No short title. The title by form and month stays. |
+
+Earlier imports get their titles with a command. It lists the changes first. `--apply` saves them.
+Repeat it after a change of the rules. Names that the owner gave stay. Nothing is downloaded,
+processed again or sent to a provider.
+
+```shell
+docker exec investment-research-m0-0-api-1 /app/.venv/bin/python -m investment_research.assign_sec_titles
+```
+
 ### Retry processing
 
 If a document was saved but the embedding provider rejected the request, correct

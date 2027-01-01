@@ -191,6 +191,13 @@ class DocumentListEntry(CaptureMetadata):
     sec_sidebar_title: str | None = Field(
         default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None
     )
+    sec_title: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=250,
+        exclude_if=lambda value: value is None,
+        description="Short title without the company, for a list below the company.",
+    )
     companies: tuple[CompanySummary, ...] = Field(default=(), max_length=COMPANY_ASSIGNMENT_LIMIT)
 
     @field_validator("created_at", "captured_at")

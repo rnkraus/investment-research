@@ -100,6 +100,7 @@ class PostgresDocumentCatalogReader:
                 case((DocumentRow.display_name.is_(None), sec.c.sidebar_title)).label(
                     "sec_sidebar_title"
                 ),
+                case((DocumentRow.display_name.is_(None), sec.c.short_title)).label("sec_title"),
                 sec.c.sec_dates,
                 func.coalesce(DocumentCompanyRevisionRow.revision, 0).label("company_revision"),
                 DocumentVersionRow.language,

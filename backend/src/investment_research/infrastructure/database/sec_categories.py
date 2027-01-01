@@ -129,7 +129,7 @@ class PostgresSecCategoryStore:
                 row.title,
                 sec_document_category(
                     row.document_type,
-                    _active_texts(session, scope, row.version_id)
+                    active_texts(session, scope, row.version_id)
                     if is_classified_by_text(row.document_type)
                     else (),
                 ),
@@ -139,14 +139,17 @@ class PostgresSecCategoryStore:
         return tuple(c for c in changes if c.category is not DocumentCategory.EARNINGS_BRIEF)
 
 
-def _active_texts(session: Session, workspace_id: UUID, version_id: UUID) -> Sequence[str]:
+def active_texts(
+    session: Session, workspace_id: UUID, version_id: UUID, *, tables: bool = False
+) -> Sequence[str]:
+    """Read the searchable text outside of tables, or only the text inside of them."""
     block, chunks = StructureBlockRow, ChunkSetRow
     return session.scalars(
         select(block.text)
         .where(
             block.workspace_id == workspace_id,
             block.document_version_id == version_id,
-            block.block_type != StructureBlockType.TABLE,
+            (block.block_type == StructureBlockType.TABLE) == tables,
             exists().where(
                 chunks.workspace_id == workspace_id,
                 chunks.document_version_id == version_id,

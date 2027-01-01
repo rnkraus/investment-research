@@ -276,7 +276,11 @@ test("SEC dates keep the filing day, convert acceptance to Eastern time and pres
 });
 
 test("HTML metadata requires a null original link and a typed filter capability", async () => {
-  const html = entry({ media_type: "text/html", original_url: null });
+  const html = entry({
+    media_type: "text/html",
+    original_url: null,
+    sec_title: "Q3 2026 Results",
+  });
   const page = { items: [html], html_filter_enabled: true };
   assert.deepEqual(await clientWithPage(page).listDocuments(), page);
   for (const invalid of [
@@ -285,6 +289,9 @@ test("HTML metadata requires a null original link and a typed filter capability"
     { items: [entry({ html_chat_enabled: true })] },
     { items: [entry({ sec_sidebar_title: 1 })] },
     { items: [entry({ media_type: "text/plain", sec_sidebar_title: "10-K" })] },
+    { items: [{ ...html, sec_title: "" }] },
+    { items: [{ ...html, sec_title: "x".repeat(251) }] },
+    { items: [entry({ media_type: "text/plain", sec_title: "Results" })] },
     { items: [{ ...html, original_url: undefined }] },
     { items: [{ ...html, original_url: "https://example.test/filing" }] },
     { items: [entry({ original_url: null })] },
