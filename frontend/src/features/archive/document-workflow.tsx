@@ -106,7 +106,7 @@ export function DocumentWorkflow({
   const [text, setText] = useState("");
   const [title, setTitle] = useState<string>(fixtureDefaults.title);
   const [documentCategory, setDocumentCategory] =
-    useState<DocumentCategory>("earnings_brief");
+    useState<DocumentCategory>("other");
   const today = useSyncExternalStore(
     subscribeToLocalDate,
     getLocalPublicationDate,

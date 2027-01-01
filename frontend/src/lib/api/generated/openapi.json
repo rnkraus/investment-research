@@ -580,7 +580,7 @@
           },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
-            "default": "earnings_brief"
+            "default": "other"
           },
           "file": {
             "contentMediaType": "application/octet-stream",
@@ -1861,8 +1861,16 @@
       "DocumentCategory": {
         "description": "Categories offered when capturing or editing an archive document.",
         "enum": [
+          "annual_report",
+          "quarterly_report",
           "earnings_brief",
-          "transcript"
+          "transcript",
+          "investor_presentation",
+          "press_release",
+          "regulatory_filing",
+          "research_report",
+          "news_commentary",
+          "other"
         ],
         "title": "DocumentCategory",
         "type": "string"
@@ -2118,7 +2126,7 @@
           },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
-            "default": "earnings_brief"
+            "default": "other"
           },
           "language": {
             "default": "en",
@@ -3159,7 +3167,7 @@
           },
           "document_type": {
             "$ref": "#/components/schemas/DocumentCategory",
-            "default": "earnings_brief"
+            "default": "other"
           },
           "language": {
             "const": "en",

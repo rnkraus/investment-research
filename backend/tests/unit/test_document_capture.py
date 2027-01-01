@@ -194,7 +194,7 @@ def test_capture_preserves_pdf_and_stages_consistent_canonical_records(tmp_path:
     unit_of_work.document_mock.add_capture.assert_called_once()
     context, document, version, original = unit_of_work.document_mock.add_capture.call_args.args
     assert context == make_context()
-    assert document.document_type == "earnings_brief"
+    assert document.document_type == "other"
     assert document.current_version_id == version.id == VERSION_ID
     assert version.document_id == document.id == DOCUMENT_ID
     assert original.document_version_id == version.id

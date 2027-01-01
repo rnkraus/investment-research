@@ -52,6 +52,8 @@ _REPORT_FORMAT = {
 }
 _COMPACT_REPORT_PERIOD = re.compile(r"\b[1-4]q(?:20)?\d{2}\b")
 _SHORT_FISCAL_TITLE = re.compile(r"\bfy\s*(?:20)?\d{2}\s*/?\s*q[1-4]\s*$")
+# A new upload starts as "other", so a short title has to work before the owner sorts it.
+_SHORT_TITLE_CATEGORIES = (DocumentCategory.EARNINGS_BRIEF, DocumentCategory.OTHER)
 _FORECAST = re.compile(r"\b(?:outlook|guidance|forecast\w*|expect\w*|project\w*)\b", re.I)
 _ADJUSTED_BASIS = r"(?:adjusted|non\s*[-\u2013]?\s*gaap)"
 _PAIRED_BASIS_QUESTION = re.compile(
@@ -160,7 +162,7 @@ def requested_report_period(
     period = report_quarter(normalized)
     short_release = (
         request.ordinal_release
-        and category is DocumentCategory.EARNINGS_BRIEF
+        and category in _SHORT_TITLE_CATEGORIES
         and _SHORT_FISCAL_TITLE.search(normalized) is not None
     )
     if period is None or not (_REPORT_FORMAT[request.format].search(normalized) or short_release):

@@ -126,7 +126,7 @@ class DocumentMetadataInput(StrictContract):
     title: TrimmedTitle
     company_selection: CompanySelection | None = None
     language: LanguageCode = "en"
-    document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
+    document_type: DocumentCategory = DocumentCategory.OTHER
     author_name: SourceAuthorName | None = None
     username: SourceUsername | None = None
     published_at: AwareDatetime | None = None

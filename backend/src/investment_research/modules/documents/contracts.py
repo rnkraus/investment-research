@@ -77,7 +77,7 @@ class DocumentCaptureMetadata(CaptureMetadata):
     """Capture fields that also apply to the logical document."""
 
     company_selection: CompanySelection | None = None
-    document_type: DocumentCategory = DocumentCategory.EARNINGS_BRIEF
+    document_type: DocumentCategory = DocumentCategory.OTHER
 
 
 class PdfCaptureInput(DocumentCaptureMetadata):

@@ -8,6 +8,7 @@ import pytest
 
 from investment_research.api.openapi import _merge_schema
 from investment_research.main import create_app
+from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.settings import ApiSettings, SecClientSettings, SecRuntimeSettings
 from scripts.export_openapi import SEC_OUTPUT, render_sec_openapi
 
@@ -164,7 +165,7 @@ def test_document_capture_uses_scoped_multipart_contract() -> None:
         "available_at",
     }
     assert set(body_schema["required"]) == {"file", "title"}
-    assert body_schema["properties"]["document_type"]["default"] == "earnings_brief"
+    assert body_schema["properties"]["document_type"]["default"] == "other"
     assert "workspace_id" not in json.dumps(operation)
     assert operation["responses"]["202"]["content"]["application/json"]["schema"] == {
         "$ref": "#/components/schemas/DocumentAccepted"
@@ -223,7 +224,7 @@ def test_document_category_update_exposes_only_the_writable_category() -> None:
     schema = create_app(ApiSettings(environment="test")).openapi()
     endpoint = schema["paths"]["/api/v1/documents/{document_id}/category"]["put"]
     models = schema["components"]["schemas"]
-    assert set(models["DocumentCategory"]["enum"]) == {"earnings_brief", "transcript"}
+    assert set(models["DocumentCategory"]["enum"]) == set(DocumentCategory)
     assert set(models["DocumentCategoryInput"]["properties"]) == {"document_type"}
     assert models["DocumentCategoryInput"]["additionalProperties"] is False
     assert set(endpoint["responses"]) == {"200", "404", "413", "422", "500"}
