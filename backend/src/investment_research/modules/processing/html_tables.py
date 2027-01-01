@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from itertools import groupby
 from uuid import UUID
 
-HTML_TABLE_VERSION = "sec-html-tables-v1"
+HTML_TABLE_VERSION = "sec-html-tables-v2"
 # Text blocks to load above a table for its title and unit.
 HTML_TABLE_TITLE_BLOCKS = 12
 _TITLE_LIMIT = 300
@@ -73,6 +73,8 @@ _UNIT_ABOVE = re.compile(
     r"\((?:[^()]{0,80}\s)?in (?:thousands|millions|billions)\b[^()]{0,120}\)", re.IGNORECASE
 )
 _CONFLICTS = (_ANY_YEAR, _DURATION)
+_TOTAL = re.compile(r"(?:sub-?)?total\b", re.IGNORECASE)
+_WORD = re.compile(r"[^\W\d_]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -224,6 +226,32 @@ def text_above(blocks: Sequence[tuple[int | None, str]]) -> list[str]:
     return above[::-1]
 
 
+def _is_total_of(label: str, section: str) -> bool:
+    """Tell whether "Total current assets" closes the section "Current assets:".
+
+    "Total automotive revenues" is only a part of "Revenues" and does not close it.
+    """
+    found = _TOTAL.match(label)
+    if found is None:
+        return False
+    return _WORD.findall(label[found.end() :].lower()) == _WORD.findall(section.lower())
+
+
+def _heading(row: Sequence[HtmlCell], left: int) -> str | None:
+    """Return a heading such as "REPORTED EARNINGS" that stands beside the column labels."""
+    text = row[0].text
+    if (
+        row[0].start != left
+        or len(row) == 1
+        or text.startswith("(")
+        or not re.match(r"[^\W\d_]{2}", text)
+        or _UNIT.search(text)
+        or _PERIOD_ROW.fullmatch(text)
+    ):
+        return None
+    return text[:_LABEL_LIMIT]
+
+
 def _unit_lines(cells: Sequence[HtmlCell]) -> list[str]:
     return [cell.text for cell in cells if _UNIT.search(cell.text)]
 
@@ -280,6 +308,8 @@ def read_html_table(cells: Sequence[HtmlCell], before: Sequence[str] = ()) -> Ht
                 continue
             if all(_is_value(cell.text) or cell.start == left for cell in row):
                 continue
+            if not header.used:
+                section = _heading(row, left) or section
             _read_labels(header, row, left)
             header.known = header.known and not gap
             # A unit in one of several column labels belongs to that column only.
@@ -300,6 +330,8 @@ def read_html_table(cells: Sequence[HtmlCell], before: Sequence[str] = ()) -> Ht
         # "Balance as of June 27, 2026" says to which period the changes below it belong.
         if _ANY_YEAR.search(label) and _BALANCE.match(label):
             section = label
+        elif section and _is_total_of(label, section):
+            section = None
     _withhold_repeated(values, unresolved)
     near = [text for text in before if len(text) <= _TITLE_LIMIT]
     near_units = [text for text in near if _UNIT.search(text)][-1:]

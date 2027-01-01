@@ -1,7 +1,7 @@
 # ADR-0032 — Assign row, column and unit to the values of SEC tables
 
 **Status:** Proposed on 2027-01-01. The owner approved building it. It applies as soon as research
-on SEC HTML is on and has no setting of its own. The effect on answers is not measured yet.
+on SEC HTML is on and has no setting of its own. A first comparison of answers met its goals.
 
 ## Context
 
@@ -52,7 +52,7 @@ flowchart LR
   and number of rows. Text, block order and offsets are those of v3.11. An irregular table gets no
   `grid`. No migration is needed.
 - **Reading.** The labels are computed when a passage is used, from the immutable extraction and
-  with the rules `sec-html-tables-v1`. The whole table and up to 12 blocks above it are loaded and
+  with the rules `sec-html-tables-v2`. The whole table and up to 12 blocks above it are loaded and
   verified against the manifest. The labels are not stored. A table with more than 5,000 cells is
   not read.
 - **Certain values only.** A value is withheld if its row or column has no label, if several labels
@@ -92,4 +92,7 @@ old rule. The labels are derived data and never evidence of their own.
   documents. A unit was found for about 79% of the checked values.
 - Unit tests cover the rules, the model input and the evidence check. PostgreSQL tests cover the
   stored spans and the citation.
-- Open: a comparison of answers before and after the change with the real model.
+- The [answer comparison](../../eval/sec-tables.md) with the real model showed the right value for 23
+  of 32 table questions instead of 5, and no wrong one. It used v1 of the rules. Version 2 ends
+  a section at its own total and keeps a heading beside the column labels. Its effect on answers is
+  not measured.

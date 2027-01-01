@@ -122,6 +122,42 @@ def test_equal_row_labels_differ_by_their_section() -> None:
     assert not unresolved
 
 
+def test_a_section_ends_with_its_own_total() -> None:
+    _, values, _ = read(
+        table(
+            row("", "2026", "2025"),
+            row("Current assets:"),
+            row("Cash", "100", "90"),
+            row("Total liquid current assets", "110", "95"),
+            row("Inventories", "20", "10"),
+            row("Total current assets", "130", "105"),
+            row("Deferred tax assets", "40", "30"),
+        )
+    )
+    sections = {text: values[text][0].section for text in ("100", "20", "130", "40")}
+    assert sections == dict.fromkeys(("100", "20", "130"), "Current assets:") | {"40": None}
+
+
+def test_a_heading_beside_the_column_labels_names_the_first_rows() -> None:
+    _, values, _ = read(
+        table(
+            row("", "2|Three Months Ended June 30, 2026"),
+            row("REPORTED EARNINGS", "Pre-Tax", "After-Tax"),
+            row("Upstream", "130", "100"),
+            row("ADJUSTED EARNINGS"),
+            row("Upstream", "150", "120"),
+        )
+    )
+    assert values["100"][0].section == "REPORTED EARNINGS"
+    assert values["120"][0].section == "ADJUSTED EARNINGS"
+
+
+@pytest.mark.parametrize("corner", ["(Unaudited)", "(In millions)", "Year Ended December 31,"])
+def test_a_note_unit_or_period_beside_the_column_labels_is_no_section(corner: str) -> None:
+    _, values, _ = read(table(row(corner, "2026", "2025"), row("Cash flow", "100", "90")))
+    assert values["100"][0].section is None
+
+
 def test_equal_labels_without_a_difference_are_withheld() -> None:
     _, values, unresolved = read(
         table(
