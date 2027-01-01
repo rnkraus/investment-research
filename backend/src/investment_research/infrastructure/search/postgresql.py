@@ -122,16 +122,18 @@ WEIGHTED_OR_TERM_LIMIT = 16
 CONTEXT_WEIGHT = 0.5
 _EXPLICIT_WEBSEARCH_SYNTAX = re.compile(r'"|(?:^|\s)-|\bor\b')
 _QUARTER_TITLE_PATTERN = r"\m(q[1-4]|[1-4]q[0-9]*|(first|second|third|fourth)[ -]quarter)\M"
-_ORDER_WEIGHTED_OR_JOINS = "order_weighted_or_joins"
+_FIXED_JOIN_ORDER = "fixed_join_order"
 
 
 @contextmanager
-def _weighted_or_query_scope(
-    session: Session,
-    statement: LexicalStatement,
-) -> Iterator[None]:
-    """Keep the measured join order local to an unfiltered Weighted OR select."""
-    if not statement.get_execution_options().get(_ORDER_WEIGHTED_OR_JOINS):
+def _join_order_scope(session: Session, statement: Select[Any]) -> Iterator[None]:
+    """Join the tables of a marked select as written, starting with the chunks.
+
+    The eligibility rules depend on each other, so PostgreSQL expects one row instead of the whole
+    archive. It then compares every block with its chunk set, which takes seconds. Read all rows
+    of a streamed result before leaving, because the rollback closes its cursor.
+    """
+    if not statement.get_execution_options().get(_FIXED_JOIN_ORDER):
         yield
         return
     with session.begin_nested() as scope:
@@ -218,12 +220,15 @@ class PostgresLexicalSearch:
             self._eligible_chunks(context, query)
             .with_only_columns(ChunkRow.id, graded_title(), ChunkRow.search_context)
             .where(ChunkRow.id.in_(chunk_ids))
+            .execution_options(fixed_join_order=True)
         )
+        with _join_order_scope(self._session, statement):
+            rows = self._session.execute(statement).all()
         return {
             chunk_id: PassageLabel(
                 report=title, heading=(words or "").partition("\n")[2].strip() or None
             )
-            for chunk_id, title, words in self._session.execute(statement)
+            for chunk_id, title, words in rows
         }
 
     def search(
@@ -314,7 +319,7 @@ class PostgresLexicalSearch:
     def _read_lexical(
         self, context: WorkspaceContext, statement: LexicalStatement
     ) -> tuple[LexicalSearchHit, ...]:
-        with _weighted_or_query_scope(self._session, statement):
+        with _join_order_scope(self._session, statement):
             rows = self._session.execute(statement).tuples().all()
         return tuple(
             LexicalSearchHit(
@@ -454,9 +459,7 @@ class PostgresLexicalSearch:
             .add_columns(ranked.c.raw_score)
             .order_by(ranked.c.raw_score.desc(), ChunkRow.id.asc())
         )
-        return statement.execution_options(
-            order_weighted_or_joins=query.filters == RetrievalFilters()
-        )
+        return statement.execution_options(fixed_join_order=query.filters == RetrievalFilters())
 
     _locators: tuple[SourceLocatorKind, ...] = RESEARCH_LOCATORS
 
@@ -553,7 +556,9 @@ class PostgresLexicalSearch:
         )
         if not terms:
             return ()
-        eligible = self._searchable_chunks(context, query, index)
+        eligible = self._searchable_chunks(context, query, index).execution_options(
+            fixed_join_order=True
+        )
         statement = eligible.with_only_columns(
             ChunkRow.id,
             ChunkRow.document_version_id,
@@ -562,13 +567,14 @@ class PostgresLexicalSearch:
         )
         vocabulary: dict[tuple[UUID, int], set[str]] = defaultdict(set)
         matched: dict[tuple[UUID, int], list[tuple[UUID, frozenset[str]]]] = defaultdict(list)
-        for chunk_id, version, page, words in self._session.execute(
-            statement.execution_options(yield_per=128)
-        ).tuples():
-            key = (version, page or 0)
-            vocabulary[key].update(words)
-            if terms.intersection(words):
-                matched[key].append((chunk_id, frozenset(words)))
+        with _join_order_scope(self._session, statement):
+            for chunk_id, version, page, words in self._session.execute(
+                statement.execution_options(yield_per=128)
+            ).tuples():
+                key = (version, page or 0)
+                vocabulary[key].update(words)
+                if terms.intersection(words):
+                    matched[key].append((chunk_id, frozenset(words)))
         pages = {key: frozenset(words) for key, words in vocabulary.items()}
         weights = term_weights(terms, pages.values())
         ranked = sorted(matched, key=lambda key: (-weighted_overlap(pages[key], weights), key))
@@ -587,10 +593,9 @@ class PostgresLexicalSearch:
                 break
         if not scores:
             return ()
-        hits = {
-            row[0]: _page_hit(*row, scores[row[0]])
-            for row in self._session.execute(eligible.where(ChunkRow.id.in_(scores))).tuples()
-        }
+        with _join_order_scope(self._session, eligible):
+            rows = self._session.execute(eligible.where(ChunkRow.id.in_(scores))).tuples().all()
+        hits = {row[0]: _page_hit(*row, scores[row[0]]) for row in rows}
         return tuple(hits[key] for key in scores if key in hits)
 
     def pdf_neighbors(
@@ -818,8 +823,10 @@ class PostgresLexicalSearch:
             )
             .distinct()
             .limit(QUARTER_REPORT_LIMIT + 1)
+            .execution_options(fixed_join_order=True)
         )
-        rows = self._session.execute(statement).tuples().all()
+        with _join_order_scope(self._session, statement):
+            rows = self._session.execute(statement).tuples().all()
         return (
             {
                 document_id: QuarterReport(title, DocumentCategory(category), published_at)
@@ -1153,7 +1160,7 @@ class PostgresArchiveSearchReader:
                 OriginalArtifactRow.document_version_id == DocumentVersionRow.id,
             ),
         )
-        with _weighted_or_query_scope(session, statement):
+        with _join_order_scope(session, statement):
             rows = session.execute(statement_with_metadata).tuples().all()
         return tuple(
             ArchiveSearchCandidate(
@@ -1328,7 +1335,9 @@ class PostgresDenseCandidateQualifier:
 
         if not request.provider_hits:
             return ()
-        rows = self._session.execute(self.build_statement(context, request)).tuples()
+        statement = self.build_statement(context, request)
+        with _join_order_scope(self._session, statement):
+            rows = self._session.execute(statement).tuples().all()
         canonical_by_chunk_id = {
             chunk_id: (
                 document_id,
@@ -1463,4 +1472,4 @@ class PostgresDenseCandidateQualifier:
             statement = statement.where(
                 DocumentVersionRow.captured_at <= request.filters.captured_at_cutoff,
             )
-        return statement
+        return statement.execution_options(fixed_join_order=True)

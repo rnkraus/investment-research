@@ -758,6 +758,32 @@ by the failing run. By default, `--last-failed` follows the most recently
 finished run. To retain separate retry lists, pass a different
 `--last-failed-file` to each invocation and reuse that path for its retry.
 
+### Time the steps of a search
+
+This command shows which step of an archive search is slow. It needs the running local stack, only
+reads the database and calls no provider. Keyword hits stand in for the vector search, so the
+times of OpenAI and Pinecone are missing. Run it from the repository root after rebuilding the API:
+
+```shell
+docker compose exec -T api /app/.venv/bin/python - < backend/scripts/search_speed_check.py
+```
+
+For queries above 300 ms, it also prints their names and the plan of the slowest one. Plans leave
+out conditions, because these contain search words. To time other questions, add them in quotes
+after the `-`.
+
+On 2027-01-01 it found that PostgreSQL expected one row instead of the whole archive and chose a
+slow join order. The archive held 160 documents and about 16,500 searchable passages. The
+application now fixes the join order for these reads. One run each for the IREN question:
+
+| Step | Before | After |
+| --- | ---: | ---: |
+| Check the archive hits of the vector search | 2,970 ms | 8 ms |
+| Choose passages, including the page search | 11,127 ms | 138 ms |
+| All steps | 14.3 s | 0.35 s |
+
+A research question with Luna pointwise runs this search twice, before and after grading.
+
 ### Compare individual and batched evidence checks
 
 From `backend/`, preview the comparison and its estimated upper cost bound:
