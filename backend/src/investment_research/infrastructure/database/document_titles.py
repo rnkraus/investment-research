@@ -1,6 +1,6 @@
 """Shared archive presentation for immutable document versions."""
 
-from sqlalchemy import ColumnElement, ScalarSelect, String, case, func, literal, select
+from sqlalchemy import ColumnElement, FromClause, ScalarSelect, String, case, func, literal, select
 from sqlalchemy.orm import aliased
 
 from investment_research.modules.companies.persistence import CompanyRow
@@ -94,8 +94,8 @@ def original_title() -> ColumnElement[str]:
     return func.coalesce(named, version.title).label("original_title")
 
 
-def sec_sidebar_title() -> ColumnElement[str]:
-    """Use only verified filing metadata, with a fallback for conflicting joint filers."""
+def sec_catalog_metadata() -> FromClause:
+    """Keep one row per version and omit conflicting joint-filer values independently."""
     version, source, issuer = DocumentVersionRow, SecDocumentSourceRow, SecSourceIssuerRow
     exhibit = case(
         (source.document_type == issuer.form, ""),
@@ -108,7 +108,26 @@ def sec_sidebar_title() -> ColumnElement[str]:
         + func.to_char(issuer.filing_date, "YYYY-MM-DD", type_=String())
     )
     return (
-        select(func.min(title))
+        select(
+            case((func.min(title) == func.max(title), func.min(title))).label("sidebar_title"),
+            func.json_build_object(
+                "filing_date",
+                case(
+                    (
+                        func.min(issuer.filing_date) == func.max(issuer.filing_date),
+                        func.min(issuer.filing_date),
+                    )
+                ),
+                "acceptance_datetime",
+                case(
+                    (
+                        func.min(issuer.acceptance_datetime)
+                        == func.max(issuer.acceptance_datetime),
+                        func.min(issuer.acceptance_datetime),
+                    )
+                ),
+            ).label("sec_dates"),
+        )
         .select_from(source)
         .join(
             issuer,
@@ -122,10 +141,7 @@ def sec_sidebar_title() -> ColumnElement[str]:
             source.document_id == version.document_id,
             source.document_version_id == version.id,
         )
-        # A document with an own name is listed under that name.
-        .where(_owner_name().is_(None))
-        .having(func.min(title) == func.max(title))
+        .having(func.count() > 0)
         .correlate(version)
-        .scalar_subquery()
-        .label("sec_sidebar_title")
+        .lateral("sec_metadata")
     )

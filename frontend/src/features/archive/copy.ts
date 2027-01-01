@@ -332,6 +332,8 @@ export const archiveCopy = {
       "The document list was refreshed. Select your documents again before asking a focused question.",
     selectionLimit: "You can select up to 100 documents at a time.",
     unknownDate: "Unknown",
+    filedWithSec: "Filed with SEC",
+    acceptedBySec: "Accepted by SEC",
     published: "Published",
     captured: "Captured",
     available: "Available",

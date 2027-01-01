@@ -24,6 +24,7 @@ import {
   documentRow,
 } from "./document-controls";
 import { DocumentCompanyEditor } from "./document-company-editor";
+import { documentDates } from "./document-dates";
 import { DocumentSourceAttributionEditor } from "./document-source-attribution-editor";
 import { formatSourceAttribution } from "./source-attribution";
 
@@ -37,12 +38,6 @@ interface DocumentInfoProps {
     revision: number,
   ) => void;
   readonly onCompanyUpdated: (company: CompanySummary) => void;
-}
-
-function displayDate(value: string | null | undefined): string {
-  return value == null
-    ? archiveCopy.catalog.unknownDate
-    : new Date(value).toISOString().slice(0, 10);
 }
 
 export function DocumentInfo({
@@ -164,25 +159,21 @@ export function DocumentInfo({
             {attribution && (
               <p className="wrap-anywhere text-muted">{attribution}</p>
             )}
-            <dl className="grid gap-3 @sm:grid-cols-3">
-              {(
-                [
-                  [copy.published, document.published_at],
-                  [copy.captured, document.captured_at],
-                  [copy.available, document.available_at],
-                ] as const
-              ).map(([name, value]) => (
+            <dl className="grid gap-3 @lg:grid-cols-3">
+              {documentDates(document).map(({ label, value }) => (
                 <div
-                  key={name}
-                  className="flex items-center justify-between gap-1 @sm:flex-col @sm:items-start"
+                  key={label}
+                  className="flex items-center justify-between gap-1 @lg:flex-col @lg:items-start"
                 >
-                  <dt className="text-xs font-medium text-subtle">{name}</dt>
+                  <dt className="text-xs font-medium text-subtle">{label}</dt>
                   <dd
                     className={
-                      value == null ? "text-subtle" : "tabular-nums text-ink"
+                      value == null
+                        ? "text-subtle"
+                        : "text-right tabular-nums text-ink @lg:text-left"
                     }
                   >
-                    {displayDate(value)}
+                    {value ?? copy.unknownDate}
                   </dd>
                 </div>
               ))}

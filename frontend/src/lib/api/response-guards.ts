@@ -258,6 +258,15 @@ export function isProcessingRunResult(
   );
 }
 
+export function isCalendarDay(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value).toISOString().startsWith(value)
+  );
+}
+
 export function isTimestamp(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -532,6 +541,13 @@ function isDocumentCatalogEntry(value: unknown): value is DocumentCatalogEntry {
         value.processing.document_version_id === value.document_version_id)) &&
     (value.processing_versions == null ||
       isVersionComparison(value.processing_versions)) &&
+    (value.sec_dates == null ||
+      (value.media_type !== "text/plain" &&
+        isRecord(value.sec_dates) &&
+        (value.sec_dates.filing_date === null ||
+          isCalendarDay(value.sec_dates.filing_date)) &&
+        (value.sec_dates.acceptance_datetime === null ||
+          isTimestamp(value.sec_dates.acceptance_datetime)))) &&
     (value.sec_sidebar_title == null ||
       (value.media_type !== "text/plain" &&
         isNonEmptyString(value.sec_sidebar_title) &&

@@ -126,6 +126,12 @@ version's SEC form, distinct exhibit type and full filing date. Joint filers
 must agree on this label. Otherwise the sidebar uses the regular title, as
 it does for manual uploads. Display grouping never changes company links.
 
+For verified SEC sources the catalog returns `sec_dates` independently of
+the display name and company assignments. It contains the filing calendar day
+(`filing_date`) and the timezone-aware acceptance instant (`acceptance_datetime`).
+Each field is null if missing or if verified issuers disagree on its value.
+Neither field substitutes for publication or public availability.
+
 Manual PDF and pasted-text capture accept an optional `company_selection`
 (JSON encoded in the PDF multipart field, an object for text). It contains
 `company_ids` for local entries and optional `sec_groups` for reviewed CIK,

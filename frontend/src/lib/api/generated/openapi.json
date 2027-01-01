@@ -1767,6 +1767,16 @@
             ],
             "title": "Published At"
           },
+          "sec_dates": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecFilingDates"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "sec_sidebar_title": {
             "anyOf": [
               {
@@ -5710,6 +5720,42 @@
         ],
         "title": "ScopeField",
         "type": "string"
+      },
+      "SecFilingDates": {
+        "additionalProperties": false,
+        "description": "Verified SEC metadata, independent of publication and public availability.",
+        "properties": {
+          "acceptance_datetime": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acceptance Datetime"
+          },
+          "filing_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filing Date"
+          }
+        },
+        "required": [
+          "filing_date",
+          "acceptance_datetime"
+        ],
+        "title": "SecFilingDates",
+        "type": "object"
       },
       "SourceAttributionChoice": {
         "additionalProperties": false,

@@ -1,6 +1,6 @@
 """Confirmed groups are workspace metadata, never a rewrite of original titles."""
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from time import monotonic
 from uuid import uuid4
@@ -29,7 +29,7 @@ from investment_research.modules.documents.application import CaptureDocumentSer
 from investment_research.modules.documents.company_assignment import ReplaceDocumentCompaniesCommand
 from investment_research.modules.documents.contracts import DocumentListQuery
 from investment_research.modules.documents.domain import DocumentCategory
-from investment_research.modules.documents.persistence import DocumentVersionRow
+from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.search.domain import RetrievalFilters
 from investment_research.modules.sec.confirmation import (
     ConfirmSecImportService,
@@ -116,7 +116,11 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
         s.execute(
             update(SecSourceIssuerRow)
             .where(SecSourceIssuerRow.workspace_id == ctx.workspace_id)
-            .values(form="8-K", filing_date=date(2026, 12, 7))
+            .values(
+                form="8-K",
+                filing_date=date(2026, 12, 7),
+                acceptance_datetime=datetime(2026, 12, 7, 21, 32, tzinfo=UTC),
+            )
         )
     catalog = PostgresDocumentCatalogReader(sessions)
     (document,) = catalog.list_current_documents(
@@ -124,6 +128,11 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
     ).items
     assert document.title == "Example Current Report 2026-12"
     assert document.sec_sidebar_title == "8-K · 2026-12-07"
+    assert document.sec_dates is not None
+    assert document.sec_dates.filing_date == date(2026, 12, 7)
+    assert document.sec_dates.acceptance_datetime == datetime(2026, 12, 7, 21, 32, tzinfo=UTC)
+    assert document.published_at == archive.version.published_at
+    assert document.available_at == archive.version.available_at
     with sessions() as s:
         assert (
             s.scalar(
@@ -146,6 +155,45 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
         catalog.list_current_documents(ctx, DocumentListQuery()).items[0].title
         == archive.version.title
     )
+
+
+def test_joint_filing_dates_are_independent_of_title_and_conflicts(
+    integration_database_engine: Engine,
+) -> None:
+    engine = integration_database_engine
+    archive = retained(engine)
+    ctx = archive.context
+    sessions = create_session_factory(engine)
+    catalog = PostgresDocumentCatalogReader(sessions)
+    work = start(engine, ctx, "0000000043")
+    assert isinstance(service(engine).reserve(ctx, work), SecSourceReuse)
+    with sessions.begin() as s:
+        s.execute(
+            update(DocumentRow)
+            .where(DocumentRow.workspace_id == ctx.workspace_id)
+            .values(display_name="My report")
+        )
+        s.execute(
+            update(SecSourceIssuerRow)
+            .where(SecSourceIssuerRow.workspace_id == ctx.workspace_id)
+            .values(acceptance_datetime=datetime(2026, 7, 1, 21, 32, tzinfo=UTC))
+        )
+    (item,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
+    assert item.title == "My report" and item.sec_sidebar_title is None
+    assert item.sec_dates and item.sec_dates.filing_date == SELECTION.filing_date
+    assert item.sec_dates.acceptance_datetime == datetime(2026, 7, 1, 21, 32, tzinfo=UTC)
+    with sessions.begin() as s:
+        s.execute(
+            update(SecSourceIssuerRow)
+            .where(
+                SecSourceIssuerRow.workspace_id == ctx.workspace_id,
+                SecSourceIssuerRow.cik == "0000000043",
+            )
+            .values(acceptance_datetime=datetime(2026, 7, 2, 21, 32, tzinfo=UTC))
+        )
+    (item,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
+    assert item.sec_dates and item.sec_dates.filing_date == SELECTION.filing_date
+    assert item.sec_dates.acceptance_datetime is None
 
 
 def test_new_html_uses_saved_group_and_respects_removal(
@@ -174,6 +222,9 @@ def test_new_html_uses_saved_group_and_respects_removal(
     (doc,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
     assert doc.title.startswith("Example ") and doc.title.endswith(" · EX-99.2")
     assert doc.companies[0].ticker == "EX"
+    assert doc.sec_dates and doc.sec_dates.filing_date == SELECTION.filing_date
+    assert doc.sec_dates.acceptance_datetime == claim.work.resolved.filing.acceptance_datetime
+    assert doc.published_at is None and doc.available_at is None
     assignments = create_document_company_service(sessions)
     assignments.replace(
         ctx,

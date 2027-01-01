@@ -17,6 +17,7 @@ import {
   setDocumentGroupSelected,
 } from "../src/features/archive/document-selection.ts";
 
+import { documentDates } from "../src/features/archive/document-dates.ts";
 import { groupCatalogDocuments } from "../src/features/archive/document-groups.ts";
 import {
   archiveScopeReducer as reduceScope,
@@ -213,6 +214,66 @@ function clientWithPage(page) {
       }),
   );
 }
+
+test("SEC dates keep the filing day, convert acceptance to Eastern time and preserve capture", async () => {
+  const sec_dates = {
+    filing_date: "2026-11-05",
+    acceptance_datetime: "2026-11-05T21:32:00Z",
+  };
+  const pdf = entry({ sec_dates, captured_at: "2026-12-22T13:05:00Z" });
+  const page = { items: [pdf] };
+  assert.deepEqual(await clientWithPage(page).listDocuments(), page);
+  assert.deepEqual(documentDates(pdf), [
+    { label: "Filed with SEC", value: "2026-11-05" },
+    { label: "Accepted by SEC", value: "2026-11-05 16:32 ET" },
+    { label: "Captured", value: "2026-12-22" },
+  ]);
+  const summer = entry({
+    sec_dates: {
+      filing_date: "2026-07-07",
+      acceptance_datetime: "2026-07-07T01:10:00Z",
+    },
+    published_at: "2026-07-06T21:30:00Z",
+    available_at: "2026-07-06T21:31:00Z",
+  });
+  assert.deepEqual(
+    documentDates(summer).map(({ value }) => value),
+    [
+      "2026-07-07",
+      "2026-07-06 21:10 ET",
+      "2026-10-11",
+      "2026-07-06",
+      "2026-07-06",
+    ],
+  );
+  assert.deepEqual(
+    documentDates(
+      entry({ sec_dates: { ...sec_dates, acceptance_datetime: null } }),
+    ).map(({ label }) => label),
+    ["Filed with SEC", "Captured"],
+  );
+  assert.deepEqual(
+    documentDates(entry({ media_type: "text/html", original_url: null })),
+    [{ label: "Captured", value: "2026-10-11" }],
+  );
+  assert.deepEqual(
+    documentDates(entry()).map(({ label }) => label),
+    ["Published", "Captured", "Available"],
+  );
+  for (const invalid of [
+    entry({ media_type: "text/plain", sec_dates }),
+    entry({ sec_dates: { ...sec_dates, filing_date: "2026-02-30" } }),
+    entry({
+      sec_dates: { ...sec_dates, acceptance_datetime: "2026-11-05T16:32:00" },
+    }),
+    entry({ sec_dates: {} }),
+  ]) {
+    await assert.rejects(
+      clientWithPage({ items: [invalid] }).listDocuments(),
+      ApiProtocolError,
+    );
+  }
+});
 
 test("HTML metadata requires a null original link and a typed filter capability", async () => {
   const html = entry({ media_type: "text/html", original_url: null });

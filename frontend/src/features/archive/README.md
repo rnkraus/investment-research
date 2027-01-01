@@ -69,6 +69,11 @@ document renames this one document; renaming several at once is not offered. **U
 below the list shows companies without documents and deletes them one by one after a confirmation. On wide screens, a
 citation opens in a large panel over the workspace. Smaller screens open the full source view.
 
+For SEC imports, **Document details** shows the filing day as recorded and
+the acceptance time in US Eastern time (ET), alongside the UTC capture date.
+Omit unknown dates on these filings. Show publication and public availability
+only when independently recorded. Manual uploads keep their existing date fields.
+
 **Update status** filters the document list independently of **Processing status**.
 Open **Edit document info → Processing versions** to compare active and target settings.
 A pending replacement can coexist with an older active output. After a processing status

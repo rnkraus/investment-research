@@ -830,7 +830,16 @@ test.describe("SEC discovery", () => {
     await page.route("**/api/v1/documents?*", (route) =>
       route.fulfill({
         json: {
-          items: [{ ...htmlEntry, html_chat_enabled: true }],
+          items: [
+            {
+              ...htmlEntry,
+              html_chat_enabled: true,
+              sec_dates: {
+                filing_date: "2026-02-05",
+                acceptance_datetime: "2026-02-05T21:32:00Z",
+              },
+            },
+          ],
           html_filter_enabled: true,
           next_cursor: null,
         },
@@ -856,6 +865,17 @@ test.describe("SEC discovery", () => {
       .click();
     const info = page.getByTestId("document-info");
     await expect(info).toContainText("can be used in chat");
+    const dates = info.locator("dl").first();
+    await expect(dates.locator("dt")).toHaveText([
+      "Filed with SEC",
+      "Accepted by SEC",
+      "Captured",
+    ]);
+    await expect(dates.locator("dd")).toHaveText([
+      "2026-02-05",
+      "2026-02-05 16:32 ET",
+      recordedAt.slice(0, 10),
+    ]);
     await expect(
       page.getByRole("button", { name: "Open original" }),
     ).toHaveCount(0);
@@ -870,6 +890,7 @@ test.describe("SEC discovery", () => {
 
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(preview).toBeInViewport();
+    await expect(dates.getByText("2026-02-05 16:32 ET")).toBeInViewport();
     const primary = (await read.boundingBox())!;
     const secondary = (await preview.boundingBox())!;
     expect(secondary.y).toBeGreaterThanOrEqual(primary.y + primary.height);
