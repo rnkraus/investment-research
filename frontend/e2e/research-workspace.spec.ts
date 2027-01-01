@@ -1186,3 +1186,51 @@ test("desktop sidebars collapse independently to their own edges", async ({
   await expect(filters).toBeVisible();
   await expect(question).toHaveValue("Draft question");
 });
+
+test("the document sidebar changes its width, keeps it and returns to the default", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto("/");
+  const handle = page.getByRole("separator", {
+    name: "Resize document sidebar",
+  });
+  const list = page.getByTestId("documents-scroll");
+  const width = async () => (await list.boundingBox())!.width;
+  const edge = async () => {
+    const box = (await handle.boundingBox())!;
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const drag = async (distance: number) => {
+    const { x, y } = await edge();
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + distance, y, { steps: 5 });
+    await page.mouse.up();
+  };
+  await expect(handle).toBeVisible();
+  const before = await width();
+
+  await drag(150);
+  expect(await width()).toBeCloseTo(before + 150, -1);
+  const wide = await width();
+  await page.reload();
+  await expect.poll(width).toBeCloseTo(wide, 0);
+
+  // The research view stays usable, and the list stays readable.
+  await drag(600);
+  await expect(handle).toHaveAttribute("aria-valuenow", "576");
+  await expect(page.getByLabel("Research question")).toBeVisible();
+  await drag(-500);
+  await expect(handle).toHaveAttribute("aria-valuenow", "256");
+  await handle.press("ArrowRight");
+  await expect(handle).toHaveAttribute("aria-valuenow", "272");
+
+  await page.getByRole("button", { name: "Hide documents" }).click();
+  await expect(handle).toHaveCount(0);
+  await page.getByRole("button", { name: "Show documents" }).click();
+  await expect(handle).toHaveAttribute("aria-valuenow", "272");
+
+  await handle.dblclick();
+  await expect.poll(width).toBeCloseTo(before, 0);
+});

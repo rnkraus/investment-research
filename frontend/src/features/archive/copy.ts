@@ -323,6 +323,8 @@ export const archiveCopy = {
       "Source attribution could not be saved. Try again.",
     loading: "Loading saved documents…",
     refresh: "Refresh documents",
+    resizeDocuments: "Resize document sidebar",
+    resizeHint: "Drag to resize. Double-click to reset.",
     hideDocuments: "Hide documents",
     showDocuments: "Show documents",
     clearSelection: "Clear selection",

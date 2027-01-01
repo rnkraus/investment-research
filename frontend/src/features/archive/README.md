@@ -46,6 +46,8 @@ PostgreSQL, or parse document content.
 | `citation-preview.tsx`          | Shows the cited original in a large panel on wide screens.                             |
 | `company-details-form.tsx`      | Edits the name, ticker and further names of one company.                               |
 | `sidebar-dialogs.tsx`           | Opens the company form and renames one document.                                       |
+| `sidebar-resizer.tsx`           | Changes the width of the document sidebar by mouse or arrow keys.                      |
+| `sidebar-width.ts`              | Limits the width and keeps it in this browser.                                         |
 | `retrieval-context.tsx`         | Displays ordered selected passages separately from validated answer citations.         |
 | `source-anchor.ts`              | Verifies exact pasted-text ranges and checksums using Unicode code points.             |
 | `source-viewer.tsx`             | Resolves and renders an authorized immutable PDF or pasted-text source.                |
@@ -140,7 +142,9 @@ Each file has one manual attempt. After an uncertain response the panel reads st
 again and leaves any further action to the user.
 See the [SEC implementation plan](../../../../docs/17-sec-edgar-implementation-plan.md).
 
-Desktop uses independent, collapsible document and filter sidebars. The Documents
+Desktop uses independent, collapsible document and filter sidebars. Drag the right edge
+of the document sidebar to change its width. A double click restores the default. The
+browser keeps the width. The Documents
 heading, toolbar, **Clear selection** and **Hide unselected** stay visible while
 the list scrolls. Without a selection, Clear selection, company editing and deletion
 stay visible and disabled. Confirmation and status messages scroll with the list.
