@@ -187,6 +187,8 @@ multiple passages need distinct references. Keep the strict M1 equality
 check on the legacy path. Neither a shared row nor a shared chunk proves
 a financial relationship. [ADR-0032](0032-assign-sec-table-values.md) assigns row, column and unit
 to a value only where the table structure is certain.
+[ADR-0033](0033-show-period-line-of-sec-paragraphs.md) adds the line above a paragraph that names its
+period, also from another chunk.
 
 For example, blocks `Alpha` and `Beta` produce `Alpha\nBeta` with ranges
 [0, 5) and [6, 10). Chunk range [6, 10) resolves to [0, 4) in the second

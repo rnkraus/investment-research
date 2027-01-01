@@ -179,7 +179,9 @@ Wait for **Searchable**, then select or focus a filing in **Documents** and ask 
 question. All-document searches also include eligible filings. Citations open
 a text excerpt. For a table value, they also show its row, column and unit if the table
 states them [with certainty](adr/0032-assign-sec-table-values.md). A document read before
-parser v3.12 needs **Preview reprocessing** and **Confirm reprocessing** first. Pictures are
+parser v3.12 needs **Preview reprocessing** and **Confirm reprocessing** first. For a paragraph that names no
+year, they show the [line above that names its period](adr/0033-show-period-line-of-sec-paragraphs.md)
+if one is certain. Pictures are
 outside this scope. Omit the final overlay and recreate the stack to return to archive-only
 access. HTML citation routes are unavailable while chat access is off.
 

@@ -1,7 +1,7 @@
 """Immutable, request-scoped source-unit contracts without persistence or provider access."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from typing import Final, Literal, Self
 from uuid import UUID, uuid5
 
@@ -119,6 +119,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     table_pair: PdfTablePair | None = Field(default=None, repr=False)
     html_table: HtmlTable | None = Field(default=None, repr=False)
+    html_periods: Mapping[UUID, str] = Field(default_factory=dict, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
@@ -159,6 +160,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
                 self.html_table is not None
                 and self.block.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
             )
+            or not self.html_periods.keys() <= {block.id for _, block in self.blocks()}
             or (
                 self.table_pair is not None
                 and (

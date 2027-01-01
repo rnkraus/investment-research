@@ -3281,7 +3281,8 @@ The original 10-Q row-and-period example is deferred to P3.1C and P3.4.
 Keep physical cells literal, limit originals to 4 MiB and surface withheld
 content. P3.1A–C are roadmap items. No PDF migration, OCR or financial
 association is enabled here. [ADR-0032](adr/0032-assign-sec-table-values.md) later added the
-assignment of row, column and unit for SEC tables.
+assignment of row, column and unit for SEC tables, and
+[ADR-0033](adr/0033-show-period-line-of-sec-paragraphs.md) the period line for paragraphs.
 
 | Block | Current contract and check |
 | --- | --- |

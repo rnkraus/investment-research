@@ -25,7 +25,8 @@ from investment_research.modules.evidence.contracts import (
 )
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
-from investment_research.modules.processing.html_tables import HTML_TABLE_VERSION, HtmlTable
+from investment_research.modules.processing.html_periods import HTML_CONTEXT_VERSION
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.research.citable_unit_contracts import (
     CitableAnswerGenerationInput,
     CitableUnitSource,
@@ -53,12 +54,12 @@ MARKUP = """
 """
 
 
-def publish() -> tuple[list[StructureBlock], list[dict[str, object]]]:
+def publish(markup: str = MARKUP) -> tuple[list[StructureBlock], list[dict[str, object]]]:
     """Store the parser output as the publication does."""
 
     blocks: list[StructureBlock] = []
     manifest: list[dict[str, object]] = []
-    for data in extract_html(MARKUP.encode()).blocks:
+    for data in extract_html(markup.encode()).blocks:
         block = StructureBlock(
             id=UUID(int=100 + data.ordinal),
             workspace_id=CONTEXT.workspace_id,
@@ -272,5 +273,6 @@ def test_sec_tables_have_their_own_profile_versions(model: ResearchModel) -> Non
     tables = adapter.citable_answer_profile(
         model, table_pairs=True, image_evidence=True, html_tables=True
     )
-    assert tables.prompt_version == f"{plain.prompt_version}-{HTML_TABLE_VERSION}"
-    assert tables.generation_config_version.endswith(HTML_TABLE_VERSION)
+    rules = f"-{HTML_CONTEXT_VERSION}"
+    assert tables.prompt_version == plain.prompt_version + rules
+    assert tables.generation_config_version == plain.generation_config_version + rules

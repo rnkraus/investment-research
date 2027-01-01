@@ -9,6 +9,10 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
+from investment_research.infrastructure.evidence.sec_periods import (
+    load_period_lines,
+    period_entries,
+)
 from investment_research.infrastructure.evidence.sec_tables import (
     load_html_table,
     table_entries,
@@ -215,6 +219,7 @@ def _members(
     by_run: dict[UUID, list[CanonicalCandidateSource]] = defaultdict(list)
     bound: dict[UUID, BoundCandidate] = {}
     tables: dict[UUID, list[dict[str, object]]] = {}
+    above: dict[UUID, list[dict[str, object]]] = {}
     for source in sources:
         if source.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
             rows = grouped[source.chunk_id]
@@ -267,6 +272,9 @@ def _members(
             entries = table_entries(record.block_manifest, rows[0][1].ordinal)
             if entries is not None:
                 tables[source.chunk_id] = entries
+            lines = period_entries(record.block_manifest, [block for _, block in rows])
+            if lines is not None:
+                above[source.chunk_id] = lines
     loaded: dict[tuple[UUID, object], HtmlTable] = {}
     for chunk_id, entries in tables.items():
         block = bound[chunk_id].members[0].block
@@ -277,6 +285,12 @@ def _members(
                 db, scope, block.document_version_id, block.processing_run_id, entries
             )
         bound[chunk_id] = replace(bound[chunk_id], table=loaded[key])
+    for chunk_id, entries in above.items():
+        block = bound[chunk_id].members[0].block
+        periods = load_period_lines(
+            db, scope, block.document_version_id, block.processing_run_id, entries
+        )
+        bound[chunk_id] = replace(bound[chunk_id], periods=periods)
     return tuple(bound[s.chunk_id] for s in sources)
 
 

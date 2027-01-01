@@ -1,5 +1,6 @@
 """Typed application contracts for canonical server-side evidence validation."""
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -26,6 +27,7 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.html_periods import HTML_PERIOD_LINE_LIMIT
 from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
@@ -273,6 +275,8 @@ class BoundCandidate:
     original_sha256: str | None = None
     # The labels of the values in the table that this passage belongs to.
     table: HtmlTable | None = field(default=None, repr=False)
+    # Paragraphs without a year, with the line above that names their period.
+    periods: Mapping[UUID, str] = field(default_factory=dict, repr=False)
 
     def replay(self, proposal: UnvalidatedEvidenceReference) -> ValidatedEvidenceReference:
         """Translate exactly one contained chunk interval into a block-local interval."""
@@ -582,6 +586,13 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     table_cell: TableCellContext | None = Field(
         default=None, repr=False, exclude_if=lambda context: context is None
     )
+    period_line: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=HTML_PERIOD_LINE_LIMIT,
+        repr=False,
+        exclude_if=lambda line: line is None,
+    )
     preceding_quote: PrecedingQuoteContext | None = Field(
         default=None, repr=False, exclude_if=lambda context: context is None
     )
@@ -630,6 +641,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             or reference.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
         ):
             raise ValueError("table cell context requires a cited SEC table cell")
+        if self.period_line is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
+        ):
+            raise ValueError("a period line requires a cited SEC paragraph")
         if self.preceding_quote is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
@@ -678,6 +694,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 + len(item.table_unit_header or "")
                 + (item.continued_table.character_count if item.continued_table else 0)
                 + (item.table_cell.character_count if item.table_cell else 0)
+                + len(item.period_line or "")
                 + len(item.preceding_quote.text_between if item.preceding_quote else "")
                 + (
                     item.transcript_context.context_character_count

@@ -20,7 +20,8 @@ from investment_research.infrastructure.generation.openai import (
     OpenAIAnswerProviderContractError,
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
-from investment_research.modules.processing.html_tables import HTML_TABLE_VERSION, HtmlTable
+from investment_research.modules.processing.html_periods import HTML_CONTEXT_VERSION
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, PdfTablePair
 from investment_research.modules.processing.pdf_table_values import shown_rows
@@ -122,6 +123,15 @@ per-share data, but not to percentages and ratios. Without unit, state no scale 
 unless a label gives it. If a value has no column labels, state a period only if its row, section
 or title gives it. With unclear_values, some numbers of this table were left out because their
 labels are not certain. Never guess or compute them. Withhold that part of the answer.
+"""
+
+# Added only for a source with a paragraph that names no year below a line that does. The profile
+# names it whenever SEC documents are possible.
+_PERIOD_LINE_INSTRUCTIONS = """\
+period_lines gives original lines above some units of a source that name their reporting period. Use
+line as the period of the facts in units, and cite only these units. If line compares two periods,
+the first is reported. If it names a quarter and a year, or a unit points to another time, follow
+the unit. Never use line for plans or forecasts unless it names guidance or an outlook.
 """
 
 _CITABLE_ANSWER_INSTRUCTIONS = """\
@@ -331,11 +341,31 @@ def citable_answer_profile(
         configuration_version += f"-evidence-{statement_evidence_limit}"
     suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""
     suffix += f"-{IMAGE_EVIDENCE_PROMPT_VERSION}" if image_evidence else ""
-    suffix += f"-{HTML_TABLE_VERSION}" if html_tables else ""
+    suffix += f"-{HTML_CONTEXT_VERSION}" if html_tables else ""
     return AnswerGenerationProfile(
         generator_version=M1_5_CITABLE_ANSWER_GENERATOR_VERSION,
         generation_config_version=configuration_version + suffix,
         prompt_version=M1_5_CITABLE_ANSWER_PROMPT_VERSION + suffix,
+    )
+
+
+def _period_lines(
+    item: CitableUnitSource, units: Iterable[CitableSourceUnit], alias_by_id: dict[UUID, str]
+) -> dict[str, object]:
+    """Group the units with numbers by the line above that names their period."""
+    lines: dict[str, list[str]] = {}
+    for unit in units:
+        line = item.html_periods.get(unit.key.structure_block_id)
+        if (
+            line is not None
+            and unit.source_unit_id in alias_by_id
+            and any(letter.isdigit() for letter in unit.text)
+        ):
+            lines.setdefault(line, []).append(alias_by_id[unit.source_unit_id])
+    return (
+        {"period_lines": [{"line": line, "units": own} for line, own in lines.items()]}
+        if lines
+        else {}
     )
 
 
@@ -490,6 +520,10 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         ):
             instructions += _HTML_TABLE_INSTRUCTIONS
         if isinstance(generation_input, CitableAnswerGenerationInput) and any(
+            item.html_periods for item in generation_input.catalog.sources
+        ):
+            instructions += _PERIOD_LINE_INSTRUCTIONS
+        if isinstance(generation_input, CitableAnswerGenerationInput) and any(
             item.transcript_contexts for item in generation_input.catalog.sources
         ):
             instructions += _TRANSCRIPT_INSTRUCTIONS
@@ -552,7 +586,8 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                 if unit.retrieval_candidate_id == item.source.retrieval_candidate_id
             ]
             if item.html_table is not None:
-                sources.append(self._table_source(item, item.html_table, own, alias_by_id))
+                table_source = self._table_source(item, item.html_table, own, alias_by_id)
+                sources.append(table_source | _period_lines(item, own, alias_by_id))
                 continue
             for unit in own:
                 units.append(
@@ -571,6 +606,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                 )
                 previous_end = unit.chunk_end
             source: dict[str, object] = {"units": units, "after": item.source.text[previous_end:]}
+            source |= _period_lines(item, own, alias_by_id)
             if item.source.page_number is not None:
                 source["pdf"] = pdf_aliases.setdefault(
                     item.source.document_version_id, f"p{len(pdf_aliases) + 1}"

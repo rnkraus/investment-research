@@ -82,6 +82,7 @@ class SecSourceResult(StrictContract):
     block: SourceBlock
     after: SourceBlock | None
     table_cell: SecTableCell | None
+    period_line: str | None = Field(repr=False)
     omitted_images: int = Field(ge=0)
     withheld_blocks: int = Field(ge=0)
     gap_before: bool
@@ -117,6 +118,7 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
         block=SourceBlock.from_block(source.block),
         after=SourceBlock.from_block(source.after) if source.after else None,
         table_cell=SecTableCell.from_source(source),
+        period_line=source.period_line,
         omitted_images=source.omitted_images,
         withheld_blocks=source.withheld_blocks,
         gap_before=source.gap_before,

@@ -65,7 +65,7 @@ from investment_research.modules.operations.application import (
     ExecuteProviderOperationService,
     ProviderCostPolicy,
 )
-from investment_research.modules.processing.html_tables import HTML_TABLE_VERSION
+from investment_research.modules.processing.html_periods import HTML_CONTEXT_VERSION
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.application import (
@@ -225,7 +225,7 @@ def build_answer_services(
     table_suffix += f"-{IMAGE_EVIDENCE_PROMPT_VERSION}" if image_evidence else ""
     html = settings.sec is not None and settings.sec.permits_html_research(settings)
     html_tables = html and citable_units_enabled
-    table_suffix += f"-{HTML_TABLE_VERSION}" if html_tables else ""
+    table_suffix += f"-{HTML_CONTEXT_VERSION}" if html_tables else ""
     answer_unit_of_work_factory = create_answer_validation_unit_of_work_factory(
         session_factory,
         include_document_attribution=citable_units_enabled,

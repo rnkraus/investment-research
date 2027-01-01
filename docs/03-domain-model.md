@@ -421,7 +421,9 @@ invalid bounds and mismatched bindings. Never retarget a span to a newer
 run or an identical passage elsewhere. Preserve [historical access rules](adr/0020-retained-answer-historical-source-access.md)
 and purge derived records with their source. The extraction does not establish
 browser visibility, financial relationships or exact HTML byte positions. Labels
-under [ADR-0032](adr/0032-assign-sec-table-values.md) are derived data, not evidence.
+under [ADR-0032](adr/0032-assign-sec-table-values.md) are derived data, not evidence. The period line under
+[ADR-0033](adr/0033-show-period-line-of-sec-paragraphs.md) is original text of the same extraction. It
+supports only the reporting period of the cited paragraph, and the span still covers this alone.
 
 ## 4. Core relationships
 

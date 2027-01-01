@@ -43,6 +43,20 @@ function TableLabels({
   );
 }
 
+function PeriodLine({ line }: { line: string }) {
+  return (
+    <section aria-label="Period" className="text-sm leading-6">
+      <p>
+        <span className="mr-4 text-subtle">Period</span>
+        <span className="text-ink">{line}</span>
+      </p>
+      <p className="mt-2 text-xs text-subtle">
+        From the nearest line above this passage that names a period.
+      </p>
+    </section>
+  );
+}
+
 export function SecSourceView({
   view,
   embedded,
@@ -110,6 +124,7 @@ export function SecSourceView({
           </blockquote>
         </div>
         {view.table_cell && <TableLabels cell={view.table_cell} />}
+        {view.period_line && <PeriodLine line={view.period_line} />}
         {view.gap_after && gap}
         <Passage block={view.after} />
       </div>

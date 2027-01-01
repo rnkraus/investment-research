@@ -36,6 +36,7 @@ interface SecView {
   before: Block | null;
   after: Block | null;
   table_cell: TableCell | null;
+  period_line: string | null;
   withheld_blocks: number;
   omitted_images: number;
   gap_before: boolean;
@@ -93,6 +94,10 @@ function isView(value: unknown): value is SecView {
     value.document_type.length <= 64 &&
     (value.table_cell === null ||
       (block.kind === "TABLE" && isTableCell(value.table_cell))) &&
+    (value.period_line === null ||
+      (block.kind !== "TABLE" &&
+        typeof value.period_line === "string" &&
+        value.period_line.trim().length > 0)) &&
     isNonNegativeInteger(value.withheld_blocks) &&
     isNonNegativeInteger(value.omitted_images) &&
     typeof value.gap_before === "boolean" &&

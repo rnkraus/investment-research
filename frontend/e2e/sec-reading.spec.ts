@@ -39,6 +39,7 @@ async function open(
   split = 0,
   refusal?: number,
   cell: Record<string, unknown> | null = null,
+  period: string | null = null,
 ) {
   const start = target.text.lastIndexOf(exact);
   const first = Array.from(target.text.slice(0, start)).length;
@@ -73,6 +74,7 @@ async function open(
           before: before ?? null,
           after: after ?? null,
           table_cell: cell,
+          period_line: period,
           gap_before: false,
           gap_after: false,
           withheld_blocks: gaps,
@@ -185,6 +187,32 @@ test("A citation stays in its own cell when the next page completes a wide SEC t
   await reader.getByRole("button", { name: "Jump to citation" }).click();
   await expect(table.locator("mark")).toHaveText("150");
   await expect(table.locator("mark")).toBeInViewport();
+});
+
+test("A cited paragraph shows the line above that names its period", async ({
+  page,
+}) => {
+  const rows = blocks(
+    "Third Quarter 2026 Highlights",
+    "Net sales rose.",
+    "Free cash flow was $4.4 billion.",
+  );
+  await open(
+    page,
+    rows,
+    rows[2],
+    "$4.4 billion",
+    0,
+    undefined,
+    null,
+    rows[0].text,
+  );
+  const period = page.getByRole("region", {
+    name: "Period",
+    includeHidden: true,
+  });
+  await expect(period).toContainText("Third Quarter 2026 Highlights");
+  await expect(period).toContainText("nearest line above this passage");
 });
 
 test("Loading a continuation preserves the visible row when a grid appears", async ({

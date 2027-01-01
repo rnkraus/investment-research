@@ -11,6 +11,10 @@ from investment_research.infrastructure.database.session import SessionFactory
 from investment_research.infrastructure.evidence.postgresql import (
     PostgresCanonicalEvidenceSpanReader,
 )
+from investment_research.infrastructure.evidence.sec_periods import (
+    load_period_lines,
+    period_entries,
+)
 from investment_research.infrastructure.evidence.sec_reading import (
     ReadingPage,
     read_page,
@@ -69,6 +73,8 @@ class SecCitation:
     # Labels of the cited table cell, read again from the same immutable extraction.
     table: HtmlTable | None = None
     reading: ReadingPage | None = None
+    # The line above the cited paragraph that names its period, from the same extraction.
+    period_line: str | None = None
 
 
 def _window(
@@ -246,6 +252,12 @@ class SecCitationHistory:
                 if entries is not None
                 else None
             )
+            lines = None if reading else period_entries(record.block_manifest, [block])
+            periods = (
+                load_period_lines(db, scope, version, block.processing_run_id, lines)
+                if lines is not None
+                else {}
+            )
             return SecCitation(
                 span=span,
                 document_id=source.document_id,
@@ -260,6 +272,7 @@ class SecCitationHistory:
                 if reading
                 else None,
                 table=table,
+                period_line=periods.get(block.id),
                 before=before,
                 after=after,
                 omitted_images=summary.omitted_images,

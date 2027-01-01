@@ -110,6 +110,7 @@ class CitableGenerationInputBuilder:
                     report_title = canonical.document_title
                 tail: tuple[StructureBlock, ...] = ()
                 table = canonical.html_binding.table if canonical.html_binding else None
+                periods = canonical.html_binding.periods if canonical.html_binding else {}
                 if (
                     selected.source_locator_kind == SourceLocatorKind.HTML_BLOCK
                     or canonical.html_binding is not None
@@ -144,6 +145,7 @@ class CitableGenerationInputBuilder:
                             table_unit_header=canonical.table_unit_header,
                             table_pair=canonical.table_pair,
                             html_table=table,
+                            html_periods=periods,
                             report_title=report_title,
                             text_source_author=canonical.text_source_author,
                         )

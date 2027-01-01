@@ -956,6 +956,8 @@ export interface components {
             readonly is_current_version: boolean;
             /** Omitted Images */
             readonly omitted_images: number;
+            /** Period Line */
+            readonly period_line: string | null;
             readonly table_cell: components["schemas"]["SecTableCell"] | null;
             /** Version Number */
             readonly version_number: number;

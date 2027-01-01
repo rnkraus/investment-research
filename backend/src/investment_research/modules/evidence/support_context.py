@@ -156,6 +156,11 @@ def build_document_contextual_support_input(
                 ),
                 continued_table=_continued_table(reference, source, references, sources, statement),
                 table_cell=_table_cell(reference, source),
+                period_line=(
+                    source.html_binding.periods.get(reference.structure_block_id)
+                    if source.html_binding is not None
+                    else None
+                ),
                 labels_below=_labels_below(reference, source, references, sources),
             )
         )

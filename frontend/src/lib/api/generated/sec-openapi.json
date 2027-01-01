@@ -1908,6 +1908,17 @@
             "title": "Omitted Images",
             "type": "integer"
           },
+          "period_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Line"
+          },
           "table_cell": {
             "anyOf": [
               {
@@ -1940,6 +1951,7 @@
           "block",
           "after",
           "table_cell",
+          "period_line",
           "omitted_images",
           "withheld_blocks",
           "gap_before",

@@ -374,7 +374,8 @@ are no longer required. Keep quality comparisons separate from evidence.
   positions, without row or column spans. This display-only assignment
   infers no financial relationship. Never use it as a period, unit or grouping
   for evidence, search or model input. Only [ADR-0032](0032-assign-sec-table-values.md)
-  assigns these to a value, from the stored spans. Keep uncertain rows unaligned and
+  assigns these to a value, from the stored spans. [ADR-0033](0033-show-period-line-of-sec-paragraphs.md)
+  adds a line that names the period of a paragraph. Keep uncertain rows unaligned and
   omissions visible. Intersect marks with the original character ranges.
 - Return scoped typed data through FastAPI. Build the viewer with application
   components and escaped text nodes. No raw HTML response, iframe, HTML

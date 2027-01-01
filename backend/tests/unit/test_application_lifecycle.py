@@ -116,7 +116,7 @@ from investment_research.modules.processing.application import (
     ProcessDocumentService,
     create_captured_processing_run,
 )
-from investment_research.modules.processing.html_tables import HTML_TABLE_VERSION
+from investment_research.modules.processing.html_periods import HTML_CONTEXT_VERSION
 from investment_research.modules.processing.indexing import IndexProcessingRunService
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION
 from investment_research.modules.research.application import (
@@ -836,7 +836,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert service._validation_profile.validation_config_version == (
                 f"m1-5-document-attribution-batch-validation-v14-{support_model.value}"
                 f"-{TABLE_PAIR_VERSION}"
-                + (f"-{HTML_TABLE_VERSION}" if sec_mode == "local_html_chat" else "")
+                + (f"-{HTML_CONTEXT_VERSION}" if sec_mode == "local_html_chat" else "")
             )
             assert (
                 service._answer_generator
@@ -871,7 +871,7 @@ def test_build_api_container_wires_citable_units_for_all_model_pairs(
             assert support_accounting.configuration_version == (
                 f"{support_config_version(support_model)}-document-attribution-batch-reason-v13"
                 f"-{TABLE_PAIR_VERSION}"
-                + (f"-{HTML_TABLE_VERSION}" if sec_mode == "local_html_chat" else "")
+                + (f"-{HTML_CONTEXT_VERSION}" if sec_mode == "local_html_chat" else "")
             )
         for call in fakes.support_factory.call_args_list:
             assert call.kwargs["include_attribution_context"] is True
