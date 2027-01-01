@@ -132,7 +132,8 @@ Migration `0052_sec_titles` adds a short title to each HTML filing, such as
 [fixed rules](../backend/src/investment_research/modules/sec/titles.py) that
 made it. The catalog returns it as `sec_title`, without the company. A list
 below a company shows it alone. The open document, its sources and the title
-search put the current linked company in front of it. A name from the owner
+search put the current linked company in front of it. They also add the filing
+date when the title names no period, such as "Material Agreement". A name from the owner
 always wins. Filings without a clear headline have no short title. Short titles
 are labels for people. The answer model, the evidence check and the grading of
 passages still receive the title by form and month.

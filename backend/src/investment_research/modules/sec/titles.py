@@ -17,6 +17,16 @@ from .categories import is_classified_by_text, sec_document_category
 SEC_TITLE_RULES = "sec-titles-v1"
 MAX_TITLE_CHARACTERS = 250
 
+# Titles that name their period. Every other title needs the filing date next to the company.
+# PostgreSQL and Python both read this pattern, without regard to case.
+TITLE_PERIOD = (
+    r"(^|[^a-z0-9])(q[1-4]|(first|second|third|fourth)[ -]quarter)"
+    r"( of)?( fiscal( year)?)? (fy)?20[0-9][0-9]"
+    r"| ended [a-z]+ [0-9]+, 20[0-9][0-9]$"
+    r"| · (january|february|march|april|may|june|july|august|september|october|november|december)"
+    r" 20[0-9][0-9]$"
+)
+
 _PERIODIC = {
     "10-Q": "Quarterly Report · quarter ended",
     "10-K": "Annual Report · fiscal year ended",

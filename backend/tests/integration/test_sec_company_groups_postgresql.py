@@ -170,6 +170,24 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
                 s, ctx, RetrievalFilters(), term
             )
             assert hit.title == named.title
+    # Without a period in the title, the filing date tells two documents of a company apart.
+    for short, shown in (
+        ("Material Agreement", "Example · Material Agreement · 2026-12-07"),
+        ("Prices Notes Due 2032", "Example · Prices Notes Due 2032 · 2026-12-07"),
+        (
+            "Investor Presentation · November 2026",
+            "Example · Investor Presentation · November 2026",
+        ),
+        ("x" * 250, "Example · " + "x" * 250 + " · 2026-12-07"),
+    ):
+        with sessions.begin() as s:
+            s.execute(
+                update(SecDocumentSourceRow)
+                .where(SecDocumentSourceRow.workspace_id == ctx.workspace_id)
+                .values(title=short)
+            )
+        (named,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
+        assert (named.title, named.sec_title) == (shown, short)
     create_document_company_service(sessions).replace(
         ctx,
         archive.document.id,

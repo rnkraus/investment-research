@@ -14,7 +14,9 @@ from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
     SecSourceIssuerRow,
 )
+from investment_research.modules.sec.titles import TITLE_PERIOD
 
+_MAX_SHOWN_CHARACTERS = 300
 _REPORTS = {
     "8-K": "Current Report",
     "10-Q": "Quarterly Report",
@@ -36,8 +38,23 @@ def _owner_name() -> ScalarSelect[str | None]:
 
 
 def display_title() -> ColumnElement[str]:
-    """Show the owner's name, or the company with the short title, or the original title."""
-    short = _filing_title(CompanyRow.name + literal(" · ") + SecDocumentSourceRow.title)
+    """Show the owner's name, or the company with the short title, or the original title.
+
+    A short title without a period also gets the filing date. Otherwise two agreements of one
+    company would have the same name in the search and below an answer.
+    """
+    source = SecDocumentSourceRow
+    named = CompanyRow.name + literal(" · ") + source.title
+    filed = literal(" · ") + func.to_char(
+        SecSourceIssuerRow.filing_date, "YYYY-MM-DD", type_=String()
+    )
+    room = _MAX_SHOWN_CHARACTERS - len(" · YYYY-MM-DD")
+    short = _filing_title(
+        case(
+            (source.title.regexp_match(TITLE_PERIOD, flags="i"), named),
+            else_=func.left(named, room, type_=String()) + filed,
+        )
+    )
     title: ColumnElement[str] = func.coalesce(
         _owner_name(), short, original_title(), type_=String()
     )
@@ -81,7 +98,7 @@ def _filing_title(title: ColumnElement[str]) -> ScalarSelect[str | None]:
     link = DocumentCompanyRow
     company = CompanyRow
     return (
-        select(func.min(func.left(title, 300, type_=String())))
+        select(func.min(func.left(title, _MAX_SHOWN_CHARACTERS, type_=String())))
         .select_from(source)
         .join(
             issuer,

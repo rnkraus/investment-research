@@ -1,5 +1,6 @@
 """Title rules with synthetic filings. Real filings stay outside of the repository."""
 
+import re
 from datetime import date
 from unittest.mock import Mock
 from uuid import uuid4
@@ -16,7 +17,11 @@ from investment_research.infrastructure.database.document_titles import (
 )
 from investment_research.infrastructure.database.sec_titles import SecTitleChange
 from investment_research.modules.documents.persistence import DocumentVersionRow
-from investment_research.modules.sec.titles import MAX_TITLE_CHARACTERS, sec_document_title
+from investment_research.modules.sec.titles import (
+    MAX_TITLE_CHARACTERS,
+    TITLE_PERIOD,
+    sec_document_title,
+)
 
 NAMES = ("Cedar Grove Inc.", "CDRG")
 PARAGRAPH = (
@@ -187,6 +192,26 @@ def test_a_title_fits_next_to_a_company_name() -> None:
     headline = ("Cedar Grove Announces " + "a new campus " * 30)[: MAX_TITLE_CHARACTERS - 1] + "s"
     title = exhibit(headline, PARAGRAPH, names=("Birch",))
     assert title is not None and len(title) <= MAX_TITLE_CHARACTERS
+
+
+@pytest.mark.parametrize(
+    ("title", "named"),
+    [
+        ("Q3 2026 Results", True),
+        ("Preliminary Q1 FY2027 Results", True),
+        ("Reports Third Quarter Fiscal Year 2026 Revenue", True),
+        ("Quarterly Report · quarter ended Sep 30, 2026", True),
+        ("Annual Report · fiscal year ended Jan 25, 2026", True),
+        ("Investor Presentation · November 2026", True),
+        ("Investor Presentation", False),
+        ("Material Agreement", False),
+        ("Announces Notes Due 2032", False),
+        ("Announces Notes Due November 2032", False),
+        ("Opens Third Quarter With a New Site", False),
+    ],
+)
+def test_a_title_without_a_period_needs_the_filing_date(title: str, named: bool) -> None:
+    assert bool(re.search(TITLE_PERIOD, title, re.IGNORECASE)) is named
 
 
 def test_only_people_see_the_short_title() -> None:

@@ -266,6 +266,9 @@ HTML filings get a short title when their text is stored.
 | Other exhibits | Name of the contract, such as "First Supplemental Indenture" |
 | 6-K and unclear documents | No short title. The title by form and month stays. |
 
+The open document, search results and sources show the company before the title. They add the filing
+date if the title names no period, such as "Example · Material Agreement · 2026-12-07".
+
 Earlier imports get their titles with a command. It lists the changes first. `--apply` saves them.
 Repeat it after a change of the rules. Names that the owner gave stay. Nothing is downloaded,
 processed again or sent to a provider.
