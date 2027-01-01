@@ -26,6 +26,7 @@ from investment_research.modules.evidence.domain import (
 )
 from investment_research.modules.operations.domain import ProviderUsage
 from investment_research.modules.processing.domain import ProcessingState, StructureBlock
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.pdf_table_pairs import (
     TABLE_PAIR_TEXT_LIMIT,
     PdfTablePair,
@@ -270,6 +271,8 @@ class BoundCandidate:
     source: CanonicalCandidateSource = field(repr=False)
     members: tuple[BoundMember, ...] = field(repr=False)
     original_sha256: str | None = None
+    # The labels of the values in the table that this passage belongs to.
+    table: HtmlTable | None = field(default=None, repr=False)
 
     def replay(self, proposal: UnvalidatedEvidenceReference) -> ValidatedEvidenceReference:
         """Translate exactly one contained chunk interval into a block-local interval."""
@@ -536,6 +539,24 @@ class ContinuedTableContext(ImmutableEvidenceContract):
         return sum(map(len, texts)) + len(self.unit or "")
 
 
+class TableCellContext(ImmutableEvidenceContract):
+    """Give the evidence check the labels of a cited SEC table cell, read from its markup."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    table_title: str = Field(default="", repr=False)
+    unit: str | None = Field(default=None, repr=False)
+    section: str | None = Field(default=None, repr=False)
+    row: str = Field(min_length=1, repr=False)
+    columns: tuple[str, ...] = Field(default=(), repr=False)
+    value: str = Field(min_length=1, repr=False)
+
+    @property
+    def character_count(self) -> int:
+        texts = (self.table_title, self.unit or "", self.section or "", self.row, self.value)
+        return sum(map(len, (*texts, *self.columns)))
+
+
 class PrecedingQuoteContext(ImmutableEvidenceContract):
     """Tell the evidence check which cited quote comes shortly before this one in the original."""
 
@@ -556,6 +577,9 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
     transcript_context: TranscriptSourceContext | None = None
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     continued_table: ContinuedTableContext | None = Field(
+        default=None, repr=False, exclude_if=lambda context: context is None
+    )
+    table_cell: TableCellContext | None = Field(
         default=None, repr=False, exclude_if=lambda context: context is None
     )
     preceding_quote: PrecedingQuoteContext | None = Field(
@@ -601,6 +625,11 @@ class ContextualStatementEvidence(ImmutableEvidenceContract):
             or reference.source_locator_kind is not SourceLocatorKind.PDF_PAGE
         ):
             raise ValueError("continued table context requires a cited PDF page")
+        if self.table_cell is not None and (
+            context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
+            or reference.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
+        ):
+            raise ValueError("table cell context requires a cited SEC table cell")
         if self.preceding_quote is not None and (
             context.policy_version != M1_5_DOCUMENT_ATTRIBUTION_POLICY_VERSION
             or reference.source_locator_kind is SourceLocatorKind.PDF_IMAGE_REGION
@@ -648,6 +677,7 @@ class ContextualStatementSupportInput(ImmutableEvidenceContract):
                 + len(item.attribution_context.support_text)
                 + len(item.table_unit_header or "")
                 + (item.continued_table.character_count if item.continued_table else 0)
+                + (item.table_cell.character_count if item.table_cell else 0)
                 + len(item.preceding_quote.text_between if item.preceding_quote else "")
                 + (
                     item.transcript_context.context_character_count

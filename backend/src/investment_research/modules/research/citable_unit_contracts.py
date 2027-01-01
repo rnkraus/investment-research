@@ -16,6 +16,7 @@ from investment_research.modules.documents.domain import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_chunking import MEMBERS
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
 from investment_research.modules.processing.pdf_table_units import PdfTableUnitHeader
 from investment_research.modules.processing.transcript_context import TranscriptSourceContext
@@ -117,6 +118,7 @@ class CitableUnitSource(ImmutableCitableUnitContract):
     transcript_contexts: tuple[TranscriptSourceContext, ...] = Field(default=(), repr=False)
     table_unit_header: PdfTableUnitHeader | None = Field(default=None, repr=False)
     table_pair: PdfTablePair | None = Field(default=None, repr=False)
+    html_table: HtmlTable | None = Field(default=None, repr=False)
     report_title: DocumentTitle | None = Field(default=None, repr=False)
     text_source_author: SourceAuthorName | None = Field(default=None, repr=False)
 
@@ -152,6 +154,10 @@ class CitableUnitSource(ImmutableCitableUnitContract):
             or (
                 self.table_unit_header is not None
                 and self.block.source_locator_kind not in PAGE_LOCATORS
+            )
+            or (
+                self.html_table is not None
+                and self.block.source_locator_kind is not SourceLocatorKind.HTML_BLOCK
             )
             or (
                 self.table_pair is not None

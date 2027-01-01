@@ -9,9 +9,14 @@ from uuid import uuid4
 
 import pytest
 
-from investment_research.modules.evidence.contracts import CanonicalEvidenceSource
+from investment_research.modules.evidence.contracts import (
+    BoundCandidate,
+    BoundMember,
+    CanonicalEvidenceSource,
+)
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock, StructureBlockType
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.pdf_table_pairs import PdfTablePair
 from investment_research.modules.research.citable_generation import (
     CitableGenerationInputBuilder,
@@ -116,6 +121,22 @@ def test_catalog_keeps_the_table_pair_of_the_canonical_source() -> None:
     )
 
     assert request.catalog.sources[0].table_pair == pair
+
+
+@pytest.mark.parametrize("certain", [True, False])
+def test_a_passage_with_only_uncertain_table_values_is_no_source(*, certain: bool) -> None:
+    """The question then ends without enough evidence, not with an error or a model call."""
+
+    scope = make_scope()
+    retrieval = make_retrieval_result()
+    assert scope.canonical is not None and scope.block is not None
+    table = None if certain else HtmlTable(unresolved=frozenset({scope.block.id}))
+    binding = BoundCandidate(retrieval.sources[0], (BoundMember(0, 0, scope.block),), table=table)
+    scope.canonical = scope.canonical.model_copy(update={"html_binding": binding})
+
+    request = CitableGenerationInputBuilder(scope.open).build(make_context(), retrieval)
+
+    assert len(request.sources) == int(certain)
 
 
 @pytest.mark.parametrize("category", ["earnings_brief", "transcript"])
