@@ -45,7 +45,7 @@ from .postgresql import (
     PostgresArchiveSearchReader,
     PostgresDenseCandidateQualifier,
     PostgresLexicalSearch,
-    _weighted_or_query_scope,
+    _join_order_scope,
 )
 
 
@@ -186,7 +186,7 @@ class SecLexicalProbe(PostgresLexicalSearch):
             )
             .order_by(hit.raw_score.desc(), hit.id, member.ordinal)
         )
-        with _weighted_or_query_scope(self._session, statement):
+        with _join_order_scope(self._session, statement):
             rows = self._session.execute(mapped).all()
         results: list[Hit] = []
         for _, group in groupby(rows, key=lambda row: row[0]):
@@ -262,6 +262,7 @@ class MixedRetrievalProbe(SecLexicalProbe):
                 ProcessingRunRow.dense_index_config_version == request.dense_index_config_version,
             )
             .add_columns(case(scores, value=ChunkRow.id).label("raw_score"))
+            .execution_options(fixed_join_order=True)
         )
         hits = self._read(statement, context, QualifiedDenseHit)
         by_id = {hit.chunk_id: hit for hit in hits}

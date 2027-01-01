@@ -84,12 +84,13 @@ def _fit_reranking_input(
 
 POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-v1"
 LABELED_POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-labels-v1"
-POINTWISE_CONCURRENCY = 3
 LABEL_CHARACTERS = 300
 MAX_GROUPS = 4
 GROUP_SIZE = 20
 # A company search yields more candidates. Its lowest ranks may go without a grade.
 COMPANY_SEARCH_GROUPS = 6
+# All groups of one question can run at the same time.
+POINTWISE_CONCURRENCY = 6
 
 
 @dataclass(frozen=True, slots=True)

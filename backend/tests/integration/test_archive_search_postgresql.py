@@ -534,4 +534,8 @@ def test_hybrid_candidate_read_attaches_metadata_in_the_two_lane_queries(
     assert result.dense[0].hit.raw_score == 0.75
     assert result.lexical[0].title == result.dense[0].title == source.version.title
     # One query per lane and one each for company and title matches.
-    assert len(statements) == 4
+    reads = [each for each in statements if each.startswith(("SELECT", "WITH"))]
+    assert len(reads) == 4
+    # The vector lane also fixes its join order and restores the setting.
+    others = [each for each in statements if each not in reads]
+    assert [each.split()[0] for each in others] == ["SAVEPOINT", "SET", "ROLLBACK"]

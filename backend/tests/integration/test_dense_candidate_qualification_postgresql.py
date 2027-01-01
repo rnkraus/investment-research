@@ -1,21 +1,26 @@
 """PostgreSQL integration tests for canonical dense-hit qualification."""
 
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import timedelta
 from uuid import uuid4
 
-from sqlalchemy import Engine, select
+import pytest
+from sqlalchemy import Engine, select, text
 
 from investment_research.infrastructure.database.session import (
     create_session_factory,
     transactional_session,
 )
+from investment_research.infrastructure.search import postgresql
 from investment_research.infrastructure.search.postgresql import (
     PostgresDenseCandidateQualifier,
+    PostgresLexicalSearch,
 )
 from investment_research.modules.documents.domain import DocumentLifecycleState
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.processing.domain import ProcessingState
+from investment_research.modules.search.application import build_lexical_search_query
 from investment_research.modules.search.contracts import (
     DenseQualificationRequest,
     DenseRetrievalHit,
@@ -126,6 +131,44 @@ def test_qualification_preserves_provider_order_scores_and_canonical_text(
     assert [hit.text for hit in result] == [source.chunks[1].text, source.chunks[0].text]
     assert all(hit.document_id == source.document.id for hit in result)
     assert all(hit.document_version_id == source.version.id for hit in result)
+
+
+def test_fixed_join_order_keeps_the_results_and_the_setting_of_the_caller(
+    integration_database_engine: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = make_dense_source("Joined Dense Source")
+    source = replace(
+        source, version=source.version.model_copy(update={"title": "Joined Q3 2026 Report"})
+    )
+    persist_research_source(integration_database_engine, source)
+    chunk_ids = tuple(chunk.id for chunk in source.chunks)
+    request = make_request(
+        *(DenseRetrievalHit(chunk_id=chunk_id, raw_score=0.5) for chunk_id in chunk_ids)
+    )
+    query = build_lexical_search_query(
+        query_text="canonical dense qualification",
+        filters=RetrievalFilters(),
+        lexical_config_version=LEXICAL_CONFIG_VERSION,
+        candidate_limit=20,
+    )
+    with create_session_factory(integration_database_engine)() as session:
+        lexical = PostgresLexicalSearch(session)
+        qualifier = PostgresDenseCandidateQualifier(session)
+
+        def read() -> tuple[object, ...]:
+            return (
+                qualifier.qualify(source.context, request),
+                lexical.passage_labels(source.context, query, chunk_ids),
+                lexical.search_pages(source.context, query, request),
+                lexical.quarter_reports(source.context, query, request),
+            )
+
+        session.execute(text("SET LOCAL join_collapse_limit = 5"))
+        fixed = read()
+        assert all(fixed)
+        assert session.execute(text("SHOW join_collapse_limit")).scalar_one() == "5"
+        monkeypatch.setattr(postgresql, "_join_order_scope", lambda *_: nullcontext())
+        assert read() == fixed
 
 
 def test_qualification_rejects_foreign_unknown_filtered_and_misconfigured_hits(
