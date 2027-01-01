@@ -1,6 +1,7 @@
 """Process-specific composition roots for application services and adapters."""
 
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -241,7 +242,10 @@ from investment_research.modules.research.conversation_history import (
 )
 from investment_research.modules.research.conversation_service import ManageConversationsService
 from investment_research.modules.research.follow_up_rewriting import AccountedFollowUpRewriter
-from investment_research.modules.research.luna_reranking import AccountedLunaReranker
+from investment_research.modules.research.luna_reranking import (
+    POINTWISE_CONCURRENCY,
+    AccountedLunaReranker,
+)
 from investment_research.modules.research.query_planning import AccountedQueryPlanner
 from investment_research.modules.search.archive import (
     ArchiveSemanticRetrieval,
@@ -695,6 +699,7 @@ def _build_query_providers(
 def _build_research_planning(
     providers: _QueryProviders,
     provider_operation_executor: ExecuteProviderOperationService,
+    resources: ExitStack,
 ) -> tuple[AccountedQueryPlanner, AccountedLunaReranker, AccountedFollowUpRewriter]:
     """Wire accounted planning, reranking and chat rewriting for citable-unit research."""
 
@@ -719,10 +724,20 @@ def _build_research_planning(
         output_micro_usd_per_million_units=luna_price.output_micro_usd_per_million_tokens,
     )
     luna_adapter = OpenAILunaReranker(luna_generator.client, ResearchModel.LUNA_6)
+    # Evaluation hooks can own mutable, ordered cost and attempt records.
+    pool = None
+    if (
+        provider_operation_executor.admit_attempt is None
+        and provider_operation_executor.observe_completion is None
+    ):
+        pool = resources.enter_context(
+            ThreadPoolExecutor(max_workers=POINTWISE_CONCURRENCY, thread_name_prefix="luna-grade")
+        )
     luna_reranker = AccountedLunaReranker(
         provider=luna_adapter,
         grade_provider=luna_adapter.grade,
         labeled_grade_provider=luna_adapter.grade_labeled,
+        pointwise_pool=pool,
         executor=provider_operation_executor,
         model=ResearchModel.LUNA_6,
         cost_policy=luna_cost_policy,
@@ -842,7 +857,9 @@ def _assemble_api_container(
     follow_up_rewriter = None
     if settings.query_providers is not None and citable_units_enabled:
         query_planner, luna_reranker, follow_up_rewriter = _build_research_planning(
-            providers, _require(provider_operation_executor, "provider operation executor")
+            providers,
+            _require(provider_operation_executor, "provider operation executor"),
+            resources,
         )
     lexical_strategy = options.lexical_strategy or (
         "weighted_or"

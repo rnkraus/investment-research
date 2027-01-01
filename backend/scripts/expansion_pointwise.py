@@ -181,7 +181,7 @@ def run(
             return grades
 
         start = time.monotonic()
-        selected = replace(luna, grade_provider=observe).pointwise(
+        selected = replace(luna, grade_provider=observe, pointwise_pool=None).pointwise(
             ctx, request.id, question, items, chunk_limit=8, character_limit=24000
         )
         if selected is None:

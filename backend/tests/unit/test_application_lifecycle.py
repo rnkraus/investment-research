@@ -1669,6 +1669,20 @@ def test_application_lifespan_owns_container(
     assert not hasattr(application.state, "container")
 
 
+def test_api_owns_a_shared_pointwise_pool(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    install_api_provider_fakes(monkeypatch, citable_units=True)
+    container = build_api_container(make_m1_api_settings(tmp_path / "objects", citable_units=True))
+    try:
+        ranker = container.retrieve_research_service._luna_reranker
+        assert ranker is not None and ranker.pointwise_pool is not None
+        pool = ranker.pointwise_pool
+        assert pool.submit(int, "7").result(timeout=5) == 7
+    finally:
+        container.close()
+    with pytest.raises(RuntimeError, match="shutdown"):
+        pool.submit(int, "7")
+
+
 def test_real_composition_shares_run_guard_and_forwards_search_strategy(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -1708,6 +1722,7 @@ def test_real_composition_shares_run_guard_and_forwards_search_strategy(
         assert service._query_planner is not None and service._query_planner.executor is executor
         reranker = service._luna_reranker
         assert reranker is not None and reranker.executor is executor
+        assert reranker.pointwise_pool is None
         assert container.follow_up_rewriter is not None
         assert container.follow_up_rewriter.executor is executor
         assert container.follow_up_rewriter.cost_policy == reranker.cost_policy
