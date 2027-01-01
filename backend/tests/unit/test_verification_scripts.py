@@ -1,5 +1,6 @@
 """Unit tests for deterministic backend verification commands."""
 
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -25,23 +26,21 @@ def test_backend_verification_runs_each_check_in_order(
         calls.append((label, tuple(command)))
         return subprocess.CompletedProcess(command, 0)
 
+    def record_unit_tests() -> int:
+        calls.append(("unit tests", ()))
+        return 0
+
     monkeypatch.setattr(verify_backend, "run_command", record_command)
+    monkeypatch.setattr(verify_backend, "run_unit_tests", record_unit_tests)
 
     assert verify_backend.verify_backend() == 0
     assert [label for label, _ in calls] == [
         "Check Python formatting",
         "Lint Python",
         "Type-check Python",
-        "Run backend unit tests",
+        "unit tests",
     ]
     assert calls[0][1] == (sys.executable, "-m", "ruff", "format", "--check", ".")
-    assert calls[-1][1] == (
-        sys.executable,
-        "-m",
-        "pytest",
-        "-q",
-        "tests/unit",
-    )
 
 
 def test_backend_verification_stops_after_first_failure(
@@ -63,6 +62,56 @@ def test_backend_verification_stops_after_first_failure(
 
     assert verify_backend.verify_backend() == 9
     assert labels == ["Check Python formatting", "Lint Python"]
+
+
+@pytest.mark.parametrize("processes", [1, 2, 6, 1_000])
+def test_every_unit_test_file_runs_exactly_once(processes: int) -> None:
+    parts = verify_backend.split_unit_tests(processes)
+    files = [file for part in parts for file in part]
+    unit = Path(__file__).parent
+    expected = {f"tests/unit/{path.relative_to(unit)}" for path in unit.rglob("test_*.py")}
+    assert all(parts) and len(parts) <= processes
+    assert len(files) == len(set(files))
+    assert set(files) == expected
+
+
+def unit_tests_in(folder: Path, monkeypatch: pytest.MonkeyPatch, contents: dict[str, str]) -> None:
+    unit = folder / "tests" / "unit"
+    unit.mkdir(parents=True)
+    for name, content in contents.items():
+        (unit / name).write_text(content, encoding="utf-8")
+    monkeypatch.setattr(verify_backend, "BACKEND_ROOT", folder)
+    monkeypatch.setattr(verify_backend, "UNIT_TESTS", unit)
+    monkeypatch.setattr(verify_backend, "MAX_UNIT_TEST_PROCESSES", 2)
+    monkeypatch.setattr(os, "process_cpu_count", lambda: 2)
+
+
+def test_one_failed_process_fails_the_unit_tests_and_shows_its_output(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    contents = {
+        "test_bad.py": "def test_bad():\n    assert 1 == 2\n",
+        "test_good.py": "def test_good():\n    pass\n",
+    }
+    unit_tests_in(tmp_path, monkeypatch, contents)
+
+    assert verify_backend.run_unit_tests() == 1
+    output = capsys.readouterr().out
+    assert "test_bad.py::test_bad" in output
+    assert "2/2: 1 passed" in output
+
+
+def test_passing_processes_pass_the_unit_tests(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    good = "def test_good():\n    pass\n"
+    unit_tests_in(tmp_path, monkeypatch, {"test_one.py": good, "test_two.py": good})
+    assert verify_backend.run_unit_tests() == 0
+
+
+def test_missing_unit_tests_are_a_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    unit_tests_in(tmp_path, monkeypatch, {})
+    assert verify_backend.run_unit_tests() == 1
 
 
 def test_path_verification_checks_selected_files_and_only_runs_test_modules(

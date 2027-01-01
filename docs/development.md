@@ -571,7 +571,10 @@ frontend formatting, lint and types. Stage new files to include them in Git-base
 hooks. The full run requires a running Docker engine and Playwright Chromium
 (see installation below). Neither command runs paid smoke tests.
 
-Both commands stop on the first failure and exit nonzero. The last line is green
+Both commands stop on the first failure and exit nonzero. At the end, they list the
+time of each step. The backend unit tests run in up to six processes, one test file
+in exactly one of them. Tests must therefore not depend on another test file.
+The last line is green
 on success or red with the failed step. The short forms `pnpm check` and
 `pnpm check:full` run the same checks, but pnpm can append its own lifecycle
 error after the red line. Use `--silent` to suppress that footer. GitHub Actions
