@@ -2730,6 +2730,18 @@ continuations. Only the selected occurrence is highlighted. See the
 [archive controls](../frontend/src/features/archive/README.md#sec-reading-view).
 PostgreSQL and browser regression tests use synthetic sources.
 
+The frontend derives spacing, heading styles, list indentation and sentence
+breaks from unchanged reading units. It intersects highlights with each
+display segment. After loading a page it groups adjacent cells by physical
+table and row and preserves the visible source position. The unique most
+common value count among at least two numeric rows sets a visual width.
+Exclude year headings and incomplete rows from this vote. Keep signs and
+values separately searchable even when drawn together. Only complete rows
+and headings with the matching count align. Show uncertain rows and omissions
+across the width or use plain text if the table has no clear grid. Assignment
+by count is for display only and infers no financial relationship. Search,
+retrieval, citations and model input do not consume the layout.
+
 ### 8.14.20 — SEC import awareness
 
 Attach a nullable archive status to each filing index entry. Resolve retained

@@ -726,7 +726,10 @@ test("document category edits can be found with the list filter", async ({
   await expandDocumentGroup(page);
   await source.getByLabel(`Actions for ${title}`).click();
   await source.getByRole("button", { name: "Edit document info" }).click();
-  await expect(info.getByText(/Transcript · Published/)).toBeVisible();
+  await expect(
+    info.getByRole("combobox", { name: "Document category" }),
+  ).toHaveValue("transcript");
+  await expect(info.getByText("Published", { exact: true })).toBeVisible();
 });
 
 test("the document sidebar groups sources and shares selections across company groups", async ({
@@ -792,7 +795,9 @@ test("the document sidebar groups sources and shares selections across company g
   );
   await page.goto("/");
   const northstar = page.locator("details").filter({
-    has: page.locator("summary").getByText("Northstar (NSTR)", { exact: true }),
+    has: page
+      .locator("summary")
+      .getByTitle("Northstar (NSTR)", { exact: true }),
   });
   const blueRidge = page.locator("details").filter({
     has: page.locator("summary").getByText("Blue Ridge", { exact: true }),
@@ -803,6 +808,15 @@ test("the document sidebar groups sources and shares selections across company g
     .locator("fieldset details")
     .filter({ has: page.locator("ul") });
   await expect(groups).toHaveCount(4);
+  const authorName = groups.getByTitle("Sam Lee (@SamResearch)", {
+    exact: true,
+  });
+  const companyName = northstar.getByTitle("Northstar (NSTR)", { exact: true });
+  await expect(authorName).toBeVisible();
+  await expect(companyName).toBeVisible();
+  expect(await authorName.evaluate((el) => el.clientWidth)).toBe(
+    await companyName.evaluate((el) => el.clientWidth),
+  );
   await expect(page.getByLabel(/^Actions for group /)).toHaveCount(2);
   await expect(groups.locator(":scope > summary")).toHaveCount(4);
   await expect(

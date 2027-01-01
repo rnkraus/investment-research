@@ -4,6 +4,7 @@ import {
   isNonEmptyString,
   isNonNegativeInteger,
   isTimestamp,
+  isCalendarDay,
   isProcessingState,
   isUuid,
 } from "./response-guards.ts";
@@ -52,15 +53,6 @@ function cik(value: unknown) {
     typeof value === "string" &&
     /^\d{10}$/.test(value) &&
     value !== "0000000000"
-  );
-}
-
-function date(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    /^\d{4}-\d\d-\d\d$/.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value).toISOString().startsWith(value)
   );
 }
 
@@ -149,7 +141,7 @@ function reference(value: Record<string, unknown>) {
     cik(value.cik) &&
     typeof value.accession_number === "string" &&
     /^\d{10}-\d{2}-\d{6}$/.test(value.accession_number) &&
-    date(value.filing_date)
+    isCalendarDay(value.filing_date)
   );
 }
 
@@ -176,7 +168,7 @@ function filing(value: unknown): value is Schema["SecFilingView"] {
     reference(value) &&
     isNonEmptyString(value.form) &&
     forms.has(value.form) &&
-    (value.report_date == null || date(value.report_date)) &&
+    (value.report_date == null || isCalendarDay(value.report_date)) &&
     (value.acceptance_datetime == null ||
       isTimestamp(value.acceptance_datetime)) &&
     (value.primary_document_description == null ||

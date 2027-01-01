@@ -4,7 +4,7 @@ from collections import defaultdict
 from collections.abc import Callable, Sequence
 from uuid import UUID
 
-from sqlalchemy import and_, func, literal, or_, select, true, union_all
+from sqlalchemy import and_, case, func, literal, or_, select, true, union_all
 from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.catalog_versions import (
@@ -13,7 +13,7 @@ from investment_research.infrastructure.database.catalog_versions import (
 )
 from investment_research.infrastructure.database.document_titles import (
     display_title,
-    sec_sidebar_title,
+    sec_catalog_metadata,
 )
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.persistence import CompanyRow
@@ -89,6 +89,7 @@ class PostgresDocumentCatalogReader:
             .limit(1)
             .lateral("latest_processing")
         )
+        sec = sec_catalog_metadata()
         author_name, username = document_source_attribution_columns()
         statement = (
             select(
@@ -96,7 +97,10 @@ class PostgresDocumentCatalogReader:
                 DocumentRow.document_type,
                 DocumentVersionRow.id.label("document_version_id"),
                 display_title(),
-                sec_sidebar_title(),
+                case((DocumentRow.display_name.is_(None), sec.c.sidebar_title)).label(
+                    "sec_sidebar_title"
+                ),
+                sec.c.sec_dates,
                 func.coalesce(DocumentCompanyRevisionRow.revision, 0).label("company_revision"),
                 DocumentVersionRow.language,
                 author_name,
@@ -130,6 +134,7 @@ class PostgresDocumentCatalogReader:
             .outerjoin_from(DocumentRow, DocumentCompanyRevisionRow)
             .outerjoin_from(DocumentVersionRow, DocumentSourceAttributionRow)
             .outerjoin(latest, true())
+            .outerjoin(sec, true())
             .where(
                 DocumentRow.workspace_id == context.workspace_id,
                 DocumentVersionRow.workspace_id == context.workspace_id,

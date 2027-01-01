@@ -69,6 +69,11 @@ document renames this one document; renaming several at once is not offered. **U
 below the list shows companies without documents and deletes them one by one after a confirmation. On wide screens, a
 citation opens in a large panel over the workspace. Smaller screens open the full source view.
 
+For SEC imports, **Document details** shows the filing day as recorded and
+the acceptance time in US Eastern time (ET), alongside the UTC capture date.
+Omit unknown dates on these filings. Show publication and public availability
+only when independently recorded. Manual uploads keep their existing date fields.
+
 **Update status** filters the document list independently of **Processing status**.
 Open **Edit document info → Processing versions** to compare active and target settings.
 A pending replacement can coexist with an older active output. After a processing status
@@ -528,12 +533,17 @@ flowchart LR
 `research-workspace.tsx` always mounts `ArchiveResearch`, including after a page reload with no new
 upload, and keeps `DocumentWorkflow` mounted behind the import toggle. Capture and each observed
 processing-state transition notify the workspace to refresh the catalog.
-The sidebar formats company names in title case without trailing legal suffixes.
+The sidebar uses title case for company names and preserves the recorded
+spelling of a trailing Limited or Ltd. Other legal suffixes remain hidden.
 A ticker-only name can share a group with one uniquely named issuer in the loaded
 catalog. Distinct named companies retain separate groups even if their tickers
 match. Group selection uses the underlying IDs and counts each document once.
-Rows show the group ticker on the right when available. They use the optional
-SEC sidebar title (form, exhibit if distinct, filing date) or the saved title.
+Groups and rows always show the ticker on the right when available, even
+when the company name is identical to the ticker. Group tickers start at
+the same position beside right-aligned counts. The shared space fits five
+letters and one digit and expands for longer combinations. Only the company
+name is shortened when space is tight. Document rows use the optional SEC sidebar title
+(form, exhibit if distinct, filing date) or the saved title.
 The full title remains available on hover.
 
 The catalog loads 20 entries per request. While browsing, it follows the server's
@@ -711,6 +721,24 @@ notices without changing the index. A cited paragraph stays visible.
 **Find in document** loads the remaining text and searches visible sections locally. Use Enter
 or Shift+Enter to cycle through literal, case-insensitive matches. A phrase
 can span parts of a split paragraph but cannot cross separate paragraphs,
-table cells or withheld ranges. Cell labels describe physical positions.
+table cells or withheld ranges. Hover over a cell to see its physical coordinates.
 Gap notices count withheld blocks. The image count covers the document as
 a whole. The reader never renders the source HTML or downloads its images.
+
+The reader treats each passage and list item separately. In items of at least
+700 characters, indentation ends before a press release dateline or, if none
+is found, after the first complete sentence. Shorter items stay intact.
+Long prose breaks at sentence boundaries, keeping separator spaces on the
+preceding line. A title immediately after a visible Exhibit 99.x label can
+include company suffixes, amounts and percentages and span up to 240 characters.
+These are visual hints. A highlight crossing a visual break retains every
+character of the original selection.
+
+Tables can scroll horizontally. After pages are joined, two or more numeric
+rows with a unique most common value count define a display grid. Year headings
+do not vote. Cell 1 is reserved for the row label. Standalone signs can share a
+display cell with a value, but search and citations keep the source cells
+separate. Only complete rows with exactly the expected count are aligned.
+Other rows span the table, and ambiguous tables stay in reading order as text.
+This count-based layout implies no financial relationship between headings,
+periods and values. It cannot reconstruct missing row or column spans.

@@ -6,7 +6,7 @@ import {
   useEffect,
   useMemo,
   useDeferredValue,
-  Fragment,
+  useLayoutEffect,
 } from "react";
 import {
   apiClient,
@@ -15,7 +15,14 @@ import {
   type ReadingSource,
 } from "@/lib/api/client";
 import type { VerifiedSecSource } from "./sec-source";
-import { readingUnits, findText, isStandardSection } from "./reading-text";
+import {
+  readingUnits,
+  findText,
+  isStandardSection,
+  readingLayout,
+} from "./reading-text";
+import { DocumentIcon } from "./document-controls";
+import { Gap, ReadingContent } from "./reading-content";
 
 type Props = { title: string; version: string } & (
   { run: string } | { view: VerifiedSecSource }
@@ -45,9 +52,14 @@ export function SecReader(props: Props) {
     <>
       <button
         type="button"
-        className={control + " text-accent"}
+        className={
+          view
+            ? control + " text-accent"
+            : "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent-solid px-4 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        }
         onClick={() => setOpen(true)}
       >
+        {!view && <DocumentIcon name="book" />}
         Open reading view
       </button>
       {open && (
@@ -63,12 +75,18 @@ export function SecReader(props: Props) {
   );
 }
 
-function Gap({ size }: { size: number }) {
-  return (
-    <p className="my-4 rounded-lg border-l-2 border-warning bg-warning-tint px-3 py-2 text-xs text-warning">
-      {size} text {size === 1 ? "block" : "blocks"} omitted here
-    </p>
-  );
+// Loading another page can turn loose cells into a grid. Hold the first
+// visible source unit in place even when its DOM container changes.
+function visibleAnchor(body: HTMLDivElement) {
+  const { top, bottom } = body.getBoundingClientRect();
+  for (const element of body.querySelectorAll<HTMLElement>(
+    "[data-reader-unit]",
+  )) {
+    const rect = element.getBoundingClientRect();
+    if (rect.top >= bottom) break;
+    if (rect.bottom > top)
+      return { ordinal: element.dataset.readerUnit, top: rect.top };
+  }
 }
 
 function Reader({
@@ -85,6 +103,7 @@ function Reader({
   const modal = useRef<HTMLDialogElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const end = useRef<HTMLDivElement>(null);
+  const anchor = useRef<ReturnType<typeof visibleAnchor>>(undefined);
   const [pages, setPages] = useState<ReadingPage[]>([]);
   const [failed, setFailed] = useState(false);
   const [more, setMore] = useState(false);
@@ -97,6 +116,13 @@ function Reader({
     last = pages.at(-1);
   const earlier = first?.page > 0;
   const later = !!last && last.page + 1 < last.pages;
+  const tail =
+    last && !later
+      ? last.published_blocks +
+        last.withheld_blocks -
+        last.blocks[last.blocks.length - 1].ordinal -
+        1
+      : 0;
   const complete = !!first && !earlier && !later;
   const showAll = !!term || start;
   const next = !first
@@ -107,6 +133,7 @@ function Reader({
         ? last!.page + 1
         : null;
 
+  const preservePosition = !!last && next === last.page + 1 && !term;
   useEffect(() => {
     const dialog = modal.current!;
     dialog.showModal();
@@ -120,6 +147,8 @@ function Reader({
       .then((page) => {
         if (controller.signal.aborted) return;
         const combined = joinPages(pages, page);
+        if (body.current && preservePosition)
+          anchor.current = visibleAnchor(body.current);
         setPages(combined);
         setMore(false);
       })
@@ -127,7 +156,19 @@ function Reader({
         if (!controller.signal.aborted) setFailed(true);
       });
     return () => controller.abort();
-  }, [source, next, pages, failed]);
+  }, [source, next, pages, failed, preservePosition]);
+
+  useLayoutEffect(() => {
+    const saved = anchor.current;
+    anchor.current = undefined;
+    const container = body.current;
+    if (!saved || !container) return;
+    const element = container.querySelector(
+      `[data-reader-unit="${saved.ordinal}"]`,
+    );
+    if (element)
+      container.scrollTop += element.getBoundingClientRect().top - saved.top;
+  }, [pages]);
   useEffect(() => {
     if (!later || !end.current || failed) return;
     const observer = new IntersectionObserver(
@@ -143,6 +184,10 @@ function Reader({
   const allUnits = useMemo(
     () => readingUnits(pages, view?.block.ordinal),
     [pages, view],
+  );
+  const layout = useMemo(
+    () => readingLayout(allUnits, includeStandard, earlier, later || tail > 0),
+    [allUnits, includeStandard, earlier, later, tail],
   );
   const hasStandard = allUnits.some(isStandardSection);
   const units = useMemo(
@@ -165,19 +210,14 @@ function Reader({
       return;
     }
     if (selected || (!term && view && !start))
-      body.current?.querySelector("mark")?.scrollIntoView({ block: "center" });
+      body.current
+        ?.querySelector("mark")
+        ?.scrollIntoView({ block: "center", inline: "nearest" });
   }, [ready, failed, term, view, start, earlier, selected, jump]);
   const go = (delta: number) => {
     if (matches.count)
       setIndex((i) => (i + delta + matches.count) % matches.count);
   };
-  const tail =
-    last && !later
-      ? last.published_blocks +
-        last.withheld_blocks -
-        last.blocks[last.blocks.length - 1].ordinal -
-        1
-      : 0;
   return (
     <dialog
       ref={modal}
@@ -323,14 +363,14 @@ function Reader({
           ref={body}
           tabIndex={0}
           aria-label="Filing text"
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-canvas"
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-canvas [overflow-anchor:none]"
         >
           {failed ? (
             <p role="alert" className="p-6 text-danger">
               This reading view is unavailable. Close it and reopen the source.
             </p>
           ) : (
-            <article className="mx-auto max-w-4xl px-6 py-7 text-lg leading-8 wrap-anywhere">
+            <article className="mx-auto max-w-5xl px-4 py-6 text-[15px] leading-7 text-muted wrap-anywhere sm:px-8">
               {earlier && (
                 <p className="mb-5 text-xs text-muted">
                   {showAll
@@ -338,61 +378,18 @@ function Reader({
                     : "Use Beginning to read the earlier passages."}
                 </p>
               )}
-              {allUnits.map((unit) => {
-                const { block, text, gap, citationOffset } = unit;
-                if (!includeStandard && isStandardSection(unit))
-                  return gap ? <Gap key={block.ordinal} size={gap} /> : null;
-                const from =
-                  citationOffset !== undefined && view
-                    ? citationOffset + view.anchor.before.length
-                    : undefined;
-                const match = term
-                  ? selected?.ordinal === block.ordinal
-                    ? selected
-                    : undefined
-                  : from !== undefined && view
-                    ? { start: from, end: from + view.anchor.exact.length }
-                    : undefined;
-                const content = match ? (
-                  <>
-                    {text.slice(0, match.start)}
-                    <mark className="rounded-sm bg-amber-300 text-slate-950">
-                      {text.slice(match.start, match.end)}
-                    </mark>
-                    {text.slice(match.end)}
-                  </>
-                ) : (
-                  text
-                );
-                return (
-                  <Fragment key={block.ordinal}>
-                    {gap > 0 && <Gap size={gap} />}
-                    {block.cell ? (
-                      <div className="grid grid-cols-[9rem_1fr] gap-3 border-b border-line py-1.5 text-sm tabular-nums">
-                        <span className="text-xs text-subtle">
-                          Table {block.cell[0]} · Row {block.cell[1]} · Cell{" "}
-                          {block.cell[2]}
-                        </span>
-                        <span>{content}</span>
-                      </div>
-                    ) : block.kind === "HEADING" ? (
-                      <h3 className="mt-6 mb-3 text-xl font-semibold">
-                        {content}
-                      </h3>
-                    ) : (
-                      <p
-                        className={
-                          block.kind === "LIST_ITEM"
-                            ? "my-2 ml-6 list-item list-disc"
-                            : "my-4"
-                        }
-                      >
-                        {content}
-                      </p>
-                    )}
-                  </Fragment>
-                );
-              })}
+              <ReadingContent
+                items={layout}
+                selection={({ block, citationOffset }) => {
+                  if (term)
+                    return selected?.ordinal === block.ordinal
+                      ? selected
+                      : undefined;
+                  if (citationOffset === undefined || !view) return;
+                  const start = citationOffset + view.anchor.before.length;
+                  return { start, end: start + view.anchor.exact.length };
+                }}
+              />
               {tail > 0 && <Gap size={tail} />}
               <div ref={end} className="py-4 text-center text-xs text-muted">
                 {later || !first ? "Loading text…" : "End of document"}

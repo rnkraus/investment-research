@@ -40,16 +40,24 @@ function companyLabels(catalog: readonly DocumentCatalogEntry[]) {
       : short === short.toUpperCase();
     const issuer = (alias && named.get(short.toUpperCase())) || company;
     const ticker = issuer.ticker?.toUpperCase() || null;
-    const name = companyName(issuer.name);
-    const formatted = name
-      .toLowerCase()
-      .replace(/(^|[\s-])\p{L}/gu, (part) => part.toUpperCase());
-    const label = ticker
-      ? name.toUpperCase() === ticker
+    // Keep alias matching independent of how the legal suffix is displayed.
+    const base = companyName(issuer.name);
+    const suffix =
+      issuer.name.trim().match(/,?\s+(?:limited|ltd)\.?$/iu)?.[0] ?? "";
+    const formatted =
+      base.toUpperCase() === ticker
         ? ticker
-        : formatted + " (" + ticker + ")"
-      : formatted;
-    return { key: "company:" + issuer.company_id, label, ticker };
+        : base
+            .toLowerCase()
+            .replace(/(^|[\s-])\p{L}/gu, (part) => part.toUpperCase());
+    const name = formatted + suffix;
+    const key = "company:" + issuer.company_id;
+    return {
+      key,
+      name,
+      label: ticker && name !== ticker ? name + " (" + ticker + ")" : name,
+      ticker,
+    };
   };
 }
 
@@ -66,6 +74,7 @@ export function groupCatalogDocuments(
     string,
     {
       key: string;
+      name: string;
       label: string;
       ticker: string | null;
       companyIds: Set<string>;
@@ -80,11 +89,13 @@ export function groupCatalogDocuments(
     document: DocumentCatalogEntry,
     ticker: string | null = null,
     company?: CompanySummary,
+    name = label,
   ) {
     const group = groups.get(key);
     if (group === undefined) {
       groups.set(key, {
         key,
+        name,
         label,
         ticker,
         companyIds: new Set(company ? [company.company_id] : []),
@@ -103,6 +114,7 @@ export function groupCatalogDocuments(
         group.label.startsWith("@") &&
         document.author_name
       ) {
+        group.name = name;
         group.label = label;
       }
     }
@@ -116,8 +128,8 @@ export function groupCatalogDocuments(
         activeIds.has(company.company_id),
       );
       for (const company of matching.length ? matching : companies) {
-        const { key, label, ticker } = describe(company);
-        append(key, label, document, ticker, company);
+        const { key, name, label, ticker } = describe(company);
+        append(key, label, document, ticker, company, name);
       }
     } else {
       const label = formatSourceAttribution(document);

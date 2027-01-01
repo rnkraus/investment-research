@@ -1471,6 +1471,7 @@ export interface components {
             readonly processing_versions?: components["schemas"]["VersionComparison"] | null;
             /** Published At */
             readonly published_at?: string | null;
+            readonly sec_dates?: components["schemas"]["SecFilingDates"] | null;
             /** Sec Sidebar Title */
             readonly sec_sidebar_title?: string | null;
             /** Title */
@@ -3083,6 +3084,16 @@ export interface components {
          * @enum {string}
          */
         readonly ScopeField: "DOCUMENTS" | "FOCUS" | "COMPANY" | "SOURCE_ATTRIBUTION" | "PUBLICATION" | "TEMPORAL";
+        /**
+         * SecFilingDates
+         * @description Verified SEC metadata, independent of publication and public availability.
+         */
+        readonly SecFilingDates: {
+            /** Acceptance Datetime */
+            readonly acceptance_datetime: string | null;
+            /** Filing Date */
+            readonly filing_date: string | null;
+        };
         /** SourceAttributionChoice */
         readonly SourceAttributionChoice: {
             /**

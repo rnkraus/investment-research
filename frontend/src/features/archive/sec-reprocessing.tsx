@@ -7,6 +7,7 @@ import {
   type ProcessingRunResult,
   type SecSchema,
 } from "@/lib/api/client";
+import { DocumentIcon } from "./document-controls";
 import { monitorStatus } from "./processing-state";
 import { formatCost } from "./research-request";
 
@@ -128,7 +129,10 @@ export function SecReprocessing({
   }
 
   return (
-    <section aria-label="SEC reprocessing" className="space-y-2 text-xs">
+    <section
+      aria-label="SEC reprocessing"
+      className={view || message ? "w-full space-y-2 text-xs" : "text-xs"}
+    >
       {message && (
         <p role="status" className="text-muted">
           {message}
@@ -137,10 +141,11 @@ export function SecReprocessing({
       {error || !view ? (
         <button
           type="button"
-          className={button}
+          className="inline-flex min-h-10 w-full items-center justify-center gap-2 rounded-lg border border-line-strong px-4 text-sm font-semibold text-muted hover:bg-surface-raised hover:text-ink focus-visible:outline-2 focus-visible:outline-accent disabled:opacity-50 @md:w-auto"
           disabled={watch}
           onClick={preview}
         >
+          <DocumentIcon name="refresh" />
           {error
             ? "Check status"
             : watch

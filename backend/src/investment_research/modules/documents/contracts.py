@@ -1,6 +1,6 @@
 """Typed application contracts for capturing and listing archive documents."""
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -165,6 +165,13 @@ class DocumentProcessingSnapshot(ImmutableContract):
     error_summary: SafeErrorSummary | None = None
 
 
+class SecFilingDates(ImmutableContract):
+    """Verified SEC metadata, independent of publication and public availability."""
+
+    filing_date: date | None
+    acceptance_datetime: AwareDatetime | None
+
+
 class DocumentListEntry(CaptureMetadata):
     """Current original metadata safe for a workspace-owned archive listing."""
 
@@ -180,6 +187,7 @@ class DocumentListEntry(CaptureMetadata):
         default=None, exclude_if=lambda value: value is None
     )
     company_revision: int = Field(default=0, ge=0)
+    sec_dates: SecFilingDates | None = Field(default=None, exclude_if=lambda value: value is None)
     sec_sidebar_title: str | None = Field(
         default=None, min_length=1, max_length=100, exclude_if=lambda value: value is None
     )

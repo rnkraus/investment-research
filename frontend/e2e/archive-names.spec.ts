@@ -150,3 +150,90 @@ test("a company group and a single document are edited from their own menus", as
   ).toBeVisible();
   expect(names).toEqual([{ title: "Corvane Q2 call" }, { title: null }]);
 });
+
+test("a long company name is shortened while its ticker and count stay visible", async ({
+  page,
+}) => {
+  const companies = [
+    ["Corvane Interplanetary Infrastructure and Logistics Holdings", "CRVN"],
+    ["Quill", "QLL"],
+    ["RIVX", "RIVX"],
+    ["STLX Limited", "STLX"],
+    ["West Wide World Limited", "WWWWW"],
+  ].map(([name, ticker], i) => ({
+    company_id: id(i + 1),
+    name,
+    ticker,
+    created_at: time,
+  }));
+  // Even the widest symbol and a two-digit count must fit together.
+  const issuers = companies.flatMap((company) =>
+    company.ticker === "WWWWW"
+      ? Array.from({ length: 12 }, () => company)
+      : [company],
+  );
+  const items = issuers.map((company, i) => ({
+    document_id: id(i + 10),
+    document_version_id: id(i + 110),
+    title: `Report ${i}`,
+    language: "en",
+    document_type: "earnings_brief",
+    media_type: "text/plain",
+    byte_size: 42,
+    created_at: time,
+    captured_at: time,
+    processing: null,
+    original_url: `/api/v1/documents/${id(i + 10)}/versions/${id(i + 110)}/original`,
+    companies: [company],
+  }));
+  await page.route("**/api/**", (route) => route.abort());
+  await page.route("**/api/v1/documents?*", (route) =>
+    route.fulfill({ json: { items, next_cursor: null } }),
+  );
+  await page.goto("/");
+  const rows = page
+    .getByTestId("documents-scroll")
+    .locator("fieldset details")
+    .filter({ has: page.locator("ul") })
+    .locator(":scope > summary");
+  await expect(rows).toHaveCount(companies.length);
+  const tickerStarts = [];
+  const countEnds = [];
+  // Measure the glyph positions, not just the reserved column widths.
+  const textBounds = (el: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const { left, right } = range.getBoundingClientRect();
+    return { left, right };
+  };
+  for (const [i, { ticker }] of companies.entries()) {
+    const row = rows.nth(i);
+    const symbol = row.getByText(ticker, { exact: true }).last();
+    await expect(symbol).toBeInViewport({ ratio: 1 });
+    const count = row.getByText(ticker === "WWWWW" ? "12" : "1", {
+      exact: true,
+    });
+    await expect(count).toBeVisible();
+    const box = (await symbol.boundingBox())!;
+    const outer = (await row.boundingBox())!;
+    expect(box.x + box.width).toBeLessThan(outer.x + outer.width);
+    const letters = await symbol.evaluate(textBounds);
+    const digits = await count.evaluate(textBounds);
+    expect(letters.right).toBeLessThanOrEqual(box.x + box.width + 0.5);
+    expect(digits.left - letters.right).toBeGreaterThanOrEqual(3);
+    if (ticker === "WWWWW")
+      expect(digits.left - letters.right).toBeLessThan(12);
+    tickerStarts.push(letters.left);
+    countEnds.push(digits.right);
+  }
+  for (const x of tickerStarts) expect(x).toBeCloseTo(tickerStarts[0], 0);
+  for (const x of countEnds) expect(x).toBeCloseTo(countEnds[0], 0);
+  await expect(rows.nth(2).getByText("RIVX", { exact: true })).toHaveCount(2);
+  await expect(
+    rows.nth(3).getByText("STLX Limited", { exact: true }),
+  ).toBeVisible();
+  const name = rows.first().getByTitle(companies[0].name + " (CRVN)");
+  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(
+    true,
+  );
+});

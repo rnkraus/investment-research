@@ -18,7 +18,13 @@ import type {
 
 import { archiveCopy } from "./copy";
 import { DocumentCategoryEditor } from "./document-category";
+import {
+  DocumentIcon,
+  DocumentRowLabel,
+  documentRow,
+} from "./document-controls";
 import { DocumentCompanyEditor } from "./document-company-editor";
+import { documentDates } from "./document-dates";
 import { DocumentSourceAttributionEditor } from "./document-source-attribution-editor";
 import { formatSourceAttribution } from "./source-attribution";
 
@@ -34,12 +40,6 @@ interface DocumentInfoProps {
   readonly onCompanyUpdated: (company: CompanySummary) => void;
 }
 
-function displayDate(value: string | null | undefined): string {
-  return value == null
-    ? archiveCopy.catalog.unknownDate
-    : new Date(value).toISOString().slice(0, 10);
-}
-
 export function DocumentInfo({
   document,
   onCategorySaved,
@@ -51,10 +51,7 @@ export function DocumentInfo({
   const [editingCompanies, setEditingCompanies] = useState(false);
   const companyPanelId = useId();
   const copy = archiveCopy.catalog;
-  const categoryLabels = archiveCopy.documentCategory.labels;
-  const categoryLabel = Object.hasOwn(categoryLabels, document.document_type)
-    ? categoryLabels[document.document_type as DocumentCategory]
-    : document.document_type;
+  const html = document.media_type === "text/html";
   const attribution = formatSourceAttribution(document);
   const processing = document.processing;
   const changed = useEffectEvent(onProcessingChanged);
@@ -86,42 +83,59 @@ export function DocumentInfo({
   }, [run, version, state]);
 
   return (
-    <div className="space-y-5 text-sm" data-testid="document-info">
-      {document.media_type === "text/html" && (
-        <p className="rounded-lg bg-surface-raised p-3 text-muted">
-          {document.html_chat_enabled ? copy.htmlChatNotice : copy.htmlNotice}
-        </p>
+    <div className="@container space-y-5 text-sm" data-testid="document-info">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-subtle">
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${state === "SEARCHABLE" ? "bg-success-tint text-success" : state === "FAILED" ? "bg-danger-tint text-danger" : "bg-surface-raised text-muted"}`}
+        >
+          <span
+            aria-hidden="true"
+            className="size-1.5 rounded-full bg-current"
+          />
+          {processing === null
+            ? copy.notProcessed
+            : copy.statuses[processing.state]}
+        </span>
+        <span>
+          {document.media_type === "application/pdf"
+            ? "PDF"
+            : html
+              ? copy.html
+              : "Text"}{" "}
+          · {document.language} · {document.byte_size.toLocaleString("en-US")}{" "}
+          bytes
+        </span>
+      </div>
+      {html && (
+        <div className="space-y-3 pb-1">
+          {processing?.state === "SEARCHABLE" && (
+            <div className="flex flex-col gap-2.5 @md:flex-row @md:flex-wrap">
+              <SecReader
+                key={"reading-" + version}
+                version={version}
+                run={processing.processing_run_id}
+                title={document.title}
+              />
+              {document.html_chat_enabled && (
+                <SecReprocessing
+                  key={"reprocessing-" + version}
+                  version={version}
+                  run={processing.processing_run_id}
+                  onChange={onProcessingChanged}
+                />
+              )}
+            </div>
+          )}
+          <p className="flex items-start gap-2 text-[0.8125rem] leading-5 text-subtle">
+            <DocumentIcon name="info" />
+            {document.html_chat_enabled
+              ? state === "SEARCHABLE"
+                ? copy.htmlChatNotice
+                : copy.htmlPendingNotice
+              : copy.htmlNotice}
+          </p>
+        </div>
       )}
-      <p
-        className={
-          processing?.state === "SEARCHABLE"
-            ? "font-semibold text-success"
-            : "font-semibold text-muted"
-        }
-      >
-        {processing === null
-          ? copy.notProcessed
-          : copy.statuses[processing.state]}
-      </p>
-      {document.media_type === "text/html" &&
-        processing?.state === "SEARCHABLE" && (
-          <SecReader
-            key={version}
-            version={version}
-            run={processing.processing_run_id}
-            title={document.title}
-          />
-        )}
-      {document.media_type === "text/html" &&
-        document.html_chat_enabled &&
-        processing?.state === "SEARCHABLE" && (
-          <SecReprocessing
-            key={version}
-            version={version}
-            run={processing.processing_run_id}
-            onChange={onProcessingChanged}
-          />
-        )}
       {processing?.state === "FAILED" && (
         <ProcessingRetry
           key={processing.processing_run_id}
@@ -134,75 +148,82 @@ export function DocumentInfo({
       {unavailable && shouldPollProcessing(state) && (
         <p role="status">Status unavailable. Refresh the document list.</p>
       )}
-      <details open className="rounded-xl border border-line p-4 text-muted">
-        <summary className="cursor-pointer font-semibold text-accent focus-visible:outline-2 focus-visible:outline-accent">
-          {copy.metadataDetails}
-        </summary>
-        {attribution && <p className="mt-2 wrap-anywhere">{attribution}</p>}
-        <p className="mt-2">
-          {categoryLabel} · {copy.published}:{" "}
-          {displayDate(document.published_at)}
-        </p>
-        <p className="mt-2">
-          {document.media_type === "application/pdf"
-            ? "PDF"
-            : document.media_type === "text/html"
-              ? copy.html
-              : "Text"}{" "}
-          · {document.language} · {document.byte_size.toLocaleString("en-US")}{" "}
-          bytes
-        </p>
-        <dl className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-          {(
-            [
-              [copy.captured, document.captured_at],
-              [copy.available, document.available_at],
-            ] as const
-          ).map(([name, value]) => (
-            <div key={name} className="flex gap-1">
-              <dt>{name}:</dt>
-              <dd>{displayDate(value)}</dd>
-            </div>
-          ))}
-        </dl>
-        <DocumentCategoryEditor
+      <div className="divide-y divide-line overflow-clip rounded-xl border border-line bg-surface">
+        <details open className="group/row">
+          <summary className={documentRow}>
+            <DocumentRowLabel icon="details">
+              {copy.metadataDetails}
+            </DocumentRowLabel>
+          </summary>
+          <div className="space-y-5 px-4 pt-1 pb-5 sm:px-5">
+            {attribution && (
+              <p className="wrap-anywhere text-muted">{attribution}</p>
+            )}
+            <dl className="grid gap-3 @lg:grid-cols-3">
+              {documentDates(document).map(({ label, value }) => (
+                <div
+                  key={label}
+                  className="flex items-center justify-between gap-1 @lg:flex-col @lg:items-start"
+                >
+                  <dt className="text-xs font-medium text-subtle">{label}</dt>
+                  <dd
+                    className={
+                      value == null
+                        ? "text-subtle"
+                        : "text-right tabular-nums text-ink @lg:text-left"
+                    }
+                  >
+                    {value ?? copy.unknownDate}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <DocumentCategoryEditor
+              document={document}
+              onSaved={({ document_type }) => onCategorySaved(document_type)}
+            />
+          </div>
+        </details>
+        <ProcessingVersions
+          key={document.document_type}
+          comparison={document.processing_versions}
+          pdfVersion={
+            document.media_type === "application/pdf"
+              ? document.document_version_id
+              : undefined
+          }
+        />
+        <DocumentSourceAttributionEditor
           document={document}
-          onSaved={({ document_type }) => onCategorySaved(document_type)}
+          key={document.document_version_id}
+          onSaved={onAttributionSaved}
         />
-      </details>
-      <ProcessingVersions
-        key={document.document_type}
-        comparison={document.processing_versions}
-        pdfVersion={
-          document.media_type === "application/pdf"
-            ? document.document_version_id
-            : undefined
-        }
-      />
-      <DocumentSourceAttributionEditor
-        document={document}
-        key={document.document_version_id}
-        onSaved={onAttributionSaved}
-      />
-      <button
-        aria-controls={editingCompanies ? companyPanelId : undefined}
-        aria-expanded={editingCompanies}
-        aria-label={`${editingCompanies ? "Close" : "Edit"} companies for ${document.title}`}
-        className="font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent"
-        onClick={() => setEditingCompanies(!editingCompanies)}
-        type="button"
-      >
-        {editingCompanies ? "Close companies" : "Edit companies"}
-      </button>
-      {editingCompanies && (
-        <DocumentCompanyEditor
-          documentId={document.document_id}
-          documentTitle={document.title}
-          onAssignmentsSaved={onAssignmentsSaved}
-          onCompanyUpdated={onCompanyUpdated}
-          panelId={companyPanelId}
-        />
-      )}
+        <div>
+          <button
+            aria-controls={editingCompanies ? companyPanelId : undefined}
+            aria-expanded={editingCompanies}
+            aria-label={`${editingCompanies ? "Close" : "Edit"} companies for ${document.title}`}
+            className={`group/row ${documentRow}`}
+            onClick={() => setEditingCompanies(!editingCompanies)}
+            type="button"
+          >
+            <DocumentRowLabel icon="companies">
+              {editingCompanies ? "Close companies" : "Edit companies"}
+            </DocumentRowLabel>
+          </button>
+          {editingCompanies && (
+            <div className="px-4 pb-4 sm:px-5">
+              <DocumentCompanyEditor
+                documentId={document.document_id}
+                documentTitle={document.title}
+                onAssignmentsSaved={onAssignmentsSaved}
+                onCompanyUpdated={onCompanyUpdated}
+                panelId={companyPanelId}
+              />
+            </div>
+          )}
+        </div>
+      </div>
     </div>
   );
 }
