@@ -34,7 +34,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"Title assignment stopped ({type(error).__name__}).", file=sys.stderr)
         return 1
     for change in changes:
-        print(f"{change.shown}\n  -> {change.title or 'title by form and month'}")
+        print(change.shown)
+        print(f"  in the list:      {change.title or 'form and date'}")
+        print(f"  on the document:  {change.named}")
     print(f"{len(changes)} documents {'changed' if arguments.apply else 'would change'}.")
     return 0
 

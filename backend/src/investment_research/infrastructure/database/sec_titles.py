@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select, union_all, update
+from sqlalchemy import String, literal, select, union_all, update
 from sqlalchemy.orm import Session
 
 from investment_research.modules.companies.persistence import CompanyAliasRow, CompanyRow
@@ -97,6 +97,8 @@ class SecTitleChange:
     version_id: UUID
     shown: str
     title: str | None
+    # What people will read at the open document. The list of the company shows the title alone.
+    named: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +157,12 @@ class PostgresSecTitleStore:
         for row, document_id, version_id, shown in rows:
             title = _derive(session, row, *_texts(session, row, version_id))
             if title != row.title:
-                changes.append(SecTitleChange(document_id, version_id, shown, title))
+                named = session.execute(
+                    select(display_title(literal(title, String()))).where(
+                        version.workspace_id == scope, version.id == version_id
+                    )
+                ).scalar_one()
+                changes.append(SecTitleChange(document_id, version_id, shown, title, named))
         return tuple(changes)
 
 
@@ -165,10 +172,8 @@ def _texts(
     """Read only the text that the rules for this type use. Annual reports need none."""
 
     exhibit = source.document_type.startswith("EX-")
-    current_report = source.document_type == "8-K"
+    report = source.document_type in {"8-K", "10-Q"}
     return (
-        active_texts(session, source.workspace_id, version_id) if exhibit or current_report else (),
-        active_texts(session, source.workspace_id, version_id, tables=True)
-        if current_report
-        else (),
+        active_texts(session, source.workspace_id, version_id) if exhibit or report else (),
+        active_texts(session, source.workspace_id, version_id, tables=True) if report else (),
     )

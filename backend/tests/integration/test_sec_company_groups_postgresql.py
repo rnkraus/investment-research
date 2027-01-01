@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import Engine, select, update
+from sqlalchemy import Engine, String, literal, select, update
 
 from investment_research.infrastructure.database.document_catalog import (
     PostgresDocumentCatalogReader,
@@ -131,7 +131,8 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
     (document,) = catalog.list_current_documents(
         ctx, DocumentListQuery(company_id=company.id)
     ).items
-    assert document.title == "Example Current Report 2026-12"
+    assert document.title == "EX · 2026-12-07 · Current Report · 8-K"
+    assert document.sec_title is None
     assert document.sec_sidebar_title == "8-K · 2026-12-07"
     assert document.sec_dates is not None
     assert document.sec_dates.filing_date == date(2026, 12, 7)
@@ -149,7 +150,8 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
             s, ctx, RetrievalFilters(), "Current Report"
         )
         assert hit.title == document.title
-    # A short title changes what people read. Models keep the title by form and month.
+    # People see the ticker and the filing date. Models keep the title by form and month.
+    former = "Example Current Report 2026-12"
     with sessions.begin() as s:
         s.execute(
             update(SecDocumentSourceRow)
@@ -157,37 +159,42 @@ def test_reviewed_company_names_the_existing_report(integration_database_engine:
             .values(title="Q3 2026 Results", title_rules=SEC_TITLE_RULES)
         )
     (named,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
-    assert (named.title, named.sec_title) == ("Example · Q3 2026 Results", "Q3 2026 Results")
+    assert named.title == "EX · 2026-12-07 · Q3 2026 Results · 8-K"
+    assert named.sec_title == "Q3 2026 Results"
     assert named.sec_sidebar_title == document.sec_sidebar_title
     with sessions() as s:
         assert s.execute(
             select(original_title(), graded_title(), display_title()).where(
                 DocumentVersionRow.id == archive.version.id
             )
-        ).one() == (document.title, document.title, named.title)
+        ).one() == (former, former, named.title)
+        # The preview of the command names a filing before its title is stored.
+        merger = literal("Merger", String())
+        assert (
+            s.execute(
+                select(display_title(merger)).where(DocumentVersionRow.id == archive.version.id)
+            ).scalar_one()
+            == "EX · 2026-12-07 · Merger · 8-K"
+        )
         for term in ("q3 2026 results", "Current Report 2026-12"):
             (hit,) = PostgresArchiveSearchReader(sessions)._find_documents(
                 s, ctx, RetrievalFilters(), term
             )
             assert hit.title == named.title
-    # Without a period in the title, the filing date tells two documents of a company apart.
-    for short, shown in (
-        ("Material Agreement", "Example · Material Agreement · 2026-12-07"),
-        ("Prices Notes Due 2032", "Example · Prices Notes Due 2032 · 2026-12-07"),
-        (
-            "Investor Presentation · November 2026",
-            "Example · Investor Presentation · November 2026",
-        ),
-        ("x" * 250, "Example · " + "x" * 250 + " · 2026-12-07"),
-    ):
-        with sessions.begin() as s:
-            s.execute(
-                update(SecDocumentSourceRow)
-                .where(SecDocumentSourceRow.workspace_id == ctx.workspace_id)
-                .values(title=short)
-            )
-        (named,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
-        assert (named.title, named.sec_title) == (shown, short)
+    # An exhibit also names its type. A company without a ticker appears with its name.
+    with sessions.begin() as s:
+        s.execute(
+            update(CompanyRow)
+            .where(CompanyRow.workspace_id == ctx.workspace_id, CompanyRow.id == company.id)
+            .values(ticker=None)
+        )
+        s.execute(
+            update(SecDocumentSourceRow)
+            .where(SecDocumentSourceRow.workspace_id == ctx.workspace_id)
+            .values(title="Merger", document_type="EX-99.1")
+        )
+    (named,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
+    assert named.title == "Example · 2026-12-07 · Merger · 8-K · EX-99.1"
     create_document_company_service(sessions).replace(
         ctx,
         archive.document.id,
@@ -268,7 +275,8 @@ def test_new_html_uses_saved_group_and_respects_removal(
     ).capture(ctx, claim, execution_deadline=monotonic() + 60)
     catalog = PostgresDocumentCatalogReader(sessions, include_sec_html=True)
     (doc,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
-    assert doc.title.startswith("Example ") and doc.title.endswith(" · EX-99.2")
+    assert doc.title.startswith(f"EX · {SELECTION.filing_date} · ")
+    assert doc.title.endswith(" · EX-99.2")
     assert doc.companies[0].ticker == "EX"
     assert doc.sec_dates and doc.sec_dates.filing_date == SELECTION.filing_date
     assert doc.sec_dates.acceptance_datetime == claim.work.resolved.filing.acceptance_datetime

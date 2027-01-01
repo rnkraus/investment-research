@@ -14,7 +14,6 @@ from investment_research.modules.sec.persistence import (
     SecDocumentSourceRow,
     SecSourceIssuerRow,
 )
-from investment_research.modules.sec.titles import TITLE_PERIOD
 
 _MAX_SHOWN_CHARACTERS = 300
 _REPORTS = {
@@ -37,26 +36,26 @@ def _owner_name() -> ScalarSelect[str | None]:
     )
 
 
-def display_title() -> ColumnElement[str]:
-    """Show the owner's name, or the company with the short title, or the original title.
+def display_title(short: ColumnElement[str] | None = None) -> ColumnElement[str]:
+    """Show the owner's name, or the label of the filing, or the original title.
 
-    A short title without a period also gets the filing date. Otherwise two agreements of one
-    company would have the same name in the search and below an answer.
+    The label is "CDRG · 2026-11-05 · Material Agreement · 8-K". Sorted by name, the filings of a
+    company stand together in the order of their dates. A filing without a short title shows the
+    name of its form there. `short` replaces the stored title.
     """
-    source = SecDocumentSourceRow
-    named = CompanyRow.name + literal(" · ") + source.title
-    filed = literal(" · ") + func.to_char(
-        SecSourceIssuerRow.filing_date, "YYYY-MM-DD", type_=String()
-    )
-    room = _MAX_SHOWN_CHARACTERS - len(" · YYYY-MM-DD")
-    short = _filing_title(
-        case(
-            (source.title.regexp_match(TITLE_PERIOD, flags="i"), named),
-            else_=func.left(named, room, type_=String()) + filed,
-        )
+    source, issuer = SecDocumentSourceRow, SecSourceIssuerRow
+    label = func.concat_ws(
+        " · ",
+        # The ticker sorts by bytes. Its collation must not reach the title search.
+        func.coalesce(CompanyRow.ticker.collate("default"), CompanyRow.name),
+        func.to_char(issuer.filing_date, "YYYY-MM-DD", type_=String()),
+        func.coalesce(source.title if short is None else short, case(_REPORTS, value=issuer.form)),
+        issuer.form,
+        case((source.document_type != issuer.form, source.document_type)),
+        type_=String(),
     )
     title: ColumnElement[str] = func.coalesce(
-        _owner_name(), short, original_title(), type_=String()
+        _owner_name(), _filing_title(label), original_title(), type_=String()
     )
     return title.label("title")
 

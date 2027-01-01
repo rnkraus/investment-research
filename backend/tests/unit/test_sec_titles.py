@@ -1,6 +1,5 @@
 """Title rules with synthetic filings. Real filings stay outside of the repository."""
 
-import re
 from datetime import date
 from unittest.mock import Mock
 from uuid import uuid4
@@ -19,7 +18,6 @@ from investment_research.infrastructure.database.sec_titles import SecTitleChang
 from investment_research.modules.documents.persistence import DocumentVersionRow
 from investment_research.modules.sec.titles import (
     MAX_TITLE_CHARACTERS,
-    TITLE_PERIOD,
     sec_document_title,
 )
 
@@ -44,6 +42,58 @@ def exhibit(*texts: str, names: tuple[str, ...] = NAMES) -> str | None:
 def test_reports_use_the_period_of_the_filing_data(form: str, expected: str) -> None:
     assert sec_document_title(form, report_date=date(2026, 10, 25)) == expected
     assert sec_document_title(form, texts=["For the period ended June 30, 2026"]) is None
+
+
+def quarterly(ended: date, *texts: str) -> str | None:
+    return sec_document_title("10-Q", report_date=ended, cell_texts=texts)
+
+
+@pytest.mark.parametrize(
+    ("ended", "spans", "expected"),
+    [
+        (date(2026, 9, 30), ("Three Months Ended", "Nine Months Ended"), "Q3 2026"),
+        (date(2026, 6, 30), ("Three Months Ended", "Six Months Ended"), "Q2 2026"),
+        (date(2026, 3, 31), ("Three Months Ended",), "Q1 2026"),
+        # The same month is another quarter when the fiscal year starts in July.
+        (date(2026, 9, 30), ("Three Months Ended",), "Q1 FY2027"),
+        (date(2026, 11, 22), ("12 Weeks Ended",), "Q1 FY2027"),
+        (date(2026, 8, 2), ("Three Fiscal Quarters Ended",), "Q3 FY2026"),
+        # A quarter of 13 weeks can end in the first days of the next month.
+        (date(2026, 10, 2), ("Thirteen Weeks Ended", "Thirty-Nine Weeks Ended"), "Q3 2026"),
+    ],
+)
+def test_a_quarterly_report_names_the_quarter_of_the_company(
+    ended: date, spans: tuple[str, ...], expected: str
+) -> None:
+    assert quarterly(ended, *spans * 9) == f"{expected} Quarterly Report"
+
+
+@pytest.mark.parametrize(
+    ("year", "expected"),
+    [
+        (2027, "Q3 FY2027 Quarterly Report"),
+        (2026, "Q3 FY2026 Quarterly Report"),
+        (None, "Quarterly Report · quarter ended Oct 31, 2026"),
+    ],
+)
+def test_a_year_that_ends_in_january_needs_the_name_the_company_uses(
+    year: int | None, expected: str
+) -> None:
+    named = [f"third quarter of fiscal {y}" for y in (year, year - 1)] if year else []
+    assert quarterly(date(2026, 10, 31), *["Nine Months Ended"] * 9, *named) == expected
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        ("Nine Months Ended",) * 4,
+        ("Three Months Ended",) * 10 + ("Six Months Ended",) * 2,
+        ("Six Months Ended",) * 9 + ("Nine Months Ended",) * 9,
+    ],
+)
+def test_an_unclear_quarter_keeps_the_date_of_its_end(texts: tuple[str, ...]) -> None:
+    expected = "Quarterly Report · quarter ended Sep 30, 2026"
+    assert quarterly(date(2026, 9, 30), *texts) == expected
 
 
 @pytest.mark.parametrize(
@@ -83,18 +133,18 @@ def test_a_quarter_without_a_year_needs_the_calendar() -> None:
     shifted = f"{lead} third quarter ended October 31, 2026."
     assert exhibit(headline, calendar) == "Q3 2026 Results"
     # The fiscal year of another quarter end is not known, so the title names none.
-    assert exhibit(headline, shifted) == "Announces Third Quarter Results"
+    assert exhibit(headline, shifted) == "Third Quarter Results"
 
 
 @pytest.mark.parametrize(
     ("cover", "expected"),
     [
         ("Grove Campus Q3 2026 Investor Update November 6, 2026", "Q3 2026 Investor Presentation"),
-        ("Project Birch October 2026 1", "Investor Presentation · October 2026"),
+        ("Project Birch October 2026 1", "Investor Presentation"),
         ("Project Birch", "Investor Presentation"),
     ],
 )
-def test_slides_use_the_date_on_the_cover(cover: str, expected: str) -> None:
+def test_slides_use_the_quarter_on_the_cover(cover: str, expected: str) -> None:
     notice = "This presentation contains forward-looking statements."
     assert exhibit(cover, "Results for Q1 2025", notice) == expected
 
@@ -123,10 +173,42 @@ def test_press_releases_keep_their_headline_without_the_company(
     assert exhibit(*opening, headline, PARAGRAPH) == expected
 
 
+@pytest.mark.parametrize(
+    ("headline", "expected"),
+    [
+        (
+            "Cedar Grove Announces Pricing of Private Offering of $850.0 Million of 0.00% "
+            "Convertible Senior Notes Due 2032 and Concurrent Exchange of Notes Due 2030",
+            "Pricing of Private Offering of $850.0 Million of Convertible Senior Notes",
+        ),
+        (
+            "Cedar Grove Secures Credit Backstop for Project Financing in Support of $19 Billion "
+            "Lease; Executes Definitive Building Agreement",
+            "Secures Credit Backstop for Project Financing",
+        ),
+        (
+            "Cedar Grove Prices $5.25 Billion of Senior Secured Notes to Finance Its New Campus "
+            "in Dallas",
+            "Prices $5.25 Billion of Senior Secured Notes",
+        ),
+        ("Cedar Grove Announces Board Changes", "Board Changes"),
+        ("Cedar Grove Announces Layoffs", "Announces Layoffs"),
+        ("Cedar Grove Sells Notes Due 2032 to Fund a Site", "Sells Notes Due 2032 to Fund a Site"),
+        (
+            "Cedar Grove Opens the Largest Campus of Its Kind in the Northern Part of Texas With "
+            "Room for $12 Billion of Equipment",
+            "Opens the Largest Campus of Its Kind in the Northern Part of Texas With Room…",
+        ),
+    ],
+)
+def test_a_long_headline_keeps_its_main_statement(headline: str, expected: str) -> None:
+    assert exhibit(headline, PARAGRAPH) == expected
+
+
 def test_a_headline_continues_on_the_next_line() -> None:
     assert (
         exhibit("Cedar Grove Announces Offering of Notes Due", "2032 and Exchange", PARAGRAPH)
-        == "Announces Offering of Notes Due 2032 and Exchange"
+        == "Offering of Notes Due 2032 and Exchange"
     )
     assert exhibit("Cedar Grove Announces Offering of", PARAGRAPH) is None
 
@@ -194,26 +276,6 @@ def test_a_title_fits_next_to_a_company_name() -> None:
     assert title is not None and len(title) <= MAX_TITLE_CHARACTERS
 
 
-@pytest.mark.parametrize(
-    ("title", "named"),
-    [
-        ("Q3 2026 Results", True),
-        ("Preliminary Q1 FY2027 Results", True),
-        ("Reports Third Quarter Fiscal Year 2026 Revenue", True),
-        ("Quarterly Report · quarter ended Sep 30, 2026", True),
-        ("Annual Report · fiscal year ended Jan 25, 2026", True),
-        ("Investor Presentation · November 2026", True),
-        ("Investor Presentation", False),
-        ("Material Agreement", False),
-        ("Announces Notes Due 2032", False),
-        ("Announces Notes Due November 2032", False),
-        ("Opens Third Quarter With a New Site", False),
-    ],
-)
-def test_a_title_without_a_period_needs_the_filing_date(title: str, named: bool) -> None:
-    assert bool(re.search(TITLE_PERIOD, title, re.IGNORECASE)) is named
-
-
 def test_only_people_see_the_short_title() -> None:
     def sql(title: object) -> str:
         statement = select(title).select_from(DocumentVersionRow)  # type: ignore[call-overload]
@@ -241,16 +303,17 @@ def test_command_writes_only_when_asked(
 ) -> None:
     store = Mock()
     store.preview.return_value = store.apply.return_value = (
-        SecTitleChange(uuid4(), uuid4(), "Cedar Current Report 2026-11", "Q3 2026 Results"),
-        SecTitleChange(uuid4(), uuid4(), "Cedar · Old", None),
+        SecTitleChange(uuid4(), uuid4(), "Old name", "Merger", "New name"),
+        SecTitleChange(uuid4(), uuid4(), "Cedar · Old", None, "Cedar · Form"),
     )
     monkeypatch.setattr(assign_sec_titles, "load_database_settings", Mock())
     monkeypatch.setattr(assign_sec_titles, "create_database_engine", Mock())
     monkeypatch.setattr(assign_sec_titles, "PostgresSecTitleStore", lambda _: store)
     assert assign_sec_titles.main(arguments) == 0
     assert capsys.readouterr().out == (
-        "Cedar Current Report 2026-11\n  -> Q3 2026 Results\n"
-        f"Cedar · Old\n  -> title by form and month\n{ending}"
+        "Old name\n  in the list:      Merger\n  on the document:  New name\n"
+        "Cedar · Old\n  in the list:      form and date\n  on the document:  Cedar · Form\n"
+        f"{ending}"
     )
     assert [call[0] for call in store.method_calls] == [called]
 

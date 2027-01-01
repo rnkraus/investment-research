@@ -7,25 +7,16 @@ labels for reading. They never serve as evidence.
 """
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
-from datetime import date
+from datetime import date, timedelta
 
 from investment_research.modules.documents.domain import DocumentCategory
 
 from .categories import is_classified_by_text, sec_document_category
 
-SEC_TITLE_RULES = "sec-titles-v1"
+SEC_TITLE_RULES = "sec-titles-v3"
 MAX_TITLE_CHARACTERS = 250
-
-# Titles that name their period. Every other title needs the filing date next to the company.
-# PostgreSQL and Python both read this pattern, without regard to case.
-TITLE_PERIOD = (
-    r"(^|[^a-z0-9])(q[1-4]|(first|second|third|fourth)[ -]quarter)"
-    r"( of)?( fiscal( year)?)? (fy)?20[0-9][0-9]"
-    r"| ended [a-z]+ [0-9]+, 20[0-9][0-9]$"
-    r"| · (january|february|march|april|may|june|july|august|september|october|november|december)"
-    r" 20[0-9][0-9]$"
-)
 
 _PERIODIC = {
     "10-Q": "Quarterly Report · quarter ended",
@@ -33,6 +24,28 @@ _PERIODIC = {
     "20-F": "Annual Report · fiscal year ended",
 }
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+# A quarterly report compares the quarter with the time since the start of the fiscal year. The
+# length of that time gives the number of the quarter, whatever month the year starts in.
+_SPANS = (
+    re.compile(
+        r"\b(?:(?:three|3)[ -]months?|(?:twelve|12|thirteen|13)[ -]weeks?)\b", re.IGNORECASE
+    ),
+    re.compile(
+        r"\b(?:(?:six|6)[ -]months?|(?:twenty[ -]four|24|twenty[ -]six|26)[ -]weeks?"
+        r"|two fiscal quarters)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"\b(?:(?:nine|9)[ -]months?|(?:thirty[ -]six|36|thirty[ -]nine|39)[ -]weeks?"
+        r"|three fiscal quarters)\b",
+        re.IGNORECASE,
+    ),
+)
+_MIN_SPANS = 5
+_FISCAL_YEAR = re.compile(r"\bfiscal(?: year)? (20\d\d)\b", re.IGNORECASE)
+# A quarter of 52 or 53 weeks can end some days after the month.
+_LATE_DAYS = timedelta(days=6)
 
 # Item numbers of Form 8-K.
 _ITEMS = {
@@ -94,10 +107,6 @@ _QUARTER_END = re.compile(
 _RESULTS = re.compile(r"\b(?:results|earnings)\b", re.IGNORECASE)
 _BUSINESS_UPDATE = re.compile(r"\bbusiness update\b", re.IGNORECASE)
 _PRELIMINARY = re.compile(r"\bpreliminary\b", re.IGNORECASE)
-_MONTH_YEAR = re.compile(
-    r"\b(January|February|March|April|May|June|July|August|September|October|November|December)"
-    r"(?: \d{1,2},)? (20\d\d)\b"
-)
 
 _RELEASE_MARK = re.compile(
     r"(?:for\s+immediate\s+release|(?:\w+\s+)?(?:news|press)\s+(?:release|post))\W*", re.IGNORECASE
@@ -113,6 +122,20 @@ _BULLET = re.compile(r"[^\w\s“\"'\u2018$€£(]")
 _HANGING = re.compile(
     r"\b(?:a|an|and|at|by|due|for|from|in|its|of|on|or|the|to|with)$", re.IGNORECASE
 )
+
+# A long headline keeps its main statement. The document itself shows all of it.
+_HEADLINE_CHARACTERS = 75
+# A headline that is only a little longer stays whole.
+_CUT_CHARACTERS = 90
+_MIN_STATEMENT_CHARACTERS = 25
+_ANNOUNCES = re.compile(r"(?:today )?announce[sd]? (?=\S+ \S)", re.IGNORECASE)
+_ADDITION = re.compile(
+    r";|,? (?:and|with) (?:a )?concurrent\b|,? in (?:support of|connection with)\b|,? as part of\b"
+    r"|,? to (?:finance|fund|support)\b",
+    re.IGNORECASE,
+)
+_OPEN_END = re.compile(r"(?:^|\s)[$€£]?\d[\d.,]*$")
+_NOTE_TERMS = re.compile(r"\b\d+(?:\.\d+)?% | due (?:[a-z]+ )?20\d\d\b", re.IGNORECASE)
 _LEGAL_TITLE = re.compile(
     r"(?:[\w&.,'\u2019()-]+\s){0,9}(?:indenture|agreement|amendment|bylaws|by-laws|incorporation"
     r"|warrant|lease|plan|deed|guarantee|guaranty)",
@@ -205,12 +228,16 @@ def sec_document_title(
     """Name one document without its company, or return None when no rule fits.
 
     `texts` are the blocks outside of tables, in reading order. `cell_texts` are the others. Form
-    8-K often prints its item numbers in a table.
+    8-K often prints its item numbers in a table, and Form 10-Q its periods.
     """
 
     if document_type in _PERIODIC:
         if report_date is None:
             return None
+        if document_type == "10-Q" and (
+            quarter := _reported_quarter(report_date, texts, cell_texts)
+        ):
+            return f"{quarter} Quarterly Report"
         day = f"{_MONTHS[report_date.month - 1]} {report_date.day}, {report_date.year}"
         return f"{_PERIODIC[document_type]} {day}"
     if document_type == "8-K":
@@ -227,6 +254,41 @@ def sec_document_title(
     elif category is DocumentCategory.EARNINGS_BRIEF:
         title = _results_title(opening)
     return title or _headline(opening, company_names)
+
+
+def _reported_quarter(
+    report_date: date, texts: Sequence[str], cell_texts: Sequence[str]
+) -> str | None:
+    """Read the quarter of the fiscal year, such as "Q3 FY2027", from a quarterly report."""
+
+    spans, years = [0, 0, 0], Counter[int]()
+    for text in (*texts, *cell_texts):
+        for index, pattern in enumerate(_SPANS):
+            spans[index] += len(pattern.findall(text))
+        years.update(int(year) for year in _FISCAL_YEAR.findall(text))
+    quarter, half, three_quarters = spans
+    number = 2 if half > three_quarters else 3
+    longest = max(half, three_quarters)
+    if longest < _MIN_SPANS or 4 * longest < quarter:
+        # A few other spans are normal in the first quarter. Anything between stays open.
+        if quarter < _MIN_SPANS or 8 * longest > quarter:
+            return None
+        number = 1
+    elif 2 * min(half, three_quarters) > longest:
+        return None
+
+    ended = report_date - _LATE_DAYS
+    months = ended.month + 3 * (4 - number)
+    year, month = ended.year + (months - 1) // 12, (months - 1) % 12 + 1
+    if month == 12:
+        return f"Q{number} {year}"
+    if month <= 2:
+        # Some companies name a year that ends in January after the year before.
+        own, before = years[year], years[year - 2]
+        if max(own, before) < 2 * min(own, before) + 1:
+            return None
+        year -= before > own
+    return f"Q{number} FY{year}"
 
 
 def _items_title(texts: Iterable[str]) -> str | None:
@@ -290,8 +352,6 @@ def _presentation_title(opening: Sequence[str]) -> str:
     cover = " ".join(opening[:2])[:_SLIDE_CHARACTERS]
     if quarter := _quarter(cover):
         return f"{quarter} Investor Presentation"
-    if month := _MONTH_YEAR.search(cover):
-        return f"Investor Presentation · {month[1]} {month[2]}"
     return "Investor Presentation"
 
 
@@ -334,9 +394,28 @@ def _headline(opening: Sequence[str], company_names: Sequence[str]) -> str | Non
         if _BULLET.match(text) or text[-1] in ".,:;" or _HANGING.search(text) or " " not in text:
             return None
         title = _readable(_without_company(text, company_names))
-        title = re.sub(r"^index to ", "", title, flags=re.IGNORECASE)
+        title = _shortened(re.sub(r"^index to ", "", title, flags=re.IGNORECASE))
         return title[0].upper() + title[1:]
     return None
+
+
+def _shortened(headline: str) -> str:
+    """Shorten a headline to its main statement. Only a last cut inside of it leaves a mark."""
+
+    title = _ANNOUNCES.sub("", headline, count=1) if _ANNOUNCES.match(headline) else headline
+    if len(title) > _HEADLINE_CHARACTERS and (
+        addition := _ADDITION.search(title, _MIN_STATEMENT_CHARACTERS)
+    ):
+        title = title[: addition.start()]
+    if len(title) > _HEADLINE_CHARACTERS:
+        title = _NOTE_TERMS.sub("", title)
+    if len(title) <= _CUT_CHARACTERS:
+        return title
+    title = title[:_CUT_CHARACTERS].rsplit(" ", 1)[0]
+    # "Nearly $1…" would be a wrong amount when the next word is "billion".
+    while _HANGING.search(title) or _OPEN_END.search(title):
+        title = title.rsplit(" ", 1)[0]
+    return title.rstrip(" ,:;-\u2013—") + "…"
 
 
 def _without_company(text: str, company_names: Sequence[str]) -> str:

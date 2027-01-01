@@ -780,8 +780,8 @@ test.describe("SEC discovery", () => {
     const filing = "8-K · EX-99.1 · 2026-03-01";
     const named = {
       ...htmlEntry,
-      title: "Cedar Grove · Q1 FY2027 Results",
-      sec_title: "Q1 FY2027 Results",
+      title: "CDRG · 2026-03-01 · Material Agreement · 8-K · EX-99.1",
+      sec_title: "Material Agreement",
       sec_sidebar_title: filing,
     };
     let companies = [issuer];
@@ -797,26 +797,26 @@ test.describe("SEC discovery", () => {
     await page.reload();
     await page.getByTitle("Cedar Grove (CDRG)", { exact: true }).click();
     const row = page.getByRole("button", {
-      name: `Q1 FY2027 Results · ${filing}`,
+      name: `${named.sec_title} · ${filing}`,
       exact: true,
     });
-    await expect(row).toHaveText(`Q1 FY2027 Results${filing}`);
+    await expect(row).toHaveText(`${named.sec_title}${filing}`);
     await expect(row).toHaveAttribute("title", named.title);
     await row.click();
     await expect(
       page.getByRole("heading", { name: named.title, exact: true }),
     ).toBeVisible();
 
-    // Without a company above it the short title would not say whose results it shows.
+    // Without a company above it the short title would not say whose agreement it is.
     companies = [];
     await page.reload();
     await expandDocumentGroup(page);
     await expect(
       page.getByRole("button", { name: filing, exact: true }),
     ).toBeVisible();
-    await expect(
-      page.getByText("Q1 FY2027 Results", { exact: true }),
-    ).toHaveCount(0);
+    await expect(page.getByText(named.sec_title, { exact: true })).toHaveCount(
+      0,
+    );
   });
 
   test("a captured SEC filing refreshes the archive across pages without changing the question, selected version or focus", async ({

@@ -121,12 +121,23 @@ def test_a_headline_loses_the_name_of_the_linked_company(
     assert _stored(engine, captured.document_id)[0] == "Opens a New Site"
 
 
+@pytest.mark.parametrize(
+    ("paragraphs", "expected"),
+    [
+        ("", "Quarterly Report · quarter ended Sep 30, 2026"),
+        ("<p>Nine months ended</p>" * 9, "Q3 2026 Quarterly Report"),
+    ],
+)
 def test_a_report_uses_the_period_of_the_filing_data(
-    integration_database_engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    integration_database_engine: Engine,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    paragraphs: str,
+    expected: str,
 ) -> None:
     engine = integration_database_engine
     context, captured, _, storage, _ = _capture(
-        engine, tmp_path, monkeypatch, "success", quarterly=True
+        engine, tmp_path, monkeypatch, "success", quarterly=True, paragraphs=paragraphs
     )
     issuer = SecSourceIssuerRow
     with Session(engine) as db, db.begin():
@@ -135,11 +146,15 @@ def test_a_report_uses_the_period_of_the_filing_data(
             .where(issuer.workspace_id == context.workspace_id)
             .values(report_date=date(2026, 9, 30))
         )
-    SecHtmlExtractionService(create_session_factory(engine), storage, RestrictedParser()).extract(
+    sessions = create_session_factory(engine)
+    SecHtmlExtractionService(sessions, storage, RestrictedParser()).extract(
         context, captured.processing_run_id
     )
     title, _ = _stored(engine, captured.document_id)
-    assert title == "Quarterly Report · quarter ended Sep 30, 2026"
+    assert title == expected
+    # The command reads the same text again and finds nothing to change.
+    _activate(engine, captured.processing_run_id)
+    assert PostgresSecTitleStore(sessions).preview(context) == ()
 
 
 def test_text_that_waits_for_a_review_gives_no_title(
