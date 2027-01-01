@@ -21,6 +21,7 @@ import {
   isStandardSection,
   readingLayout,
 } from "./reading-text";
+import { DocumentIcon } from "./document-controls";
 import { Gap, ReadingContent } from "./reading-content";
 
 type Props = { title: string; version: string } & (
@@ -51,9 +52,14 @@ export function SecReader(props: Props) {
     <>
       <button
         type="button"
-        className={control + " text-accent"}
+        className={
+          view
+            ? control + " text-accent"
+            : "inline-flex min-h-10 items-center justify-center gap-2 rounded-lg bg-accent-solid px-4 text-sm font-semibold text-on-accent hover:bg-accent-solid-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        }
         onClick={() => setOpen(true)}
       >
+        {!view && <DocumentIcon name="book" />}
         Open reading view
       </button>
       {open && (

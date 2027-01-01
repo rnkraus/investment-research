@@ -854,12 +854,37 @@ test.describe("SEC discovery", () => {
     await page
       .getByRole("button", { name: "Synthetic filing", exact: true })
       .click();
-    await expect(page.getByTestId("document-info")).toContainText(
-      "can be used in chat",
-    );
+    const info = page.getByTestId("document-info");
+    await expect(info).toContainText("can be used in chat");
     await expect(
       page.getByRole("button", { name: "Open original" }),
     ).toHaveCount(0);
+    const read = info.getByRole("button", { name: "Open reading view" });
+    const preview = info.getByRole("button", { name: "Preview reprocessing" });
+    await expect(read).toBeVisible();
+    await expect(preview).toBeVisible();
+    await expect(preview).toBeInViewport();
+    expect((await read.boundingBox())!.y).toBe(
+      (await preview.boundingBox())!.y,
+    );
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await expect(preview).toBeInViewport();
+    const primary = (await read.boundingBox())!;
+    const secondary = (await preview.boundingBox())!;
+    expect(secondary.y).toBeGreaterThanOrEqual(primary.y + primary.height);
+    expect(secondary.width).toBe(primary.width);
+    const category = info.getByRole("combobox", { name: "Document category" });
+    await expect(category).toBeVisible();
+    await info.getByText("Document details", { exact: true }).click();
+    await expect(category).toBeHidden();
+    await info.getByText("Edit source attribution", { exact: true }).click();
+    await expect(
+      info.getByRole("button", { name: "Save source attribution" }),
+    ).toBeVisible();
+    expect(await info.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(
+      true,
+    );
   });
 
   test("HTML has a gated server filter and inert archive details and matches without original links", async ({

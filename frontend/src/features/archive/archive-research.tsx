@@ -1029,13 +1029,13 @@ export function ArchiveResearch({
               className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
             >
               <div className="mx-auto max-w-[50rem]">
-                <header className="mb-5 flex items-center gap-3 border-b border-line pb-4">
-                  <h2 className="min-w-0 flex-1 wrap-anywhere text-lg font-semibold">
+                <header className="mb-3 flex items-start gap-3 pt-2">
+                  <h2 className="min-w-0 flex-1 wrap-anywhere text-lg leading-snug font-semibold tracking-tight sm:text-xl">
                     {currentDoc.title}
                   </h2>
                   {currentDoc.original_url !== null && (
                     <button
-                      className="text-sm text-accent"
+                      className="min-h-8 text-sm text-accent"
                       type="button"
                       onClick={() =>
                         setPanel({
@@ -1054,7 +1054,7 @@ export function ArchiveResearch({
                   <button
                     type="button"
                     aria-label="Close document"
-                    className="size-8 rounded-lg text-xl hover:bg-surface-raised"
+                    className="size-8 shrink-0 rounded-lg text-xl text-muted hover:bg-surface-raised hover:text-ink"
                     onClick={() => setPanel(null)}
                   >
                     ×

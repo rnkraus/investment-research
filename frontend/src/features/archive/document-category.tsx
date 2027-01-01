@@ -52,11 +52,14 @@ export function DocumentCategoryEditor({
   }
 
   return (
-    <form className="mt-3 space-y-2" onSubmit={(event) => void save(event)}>
-      <label className="grid gap-1 font-semibold text-muted">
+    <form
+      className="grid items-end gap-2.5 @sm:grid-cols-[minmax(0,1fr)_auto]"
+      onSubmit={(event) => void save(event)}
+    >
+      <label className="grid min-w-0 gap-1.5 text-xs font-medium text-subtle">
         {copy.label}
         <select
-          className="rounded-lg border border-line-strong bg-surface px-2 py-1.5 font-normal"
+          className="h-10 min-w-0 rounded-lg border border-line-strong bg-canvas px-3 text-sm font-normal text-ink focus-visible:outline-2 focus-visible:outline-accent"
           value={category}
           disabled={status === "saving"}
           onChange={(event) => {
@@ -73,7 +76,7 @@ export function DocumentCategoryEditor({
         </select>
       </label>
       <button
-        className="rounded-lg border border-line-strong px-2 py-1.5 font-semibold text-accent disabled:opacity-50"
+        className="h-10 rounded-lg bg-accent-solid px-4 text-sm font-semibold text-on-accent enabled:hover:bg-accent-solid-hover disabled:bg-surface-raised disabled:text-subtle"
         type="submit"
         disabled={!canSave || status === "saving"}
       >
@@ -81,9 +84,13 @@ export function DocumentCategoryEditor({
           ? archiveCopy.catalog.savingSourceAttribution
           : copy.save}
       </button>
-      {status === "saved" && <p role="status">{copy.saved}</p>}
+      {status === "saved" && (
+        <p role="status" className="col-span-full text-success">
+          {copy.saved}
+        </p>
+      )}
       {status === "failed" && (
-        <p role="alert" className="text-danger">
+        <p role="alert" className="col-span-full text-danger">
           {copy.failed}
         </p>
       )}

@@ -726,7 +726,10 @@ test("document category edits can be found with the list filter", async ({
   await expandDocumentGroup(page);
   await source.getByLabel(`Actions for ${title}`).click();
   await source.getByRole("button", { name: "Edit document info" }).click();
-  await expect(info.getByText(/Transcript · Published/)).toBeVisible();
+  await expect(
+    info.getByRole("combobox", { name: "Document category" }),
+  ).toHaveValue("transcript");
+  await expect(info.getByText("Published", { exact: true })).toBeVisible();
 });
 
 test("the document sidebar groups sources and shares selections across company groups", async ({

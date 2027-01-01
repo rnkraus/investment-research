@@ -300,7 +300,9 @@ export const archiveCopy = {
     htmlNotice:
       "The original HTML stays in the archive. Use Search archive to find passages in this filing.",
     htmlChatNotice:
-      "The original HTML stays in the archive. Once searchable, this filing can be used in chat. Open a citation to read its source passage.",
+      "This filing can be used in chat. Open a citation to read the source passage.",
+    htmlPendingNotice:
+      "The original HTML stays in the archive. Once searchable, this filing can be used in chat.",
     htmlSelection:
       "Use Search archive for SEC HTML. Deselect HTML documents to ask a chat question.",
     editSourceAttribution: "Edit source attribution",

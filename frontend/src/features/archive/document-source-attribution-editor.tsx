@@ -9,6 +9,7 @@ import {
   type DocumentSourceAttribution,
 } from "@/lib/api/client";
 
+import { DocumentRowLabel, documentRow } from "./document-controls";
 import { archiveCopy } from "./copy";
 import { readSourceAttribution } from "./source-attribution";
 import { SourceAttributionFields } from "./source-attribution-fields";
@@ -46,12 +47,14 @@ export function DocumentSourceAttributionEditor({
   }
 
   return (
-    <details className="mt-2 text-xs">
-      <summary className="cursor-pointer font-semibold text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent">
-        {copy.editSourceAttribution}
+    <details className="group/row text-xs">
+      <summary className={documentRow}>
+        <DocumentRowLabel icon="attribution">
+          {copy.editSourceAttribution}
+        </DocumentRowLabel>
       </summary>
       <form
-        className="mt-2 rounded-lg border border-line p-3"
+        className="px-4 pb-5 sm:px-5"
         onSubmit={(event) => void save(event)}
         onChange={() => {
           if (status === "saved" || status === "failed") setStatus("idle");
