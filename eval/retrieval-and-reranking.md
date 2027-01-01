@@ -92,6 +92,64 @@ the question, applicable prompt, and ordered context matched. The separate disco
 results were reused. The factual scores for these experiments record A08's explicit
 secondary-source attribution separately from its factual content.
 
+## Simultaneous grading calls
+
+Pointwise reranking grades passages in groups of up to 20, one Luna call per group. Two
+measurements on invented passages compared how many of these calls run at the same time.
+
+### One call against three
+
+One run per case before the change to three calls. Ranking time in milliseconds:
+
+| Groups | One at a time | Three at once |
+| ---: | ---: | ---: |
+| 2 | 2,682 | 966 |
+| 3 | 2,344 | 737 |
+| 4 | 2,942 | 1,492 |
+
+Both settings cost the same (3,528 and 3,526 micro-USD for 15 calls, including answers and
+evidence checks) and selected the intended passages. Single runs show the direction, not a
+reliable size of the effect.
+
+### Three calls against six
+
+Up to three groups already run together, so only four groups and the six groups of a company
+search can gain. The owner ran
+[`pointwise_concurrency_trial.py`](../backend/scripts/pointwise_concurrency_trial.py) once on
+2027-01-01 (SHA-256 of the script starts with `8fbb846db6b5`). Each size ran five times per
+setting with passages of realistic length, and the settings took turns. The run made 100 calls
+for 0.119 USD by the prices in the code.
+
+| | 4 groups, three at once | 4 groups, six at once | 6 groups, three at once | 6 groups, six at once |
+| --- | ---: | ---: | ---: | ---: |
+| Median ranking time | 1,964 ms | 1,180 ms | 2,155 ms | 1,240 ms |
+| Slowest ranking | 5,709 ms | 2,901 ms | 3,952 ms | 2,876 ms |
+| Median time of one call | 954 ms | 1,017 ms | 942 ms | 1,047 ms |
+| Cost in micro-USD | 23,941 | 23,865 | 35,622 | 35,732 |
+| Searches with errors | 0 of 5 | 0 of 5 | 0 of 5 | 0 of 5 |
+| Exactly the right passages | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+
+Six at once met all four points that were fixed before the run: at least 500 ms saved on
+average, the same cost within 1 percent, no more errors, and an equally good selection. The
+application therefore runs six calls at the same time.
+
+- Six at once was faster in 7 of 10 pairs. The mean saving was 910 ms, the median 877 ms.
+- The very first search was unusually slow with three at once. Without that pair, the mean
+  saving is 508 ms, just above the limit.
+- In each of the three pairs that six at once lost, a single call took about 2.9 seconds. One
+  search with three at once had such a call as well. The sample is too small to tell whether
+  six at once makes them more frequent.
+- The trial kept its accounting in memory. It did not measure the database reservations of the
+  application or several users at the same time.
+
+To repeat the trial, run it from the repository root. Without `--live` it only checks the plan
+with an invented grader. The paid run needs the approval of the owner and resumes a stored
+result, so move `local-docs/pointwise-concurrency/results.json` away first.
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.pointwise_concurrency_trial
+```
+
 ## Separate runtime observations
 
 - **Bundey abstention.** A manual website check of the exact Bundey energization date
