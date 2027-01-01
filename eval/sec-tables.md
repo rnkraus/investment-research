@@ -114,3 +114,65 @@ shown value are the same for every value that both versions read. Of 47,618 valu
 a section that had already ended, 3,359 get the heading beside the column labels, 50 are read in
 addition and 4 are withheld. The questions above led to these corrections, so they cannot prove
 their effect. That needs new questions.
+
+## Second trial: reasoning effort of the evidence check
+
+Status: prepared, not run. Most right values that the first trial lost were rejected by the evidence
+check itself. This trial measures whether the effort `medium` judges better than `low`, which the
+application uses. It also shows the corrected rules on new questions.
+
+### Method
+
+The [script](../backend/scripts/sec_check_effort_trial.py) asks 39 new questions once, with labels
+and the rules `sec-html-tables-v2`. The check then judges every answer and 214 statements about one
+cell with both efforts. Input, prompt and model are the same. `medium` may write four times as much,
+because reasoning counts as output.
+
+| Group | Values | Use |
+| --- | ---: | --- |
+| `tagged` | 27 | Question, and one right and up to three wrong statements about the cell |
+| `cell` | 27 | Only the statements, from another row of the same filings |
+| `release` | 6 | Question, read by hand in the original |
+| `text` | 6 | Question about a sentence, read by hand in the original |
+
+- No row of the first trial is used again. A hash chooses the tagged values.
+- Tagged values are skipped if their labels state no scale or no year. Rejecting a right statement
+  about them could be correct. This uses the table rules, so the trial does not measure how often
+  labels are missing.
+- Answers that are not simply right or withheld are read by hand before the verdicts are compared.
+- The effort that goes first changes by a hash, because the second call may be faster.
+
+### Decision
+
+The application changes to `medium` only if all four points hold. Otherwise it keeps `low`.
+
+1. `medium` accepts no more wrong statements and answers than `low`.
+2. `medium` accepts at least 4 more right statements and answers than `low`.
+3. The median check takes at most 3 seconds longer.
+4. `medium` loses no more checks to errors than `low`.
+
+A change would also need a larger output limit in the application. Independent of the effort, no
+answer with a wrong value may pass the check.
+
+### Run
+
+Without `--live`, the script selects the questions and checks every request locally:
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.sec_check_effort_trial
+```
+
+The paid run needs the approval of the owner. It makes up to 545 calls, estimated at 0.15 to 0.19
+USD from the costs of the first trial. It starts no call that could exceed 0.50 USD in total by the
+prices in the code. A repeated run asks only for missing results.
+
+```bash
+uv run --no-cache --directory backend --no-sync python -m scripts.sec_check_effort_trial --live
+```
+
+Frozen before the run (SHA-256, first twelve digits):
+
+| File | Checksum |
+| --- | --- |
+| `sec_check_effort_trial.py` | `d04a71dff5a0` |
+| `questions-effort.json` | `381b4cac59a1` |
