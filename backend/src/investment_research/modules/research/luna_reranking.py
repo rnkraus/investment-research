@@ -2,7 +2,10 @@
 
 import json
 from collections.abc import Callable, Mapping
+from concurrent.futures import FIRST_EXCEPTION, CancelledError, Future, ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
+from itertools import batched
 from uuid import UUID
 
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -30,6 +33,14 @@ LUNA_RERANK_MAX_INPUT_BYTES = 52_000
 
 class LunaRerankingUnavailableError(RuntimeError):
     """A fixed failure when an optional ranking cannot be used."""
+
+
+_FALLBACK_ERRORS = (
+    LunaRerankingUnavailableError,
+    ProviderBudgetExceededError,
+    ProviderRequestQuotaUnavailableError,
+    ProviderUsageExceededReservationError,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +84,7 @@ def _fit_reranking_input(
 
 POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-v1"
 LABELED_POINTWISE_CONFIG = "openai-gpt-6-luna-pointwise-labels-v1"
+POINTWISE_CONCURRENCY = 3
 LABEL_CHARACTERS = 300
 MAX_GROUPS = 4
 GROUP_SIZE = 20
@@ -84,6 +96,38 @@ COMPANY_SEARCH_GROUPS = 6
 class PointwiseGrades:
     scores: tuple[int, ...]
     usage: ProviderUsage
+
+
+def _pointwise_scores(
+    groups: list[tuple[str, int]],
+    score: Callable[[str, int], PointwiseGrades],
+    pool: ThreadPoolExecutor | None,
+) -> list[int]:
+    """Keep replay observers serial. In the API, finish accounting before returning."""
+    if pool is None:
+        return [v for payload, count in groups for v in score(payload, count).scores]
+
+    scores: list[int] = []
+    for batch in batched(groups, POINTWISE_CONCURRENCY, strict=False):
+        futures: list[Future[PointwiseGrades]] = []
+        try:
+            for payload, count in batch:
+                # Each task needs a separate context for the parent request trace.
+                futures.append(pool.submit(copy_context().run, score, payload, count))
+            wait(futures, return_when=FIRST_EXCEPTION)
+        finally:
+            # Pending work has no reservation. Started calls must settle even on fallback.
+            wait([task for task in futures if not task.cancel()])
+        # A recoverable failure must not mask a concurrent accounting error.
+        failed = False
+        for task in futures:
+            try:
+                scores.extend(task.result().scores)
+            except (CancelledError, *_FALLBACK_ERRORS):
+                failed = True
+        if failed:
+            return []
+    return scores
 
 
 def _label(
@@ -138,6 +182,7 @@ class AccountedLunaReranker:
     cost_policy: ProviderCostPolicy
     grade_provider: Callable[[str, int], PointwiseGrades] | None = None
     labeled_grade_provider: Callable[[str, int], PointwiseGrades] | None = None
+    pointwise_pool: ThreadPoolExecutor | None = None
 
     def select(
         self,
@@ -196,12 +241,7 @@ class AccountedLunaReranker:
                 lambda ranking: ranking.usage,
                 lambda _: ProviderOperationErrorCode.UNAVAILABLE,
             )
-        except (
-            LunaRerankingUnavailableError,
-            ProviderBudgetExceededError,
-            ProviderRequestQuotaUnavailableError,
-            ProviderUsageExceededReservationError,
-        ):
+        except _FALLBACK_ERRORS:
             return None
         if focus is not None:
             accepted = tuple(candidates[rank - 1] for rank in result.ids)
@@ -235,7 +275,6 @@ class AccountedLunaReranker:
         provider = self.grade_provider if labels is None else self.labeled_grade_provider
         if provider is None or len(candidates) < 2:
             return None
-        scores: list[int] = []
         groups = _groups(
             question,
             candidates,
@@ -243,46 +282,43 @@ class AccountedLunaReranker:
             drop_rest=company_search,
             labels=labels,
         )
-        for payload, count in groups:
+        version = POINTWISE_CONFIG if labels is None else LABELED_POINTWISE_CONFIG
+        if self.pointwise_pool is not None:
+            version += f"-parallel{POINTWISE_CONCURRENCY}"
 
-            def grade(data: str = payload, n: int = count) -> PointwiseGrades:
-                result = provider(data, n)
-                if len(result.scores) != n or any(
+        def score(payload: str, count: int) -> PointwiseGrades:
+            def grade() -> PointwiseGrades:
+                result = provider(payload, count)
+                if len(result.scores) != count or any(
                     type(v) is not int or not 0 <= v <= 3 for v in result.scores
                 ):
                     raise LunaRerankingUnavailableError("invalid pointwise grades")
                 return result
 
-            try:
-                result = self.executor.execute(
-                    context,
-                    ProviderOperationAttempt(
-                        correlation_id=request_id,
-                        research_request_id=request_id,
-                        processing_run_id=None,
-                        operation=ProviderOperationKind.RERANKING,
-                        provider="openai",
-                        model=self.model,
-                        configuration_version=(
-                            POINTWISE_CONFIG if labels is None else LABELED_POINTWISE_CONFIG
-                        ),
-                        maximum_usage=ProviderUsage(
-                            input_units=len(payload.encode()) + 4096, output_units=512
-                        ),
-                        cost_policy=self.cost_policy,
+            return self.executor.execute(
+                context,
+                ProviderOperationAttempt(
+                    correlation_id=request_id,
+                    research_request_id=request_id,
+                    processing_run_id=None,
+                    operation=ProviderOperationKind.RERANKING,
+                    provider="openai",
+                    model=self.model,
+                    configuration_version=version,
+                    maximum_usage=ProviderUsage(
+                        input_units=len(payload.encode()) + 4096, output_units=512
                     ),
-                    grade,
-                    lambda item: item.usage,
-                    lambda _: ProviderOperationErrorCode.UNAVAILABLE,
-                )
-            except (
-                LunaRerankingUnavailableError,
-                ProviderBudgetExceededError,
-                ProviderRequestQuotaUnavailableError,
-                ProviderUsageExceededReservationError,
-            ):
-                return None
-            scores.extend(result.scores)
+                    cost_policy=self.cost_policy,
+                ),
+                grade,
+                lambda item: item.usage,
+                lambda _: ProviderOperationErrorCode.UNAVAILABLE,
+            )
+
+        try:
+            scores = _pointwise_scores(groups, score, self.pointwise_pool)
+        except _FALLBACK_ERRORS:
+            return None
         if not scores:
             return None
         eligible = (i for i, score in enumerate(scores) if score >= minimum_score)
