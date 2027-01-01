@@ -16,6 +16,10 @@ from investment_research.infrastructure.evidence.sec_reading import (
     read_page,
     verify_original,
 )
+from investment_research.infrastructure.evidence.sec_tables import (
+    load_html_table,
+    table_entries,
+)
 from investment_research.modules.documents.domain import (
     DocumentLifecycleState,
     OriginalArtifact,
@@ -34,6 +38,7 @@ from investment_research.modules.evidence.domain import EvidenceSpan
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.domain import StructureBlock
 from investment_research.modules.processing.html_publication import verify_manifest_block
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.persistence import ProcessingRunRow, StructureBlockRow
 from investment_research.modules.sec.html_extraction import (
     NORMALIZATION,
@@ -61,6 +66,8 @@ class SecCitation:
     withheld_blocks: int
     gap_before: bool
     gap_after: bool
+    # Labels of the cited table cell, read again from the same immutable extraction.
+    table: HtmlTable | None = None
     reading: ReadingPage | None = None
 
 
@@ -233,6 +240,12 @@ class SecCitationHistory:
                 raise SecSourceUnavailableError
             before, cited, after = _window(db, block, record)
             total = summary.block_count + summary.withheld_blocks
+            entries = None if reading else table_entries(record.block_manifest, block.ordinal)
+            table = (
+                load_html_table(db, scope, version, block.processing_run_id, entries)
+                if entries is not None
+                else None
+            )
             return SecCitation(
                 span=span,
                 document_id=source.document_id,
@@ -246,6 +259,7 @@ class SecCitationHistory:
                 reading=read_page(db, record, summary, page, anchor=block.ordinal)
                 if reading
                 else None,
+                table=table,
                 before=before,
                 after=after,
                 omitted_images=summary.omitted_images,

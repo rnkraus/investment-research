@@ -45,6 +45,32 @@ class SourceBlock(StrictContract):
         )
 
 
+class SecTableCell(StrictContract):
+    """Labels of a cited value. The application reads them from the original table markup."""
+
+    title: str = Field(repr=False)
+    unit: str | None = Field(repr=False)
+    section: str | None = Field(repr=False)
+    row: str = Field(min_length=1, repr=False)
+    columns: list[str] = Field(repr=False)
+    value: str = Field(min_length=1, repr=False)
+
+    @classmethod
+    def from_source(cls, source: SecCitation) -> SecTableCell | None:
+        table = source.table
+        value = table.values.get(source.span.structure_block_id) if table is not None else None
+        if table is None or value is None:
+            return None
+        return cls(
+            title=table.title,
+            unit=table.unit,
+            section=value.section,
+            row=value.row,
+            columns=list(value.columns),
+            value=value.shown,
+        )
+
+
 class SecSourceResult(StrictContract):
     citation: EvidenceSpanResult
     answer_id: UUID | None
@@ -55,6 +81,7 @@ class SecSourceResult(StrictContract):
     before: SourceBlock | None
     block: SourceBlock
     after: SourceBlock | None
+    table_cell: SecTableCell | None
     omitted_images: int = Field(ge=0)
     withheld_blocks: int = Field(ge=0)
     gap_before: bool
@@ -89,6 +116,7 @@ def _view(source: SecCitation, reference: UUID) -> SecSourceResult:
         before=SourceBlock.from_block(source.before) if source.before else None,
         block=SourceBlock.from_block(source.block),
         after=SourceBlock.from_block(source.after) if source.after else None,
+        table_cell=SecTableCell.from_source(source),
         omitted_images=source.omitted_images,
         withheld_blocks=source.withheld_blocks,
         gap_before=source.gap_before,

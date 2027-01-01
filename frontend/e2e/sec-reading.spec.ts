@@ -38,6 +38,7 @@ async function open(
   exact: string,
   split = 0,
   refusal?: number,
+  cell: Record<string, unknown> | null = null,
 ) {
   const start = target.text.lastIndexOf(exact);
   const first = Array.from(target.text.slice(0, start)).length;
@@ -71,6 +72,7 @@ async function open(
           block: target,
           before: before ?? null,
           after: after ?? null,
+          table_cell: cell,
           gap_before: false,
           gap_after: false,
           withheld_blocks: gaps,
@@ -125,7 +127,30 @@ test("A citation stays in its own cell when the next page completes a wide SEC t
     rows.find((r) => r.text === "150")!,
     "150",
     17,
+    undefined,
+    {
+      title: "Quarterly figures\n(In millions)",
+      unit: "(In millions)",
+      section: null,
+      row: "Revenue",
+      columns: ["Three Months", "2025"],
+      value: "$150",
+    },
   );
+  const labels = page.getByRole("region", {
+    name: "Table labels",
+    includeHidden: true,
+  });
+  await expect(labels.locator("dt")).toHaveText([
+    "Table",
+    "Row",
+    "Column",
+    "Value",
+    "Unit",
+  ]);
+  await expect(labels.locator("dd").nth(1)).toHaveText("Revenue");
+  await expect(labels.locator("dd").nth(2)).toHaveText("Three Months · 2025");
+  await expect(labels.locator("dd").nth(4)).toHaveText("(In millions)");
   const table = reader.getByRole("table");
   await expect(table).toBeVisible();
   await expect(table.getByRole("columnheader")).toHaveCount(5);
