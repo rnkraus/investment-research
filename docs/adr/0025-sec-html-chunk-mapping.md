@@ -185,7 +185,8 @@ Validate the whole mapping and exact block slice before accepting a quote.
 A range touching a separator or two blocks is invalid. Claims requiring
 multiple passages need distinct references. Keep the strict M1 equality
 check on the legacy path. Neither a shared row nor a shared chunk proves
-a financial relationship.
+a financial relationship. [ADR-0032](0032-assign-sec-table-values.md) assigns row, column and unit
+to a value only where the table structure is certain.
 
 For example, blocks `Alpha` and `Beta` produce `Alpha\nBeta` with ranges
 [0, 5) and [6, 10). Chunk range [6, 10) resolves to [0, 4) in the second

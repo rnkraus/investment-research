@@ -112,7 +112,8 @@ against the filing server-side. Never accept arbitrary download URLs.
 
 - **10-Q:** Select the primary report only. Import it, wait for searchable status,
   ask about a narrative passage and open its exact citation. Verify that a
-  neighboring table cannot supply an inferred period or unit.
+  neighboring table cannot supply an inferred period or unit. For a table value, compare
+  the shown row, column and unit with the original table.
 - **6-K:** Select only EX-99.2. Leave the cover document and EX-99.1 unchecked.
   Import the exhibit, ask about its contents and reopen the same passage from
   saved history. Retrying the selection must not duplicate the exhibit or embeddings.
@@ -2740,7 +2741,8 @@ values separately searchable even when drawn together. Only complete rows
 and headings with the matching count align. Show uncertain rows and omissions
 across the width or use plain text if the table has no clear grid. Assignment
 by count is for display only and infers no financial relationship. Search,
-retrieval, citations and model input do not consume the layout.
+retrieval, citations and model input do not consume the layout. The separate assignment in
+[ADR-0032](adr/0032-assign-sec-table-values.md) uses the spans of the original table instead.
 
 ### 8.14.20 — SEC import awareness
 
@@ -3035,7 +3037,8 @@ Record a successful full run against the changed revision before closing P3.1.
 The reader shows inert extracted text. Images are omitted, uncertain blocks
 can be withheld and review-required documents cannot become searchable.
 Standard sections may be collapsed. A cell alone does not establish a period,
-unit or financial relationship. Simulated support checks verify the evidence
+unit or financial relationship. They come from the table structure under
+[ADR-0032](adr/0032-assign-sec-table-values.md) or stay open. Simulated support checks verify the evidence
 passed to the evaluator, not a live model's judgment.
 
 ### Acceptance scenarios
@@ -3277,13 +3280,14 @@ The current text gate uses the [revised walkthroughs](#walkthroughs-to-verify-du
 The original 10-Q row-and-period example is deferred to P3.1C and P3.4.
 Keep physical cells literal, limit originals to 4 MiB and surface withheld
 content. P3.1A–C are roadmap items. No PDF migration, OCR or financial
-association is enabled here.
+association is enabled here. [ADR-0032](adr/0032-assign-sec-table-values.md) later added the
+assignment of row, column and unit for SEC tables.
 
 | Block | Current contract and check |
 | --- | --- |
 | 10.1 | Require a whole-line contact signal for an optional Luna exclusion. Protect business sentences and unlabelled numbers. Replay v5 and v6 snapshots separately. |
 | 10.2 | Count UTF-8 bytes for the final metadata envelope, including typed blocks and separators. Keep direct hits first. Use the same policy for the disposable holdout. |
-| 10.3 | Permit an explicit retry of CSS-only failures on matched v3.5–v3.10 receipts with no prior chunks or provider work. Preserve ownership, digest, failure, claim and concurrency checks. Keep reviewed layouts from silently falling back to v4 on upgrade. |
+| 10.3 | Permit an explicit retry of CSS-only failures on matched v3.5–v3.11 receipts with no prior chunks or provider work. Preserve ownership, digest, failure, claim and concurrency checks. Keep reviewed layouts from silently falling back to v4 on upgrade. |
 | 10.4 | Independently check all retained source blocks and only searchable chunk members. Preserve ordinal gaps, pinned references, rank thresholds and the frozen 7.12 contract. |
 | 10.5 | Include the synthetic offline SEC HTML import after parser isolation in the full local command. Run the command-sequence tests locally and in CI. |
 | 10.6 | Consolidate historical receipt validation around supported parser pairs and reuse the product metadata serializer in QA. Keep offline-only v3.3 and v3.4 receipt support separate. |

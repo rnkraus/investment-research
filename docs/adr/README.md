@@ -51,8 +51,7 @@ Write the ADR immediately before the decision becomes an implementation constrai
 | [ADR-0028](./0028-pdf-page-citation-view.md) | Marked PDF citations on an isolated page image | Proposed |
 | [ADR-0029](./0029-ocr-for-images-in-pdfs.md) | OCR for images in PDFs, for search first and as labeled evidence later | Proposed. Building approved. Reading, search and labeled evidence built, inactive |
 | [ADR-0031](./0031-search-companies-named-in-the-question.md) | Additional search of the companies named in the question | Proposed. Off by default, on in the local application |
-
-No open SEC proposals.
+| [ADR-0032](./0032-assign-sec-table-values.md) | Row, column and unit for the values of SEC tables | Proposed. Building approved. Applies to SEC research |
 
 Accepted M2 decisions are linked from
 [M2 contracts](../15-m2-contracts.md); acceptance freezes implementation constraints, not a claim
