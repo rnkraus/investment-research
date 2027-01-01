@@ -28,7 +28,6 @@ from investment_research.modules.companies.persistence import CompanyRow
 from investment_research.modules.documents.application import CaptureDocumentService
 from investment_research.modules.documents.company_assignment import ReplaceDocumentCompaniesCommand
 from investment_research.modules.documents.contracts import DocumentListQuery
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.persistence import DocumentRow, DocumentVersionRow
 from investment_research.modules.search.domain import RetrievalFilters
 from investment_research.modules.sec.confirmation import (
@@ -215,9 +214,7 @@ def test_new_html_uses_saved_group_and_respects_removal(
     )
     result = SecArchiveCapture(
         sessions, SyntheticDownloader(BODY), archive, stager=stager, admitter=stager
-    ).capture(
-        ctx, claim, category=DocumentCategory.EARNINGS_BRIEF, execution_deadline=monotonic() + 60
-    )
+    ).capture(ctx, claim, execution_deadline=monotonic() + 60)
     catalog = PostgresDocumentCatalogReader(sessions, include_sec_html=True)
     (doc,) = catalog.list_current_documents(ctx, DocumentListQuery()).items
     assert doc.title.startswith("Example ") and doc.title.endswith(" · EX-99.2")

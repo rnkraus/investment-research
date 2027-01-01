@@ -151,7 +151,6 @@ def test_html_worker_probe_requires_same_sec_options_as_worker() -> None:
     settings = MagicMock()
     settings.sec.mode = "local_html_chat"
     settings.sec.permits_html.return_value = True
-    settings.sec_category = "earnings_brief"
     settings.max_parser_request_bytes = 4096
     with (
         patch("sys.argv", ["-c", "--worker"]),
@@ -165,7 +164,6 @@ def test_html_worker_probe_requires_same_sec_options_as_worker() -> None:
         probe.main()
     options = build.call_args.kwargs["sec"]
     assert options.client == settings.sec.client
-    assert options.category.value == "earnings_brief"
     assert options.upload_limit == 4096
 
 

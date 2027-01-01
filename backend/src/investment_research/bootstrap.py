@@ -183,7 +183,6 @@ from investment_research.modules.documents.deletion import (
     SubmitDocumentDeletionService,
 )
 from investment_research.modules.documents.deletion_ports import OriginalPurger
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.listing import ListDocumentsService
 from investment_research.modules.documents.ports import (
     DocumentCategoryWriter,
@@ -1072,7 +1071,6 @@ class SecWorkerOptions:
     """Explicit composition only until the deletion and activation gates pass."""
 
     client: SecClientSettings = field(repr=False)
-    category: DocumentCategory
     upload_limit: int
 
 
@@ -1288,7 +1286,6 @@ def build_worker_container(
                     admitter=html_parser,
                     character_limit=settings.max_extracted_characters,
                 ),
-                sec.category,
                 allow_html=html_parser is not None,
             )
         render_page_view_service = None

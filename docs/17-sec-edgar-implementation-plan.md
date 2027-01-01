@@ -913,7 +913,7 @@ deletion and reuse without available download capacity.
 
 [SecArchiveCapture](../backend/src/investment_research/infrastructure/database/sec_capture.py)
 checks the source claim before network access and caps transfer time by the
-remaining lease. The internal caller must supply an existing archive category.
+remaining lease. It derives the [archive category](development.md#document-categories).
 The SEC form and exhibit type remain separate provenance. Filing and acceptance
 times never populate unknown publication or availability timestamps.
 
@@ -940,9 +940,9 @@ HTML remains disabled for capture under ADR-0024.
 ### Block 5.8 — Execute and resume confirmed filings
 
 The internal M1 worker accepts explicit `SecWorkerOptions` containing client
-settings, upload limit and archive category. Worker construction shares the
+settings and the upload limit. Worker construction shares the
 Redis admission gate across metadata and transfers and reuses the archive
-dispatcher. No environment switch, public route or default category is enabled.
+dispatcher. No environment switch or public route is enabled.
 The normal worker does not claim SEC work. Keep live execution disabled until
 deletion safety and the later acceptance gates are verified.
 

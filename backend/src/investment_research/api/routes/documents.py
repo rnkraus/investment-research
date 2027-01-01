@@ -88,7 +88,7 @@ async def document_metadata_from_form(
     available_at: Annotated[AwareDatetime | None, Form()] = None,
     author_name: Annotated[SourceAuthorName | None, Form()] = None,
     username: Annotated[SourceUsername | None, Form()] = None,
-    document_type: Annotated[DocumentCategory, Form()] = DocumentCategory.EARNINGS_BRIEF,
+    document_type: Annotated[DocumentCategory, Form()] = DocumentCategory.OTHER,
 ) -> DocumentMetadataInput:
     """Assemble validated application-neutral metadata from multipart fields."""
 

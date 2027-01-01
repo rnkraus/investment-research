@@ -6,7 +6,6 @@ from uuid import uuid4
 import pytest
 
 from investment_research.modules.delivery.contracts import SecFilingJobV1
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.sec import (
     SecHttpError,
     SecOperationBudgetError,
@@ -45,7 +44,6 @@ def setup_job() -> tuple[FilingLease, Mock, ExecuteSecFilingService]:
             deps.resolver,
             deps.reservations,
             deps.archive,
-            DocumentCategory.EARNINGS_BRIEF,
         ),
     )
 

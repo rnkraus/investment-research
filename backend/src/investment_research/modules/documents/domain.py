@@ -30,8 +30,17 @@ DocumentType = Annotated[
 class DocumentCategory(StrEnum):
     """Categories offered when capturing or editing an archive document."""
 
+    ANNUAL_REPORT = "annual_report"
+    QUARTERLY_REPORT = "quarterly_report"
+    # Shown as "Earnings release". The stored value is older than the other categories.
     EARNINGS_BRIEF = "earnings_brief"
     TRANSCRIPT = "transcript"
+    INVESTOR_PRESENTATION = "investor_presentation"
+    PRESS_RELEASE = "press_release"
+    REGULATORY_FILING = "regulatory_filing"
+    RESEARCH_REPORT = "research_report"
+    NEWS_COMMENTARY = "news_commentary"
+    OTHER = "other"
 
 
 DocumentTitle = Annotated[

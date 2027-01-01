@@ -27,7 +27,6 @@ from investment_research.modules.documents.contracts import (
     PdfCaptureInput,
 )
 from investment_research.modules.documents.domain import (
-    DocumentCategory,
     DocumentLifecycleState,
     OriginalArtifact,
 )
@@ -39,6 +38,7 @@ from investment_research.modules.documents.ports import (
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.ports import DocumentParserError, ParserTransportError
 from investment_research.modules.sec import SecDeadlineError, SecTransportError
+from investment_research.modules.sec.categories import sec_document_category
 from investment_research.modules.sec.contracts import SecResolvedDocument
 from investment_research.modules.sec.downloads import (
     SecInvalidOriginalError,
@@ -93,13 +93,14 @@ class SecArchiveCapture:
         context: WorkspaceContext,
         claim: SecSourceClaim,
         *,
-        category: DocumentCategory,
         execution_deadline: float,
     ) -> CaptureDocumentResult:
         """Caller owns attempts and failure settlement. Never hold a lock over network I/O."""
         resolved = claim.work.resolved
         filing, doc = resolved.filing, resolved.document
         claim.work.validate_target()
+        # An exhibit gets its final category with its first extracted text.
+        category = sec_document_category(doc.document_type)
         metadata = DocumentCaptureMetadata(
             document_type=category,
             title=(f"SEC {filing.form} · CIK {filing.cik} · {filing.filing_date} · {doc.filename}")[

@@ -216,11 +216,11 @@ M1 deployment use **one** additional overlay with the existing M1 configuration:
 These overlays set the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
 `browse`, `pdf` or `local_html`. The default is `off`. All three require a valid
 `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` for identification. A configured
-address alone never enables SEC. Both import modes require an explicit
-`INVESTMENT_RESEARCH_SEC_CATEGORY` of `earnings_brief` or `transcript`.
-This is the worker's archive category, not an inferred SEC form type.
+address alone never enables SEC. The former setting
+`INVESTMENT_RESEARCH_SEC_CATEGORY` has no effect. The worker
+[derives the category](development.md#document-categories) of each document.
 Keep one consistent worker configuration per local broker. Drain pending
-imports before switching off delivery or changing its category.
+imports before switching off delivery.
 
 The API uses its existing network. Worker egress is not a destination
 firewall. The SEC client constructs permitted targets and enforces the

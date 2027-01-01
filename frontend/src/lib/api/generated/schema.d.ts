@@ -969,7 +969,7 @@ export interface components {
              * @description JSON-encoded CompanySelection
              */
             readonly company_selection?: string | null;
-            /** @default earnings_brief */
+            /** @default other */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * File
@@ -1498,7 +1498,7 @@ export interface components {
          * @description Categories offered when capturing or editing an archive document.
          * @enum {string}
          */
-        readonly DocumentCategory: "earnings_brief" | "transcript";
+        readonly DocumentCategory: "annual_report" | "quarterly_report" | "earnings_brief" | "transcript" | "investor_presentation" | "press_release" | "regulatory_filing" | "research_report" | "news_commentary" | "other";
         /**
          * DocumentCategoryInput
          * @description Owner-supplied classification for an existing document.
@@ -1625,7 +1625,7 @@ export interface components {
             readonly available_at: string | null;
             /** @default null */
             readonly company_selection: components["schemas"]["CompanySelection"] | null;
-            /** @default earnings_brief */
+            /** @default other */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * Language
@@ -2024,7 +2024,7 @@ export interface components {
             /** Available At */
             readonly available_at?: string | null;
             readonly company_selection?: components["schemas"]["CompanySelection"] | null;
-            /** @default earnings_brief */
+            /** @default other */
             readonly document_type: components["schemas"]["DocumentCategory"];
             /**
              * Language

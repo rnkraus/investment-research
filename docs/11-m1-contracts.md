@@ -581,7 +581,8 @@ preparation uses canonical source titles. Dated requests for remarks match title
 prepared remarks. A named issuer resolves through reviewed company
 metadata. Otherwise the explicit company filter or an unambiguous company mention supplies the
 scope. An explicitly requested fiscal year and written quarter may match a shorthand fiscal
-release title in the earnings-brief category. If exactly one eligible company report matches,
+release title in the category earnings release (stored as `earnings_brief`) or other. If exactly
+one eligible company report matches,
 the selector reserves its highest lexical passage. Only matching reports in scope can supply
 source IDs. The source-ID resolver enforces
 the restricted catalog. A recognized request with no matching selected passage follows the

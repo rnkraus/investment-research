@@ -8,7 +8,6 @@ services:
     environment:
       INVESTMENT_RESEARCH_SEC_MODE: pdf
       INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
-      INVESTMENT_RESEARCH_SEC_CATEGORY: ${INVESTMENT_RESEARCH_SEC_CATEGORY:?Choose an archive category}
     networks:
       - sec-egress
 

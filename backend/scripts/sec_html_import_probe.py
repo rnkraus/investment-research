@@ -37,7 +37,6 @@ from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.documents.application import CaptureDocumentService
 from investment_research.modules.documents.deletion import RequestDocumentDeletionService
 from investment_research.modules.documents.deletion_contracts import DeleteDocumentsCommand
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.persistence import DocumentRow, OriginalArtifactRow
 from investment_research.modules.documents.ports import ObjectNotFoundError
 from investment_research.modules.processing.application import M0_0_PROCESSING_PROFILE
@@ -242,7 +241,6 @@ def verify(
             SecFilingService(metadata),
             SecSourceReservations(sessions, SecDownloadLimits(MAX_HTML, MAX_HTML)),
             SecArchiveCapture(sessions, transfer, archive, stager=transfer, admitter=parser),
-            DocumentCategory.EARNINGS_BRIEF,
             allow_html=True,
         )
         confirmation = ConfirmSecImportService(create_sec_admission_factory(sessions))

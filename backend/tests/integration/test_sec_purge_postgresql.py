@@ -39,7 +39,6 @@ from investment_research.modules.documents.deletion_contracts import (
     DeleteDocumentsCommand,
     DocumentDeletionState,
 )
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.sec.confirmation import (
     ConfirmSecImportService,
     SecImportConflictError,
@@ -106,7 +105,6 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
     result = capture.capture(
         context,
         claim,
-        category=DocumentCategory.EARNINGS_BRIEF,
         execution_deadline=monotonic() + 60,
     )
     joint = start(engine, context, "0000000043")
@@ -251,7 +249,6 @@ def test_sec_purge_fences_old_work_and_accepts_fresh_intent(
     new_result = capture.capture(
         context,
         new_claim,
-        category=DocumentCategory.EARNINGS_BRIEF,
         execution_deadline=monotonic() + 60,
     )
     worker.finish(active)

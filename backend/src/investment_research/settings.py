@@ -600,11 +600,6 @@ def load_worker_settings(*, env_file: Path | None = ROOT_ENV_FILE) -> WorkerSett
             if sec and sec.review_notices
             else None
         ),
-        "sec_category": (
-            environ.get("INVESTMENT_RESEARCH_SEC_CATEGORY")
-            if sec and sec.mode in ("pdf", "local_html")
-            else None
-        ),
         **database_values,
         **_queue_runtime_values(file_values, database_values.get("runtime_location")),
         **_object_storage_runtime_values(file_values),

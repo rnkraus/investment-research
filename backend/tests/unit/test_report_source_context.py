@@ -42,10 +42,11 @@ def test_ordinal_fiscal_release_can_match_a_shorthand_earnings_title() -> None:
         "Which facilities did Cedar describe in its FY2026 fourth-quarter release?"
     )
     assert report is not None and report.ordinal_release
+    for category in DocumentCategory:
+        period = requested_report_period("Cedar FY26/ Q4", report, category=category)
+        matches = category in (DocumentCategory.EARNINGS_BRIEF, DocumentCategory.OTHER)
+        assert period == (ReportingQuarter(4, 2026, True) if matches else None)
     category = DocumentCategory.EARNINGS_BRIEF
-    assert requested_report_period("Cedar FY26/ Q4", report, category=category) == (
-        ReportingQuarter(4, 2026, True)
-    )
     assert requested_report_period("Cedar FY26/ Q4", report) is None
     assert requested_report_period("Cedar presentation FY26/ Q4", report, category=category) is None
 

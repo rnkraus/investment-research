@@ -30,7 +30,6 @@ from investment_research.infrastructure.parsing.isolation import IsolatedParseRu
 from investment_research.modules.delivery.domain import OutboxKind
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.application import CaptureDocumentService
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.persistence import (
     DocumentRow,
     DocumentVersionRow,
@@ -157,7 +156,6 @@ def test_sec_capture_transaction(
             capture.capture(
                 context,
                 claim,
-                category=DocumentCategory.EARNINGS_BRIEF,
                 execution_deadline=monotonic() + 60,
             )
         assert not dispatcher.jobs
@@ -197,14 +195,12 @@ def test_sec_capture_transaction(
     result = capture.capture(
         context,
         claim,
-        category=DocumentCategory.EARNINGS_BRIEF,
         execution_deadline=monotonic() + 60,
     )
     with pytest.raises(SecSourceUnavailableError):
         capture.capture(
             context,
             claim,
-            category=DocumentCategory.EARNINGS_BRIEF,
             execution_deadline=monotonic() + 60,
         )
     assert download.calls == (0 if html else 1)

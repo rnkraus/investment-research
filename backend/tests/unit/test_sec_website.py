@@ -33,11 +33,11 @@ def test_contact_alone_does_not_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_explicit_mode_and_private_contact(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setenv(MODE, mode)
     monkeypatch.setenv(EMAIL, CONTACT)
+    # An env file may still contain the removed setting.
     monkeypatch.setenv("INVESTMENT_RESEARCH_SEC_CATEGORY", "earnings_brief")
     api = load_api_settings(env_file=None)
     worker = load_worker_settings(env_file=None)
     assert api.sec == worker.sec and api.sec is not None and api.sec.mode == mode
-    assert worker.sec_category == ("earnings_brief" if mode == "pdf" else None)
     assert CONTACT not in repr(api) + repr(worker)
     paths = create_app(api).openapi()["paths"]
     assert "/api/v1/sec/limits" in paths and CONTACT not in str(paths)
@@ -65,7 +65,6 @@ def test_local_html_requires_live_containers_and_keeps_chat_separate(
         "ENVIRONMENT": "development",
         "RUNTIME_LOCATION": "container",
         "API_HOST": "0.0.0.0",
-        "SEC_CATEGORY": "earnings_brief",
         "PARSER_ENDPOINT_URL": "http://parser:8100",
         "PROVIDER_MONTHLY_BUDGET_MICRO_USD": "5000000",
         "PINECONE_INDEX_HOST": "synthetic-index.example.svc.pinecone.io",
@@ -80,7 +79,6 @@ def test_local_html_requires_live_containers_and_keeps_chat_separate(
     worker = load_worker_settings(env_file=None)
     runtime = api.sec
     assert runtime is not None and runtime == worker.sec
-    assert worker.sec_category == "earnings_brief"
     for settings in (api, worker):
         assert runtime.permits_html(settings)
         assert not runtime.permits_html_research(settings)
@@ -93,7 +91,7 @@ def test_local_html_requires_live_containers_and_keeps_chat_separate(
         ):
             with pytest.raises(ValueError, match="Local SEC HTML"):
                 runtime.permits_html(settings.model_copy(update=override))
-    for field in ("indexing_providers", "sec_category", "parser_endpoint_url"):
+    for field in ("indexing_providers", "parser_endpoint_url"):
         with pytest.raises(ValueError, match="Local SEC HTML"):
             runtime.permits_html(worker.model_copy(update={field: None}))
     paths = create_app(api).openapi()["paths"]

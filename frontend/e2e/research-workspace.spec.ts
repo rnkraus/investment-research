@@ -645,6 +645,7 @@ test("the workspace starts with research and preserves import drafts and keyboar
   await page.getByLabel("Research text").fill("Synthetic source text.");
   await page.getByLabel("Document title").fill("Synthetic draft");
   const importCategory = page.locator("form").getByLabel("Document category");
+  await expect(importCategory).toHaveValue("other");
   await importCategory.selectOption("transcript");
   await page.getByLabel("Publication date").fill("2026-10-13");
   await page.getByRole("button", { name: "Close import", exact: true }).click();
@@ -710,7 +711,20 @@ test("document category edits can be found with the list filter", async ({
   const source = page.getByRole("listitem").filter({ hasText: title });
   await expandDocumentGroup(page);
   await expect(source).toBeVisible();
-  await filter.selectOption("transcript");
+  await expect(filter.getByRole("option")).toHaveText([
+    "All categories",
+    "Annual report",
+    "Quarterly report",
+    "Earnings release",
+    "Transcript",
+    "Investor presentation",
+    "Press release",
+    "Regulatory filing",
+    "Research report",
+    "News & commentary",
+    "Other",
+  ]);
+  await filter.selectOption("press_release");
   await expect(source).toHaveCount(0);
   await filter.selectOption("");
   await expandDocumentGroup(page);
@@ -719,16 +733,16 @@ test("document category edits can be found with the list filter", async ({
   const info = page.getByTestId("document-info");
   await info
     .getByRole("combobox", { name: "Document category" })
-    .selectOption("transcript");
+    .selectOption("press_release");
   await info.getByRole("button", { name: "Save category" }).click();
   await expect(info.getByRole("status")).toHaveText("Category saved.");
-  await filter.selectOption("transcript");
+  await filter.selectOption("press_release");
   await expandDocumentGroup(page);
   await source.getByLabel(`Actions for ${title}`).click();
   await source.getByRole("button", { name: "Edit document info" }).click();
   await expect(
     info.getByRole("combobox", { name: "Document category" }),
-  ).toHaveValue("transcript");
+  ).toHaveValue("press_release");
   await expect(info.getByText("Published", { exact: true })).toBeVisible();
 });
 
