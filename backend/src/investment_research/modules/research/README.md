@@ -381,9 +381,19 @@ removes the lowest-ranked extra candidates until the request fits. The entire st
 stays available for ranking. If the request still cannot fit, the standard context is used.
 
 With `rerank_with_luna=true` and `luna_strategy="pointwise"`, Luna grades the full
-deduplicated fused pool plus standard passages in up to four separately accounted calls.
-Each group holds up to 20 passages and 52,000 serialized UTF-8 bytes. Groups are planned
-before the first call. The optional request field `pointwise_min_score` accepts integers
+deduplicated fused pool plus standard passages in up to four separately accounted calls
+(six for company search). Each group holds up to 20 passages and 52,000 serialized
+UTF-8 bytes. Groups are planned before the first call.
+
+The API shares a pool of three workers across requests in one process. It grades up to
+three groups at a time and joins scores in the original group order. The provider
+configuration suffix `-parallel3` records this scheduling policy. Every group still
+requires its own committed budget and quota reservation. A failed group stops later
+batches. Calls already running can incur costs and finish accounting before fallback.
+No partial ranking is used. Replays with ordered observers and evaluation runs with
+custom budget hooks keep serial scheduling.
+
+The optional request field `pointwise_min_score` accepts integers
 from 0 to 3 only in this mode. The default 1 includes relevant background, 2 requires
 at least indirect evidence, and 3 requires direct evidence or a contradiction. Zero
 restores the original unfiltered v1 selector. Each positive cutoff has a distinct v2
@@ -393,7 +403,7 @@ Higher scores come first and ties preserve input order. Selection skips passages
 that exceed the remaining character budget and respects the chunk limit. When no
 graded passage qualifies or fits, the selected context is empty. If scoring is
 unavailable, the pool has fewer than two candidates, planning fails or any group
-fails, standard selection still applies without a cutoff. Earlier calls can incur costs.
+fails, standard selection still applies without a cutoff.
 
 An explicit observation date in the question is preserved in lexical query refinements and
 required for added neighbor text. The v9 answer prompt applies date-precision guidance to
