@@ -385,11 +385,12 @@ deduplicated fused pool plus standard passages in up to four separately accounte
 (six for company search). Each group holds up to 20 passages and 52,000 serialized
 UTF-8 bytes. Groups are planned before the first call.
 
-The API shares a pool of three workers across requests in one process. It grades up to
-three groups at a time and joins scores in the original group order. The provider
-configuration suffix `-parallel3` records this scheduling policy. Every group still
-requires its own committed budget and quota reservation. A failed group stops later
-batches. Calls already running can incur costs and finish accounting before fallback.
+The API shares a pool of six workers across requests in one process, so all groups of one
+question can run at the same time. Scores are joined in the original group order. The provider
+configuration suffix `-parallel6` records this scheduling policy. The
+[measurement](../../../../../eval/retrieval-and-reranking.md#simultaneous-grading-calls)
+compares it with one and three calls. Every group still requires its own committed budget and
+quota reservation. Calls already running can incur costs and finish accounting before fallback.
 No partial ranking is used. Replays with ordered observers and evaluation runs with
 custom budget hooks keep serial scheduling.
 
