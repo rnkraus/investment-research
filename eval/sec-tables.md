@@ -224,7 +224,7 @@ Reasons for the rejections:
 
 ## Third trial: period lines
 
-Status: prepared, not run. Some sentences state a number without their period, which stands in a line
+Status: run once, the line stays, see [Result](#result-of-the-third-trial). Some sentences state a number without their period, which stands in a line
 above. This trial measures whether giving this line to the model and the check
 ([ADR-0033](../docs/adr/0033-show-period-line-of-sec-paragraphs.md)) leads to more right answers, and
 whether the check then accepts wrong periods.
@@ -283,3 +283,35 @@ Frozen before the run (SHA-256, first twelve digits):
 | --- | --- |
 | `sec_period_line_trial.py` | `e3ecf8adb864` |
 | `questions-period.json` | `66c5afb049f6` |
+
+### Result of the third trial
+
+The owner ran the trial once on 2027-01-01 with the frozen files and the rules `sec-html-context-v2`.
+It made 226 calls for 0.065 USD by the prices in the code. No call was lost. Every answer was read by
+hand. **The line stays**, because all three points of the decision are met.
+
+| | `without` | `with` |
+| --- | ---: | ---: |
+| Right answers shown | 16 of 21 | 20 of 21 |
+| Right answers rejected | 5 | 1 |
+| Answers with a wrong period or amount shown | 0 | 0 |
+| Right statements accepted | 5 of 21 | 21 of 21 |
+| Wrong statements accepted | 2 of 50 | 2 of 50 |
+
+The script counts two more answers of each variant as another amount. They are right: they give the
+exact value from a table (8.234 billion and 23,276 million) instead of the rounded one in the
+sentence.
+
+- **Point 2 is met without margin**, with exactly 4 more right answers. The model often cites the
+  heading itself if it is in the same passage, so many answers pass without the line as well. The
+  prepared statements cite only the paragraph and show the effect more clearly.
+- **Wrong statements without the line:** the check twice accepted the year before. It took the month
+  in the document title for the fiscal year. This did not happen with the line.
+- **Wrong statements with the line:** once the verdict accepts nine months although its own reason
+  says that they are not established. Once "is investing approximately $700 million" passed as
+  an investment made in the quarter. The instruction not to report a plan as a result of the period
+  is therefore not always followed. The other four such statements were rejected.
+- **The one rejected answer** also cited parts of a table heading, which the check could not connect
+  to the comparison of two years.
+
+21 questions from nine filings show a large effect only. They cannot prove a low error rate.

@@ -1,7 +1,8 @@
 # ADR-0033 — Show the period line above a paragraph of an SEC document
 
 **Status:** Proposed on 2027-01-01. The owner approved building it. It applies as soon as research
-on SEC HTML is on and has no setting of its own. The comparison of answers is prepared and not run.
+on SEC HTML is on and has no setting of its own. A
+comparison of answers met its goals.
 
 ## Context
 
@@ -91,5 +92,7 @@ flowchart LR
   other companies were not checked.
 - Unit tests cover the rules, the model input, the evidence check and the length of the versions.
   PostgreSQL and browser tests cover loading and display.
-- The [answer comparison](../../eval/sec-tables.md#third-trial-period-lines) with the real model is
-  prepared. It decides whether the line stays.
+- The [answer comparison](../../eval/sec-tables.md#third-trial-period-lines) with the real model
+  showed 20 of 21 right answers instead of 16, and none with a wrong period. The evidence check
+  accepted 21 of 21 right statements instead of 5. With and without the line it accepted 2 of 50
+  wrong ones. With the line, one of these reports a plan as a result.
