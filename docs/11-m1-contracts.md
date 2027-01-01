@@ -1079,6 +1079,28 @@ For incognito answers, `answer.citation.evidence_span_id` is an opaque
 UUID is used for the evidence GET, its response and the source viewer URL. Expired
 or inaccessible references return the ordinary `404 NOT_FOUND` response.
 
+### Answer processing time
+
+The optional `usage.summary.timing` in history has the same shape as
+`provider_usage.timing` on a completed or insufficient answer. It exposes
+`total_ms` and `stages_ms` as nonnegative integer milliseconds. The stages
+sum to the total. No raw timestamps, document text or model inputs are sent.
+The history reader batches the phase boundaries in one additional workspace-scoped
+query. A missing, ambiguous or incomplete measurement omits the breakdown.
+
+The interval starts at retrieval admission and ends at the server's answer
+decision. It excludes streaming to the client and rendering. Provider intervals
+end at completion and use the recorded monotonic duration, excluding the budget
+reservation. Overlapping reranking calls count once. Retries contribute their
+actual intervals. `RETRIEVAL` covers the search phase outside query planning,
+embedding and reranking. It includes preparation and database work. `OTHER`
+is the remaining time after retrieval outside generation and evidence checks.
+Model loading within a call is included in that call.
+
+A linked follow-up rewrite adds only its own duration, excluding any user
+confirmation delay. Temporary chats combine the separate rewrite once and use
+the answer completion time in memory. No additional content is retained.
+
 ## 12. Deterministic and live verification boundaries
 
 Normal tests inject deterministic implementations for embeddings, dense indexing/retrieval,

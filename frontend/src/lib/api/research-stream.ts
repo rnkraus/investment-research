@@ -362,11 +362,34 @@ const costOperations = new Set([
   "STATEMENT_SUPPORT",
 ]);
 
+const timingStages = new Set([...costOperations, "RETRIEVAL", "OTHER"]);
+
+function validTiming(timing: unknown) {
+  if (
+    !isRecord(timing) ||
+    Object.keys(timing).length !== 2 ||
+    !isUsageAmount(timing.total_ms) ||
+    !isRecord(timing.stages_ms)
+  )
+    return false;
+  const stages = Object.entries(timing.stages_ms);
+  if (stages.length === 0) return false;
+  let total = 0;
+  for (const [key, elapsed] of stages) {
+    if (!timingStages.has(key) || !isUsageAmount(elapsed)) return false;
+    total += elapsed;
+  }
+  return total === timing.total_ms;
+}
+
 function validBreakdown(value: Record<string, unknown>) {
-  if (!Object.hasOwn(value, "cost_by_operation_micro_usd"))
-    return Object.keys(value).length === 6;
+  const timed = Object.hasOwn(value, "timing");
+  if (timed && value.timing !== null && !validTiming(value.timing))
+    return false;
+  const size = Object.keys(value).length - Number(timed);
+  if (!Object.hasOwn(value, "cost_by_operation_micro_usd")) return size === 6;
   const costs = value.cost_by_operation_micro_usd;
-  if (!isRecord(costs) || Object.keys(value).length !== 7) return false;
+  if (!isRecord(costs) || size !== 7) return false;
   let total = 0;
   for (const [operation, amount] of Object.entries(costs)) {
     if (!costOperations.has(operation) || !isUsageAmount(amount)) return false;

@@ -52,6 +52,106 @@ test.beforeEach(async ({ page }) => {
     return route.fulfill({ status: 404 });
   });
 });
+test("processing time expands independently on live and reopened answers", async ({
+  page,
+}) => {
+  const usage = {
+    generation_model: "gpt-6-luna",
+    estimated_cost_micro_usd: 0,
+    input_tokens: 1200,
+    output_tokens: 50,
+    conservative_cost_micro_usd: 0,
+    unknown_usage_attempts: 0,
+    timing: {
+      total_ms: 5400,
+      stages_ms: {
+        QUERY_EMBEDDING: 80,
+        RETRIEVAL: 60,
+        RERANKING: 2350,
+        ANSWER_GENERATION: 1850,
+        STATEMENT_SUPPORT: 1000,
+        OTHER: 60,
+      },
+    },
+  };
+  let submissions = 0;
+  await page.route("**/api/v1/conversations**", (route) =>
+    route.fulfill({
+      json: route.request().url().endsWith(summary.id)
+        ? {
+            ...summary,
+            turns: [
+              turn,
+              {
+                ...turn,
+                ordinal: 1,
+                id: id(4),
+                research_request_id: id(5),
+                question: "Was the margin reported?",
+                usage: { status: "RECORDED", models: [], summary: usage },
+              },
+            ],
+          }
+        : { items: [summary], next_cursor: null },
+    }),
+  );
+  await page.route("**/api/v1/research-requests", (route) => {
+    submissions++;
+    const event = {
+      event: "answer.insufficient",
+      schema_version: "1.0",
+      research_request_id: id(7),
+      message: "No supporting evidence.",
+      coverage: "INSUFFICIENT",
+      provider_usage: usage,
+    };
+    return route.fulfill({
+      contentType: "text/event-stream",
+      body: `event: ${event.event}\ndata: ${JSON.stringify(event)}\n\n`,
+    });
+  });
+  const button = page.getByRole("button", { name: /Processing time.*5\.40 s/ });
+  const check = page.getByText("Evidence check", { exact: true });
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: "Start incognito chat" }).click();
+  await page
+    .getByLabel("Research question")
+    .fill("Did Corvane publish revenue?");
+  await page
+    .getByRole("button", { name: "Ask the archive", exact: true })
+    .click();
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await expect(check).toBeHidden();
+  await button.press("Enter");
+  await expect(check).toBeVisible();
+  await expect(page.getByText("2.35 s", { exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const panel = page.locator(
+    `[id="${await button.getAttribute("aria-controls")}"]`,
+  );
+  await expect(panel).toBeVisible();
+  expect(
+    await panel.evaluate(
+      (node) =>
+        node.scrollWidth <= node.clientWidth &&
+        node.getBoundingClientRect().right <= innerWidth,
+    ),
+  ).toBe(true);
+  await button.click();
+  await expect(check).toBeHidden();
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.reload();
+  await page.getByRole("tab", { name: "Chats" }).click();
+  await page.getByRole("button", { name: "Corvane", exact: true }).click();
+  await expect(button).toHaveCount(1);
+  await expect(button).toHaveAttribute("aria-expanded", "false");
+  await button.click();
+  await expect(check).toBeVisible();
+  await expect(page.getByText("80 ms", { exact: true })).toBeVisible();
+  expect(submissions).toBe(1);
+});
+
 test("the final saved citation fits above the composer in a long desktop chat", async ({
   page,
 }) => {

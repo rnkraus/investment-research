@@ -56,6 +56,7 @@ from investment_research.infrastructure.database.outbox_unit_of_work import (
     create_outbox_delivery_unit_of_work_factory,
 )
 from investment_research.infrastructure.database.processing_retry import PostgresProcessingRecovery
+from investment_research.infrastructure.database.research_timing import PostgresResearchTimings
 from investment_research.infrastructure.database.sec_admission import create_sec_admission_factory
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.sec_chunks import process_claimed_html
@@ -1061,7 +1062,8 @@ def _assemble_api_container(
         ),
         research_usage_service=(
             ReadResearchUsageService(
-                create_provider_operation_unit_of_work_factory(database.session_factory)
+                create_provider_operation_unit_of_work_factory(database.session_factory),
+                windows=PostgresResearchTimings(database.session_factory),
             )
             if answers.by_model is not None
             else None
@@ -1075,7 +1077,8 @@ def _assemble_api_container(
             create_conversation_unit_of_work_factory(database.session_factory),
             # The ledger is canonical even without providers; empty means nothing was recorded.
             usage_reader=ReadResearchUsageService(
-                create_provider_operation_unit_of_work_factory(database.session_factory)
+                create_provider_operation_unit_of_work_factory(database.session_factory),
+                windows=PostgresResearchTimings(database.session_factory),
             ),
         ),
         company_mention_reader=company_reader,

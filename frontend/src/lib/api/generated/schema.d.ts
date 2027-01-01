@@ -2894,6 +2894,18 @@ export interface components {
         };
         readonly ResearchStreamEvent: components["schemas"]["ResearchProgressEvent"] | components["schemas"]["ResearchContextEvent"] | components["schemas"]["AnswerStatementEvent"] | components["schemas"]["AnswerCitationEvent"] | components["schemas"]["AnswerCompletedEvent"] | components["schemas"]["AnswerInsufficientEvent"] | components["schemas"]["ResearchSourcesEvent"] | components["schemas"]["ResearchPromptExportEvent"] | components["schemas"]["ResearchFailedEvent"] | components["schemas"]["ResearchTurnEvent"];
         /**
+         * ResearchTiming
+         * @description Non-overlapping wall time in milliseconds. No timestamps or source data.
+         */
+        readonly ResearchTiming: {
+            /** Stages Ms */
+            readonly stages_ms: {
+                readonly [key: string]: number;
+            };
+            /** Total Ms */
+            readonly total_ms: number;
+        };
+        /**
          * ResearchTurnEvent
          * @description Durable chat identifiers, sent only for requests that carry a conversation.
          *
@@ -2951,6 +2963,7 @@ export interface components {
             readonly input_tokens: number | null;
             /** Output Tokens */
             readonly output_tokens: number | null;
+            readonly timing?: components["schemas"]["ResearchTiming"] | null;
             /** Unknown Usage Attempts */
             readonly unknown_usage_attempts: number;
         };

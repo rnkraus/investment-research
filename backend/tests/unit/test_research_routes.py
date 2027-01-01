@@ -318,6 +318,32 @@ def test_research_terminal_usage_is_scoped_and_best_effort(
     usage_service.summarize.assert_called_once_with(make_context(), REQUEST_ID)
 
 
+def test_temporary_answer_uses_its_in_memory_completion_time() -> None:
+    service = FakeAnswerResearchRequestService()
+    result = make_result(state=AnswerState.INSUFFICIENT)
+    service.result = result
+    usage_service = Mock(spec=ReadResearchUsageService)
+    usage_service.summarize.return_value = None
+
+    async def collect() -> list[bytes]:
+        return [
+            frame
+            async for frame in stream_research_events(
+                cast(AnswerResearchRequestService, service),
+                make_context(),
+                ResearchRetrievalInput(question=QUESTION, incognito=True),
+                None,
+                usage_service=usage_service,
+            )
+        ]
+
+    assert asyncio.run(collect())
+    assert result.answer.completed_at is not None
+    usage_service.summarize.assert_called_once_with(
+        make_context(), REQUEST_ID, temporary_end=result.answer.completed_at
+    )
+
+
 @pytest.fixture
 def research_client(
     tmp_path: Path,

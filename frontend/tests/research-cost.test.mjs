@@ -112,6 +112,47 @@ test("a measured rewrite remains complete when retrieval made no provider call",
   }
 });
 
+test("timing accepts only bounded, non-overlapping breakdowns and legacy summaries", () => {
+  const base = usage("ANSWER_GENERATION", 0);
+  const timing = {
+    total_ms: 210,
+    stages_ms: { RETRIEVAL: 20, RERANKING: 140, OTHER: 50 },
+  };
+  assert.ok(isResearchUsageSummary(base));
+  assert.ok(isResearchUsageSummary({ ...base, timing }));
+  for (const invalid of [
+    { ...timing, total_ms: 211 },
+    { ...timing, total_ms: Number.MAX_SAFE_INTEGER + 1 },
+    { ...timing, untrusted: "text" },
+    { total_ms: 0, stages_ms: {} },
+    { total_ms: 1, stages_ms: { UNKNOWN: 1 } },
+    { total_ms: 1, stages_ms: { RERANKING: -1, OTHER: 2 } },
+  ])
+    assert.equal(isResearchUsageSummary({ ...base, timing: invalid }), false);
+});
+
+test("temporary processing time includes the rewrite once without changing chat totals", () => {
+  const rewrite = {
+    ...usage("FOLLOW_UP_REWRITE", 0),
+    timing: { total_ms: 30, stages_ms: { FOLLOW_UP_REWRITE: 30 } },
+  };
+  const session = {
+    ...live,
+    providerUsage: {
+      ...live.providerUsage,
+      timing: { total_ms: 120, stages_ms: { ANSWER_GENERATION: 120 } },
+    },
+  };
+  const result = withRewriteUsage(session, rewrite);
+  assert.deepEqual(result.providerUsage.timing, {
+    total_ms: 150,
+    stages_ms: { FOLLOW_UP_REWRITE: 30, ANSWER_GENERATION: 120 },
+  });
+  assert.equal(session.providerUsage.timing.total_ms, 120);
+  assert.equal(chatUsage([], [], result).timing, undefined);
+  assert.equal(withRewriteUsage(live, rewrite).providerUsage.timing, undefined);
+});
+
 test("cost breakdowns must match the measured total and known operations", () => {
   const valid = usage("STATEMENT_SUPPORT", 10);
   assert.ok(isResearchUsageSummary(valid));

@@ -5244,6 +5244,33 @@
           }
         ]
       },
+      "ResearchTiming": {
+        "additionalProperties": false,
+        "description": "Non-overlapping wall time in milliseconds. No timestamps or source data.",
+        "properties": {
+          "stages_ms": {
+            "additionalProperties": {
+              "maximum": 9007199254740991.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "title": "Stages Ms",
+            "type": "object"
+          },
+          "total_ms": {
+            "maximum": 9007199254740991.0,
+            "minimum": 0.0,
+            "title": "Total Ms",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_ms",
+          "stages_ms"
+        ],
+        "title": "ResearchTiming",
+        "type": "object"
+      },
       "ResearchTurnEvent": {
         "additionalProperties": false,
         "description": "Durable chat identifiers, sent only for requests that carry a conversation.\n\nSent once the request and its turn are committed and before any answer content. A replayed\nsubmission key yields only this event with ``replayed`` set; no research runs again, and the\nstored result is read from the conversation endpoint. A turn whose content was removed has\nno research request identifier.",
@@ -5380,6 +5407,16 @@
               }
             ],
             "title": "Output Tokens"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResearchTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "unknown_usage_attempts": {
             "maximum": 9007199254740991.0,

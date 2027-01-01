@@ -70,7 +70,23 @@ export function withRewriteUsage(
   )
     return session;
   const measured = measuredUsage(session);
-  const summary = measured === null ? rewrite : combine([measured, rewrite]);
+  const combined = combine(measured === null ? [rewrite] : [measured, rewrite]);
+  // Temporary follow-ups return the pre-admission rewrite separately. Never
+  // report that one step as the entire answer or include time spent confirming it.
+  const timing = measured?.timing;
+  const rewriteMs = rewrite.timing?.stages_ms.FOLLOW_UP_REWRITE;
+  const summary =
+    timing &&
+    rewriteMs !== undefined &&
+    timing.stages_ms.FOLLOW_UP_REWRITE === undefined
+      ? {
+          ...combined,
+          timing: {
+            total_ms: timing.total_ms + rewriteMs,
+            stages_ms: { ...timing.stages_ms, FOLLOW_UP_REWRITE: rewriteMs },
+          },
+        }
+      : combined;
   return session.retrievalUsage
     ? { ...session, retrievalUsage: { status: "RECORDED", summary } }
     : { ...session, providerUsage: summary };

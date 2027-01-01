@@ -1,6 +1,7 @@
 """PostgreSQL tests for reading stored conversation history without provider calls."""
 
 from dataclasses import replace
+from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -12,6 +13,7 @@ from sqlalchemy import Engine
 from investment_research.infrastructure.database.document_deletion import (
     create_document_deletion_unit_of_work_factory,
 )
+from investment_research.infrastructure.database.research_timing import PostgresResearchTimings
 from investment_research.infrastructure.database.session import (
     create_session_factory,
     transactional_session,
@@ -76,7 +78,8 @@ def reader(engine: Engine) -> ReadConversationHistoryService:
     return ReadConversationHistoryService(
         create_conversation_unit_of_work_factory(factory),
         usage_reader=ReadResearchUsageService(
-            create_provider_operation_unit_of_work_factory(factory)
+            create_provider_operation_unit_of_work_factory(factory),
+            windows=PostgresResearchTimings(factory),
         ),
         clock=lambda: LATER,
     )
@@ -151,6 +154,52 @@ def record_ledger_attempt(
                 trace_id=uuid4().hex,
             ),
         )
+
+
+def test_saved_answer_timing_is_workspace_scoped(integration_database_engine: Engine) -> None:
+    engine = integration_database_engine
+    source = seeded(engine, "Timed history")
+    foreign = seeded(engine, "Other history")
+    turn = admission(uuid4(), 0)
+    request = admit(engine, source, turn, make_request(source, on_document=True))
+    persist_cited_answer(engine, source, request)
+    with transactional_session(create_session_factory(engine)) as session:
+        repository = SqlAlchemyProviderOperationRepository(session)
+        operation = ProviderOperation(
+            id=uuid4(),
+            workspace_id=source.context.workspace_id,
+            correlation_id=request.id,
+            research_request_id=request.id,
+            operation=ProviderOperationKind.ANSWER_GENERATION,
+            provider="openai",
+            model="synthetic",
+            configuration_version="test-v1",
+            state=ProviderOperationState.STARTED,
+            reserved_cost_micro_usd=1,
+            started_at=FIXTURE_TIME + timedelta(seconds=6),
+            trace_id=uuid4().hex,
+        )
+        repository.add(source.context, operation)
+        completed = operation.model_copy(
+            update={
+                "state": ProviderOperationState.SUCCEEDED,
+                "actual_cost_micro_usd": 1,
+                "input_units": 1,
+                "output_units": 2,
+                "completed_at": FIXTURE_TIME + timedelta(seconds=7),
+                "duration_ms": 950,
+            }
+        )
+        assert repository.finalize(source.context, completed)
+    finish(engine, source, turn.turn_id, FIXTURE_TIME)
+    history = reader(engine).read(source.context, turn.conversation_id)
+    usage = history.turns[0].usage
+    assert usage and usage.summary and usage.summary.timing
+    timing = usage.summary.timing
+    assert timing.total_ms == 3000
+    assert timing.stages_ms == {"RETRIEVAL": 1000, "ANSWER_GENERATION": 950, "OTHER": 1050}
+    windows = PostgresResearchTimings(create_session_factory(engine))
+    assert windows(foreign.context, (request.id,)) == {}
 
 
 def test_history_reads_answers_citations_filters_and_ledger_in_workspace_scope(
