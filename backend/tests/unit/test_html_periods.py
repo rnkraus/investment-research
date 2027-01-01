@@ -67,6 +67,8 @@ def test_a_paragraph_with_a_year_or_without_a_number_gets_no_line(text: str) -> 
         "For the quarterly period ended September 30, 2031",
         "For the nine months ended September 30, 2031 and 2030",
         "Full-year 2031 net sales expected to be about $44 billion",
+        "Halden Provides Third Quarter 2031 Business Update",
+        "HALDEN INVESTOR PRESENTATION Q3 2031",
     ],
 )
 def test_other_lines_name_no_period_for_the_text_below(line: str) -> None:
@@ -82,6 +84,7 @@ def test_other_lines_name_no_period_for_the_text_below(line: str) -> None:
         "Liquidity and Capital Resources",
         "ECONOMIC CONDITIONS",
         "2031 CEO Performance Award",
+        "Q4 2031 Investor Update",
     ],
 )
 def test_a_new_section_ends_the_period(line: str) -> None:

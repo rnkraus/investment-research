@@ -10,10 +10,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from uuid import UUID
 
-HTML_PERIOD_VERSION = "sec-html-periods-v1"
-# Stored profiles name the rules for tables (sec-html-tables-v2) and periods (v1) together, because
+HTML_PERIOD_VERSION = "sec-html-periods-v2"
+# Stored profiles name the rules for tables (sec-html-tables-v2) and periods (v2) together, because
 # a version holds at most 128 characters. Raise it with every change of either one.
-HTML_CONTEXT_VERSION = "sec-html-context-v1"
+HTML_CONTEXT_VERSION = "sec-html-context-v2"
 # A line applies to at most this many paragraphs below it.
 HTML_PERIOD_REACH = 40
 HTML_PERIOD_LINE_LIMIT = 160
@@ -29,10 +29,12 @@ _PERIOD = re.compile(
 _ABOUT_A_TABLE = re.compile(
     r"following table|table below|tables? (?:set|present)|presented? (?:below|in)", re.IGNORECASE
 )
-# A cover page states the period of the whole report, and an index lists several years.
+# A cover page states the period of the whole report, and an index lists several years. The title of
+# an update or a presentation says when it was given, while its text can speak of any time.
 _NO_HEADING = re.compile(
     r"^for the (?:quarterly period|(?:fiscal )?year) ended\b"
     r"|\b(?:19|20)\d\d\s*(?:,|and|&)\s*(?:and\s+)?(?:19|20)\d\d\b"
+    r"|\b(?:update|presentation|webcast|conference call)\b"
     r"|[$\u20ac\u00a3\u00a5]\s?\d|\b(?:million|billion)\b",
     re.IGNORECASE,
 )

@@ -131,7 +131,8 @@ _PERIOD_LINE_INSTRUCTIONS = """\
 period_lines gives original lines above some units of a source that name their reporting period. Use
 line as the period of the facts in units, and cite only these units. If line compares two periods,
 the first is reported. If it names a quarter and a year, or a unit points to another time, follow
-the unit. Never use line for plans or forecasts unless it names guidance or an outlook.
+the unit. Never use line to date a single event such as a contract, or for plans or forecasts
+unless it names guidance or an outlook.
 """
 
 _CITABLE_ANSWER_INSTRUCTIONS = """\

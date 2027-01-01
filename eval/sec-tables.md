@@ -248,6 +248,7 @@ statements with and without the line, each about one cited paragraph.
   three questions. Sentences that do not name their segment or metric were skipped.
 - The rules for the line were written with the same filings. The trial therefore shows how the model
   uses a right line, not how often the line is right.
+- Single events such as contracts, which the line must not date, are not part of this trial.
 - The period of every shown answer is read by hand. The script compares amounts only.
 
 ### Decision

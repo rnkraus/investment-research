@@ -46,20 +46,21 @@ flowchart LR
     P --> S[Source view]
 ```
 
-- **Rules.** `sec-html-periods-v1` reads the document from top to bottom and remembers the last short
+- **Rules.** `sec-html-periods-v2` reads the document from top to bottom and remembers the last short
   line that names a period, for at most 40 paragraphs. The line ends at a new section, at a line with
-  another year, and where the parser withheld text. Cover pages, page footers, lines about a table,
-  lines with several years or amounts, and whole sentences do not count.
+  another year, and where the parser withheld text. Cover pages, page footers, titles of updates and
+  presentations, lines about a table, lines with several years or amounts, and whole sentences do not
+  count.
 - **Loading.** The blocks of the immutable extraction are verified against the manifest like every
   other source. The line is not stored. No migration and no new import are needed.
 - **Answer.** The model receives the line with the units it applies to. It cites only these units.
 - **Evidence check.** The check receives the line with the cited paragraph. The line can support the
-  reporting period only. A plan, a balance at another date or a value of the year before does not
-  get this period.
+  reporting period only. A plan, a balance at another date, a value of the year before or a single
+  event such as a contract does not get this period.
 - **Display.** The source view shows the line above the passage and says where it comes from. The
   mark stays on the cited sentence.
-- **Version.** Profiles name `sec-html-context-v1`, which stands for the table rules v2 and the
-  period rules v1. Separate names exceeded the 128 characters of the stored profile versions. A unit
+- **Version.** Profiles name `sec-html-context-v2`, which stands for the table rules v2 and the
+  period rules v2. Separate names exceeded the 128 characters of the stored profile versions. A unit
   test requires a new common version when one of the rules changes.
 
 ## Consequences
@@ -81,7 +82,13 @@ flowchart LR
   of its section. A few of these sentences state a plan or a balance instead of a result, which the
   model and the check must notice. A further 130 paragraphs with other numbers get a line. A sample
   of these was read.
-- The rules were written with these filings. They still have to be checked on others.
+- The rules were written with these filings. Version 1 was then checked on 25 other documents from
+  the archive of the owner, all from current reports. 46 paragraphs got a line, and every line was
+  read. All reported results had the right period. But the title of an update or a slide deck also
+  counted, and contracts stood below the heading of a quarter although they can be later. Version 2
+  no longer uses such titles, and the model and the check must not date an event with the line.
+  29 paragraphs keep their line. Nothing changed in the 57 filings. Annual and quarterly reports of
+  other companies were not checked.
 - Unit tests cover the rules, the model input, the evidence check and the length of the versions.
   PostgreSQL and browser tests cover loading and display.
 - The [answer comparison](../../eval/sec-tables.md#third-trial-period-lines) with the real model is

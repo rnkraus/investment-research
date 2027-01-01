@@ -233,9 +233,9 @@ def test_nothing_is_loaded_if_no_paragraph_needs_a_period() -> None:
 def test_one_version_names_the_rules_for_tables_and_periods() -> None:
     # Raise the common version when one of the others changes, then update this line.
     assert (HTML_CONTEXT_VERSION, HTML_TABLE_VERSION, HTML_PERIOD_VERSION) == (
-        "sec-html-context-v1",
+        "sec-html-context-v2",
         "sec-html-tables-v2",
-        "sec-html-periods-v1",
+        "sec-html-periods-v2",
     )
 
 
