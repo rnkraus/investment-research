@@ -1790,6 +1790,20 @@
             ],
             "title": "Sec Sidebar Title"
           },
+          "sec_title": {
+            "anyOf": [
+              {
+                "maxLength": 250,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Short title without the company, for a list below the company.",
+            "title": "Sec Title"
+          },
           "title": {
             "maxLength": 300,
             "minLength": 1,

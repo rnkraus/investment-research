@@ -1474,6 +1474,11 @@ export interface components {
             readonly sec_dates?: components["schemas"]["SecFilingDates"] | null;
             /** Sec Sidebar Title */
             readonly sec_sidebar_title?: string | null;
+            /**
+             * Sec Title
+             * @description Short title without the company, for a list below the company.
+             */
+            readonly sec_title?: string | null;
             /** Title */
             readonly title: string;
             /** Username */

@@ -5,6 +5,7 @@ import { archiveCopy } from "./copy";
 export function DocumentCatalogRow({
   document,
   ticker,
+  inCompanyGroup,
   selected,
   selectionDisabled,
   onSelect,
@@ -17,6 +18,8 @@ export function DocumentCatalogRow({
 }: {
   document: DocumentCatalogEntry;
   ticker: string | null;
+  /** The group already names the company, so the row leaves it out. */
+  inCompanyGroup: boolean;
   selected: boolean;
   selectionDisabled: boolean;
   onSelect: () => void;
@@ -27,7 +30,11 @@ export function DocumentCatalogRow({
   onRename: () => void;
   active: boolean;
 }) {
-  const title = document.sec_sidebar_title ?? document.title;
+  const shortTitle = inCompanyGroup ? document.sec_title : undefined;
+  const filing = document.sec_sidebar_title;
+  const title = shortTitle
+    ? [shortTitle, filing].filter(Boolean).join(" · ")
+    : (filing ?? document.title);
   const copy = archiveCopy.catalog;
   const actionsId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -49,11 +56,23 @@ export function DocumentCatalogRow({
       <button
         type="button"
         className="min-w-0 flex-1 truncate px-1.5 py-2 text-left text-sm text-muted hover:text-ink aria-current:text-accent"
+        aria-label={title}
         aria-current={active ? "page" : undefined}
         title={document.title}
         onClick={() => onOpen(hasOriginal ? "original" : "edit")}
       >
-        {title}
+        {shortTitle ? (
+          <>
+            <span className="line-clamp-2 whitespace-normal">{shortTitle}</span>
+            {filing && (
+              <span className="block truncate text-xs text-subtle">
+                {filing}
+              </span>
+            )}
+          </>
+        ) : (
+          title
+        )}
       </button>
       {!hasOriginal && !document.sec_sidebar_title && (
         <span

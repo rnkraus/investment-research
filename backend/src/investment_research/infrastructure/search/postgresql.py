@@ -27,7 +27,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import TSQUERY, array
 from sqlalchemy.orm import Session, aliased
 
-from investment_research.infrastructure.database.document_titles import display_title
+from investment_research.infrastructure.database.document_titles import (
+    display_title,
+    graded_title,
+    original_title,
+)
 from investment_research.modules.companies.contracts import CompanySummary
 from investment_research.modules.companies.domain import CompanyTicker
 from investment_research.modules.companies.persistence import CompanyRow
@@ -212,7 +216,7 @@ class PostgresLexicalSearch:
 
         statement = (
             self._eligible_chunks(context, query)
-            .with_only_columns(ChunkRow.id, display_title(), ChunkRow.search_context)
+            .with_only_columns(ChunkRow.id, graded_title(), ChunkRow.search_context)
             .where(ChunkRow.id.in_(chunk_ids))
         )
         return {
@@ -1270,6 +1274,8 @@ class PostgresArchiveSearchReader:
                 true() if self._include_sec_html else OriginalArtifactRow.media_type != "text/html",
                 or_(
                     title.icontains(term, autoescape=True),
+                    # The name by form and month still finds a filing with a short title.
+                    original_title().icontains(term, autoescape=True),
                     DocumentVersionRow.title.icontains(term, autoescape=True),
                 ),
                 *publication_date_predicates(filters),

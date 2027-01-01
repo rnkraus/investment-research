@@ -7,6 +7,8 @@ import {
 } from "react";
 
 import { archiveCopy } from "./copy";
+import { SidebarResizer } from "./sidebar-resizer";
+import { readSidebarWidth, subscribeSidebarWidth } from "./sidebar-width";
 
 const narrowScreen = "(width < 64rem)";
 
@@ -59,6 +61,12 @@ export function WorkspaceSidebar({
     : visible
       ? "left-3"
       : "right-3";
+  const chosen = useSyncExternalStore(
+    subscribeSidebarWidth,
+    readSidebarWidth,
+    () => null,
+  );
+  const resized = left && visible && chosen !== null;
   const width = left
     ? "lg:w-[clamp(16rem,21vw,20rem)]"
     : "lg:w-[clamp(17rem,21vw,20rem)]";
@@ -66,6 +74,10 @@ export function WorkspaceSidebar({
   return (
     <div
       className={`shrink-0 ${visible ? "relative " + width : "lg:relative lg:w-0"}`}
+      style={
+        // A smaller window narrows the sidebar without changing the saved width.
+        resized ? { width: `clamp(16rem, ${chosen}px, 45vw)` } : undefined
+      }
     >
       <button
         type="button"
@@ -115,6 +127,7 @@ export function WorkspaceSidebar({
           {children}
         </aside>
       </dialog>
+      {left && visible && <SidebarResizer panelId={panelId} width={chosen} />}
     </div>
   );
 }

@@ -251,6 +251,34 @@ An application version from before these categories cannot read the new values. 
 with `--restore-legacy` before starting such a version. It sets every newer category to **Earnings
 release** and does not remember the previous one.
 
+### Titles of SEC documents
+
+HTML filings get a short title when their text is stored.
+[Fixed rules](../backend/src/investment_research/modules/sec/titles.py) make it without a model:
+
+| SEC document | Title below the company |
+| --- | --- |
+| 10-Q | Quarter of the company's fiscal year, such as "Q3 FY2027 Quarterly Report". If the text does not show it, the end of the quarter. |
+| 10-K, 20-F | Report and end of its period, such as "Annual Report · fiscal year ended Jan 25, 2026" |
+| EX-99 with results | Quarter and "Results", such as "Q1 FY2027 Results" |
+| EX-99 presentation | "Investor Presentation", with its quarter if the cover names one |
+| Other EX-99 | Its own headline without the company at the start. A long one keeps its main statement, such as "Prices $5.25 Billion of Senior Secured Notes". |
+| 8-K | Topics of its item numbers, such as "Results and Company Update" |
+| Other exhibits | Name of the contract, such as "First Supplemental Indenture" |
+| 6-K and unclear documents | No short title. The title by form and month stays. |
+
+The list of a company shows the title with form and date below it. The open document, search results
+and sources show ticker, filing date, title and form, such as "CDRG · 2026-12-07 · Material
+Agreement · 8-K". The list of changes shows both names.
+
+Earlier imports get their titles with a command. It lists the changes first. `--apply` saves them.
+Repeat it after a change of the rules. Names that the owner gave stay. Nothing is downloaded,
+processed again or sent to a provider.
+
+```shell
+docker exec investment-research-m0-0-api-1 /app/.venv/bin/python -m investment_research.assign_sec_titles
+```
+
 ### Retry processing
 
 If a document was saved but the embedding provider rejected the request, correct

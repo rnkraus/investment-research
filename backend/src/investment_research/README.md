@@ -12,6 +12,7 @@
 | `ocr_app.py`         | Hosts the credential-free OCR service for page images. Compose starts it only with the profile `image-text`.     |
 | `request_image_text.py` | Local command that counts or requests the image text of PDFs already in the archive.                          |
 | `assign_sec_categories.py` | Local command that lists or saves automatic categories for SEC documents of earlier imports.        |
+| `assign_sec_titles.py` | Local command that lists or saves short titles for SEC documents of earlier imports.                   |
 | `bootstrap.py`       | Separate API and worker composition roots that select concrete implementations for application-owned contracts.  |
 | `answer_composition.py` | Builds validated answer services for fixtures and provider model pairs using API-owned resources. |
 | `settings.py`        | Loads least-privilege process configuration and preserves the existing settings import path.                     |

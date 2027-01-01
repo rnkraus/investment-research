@@ -26,6 +26,7 @@ from investment_research.modules.sec.import_limits import (
     MAX_IMPORT_ITEMS,
     MAX_MANUAL_RECOVERIES,
 )
+from investment_research.modules.sec.titles import MAX_TITLE_CHARACTERS
 
 _CIK = "cik ~ '^[0-9]{10}$' AND cik <> '0000000000'"
 _ACCESSION = "accession_number ~ '^[0-9]{10}-[0-9]{2}-[0-9]{6}$'"
@@ -178,6 +179,11 @@ CASE WHEN document_version_id IS NOT NULL AND lower(filename) ~ '[.]html?$' THEN
             "(claim_expires_at IS NULL) = (owner_job_id IS NULL)",
             name="ownership",
         ),
+        CheckConstraint(
+            "(title IS NULL) = (title_rules IS NULL) AND title = btrim(title) AND title <> '' "
+            "AND (title IS NULL OR document_version_id IS NOT NULL)",
+            name="title",
+        ),
     )
 
     workspace_id: Mapped[UUID] = mapped_column(ForeignKey("workspaces.id"), primary_key=True)
@@ -201,6 +207,9 @@ CASE WHEN document_version_id IS NOT NULL AND lower(filename) ~ '[.]html?$' THEN
     claim_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     document_id: Mapped[UUID | None]
     document_version_id: Mapped[UUID | None]
+    # A label derived from the text by fixed rules. It never serves as evidence.
+    title: Mapped[str | None] = mapped_column(String(MAX_TITLE_CHARACTERS))
+    title_rules: Mapped[str | None] = mapped_column(String(32))
 
 
 class SecHtmlExtractionRow(Base):

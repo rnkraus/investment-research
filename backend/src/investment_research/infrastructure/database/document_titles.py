@@ -15,6 +15,7 @@ from investment_research.modules.sec.persistence import (
     SecSourceIssuerRow,
 )
 
+_MAX_SHOWN_CHARACTERS = 300
 _REPORTS = {
     "8-K": "Current Report",
     "10-Q": "Quarterly Report",
@@ -35,35 +36,68 @@ def _owner_name() -> ScalarSelect[str | None]:
     )
 
 
-def display_title() -> ColumnElement[str]:
-    """Show the owner's name for a document, or its original title without one."""
+def display_title(short: ColumnElement[str] | None = None) -> ColumnElement[str]:
+    """Show the owner's name, or the label of the filing, or the original title.
+
+    The label is "CDRG · 2026-11-05 · Material Agreement · 8-K". Sorted by name, the filings of a
+    company stand together in the order of their dates. A filing without a short title shows the
+    name of its form there. `short` replaces the stored title.
+    """
+    source, issuer = SecDocumentSourceRow, SecSourceIssuerRow
+    label = func.concat_ws(
+        " · ",
+        # The ticker sorts by bytes. Its collation must not reach the title search.
+        func.coalesce(CompanyRow.ticker.collate("default"), CompanyRow.name),
+        func.to_char(issuer.filing_date, "YYYY-MM-DD", type_=String()),
+        func.coalesce(source.title if short is None else short, case(_REPORTS, value=issuer.form)),
+        issuer.form,
+        case((source.document_type != issuer.form, source.document_type)),
+        type_=String(),
+    )
+    title: ColumnElement[str] = func.coalesce(
+        _owner_name(), _filing_title(label), original_title(), type_=String()
+    )
+    return title.label("title")
+
+
+def graded_title() -> ColumnElement[str]:
+    """Name a report for the model that grades passages. Short titles are for people only."""
     title: ColumnElement[str] = func.coalesce(_owner_name(), original_title(), type_=String())
     return title.label("title")
 
 
 def original_title() -> ColumnElement[str]:
-    """Name only verified, linked filings. Preserve captured titles for ambiguous sources."""
-    version = DocumentVersionRow
-    source = SecDocumentSourceRow
-    issuer = SecSourceIssuerRow
-    group = SecCompanyGroupRow
-    link = DocumentCompanyRow
-    company = CompanyRow
+    """Name verified, linked filings by form and month. Models and checks read this title."""
+    source, issuer = SecDocumentSourceRow, SecSourceIssuerRow
     description = case(_REPORTS, value=issuer.form, else_=issuer.form)
     exhibit = case(
         (source.document_type == issuer.form, ""),
         else_=literal(" · ") + source.document_type,
     )
     title = (
-        company.name
+        CompanyRow.name
         + " "
         + description
         + " "
         + func.to_char(issuer.filing_date, "YYYY-MM", type_=String())
         + exhibit
     )
-    named = (
-        select(func.min(func.left(title, 300, type_=String())))
+    original: ColumnElement[str] = func.coalesce(
+        _filing_title(title), DocumentVersionRow.title, type_=String()
+    )
+    return original.label("original_title")
+
+
+def _filing_title(title: ColumnElement[str]) -> ScalarSelect[str | None]:
+    """Name only verified, linked filings. Ambiguous sources keep their captured title."""
+    version = DocumentVersionRow
+    source = SecDocumentSourceRow
+    issuer = SecSourceIssuerRow
+    group = SecCompanyGroupRow
+    link = DocumentCompanyRow
+    company = CompanyRow
+    return (
+        select(func.min(func.left(title, _MAX_SHOWN_CHARACTERS, type_=String())))
         .select_from(source)
         .join(
             issuer,
@@ -91,7 +125,6 @@ def original_title() -> ColumnElement[str]:
         .correlate(version)
         .scalar_subquery()
     )
-    return func.coalesce(named, version.title).label("original_title")
 
 
 def sec_catalog_metadata() -> FromClause:
@@ -110,6 +143,7 @@ def sec_catalog_metadata() -> FromClause:
     return (
         select(
             case((func.min(title) == func.max(title), func.min(title))).label("sidebar_title"),
+            func.min(source.title).label("short_title"),
             func.json_build_object(
                 "filing_date",
                 case(

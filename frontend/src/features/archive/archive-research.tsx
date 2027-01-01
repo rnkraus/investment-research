@@ -292,6 +292,7 @@ export function ArchiveResearch({
         DocumentCatalogEntry,
         | "title"
         | "sec_sidebar_title"
+        | "sec_title"
         | "author_name"
         | "username"
         | "companies"
@@ -828,6 +829,7 @@ export function ArchiveResearch({
                               return (
                                 <DocumentCatalogRow
                                   ticker={group.ticker}
+                                  inCompanyGroup={group.companies.length > 0}
                                   key={document.document_id}
                                   document={document}
                                   active={currentDoc === document}
@@ -926,6 +928,7 @@ export function ArchiveResearch({
                     updateDocument(renaming, {
                       title,
                       sec_sidebar_title: undefined,
+                      sec_title: undefined,
                     });
                   setUpdatedTitle(title);
                 }}

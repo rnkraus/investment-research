@@ -54,7 +54,8 @@ All repository operations require an explicit `workspace_id`. Object keys, queue
 
 A document can have one display name set by the owner. It replaces the title on screen and in the
 title search. The captured title of the version never changes and stays the reference for models and
-for recognizing report periods. Without a display name, the original title is shown. Migration
+for recognizing report periods. Without a display name, the short title of a SEC filing (section 3.3)
+or the original title is shown. Migration
 `0048_display_names` adds this name and the further names of a company
 ([ADR-0031](adr/0031-search-companies-named-in-the-question.md)).
 
@@ -119,12 +120,24 @@ workspace and SEC CIK, including reviewer and time. This company preference
 is independent of the lifetime of an imported document. A verified capture
 or reuse can initialize its first document assignment from that preference.
 A nonzero assignment revision or any existing link prevents replacement.
-SEC display titles use the current linked company and filing month without
+SEC display titles use the current linked company and filing date without
 mutating version metadata, source identity or evidence.
 The catalog also exposes an optional `sec_sidebar_title` from the active
 version's SEC form, distinct exhibit type and full filing date. Joint filers
 must agree on this label. Otherwise the sidebar uses the regular title, as
 it does for manual uploads. Display grouping never changes company links.
+
+Migration `0052_sec_titles` adds a short title to each HTML filing, such as
+"Q1 FY2027 Results", and the version of the
+[fixed rules](../backend/src/investment_research/modules/sec/titles.py) that
+made it. The catalog returns it as `sec_title`, without the company. A list
+below a company shows it alone, with form and date below it. The open document,
+its sources and the title search show ticker, filing date, short title, form and
+exhibit type, such as "CDRG · 2026-11-05 · Material Agreement · 8-K". A company
+without a ticker appears with its name, and a filing without a short title with
+the name of its form. A name from the owner always wins. Short titles are labels
+for people. The answer model, the evidence check and the grading of passages
+still receive the title by form and month.
 
 For verified SEC sources the catalog returns `sec_dates` independently of
 the display name and company assignments. It contains the filing calendar day

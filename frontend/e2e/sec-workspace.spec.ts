@@ -768,6 +768,57 @@ test.describe("SEC discovery", () => {
     ).not.toBeChecked();
   });
 
+  test("a company group leaves out the company and the open document names it", async ({
+    page,
+  }) => {
+    const issuer = {
+      company_id: "20000000-0000-4000-8000-000000000001",
+      name: "Cedar Grove",
+      ticker: "CDRG",
+      created_at: recordedAt,
+    };
+    const filing = "8-K · EX-99.1 · 2026-03-01";
+    const named = {
+      ...htmlEntry,
+      title: "CDRG · 2026-03-01 · Material Agreement · 8-K · EX-99.1",
+      sec_title: "Material Agreement",
+      sec_sidebar_title: filing,
+    };
+    let companies = [issuer];
+    await page.route("**/api/v1/documents?*", (route) =>
+      route.fulfill({
+        json: {
+          items: [{ ...named, companies }],
+          next_cursor: null,
+          html_filter_enabled: true,
+        },
+      }),
+    );
+    await page.reload();
+    await page.getByTitle("Cedar Grove (CDRG)", { exact: true }).click();
+    const row = page.getByRole("button", {
+      name: `${named.sec_title} · ${filing}`,
+      exact: true,
+    });
+    await expect(row).toHaveText(`${named.sec_title}${filing}`);
+    await expect(row).toHaveAttribute("title", named.title);
+    await row.click();
+    await expect(
+      page.getByRole("heading", { name: named.title, exact: true }),
+    ).toBeVisible();
+
+    // Without a company above it the short title would not say whose agreement it is.
+    companies = [];
+    await page.reload();
+    await expandDocumentGroup(page);
+    await expect(
+      page.getByRole("button", { name: filing, exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(named.sec_title, { exact: true })).toHaveCount(
+      0,
+    );
+  });
+
   test("a captured SEC filing refreshes the archive across pages without changing the question, selected version or focus", async ({
     page,
   }) => {
