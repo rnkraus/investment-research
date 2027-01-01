@@ -1908,6 +1908,27 @@
             "title": "Omitted Images",
             "type": "integer"
           },
+          "period_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Period Line"
+          },
+          "table_cell": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SecTableCell"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version_number": {
             "minimum": 1.0,
             "title": "Version Number",
@@ -1929,12 +1950,73 @@
           "before",
           "block",
           "after",
+          "table_cell",
+          "period_line",
           "omitted_images",
           "withheld_blocks",
           "gap_before",
           "gap_after"
         ],
         "title": "SecSourceResult",
+        "type": "object"
+      },
+      "SecTableCell": {
+        "additionalProperties": false,
+        "description": "Labels of a cited value. The application reads them from the original table markup.",
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Columns",
+            "type": "array"
+          },
+          "row": {
+            "minLength": 1,
+            "title": "Row",
+            "type": "string"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "unit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "unit",
+          "section",
+          "row",
+          "columns",
+          "value"
+        ],
+        "title": "SecTableCell",
         "type": "object"
       },
       "SourceBlock": {

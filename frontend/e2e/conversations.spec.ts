@@ -1036,6 +1036,8 @@ test("SEC saved and temporary citations keep markup inert and highlight the exac
     block,
     before: null,
     after: { ...block, ordinal: 3, kind: "TABLE", text: neighbor },
+    table_cell: null,
+    period_line: null,
     gap_before: true,
     gap_after: false,
     withheld_blocks: 1,

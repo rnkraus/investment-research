@@ -956,10 +956,31 @@ export interface components {
             readonly is_current_version: boolean;
             /** Omitted Images */
             readonly omitted_images: number;
+            /** Period Line */
+            readonly period_line: string | null;
+            readonly table_cell: components["schemas"]["SecTableCell"] | null;
             /** Version Number */
             readonly version_number: number;
             /** Withheld Blocks */
             readonly withheld_blocks: number;
+        };
+        /**
+         * SecTableCell
+         * @description Labels of a cited value. The application reads them from the original table markup.
+         */
+        readonly SecTableCell: {
+            /** Columns */
+            readonly columns: readonly string[];
+            /** Row */
+            readonly row: string;
+            /** Section */
+            readonly section: string | null;
+            /** Title */
+            readonly title: string;
+            /** Unit */
+            readonly unit: string | null;
+            /** Value */
+            readonly value: string;
         };
         /** SourceBlock */
         readonly SourceBlock: {

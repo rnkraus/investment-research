@@ -15,6 +15,15 @@ interface Block {
   continues_paragraph: boolean;
 }
 
+interface TableCell {
+  title: string;
+  unit: string | null;
+  section: string | null;
+  row: string;
+  columns: string[];
+  value: string;
+}
+
 // Private 7.9 contract. These routes are absent from the production OpenAPI schema.
 interface SecView {
   citation: EvidenceSpanResult;
@@ -26,6 +35,8 @@ interface SecView {
   block: Block;
   before: Block | null;
   after: Block | null;
+  table_cell: TableCell | null;
+  period_line: string | null;
   withheld_blocks: number;
   omitted_images: number;
   gap_before: boolean;
@@ -48,6 +59,21 @@ function isBlock(value: unknown): value is Block {
   );
 }
 
+function isTableCell(value: unknown): value is TableCell {
+  return (
+    isRecord(value) &&
+    typeof value.title === "string" &&
+    (value.unit === null || typeof value.unit === "string") &&
+    (value.section === null || typeof value.section === "string") &&
+    typeof value.row === "string" &&
+    value.row.length > 0 &&
+    Array.isArray(value.columns) &&
+    value.columns.every((label) => typeof label === "string") &&
+    typeof value.value === "string" &&
+    value.value.length > 0
+  );
+}
+
 function isView(value: unknown): value is SecView {
   if (
     !isRecord(value) ||
@@ -66,6 +92,12 @@ function isView(value: unknown): value is SecView {
     typeof value.document_type === "string" &&
     value.document_type.length > 0 &&
     value.document_type.length <= 64 &&
+    (value.table_cell === null ||
+      (block.kind === "TABLE" && isTableCell(value.table_cell))) &&
+    (value.period_line === null ||
+      (block.kind !== "TABLE" &&
+        typeof value.period_line === "string" &&
+        value.period_line.trim().length > 0)) &&
     isNonNegativeInteger(value.withheld_blocks) &&
     isNonNegativeInteger(value.omitted_images) &&
     typeof value.gap_before === "boolean" &&

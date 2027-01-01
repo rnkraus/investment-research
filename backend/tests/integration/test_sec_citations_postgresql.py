@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import Engine, delete, update
 
 from investment_research.infrastructure.database.session import create_session_factory
+from investment_research.infrastructure.evidence import sec_periods
 from investment_research.infrastructure.evidence.sec_members import MemberCitationProbe
 from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.evidence.contracts import (
@@ -51,6 +52,28 @@ def test_sec_citation_replay(
     assert not catalog.reduced_coverage
     assert catalog == probe.load(context, result)
     assert len(catalog.candidates) == 4
+    tables = {c.source.chunk_id: c.table for c in catalog.candidates}
+    # The synthetic value has neither a row label nor a column label.
+    found = tables.pop(cell.id)
+    assert found is not None and found.unresolved == {cell.structure_block_id}
+    assert set(tables.values()) == {None}
+    assert not any(c.periods for c in catalog.candidates)
+    with monkeypatch.context() as patched:
+        # The synthetic text names no period. Only the stored blocks above a passage matter here.
+        patched.setattr(sec_periods, "needs_period", lambda text: True)
+        patched.setattr(
+            sec_periods,
+            "period_lines",
+            lambda blocks: {each.block_id: each.text for each in blocks if not each.in_table},
+        )
+        periods = {c.source.chunk_id: c.periods for c in probe.load(context, result).candidates}
+    assert periods.pop(prose.id) == {
+        m.block.id: m.block.text
+        for c in catalog.candidates
+        if c.source.chunk_id == prose.id
+        for m in c.members
+    }
+    assert not any(periods.values())
     handles = {u.proposal.exact_text: u.id for u in catalog.units}
     assert set(handles) == {
         "Revenue & profit",

@@ -20,6 +20,8 @@ from investment_research.infrastructure.generation.openai import (
     OpenAIAnswerProviderContractError,
 )
 from investment_research.modules.documents.domain import SourceLocatorKind
+from investment_research.modules.processing.html_periods import HTML_CONTEXT_VERSION
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.image_evidence import IMAGE_EVIDENCE_PROMPT_VERSION
 from investment_research.modules.processing.pdf_table_pairs import TABLE_PAIR_VERSION, PdfTablePair
 from investment_research.modules.processing.pdf_table_values import shown_rows
@@ -31,6 +33,7 @@ from investment_research.modules.research.citable_unit_contracts import (
     CitableUnitError,
     CitableUnitLimitDetails,
     CitableUnitLimitError,
+    CitableUnitSource,
 )
 from investment_research.modules.research.citable_units import resolve_citable_unit_ids
 from investment_research.modules.research.contracts import (
@@ -104,6 +107,32 @@ Each unit is one whole row: its label, then each column label with its value. Th
 enough, so cite only that unit. Never use a value under another label, period or unit than stated.
 If another source states the same fact in its text, cite that source instead. If they differ,
 withhold the value: it can be a reading error. Do not correct labels or numbers that look damaged.
+"""
+
+# Added only for a source with values from an SEC table whose labels are known. The profile names it
+# whenever SEC documents are possible.
+_HTML_TABLE_INSTRUCTIONS = """\
+When a source has table, the application read its rows from the markup of the original document.
+Each entry of rows holds a row label, its section and its values. Each value is a list of its unit
+ID, its column key and the displayed value. columns gives the labels of each key from top to bottom.
+Never use a value under another row, section, column or period. Cite only the unit of the value: the
+application supplies its labels. title and unit stand at the head of the table. title can name the
+company, statement, period and accounting basis, so never report a value of a non-GAAP or adjusted
+table as GAAP, or the reverse. unit applies to the amounts with its stated exceptions, such as
+per-share data, but not to percentages and ratios. Without unit, state no scale such as millions
+unless a label gives it. If a value has no column labels, state a period only if its row, section
+or title gives it. With unclear_values, some numbers of this table were left out because their
+labels are not certain. Never guess or compute them. Withhold that part of the answer.
+"""
+
+# Added only for a source with a paragraph that names no year below a line that does. The profile
+# names it whenever SEC documents are possible.
+_PERIOD_LINE_INSTRUCTIONS = """\
+period_lines gives original lines above some units of a source that name their reporting period. Use
+line as the period of the facts in units, and cite only these units. If line compares two periods,
+the first is reported. If it names a quarter and a year, or a unit points to another time, follow
+the unit. Never use line to date a single event such as a contract, or for plans or forecasts
+unless it names guidance or an outlook.
 """
 
 _CITABLE_ANSWER_INSTRUCTIONS = """\
@@ -208,9 +237,22 @@ type _SourceUnitAlias = Annotated[str, Field(strict=True, pattern=r"^u[1-9][0-9]
 
 
 def _source_unit_aliases(catalog: CitableUnitCatalog) -> dict[str, UUID]:
-    """Derive request-local transport handles without replacing canonical UUID identities."""
+    """Derive request-local transport handles without replacing canonical UUID identities.
 
-    return {f"u{ordinal}": unit.source_unit_id for ordinal, unit in enumerate(catalog.units, 1)}
+    Table values without certain labels get no handle, so no statement can cite them.
+    """
+
+    hidden = {
+        block_id
+        for item in catalog.sources
+        if item.html_table is not None
+        for block_id in item.html_table.not_citable
+    }
+    return {
+        f"u{ordinal}": unit.source_unit_id
+        for ordinal, unit in enumerate(catalog.units, 1)
+        if unit.key.structure_block_id not in hidden
+    }
 
 
 class _CitableStatement(BaseModel):
@@ -253,6 +295,8 @@ def citable_answer_schema(
     if not catalog.units:
         raise CitableUnitError("answer generation requires a nonempty source-unit catalog")
     allowed_ids = list(_source_unit_aliases(catalog))
+    if not allowed_ids:
+        raise CitableUnitError("no source unit has certain labels")
 
     class CatalogAnswer(_CitableAnswer):
         @classmethod
@@ -289,6 +333,7 @@ def citable_answer_profile(
     statement_evidence_limit: int = M1_5_DEFAULT_STATEMENT_EVIDENCE_LIMIT,
     table_pairs: bool = False,
     image_evidence: bool = False,
+    html_tables: bool = False,
 ) -> AnswerGenerationProfile:
     """Identify the English answer prompt and compact v4 input transport."""
 
@@ -297,10 +342,31 @@ def citable_answer_profile(
         configuration_version += f"-evidence-{statement_evidence_limit}"
     suffix = f"-{TABLE_PAIR_VERSION}" if table_pairs else ""
     suffix += f"-{IMAGE_EVIDENCE_PROMPT_VERSION}" if image_evidence else ""
+    suffix += f"-{HTML_CONTEXT_VERSION}" if html_tables else ""
     return AnswerGenerationProfile(
         generator_version=M1_5_CITABLE_ANSWER_GENERATOR_VERSION,
         generation_config_version=configuration_version + suffix,
         prompt_version=M1_5_CITABLE_ANSWER_PROMPT_VERSION + suffix,
+    )
+
+
+def _period_lines(
+    item: CitableUnitSource, units: Iterable[CitableSourceUnit], alias_by_id: dict[UUID, str]
+) -> dict[str, object]:
+    """Group the units with numbers by the line above that names their period."""
+    lines: dict[str, list[str]] = {}
+    for unit in units:
+        line = item.html_periods.get(unit.key.structure_block_id)
+        if (
+            line is not None
+            and unit.source_unit_id in alias_by_id
+            and any(letter.isdigit() for letter in unit.text)
+        ):
+            lines.setdefault(line, []).append(alias_by_id[unit.source_unit_id])
+    return (
+        {"period_lines": [{"line": line, "units": own} for line, own in lines.items()]}
+        if lines
+        else {}
     )
 
 
@@ -379,6 +445,37 @@ def _continued_tables(
     return tables
 
 
+def _table_payload(
+    table: HtmlTable, units: Iterable[tuple[str, CitableSourceUnit]]
+) -> tuple[dict[str, object], set[str]]:
+    """Arrange the values of one passage by row. Return their handles for the plain units."""
+
+    keys: dict[tuple[str, ...], str] = {}
+    rows: dict[tuple[int, str | None, str], list[list[str]]] = {}
+    used: set[str] = set()
+    for alias, unit in units:
+        value = table.values.get(unit.key.structure_block_id)
+        # A long text cell can have several units. They stay plain text.
+        if value is None or unit.text != value.text:
+            continue
+        cells = rows.setdefault((value.line, value.section, value.row), [])
+        key = keys.setdefault(value.columns, f"c{len(keys) + 1}") if value.columns else ""
+        cells.append([alias, key, value.shown])
+        used.add(alias)
+    payload: dict[str, object] = {
+        "columns": {key: list(labels) for labels, key in keys.items()},
+        "rows": [
+            {"row": row, **({"section": section} if section else {}), "values": cells}
+            for (_, section, row), cells in rows.items()
+        ],
+    }
+    if table.title:
+        payload["title"] = table.title
+    if table.unit:
+        payload["unit"] = table.unit
+    return payload, used
+
+
 def _is_image(locator: SourceLocatorKind) -> bool:
     return locator is SourceLocatorKind.PDF_IMAGE_REGION
 
@@ -419,6 +516,14 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             instructions += _TABLE_PAIR_INSTRUCTIONS
         if any(_is_image(source.source_locator_kind) for source in generation_input.sources):
             instructions += _IMAGE_ROW_INSTRUCTIONS
+        if isinstance(generation_input, CitableAnswerGenerationInput) and any(
+            item.html_table is not None for item in generation_input.catalog.sources
+        ):
+            instructions += _HTML_TABLE_INSTRUCTIONS
+        if isinstance(generation_input, CitableAnswerGenerationInput) and any(
+            item.html_periods for item in generation_input.catalog.sources
+        ):
+            instructions += _PERIOD_LINE_INSTRUCTIONS
         if isinstance(generation_input, CitableAnswerGenerationInput) and any(
             item.transcript_contexts for item in generation_input.catalog.sources
         ):
@@ -476,9 +581,16 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
             units: list[dict[str, str]] = []
             located_units: list[tuple[str, int, int]] = []
             previous_end = 0
-            for unit in scoped.catalog.units:
-                if unit.retrieval_candidate_id != item.source.retrieval_candidate_id:
-                    continue
+            own = [
+                unit
+                for unit in scoped.catalog.units
+                if unit.retrieval_candidate_id == item.source.retrieval_candidate_id
+            ]
+            if item.html_table is not None:
+                table_source = self._table_source(item, item.html_table, own, alias_by_id)
+                sources.append(table_source | _period_lines(item, own, alias_by_id))
+                continue
+            for unit in own:
                 units.append(
                     {
                         "id": alias_by_id[unit.source_unit_id],
@@ -495,6 +607,7 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
                 )
                 previous_end = unit.chunk_end
             source: dict[str, object] = {"units": units, "after": item.source.text[previous_end:]}
+            source |= _period_lines(item, own, alias_by_id)
             if item.source.page_number is not None:
                 source["pdf"] = pdf_aliases.setdefault(
                     item.source.document_version_id, f"p{len(pdf_aliases) + 1}"
@@ -544,6 +657,33 @@ class OpenAICitableUnitAnswerGenerator(OpenAIAnswerGenerator):
         for source in sources:
             source.pop("transcript_turns", None)
         return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+    @staticmethod
+    def _table_source(
+        item: CitableUnitSource,
+        html_table: HtmlTable,
+        units: list[CitableSourceUnit],
+        alias_by_id: dict[UUID, str],
+    ) -> dict[str, object]:
+        """Give values with their labels. Leave out every number whose labels are not certain."""
+
+        offered = [
+            (alias_by_id[unit.source_unit_id], unit)
+            for unit in units
+            if unit.source_unit_id in alias_by_id
+        ]
+        table, used = _table_payload(html_table, offered)
+        source: dict[str, object] = {
+            "units": [
+                {"id": alias, "text": unit.text} for alias, unit in offered if alias not in used
+            ],
+            "table": table,
+        }
+        if any(unit.key.structure_block_id in html_table.unresolved for unit in units):
+            table["unclear_values"] = True
+        if item.report_title is not None:
+            source["report_title"] = item.report_title
+        return source
 
     def _resolve_evidence_ranges(
         self, proposal: BaseModel, generation_input: AnswerGenerationInput

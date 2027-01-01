@@ -177,8 +177,12 @@ docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml 
 
 Wait for **Searchable**, then select or focus a filing in **Documents** and ask a
 question. All-document searches also include eligible filings. Citations open
-a text excerpt. Pictures and relationships inferred from table layout are outside
-this scope. Omit the final overlay and recreate the stack to return to archive-only
+a text excerpt. For a table value, they also show its row, column and unit if the table
+states them [with certainty](adr/0032-assign-sec-table-values.md). A document read before
+parser v3.12 needs **Preview reprocessing** and **Confirm reprocessing** first. For a paragraph that names no
+year, they show the [line above that names its period](adr/0033-show-period-line-of-sec-paragraphs.md)
+if one is certain. Pictures are
+outside this scope. Omit the final overlay and recreate the stack to return to archive-only
 access. HTML citation routes are unavailable while chat access is off.
 
 ### Local SEC notice review
@@ -262,7 +266,7 @@ return to the filtered list. A newly searchable document is then visible under
 **Searchable** or **All statuses**.
 
 The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
-A confirmed formatting retry can start a new extraction for eligible v3.5–v3.10
+A confirmed formatting retry can start a new extraction for eligible v3.5–v3.11
 CSS failures. The current parser must independently pass publication checks.
 Keep the review overlay enabled when upgrading reviewed layouts. Retry limits,
 partial provider success and unknown outcomes still block recovery.
@@ -567,7 +571,10 @@ frontend formatting, lint and types. Stage new files to include them in Git-base
 hooks. The full run requires a running Docker engine and Playwright Chromium
 (see installation below). Neither command runs paid smoke tests.
 
-Both commands stop on the first failure and exit nonzero. The last line is green
+Both commands stop on the first failure and exit nonzero. At the end, they list the
+time of each step. The backend unit tests run in up to six processes, one test file
+in exactly one of them. Tests must therefore not depend on another test file.
+The last line is green
 on success or red with the failed step. The short forms `pnpm check` and
 `pnpm check:full` run the same checks, but pnpm can append its own lifecycle
 error after the red line. Use `--silent` to suppress that footer. GitHub Actions

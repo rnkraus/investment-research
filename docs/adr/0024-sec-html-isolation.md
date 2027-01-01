@@ -275,10 +275,11 @@ product runtime until the activation gates pass.
 
 Block 6.4 adds `extract` with configuration `sec-text-normalization-v1`.
 The parser receives the retained original without transfer metadata or
-archive identifiers. Use `sec-text-v3.11:selectolax-1.0.2` in the processing
+archive identifiers. Use `sec-text-v3.12:selectolax-1.0.2` in the processing
 profile, whose version grammar excludes slashes. The protocol and manifest
-retain the exact parser string `sec-text-v3.11/selectolax-1.0.2`.
-Read published v3.5, v3.6, v3.7, v3.8, v3.9 and v3.10 results only with their matching processing
+retain the exact parser string `sec-text-v3.12/selectolax-1.0.2`. From v3.12, the manifest also
+stores the columns and rows that each cell covers, under [ADR-0032](0032-assign-sec-table-values.md).
+Read published v3.5, v3.6, v3.7, v3.8, v3.9, v3.10 and v3.11 results only with their matching processing
 profiles and unchanged normalization. Never mix revisions or relabel output.
 Return fixed diagnostic counters, warning and exclusion categories. Keep
 detailed CSS and directive inventories in the QA tools. A rejected operation
@@ -352,7 +353,8 @@ trim those spaces, and retain punctuation, case, signs and digits. Inline
 fragments add no separator. A line break contributes whitespace. Use the
 existing paragraph, heading, list item and table kinds. Separate physical
 cells, counting empty cells in one-based table/row/cell positions. Never
-invent Markdown, infer financial relationships or expand spans. Ambiguous
+invent Markdown, infer financial relationships or expand spans in the text.
+[ADR-0032](0032-assign-sec-table-values.md) derives labels separately. Ambiguous
 nested tables fail. Gaps can split a cell into distinct text fragments.
 
 Require exact equality between the quotation and the stored block slice
@@ -370,8 +372,10 @@ are no longer required. Keep quality comparisons separate from evidence.
 - The SEC reader may style or split an unchanged text unit for display and
   align complete table rows by value count. Cell coordinates are physical
   positions, without row or column spans. This display-only assignment
-  infers no financial relationship. Never infer a period, unit or grouping
-  for evidence, search or model input. Keep uncertain rows unaligned and
+  infers no financial relationship. Never use it as a period, unit or grouping
+  for evidence, search or model input. Only [ADR-0032](0032-assign-sec-table-values.md)
+  assigns these to a value, from the stored spans. [ADR-0033](0033-show-period-line-of-sec-paragraphs.md)
+  adds a line that names the period of a paragraph. Keep uncertain rows unaligned and
   omissions visible. Intersect marks with the original character ranges.
 - Return scoped typed data through FastAPI. Build the viewer with application
   components and escaped text nodes. No raw HTML response, iframe, HTML

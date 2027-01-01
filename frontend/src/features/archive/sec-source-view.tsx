@@ -13,6 +13,50 @@ function Passage({ block }: { block: VerifiedSecSource["before"] }) {
   );
 }
 
+function TableLabels({
+  cell,
+}: {
+  cell: NonNullable<VerifiedSecSource["table_cell"]>;
+}) {
+  const labels = [
+    ["Table", cell.title],
+    ["Section", cell.section],
+    ["Row", cell.row],
+    ["Column", cell.columns.join(" · ")],
+    ["Value", cell.value],
+    ["Unit", cell.unit],
+  ].filter((entry): entry is [string, string] => !!entry[1]);
+  return (
+    <section aria-label="Table labels" className="text-sm leading-6">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+        {labels.map(([name, text]) => (
+          <div key={name} className="contents">
+            <dt className="text-subtle">{name}</dt>
+            <dd className="whitespace-pre-line text-ink">{text}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-2 text-xs text-subtle">
+        Labels read from the layout of the original table.
+      </p>
+    </section>
+  );
+}
+
+function PeriodLine({ line }: { line: string }) {
+  return (
+    <section aria-label="Period" className="text-sm leading-6">
+      <p>
+        <span className="mr-4 text-subtle">Period</span>
+        <span className="text-ink">{line}</span>
+      </p>
+      <p className="mt-2 text-xs text-subtle">
+        From the nearest line above this passage that names a period.
+      </p>
+    </section>
+  );
+}
+
 export function SecSourceView({
   view,
   embedded,
@@ -79,6 +123,8 @@ export function SecSourceView({
             {anchor.after}
           </blockquote>
         </div>
+        {view.table_cell && <TableLabels cell={view.table_cell} />}
+        {view.period_line && <PeriodLine line={view.period_line} />}
         {view.gap_after && gap}
         <Passage block={view.after} />
       </div>

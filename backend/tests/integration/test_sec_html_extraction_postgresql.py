@@ -260,6 +260,7 @@ def test_scoped_sec_blocks(
         assert [row.text for row in rows] == ["Revenue & profit", "12%"]
         assert rows[1].start_character == rows[0].end_character + 1
         assert manifest.block_manifest[1]["cell"] == [1, 1, 2]
+        assert manifest.block_manifest[1]["grid"] == [2, 3, 1]
         for row, entry in zip(rows, manifest.block_manifest, strict=True):
             assert row.page_number is None and row.source_locator_kind == "HTML_BLOCK"
             assert row.workspace_id == context.workspace_id

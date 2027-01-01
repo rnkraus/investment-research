@@ -287,7 +287,8 @@ flowchart LR
 ```
 
 Both commands are read-only checks: they report formatting differences but never rewrite source
-files. `verify_backend.py` checks the complete backend and all unit tests. `verify_paths.py` accepts
+files. `verify_backend.py` checks the complete backend and runs all unit tests in up to six parallel
+processes. It prints the full test output only of a process that failed. `verify_paths.py` accepts
 one or more existing `.py` files inside the backend, removes duplicate paths, and passes only selected
 `tests/**/test_*.py` modules to Pytest. It rejects missing, non-Python, and out-of-backend paths.
 

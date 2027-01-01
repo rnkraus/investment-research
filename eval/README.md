@@ -771,6 +771,8 @@ and examine every displaced target. Use the SpaceX example only as a known regre
   Weighted OR, Simple OR, and Websearch in archive Keyword search and fixed-vector RAG replay.
 - [Quarter comparison follow-up](quarter-comparison-follow-up.md) records the improvement
   from 17 to 20 complete retrieval cases and the three targeted live answer checks.
+- [Values of SEC tables](sec-tables.md) compares answers with and without the row, column
+  and unit of each value: 23 instead of 5 of 32 table questions answered correctly.
 - [Observation-date follow-up](observation-date-followup.md) records the targeted U03
   correction, unchanged eight-chunk context, successful abstention, and its verification limits.
 - [November 17 RAG and archive-search evaluation](rag-archive-current-run.md) records the repeat

@@ -352,7 +352,9 @@ code points with one LF between blocks. A continuation (paragraph, or from v3.8 
 that this LF represents a single normalized source space. The continuation
 retains its own ordinal and block-relative citation bounds. Each nonempty physical cell uses
 the existing TABLE kind and one-based table, row and cell ordinals. These
-positions describe literal source order only.
+positions describe literal source order only. From SEC text v3.12, the manifest also stores the
+columns and rows that a cell covers. [ADR-0032](adr/0032-assign-sec-table-values.md) derives labels
+from them without storing these.
 
 From SEC text v3.7, canonical block text preserves explicit superscript
 digits such as `$500¹`. Compute offsets and digests on this representation.
@@ -418,7 +420,10 @@ the specified half-open code-point range within the cited block. Reject
 invalid bounds and mismatched bindings. Never retarget a span to a newer
 run or an identical passage elsewhere. Preserve [historical access rules](adr/0020-retained-answer-historical-source-access.md)
 and purge derived records with their source. The extraction does not establish
-browser visibility, financial relationships or exact HTML byte positions.
+browser visibility, financial relationships or exact HTML byte positions. Labels
+under [ADR-0032](adr/0032-assign-sec-table-values.md) are derived data, not evidence. The period line under
+[ADR-0033](adr/0033-show-period-line-of-sec-paragraphs.md) is original text of the same extraction. It
+supports only the reporting period of the cited paragraph, and the span still covers this alone.
 
 ## 4. Core relationships
 

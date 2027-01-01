@@ -55,3 +55,25 @@ test("full verification includes the same offline SEC import as CI", () => {
     "--offline",
   ]);
 });
+
+test("the time of each step and the total stand above the result", async () => {
+  const output = [];
+  let time = 0;
+  const code = await check(
+    false,
+    (step) => {
+      time += 65_000;
+      if (step === quick[1]) throw new Error("exit 7");
+    },
+    (line) => output.push(line),
+    () => time,
+  );
+  assert.equal(code, 1);
+  assert.equal(
+    output.at(-2),
+    "\nTime for each step:\n" +
+      "  1:05 min  Pre-commit configuration\n" +
+      "  1:05 min  Pre-commit\n" +
+      "  2:10 min  Total",
+  );
+});

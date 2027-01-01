@@ -624,7 +624,7 @@ def verify(directory: Path) -> None:
         ):
             raise ValueError("Invalid corpus path or size")
         paths.add(path)
-        # Only the offline reader accepts historical v3.3-v3.10 receipts. The size,
+        # Only the offline reader accepts historical v3.3-v3.11 receipts. The size,
         # range and digest constraints are identical. Never rewrite provenance.
         data = entry["receipt"]
         request = data["request"]

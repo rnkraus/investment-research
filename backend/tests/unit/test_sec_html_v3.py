@@ -18,7 +18,7 @@ def test_replay_unicode_inline_facts_and_repeated_text() -> None:
     <ul><li>Repeat<li>Repeat</ul></body></html>""".encode()
     result = extract_html(source)
     assert result == extract_html(source)
-    assert result.version == "sec-text-v3.11/selectolax-1.0.2"
+    assert result.version == "sec-text-v3.12/selectolax-1.0.2"
     assert result.original_sha256 == sha256(source).hexdigest()
     assert result.status == "SUCCESS"
     assert dict(result.diagnostics.excluded) == {"ix_header": 1}
@@ -660,7 +660,7 @@ def test_lifted_trade_mark_does_not_clear_other_cell_exclusions() -> None:
 def test_html_parser_pairs_reject_mixed_revisions() -> None:
     from investment_research.modules.sec.html_extraction import READABLE_PARSERS
 
-    for minor in range(5, 12):
+    for minor in range(5, 13):
         version = f"sec-text-v3.{minor}/selectolax-1.0.2"
         assert [p for r, p in READABLE_PARSERS if r == version.replace("/", ":")] == [version]
 
@@ -689,3 +689,42 @@ def test_empty_indented_div_only_warns_and_preserves_local_exclusions() -> None:
 )
 def test_div_exception_cannot_bypass_other_review_causes(markup: bytes) -> None:
     assert extract_html(b"<p>News</p>" + markup).status == "REVIEW_REQUIRED"
+
+
+def grids(markup: bytes) -> dict[str, tuple[int, int, int] | None]:
+    return {block.text: block.grid for block in extract_html(markup).blocks}
+
+
+def test_cells_keep_their_displayed_columns_and_row_spans() -> None:
+    assert grids(
+        b"<p>Text</p><table><tr><td rowspan=2>A</td><td colspan=3>B</td><td>C</td></tr>"
+        b"<tr><td>D</td><td></td><td>E</td><td>F</td></tr><tr><td>G</td></tr></table>"
+    ) == {
+        "Text": None,
+        "A": (1, 2, 2),
+        "B": (2, 5, 1),
+        "C": (5, 6, 1),
+        "D": (2, 3, 1),
+        "E": (4, 5, 1),
+        "F": (5, 6, 1),
+        "G": (1, 2, 1),
+    }
+
+
+def test_hidden_cells_take_no_displayed_column() -> None:
+    found = grids(b"<table><tr><td>A</td><td style='display:none'>X</td><td>B</td></tr></table>")
+    assert found == {"A": (1, 2, 1), "B": (2, 3, 1)}
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        # A wide cell runs into a column that an earlier row still occupies.
+        b"<tr><td>A</td><td rowspan=2>B</td></tr><tr><td colspan=2>C</td></tr>",
+        # A row span is longer than its table.
+        b"<tr><td rowspan=3>A</td><td>B</td></tr><tr><td>C</td></tr>",
+    ],
+)
+def test_uncertain_layout_keeps_the_text_but_no_columns(rows: bytes) -> None:
+    found = grids(b"<table>" + rows + b"</table><table><tr><td>Other</td></tr></table>")
+    assert found == {"A": None, "B": None, "C": None, "Other": (1, 2, 1)}

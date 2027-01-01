@@ -1,7 +1,7 @@
 """Canonical replay of selected mixed retrieval results."""
 
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from sqlalchemy import and_, select
@@ -9,6 +9,14 @@ from sqlalchemy.orm import Session
 
 from investment_research.infrastructure.database.sec_extraction import ExtractionSummary
 from investment_research.infrastructure.database.session import SessionFactory
+from investment_research.infrastructure.evidence.sec_periods import (
+    load_period_lines,
+    period_entries,
+)
+from investment_research.infrastructure.evidence.sec_tables import (
+    load_html_table,
+    table_entries,
+)
 from investment_research.infrastructure.search.postgresql import ImageRowReader
 from investment_research.infrastructure.search.sec_lexical import MixedRetrievalProbe
 from investment_research.modules.documents.domain import SourceLocatorKind
@@ -31,6 +39,7 @@ from investment_research.modules.processing.html_publication import (
     PublishedHtmlBlock,
     verify_manifest_block,
 )
+from investment_research.modules.processing.html_tables import HtmlTable
 from investment_research.modules.processing.persistence import (
     ChunkSourceRangeRow,
     StructureBlockRow,
@@ -209,6 +218,8 @@ def _members(
         )
     by_run: dict[UUID, list[CanonicalCandidateSource]] = defaultdict(list)
     bound: dict[UUID, BoundCandidate] = {}
+    tables: dict[UUID, list[dict[str, object]]] = {}
+    above: dict[UUID, list[dict[str, object]]] = {}
     for source in sources:
         if source.source_locator_kind == SourceLocatorKind.HTML_BLOCK:
             rows = grouped[source.chunk_id]
@@ -256,7 +267,30 @@ def _members(
                 raise CitableUnitError("invalid block ordinal")
             manifest[ordinal] = entry
         for source in by_run[record.processing_run_id]:
-            bound[source.chunk_id] = _bind_html(source, grouped[source.chunk_id], record, manifest)
+            rows = grouped[source.chunk_id]
+            bound[source.chunk_id] = _bind_html(source, rows, record, manifest)
+            entries = table_entries(record.block_manifest, rows[0][1].ordinal)
+            if entries is not None:
+                tables[source.chunk_id] = entries
+            lines = period_entries(record.block_manifest, [block for _, block in rows])
+            if lines is not None:
+                above[source.chunk_id] = lines
+    loaded: dict[tuple[UUID, object], HtmlTable] = {}
+    for chunk_id, entries in tables.items():
+        block = bound[chunk_id].members[0].block
+        # Several selected passages can come from one table.
+        key = (block.processing_run_id, entries[-1]["ordinal"])
+        if key not in loaded:
+            loaded[key] = load_html_table(
+                db, scope, block.document_version_id, block.processing_run_id, entries
+            )
+        bound[chunk_id] = replace(bound[chunk_id], table=loaded[key])
+    for chunk_id, entries in above.items():
+        block = bound[chunk_id].members[0].block
+        periods = load_period_lines(
+            db, scope, block.document_version_id, block.processing_run_id, entries
+        )
+        bound[chunk_id] = replace(bound[chunk_id], periods=periods)
     return tuple(bound[s.chunk_id] for s in sources)
 
 

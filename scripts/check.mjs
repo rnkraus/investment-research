@@ -82,14 +82,39 @@ function execute([label, [command, ...args], cwd = root]) {
   });
 }
 
-export async function check(full, run = execute, log = console.log) {
+const minutes = (ms) => {
+  const total = Math.round(ms / 1000);
+  return (
+    Math.floor(total / 60) + ":" + String(total % 60).padStart(2, "0") + " min"
+  );
+};
+
+export async function check(
+  full,
+  run = execute,
+  log = console.log,
+  now = () => performance.now(),
+) {
   const name = full ? "check:full" : "check";
   const steps = full ? [...quick, ...docker] : quick;
+  const times = [];
+  const begin = now();
+  const summary = () =>
+    log(
+      "\nTime for each step:\n" +
+        [...times, [now() - begin, "Total"]]
+          .map(([ms, label]) => minutes(ms).padStart(10) + "  " + label)
+          .join("\n"),
+    );
   for (const [i, step] of steps.entries()) {
+    const start = now();
     log("\n[" + (i + 1) + "/" + steps.length + "] " + step[0]);
     try {
       await run(step);
+      times.push([now() - start, step[0]]);
     } catch (error) {
+      times.push([now() - start, step[0]]);
+      summary();
       log(
         "\n\x1b[31m✗ " +
           name +
@@ -102,6 +127,7 @@ export async function check(full, run = execute, log = console.log) {
       return 1;
     }
   }
+  summary();
   log("\n\x1b[32m✓ " + name + " passed — all checks succeeded\x1b[0m");
   return 0;
 }

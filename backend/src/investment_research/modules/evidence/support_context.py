@@ -19,6 +19,7 @@ from investment_research.modules.evidence.contracts import (
     ContinuedTableContext,
     OriginalSupportContext,
     PrecedingQuoteContext,
+    TableCellContext,
     ValidatedEvidenceReference,
 )
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -154,6 +155,12 @@ def build_document_contextual_support_input(
                     else None
                 ),
                 continued_table=_continued_table(reference, source, references, sources, statement),
+                table_cell=_table_cell(reference, source),
+                period_line=(
+                    source.html_binding.periods.get(reference.structure_block_id)
+                    if source.html_binding is not None
+                    else None
+                ),
                 labels_below=_labels_below(reference, source, references, sources),
             )
         )
@@ -206,6 +213,25 @@ def _original_block_text(source: CanonicalEvidenceSource, block_id: UUID) -> str
             if member.block.id == block_id:
                 return member.block.text
     return source.structure_block_text
+
+
+def _table_cell(
+    quote: ValidatedEvidenceReference, source: CanonicalEvidenceSource
+) -> TableCellContext | None:
+    """Return the labels that the original markup gives to a cited value."""
+
+    table = source.html_binding.table if source.html_binding is not None else None
+    value = table.values.get(quote.structure_block_id) if table is not None else None
+    if table is None or value is None:
+        return None
+    return TableCellContext(
+        table_title=table.title,
+        unit=table.unit,
+        section=value.section,
+        row=value.row,
+        columns=value.columns,
+        value=value.shown,
+    )
 
 
 def _continued_table(

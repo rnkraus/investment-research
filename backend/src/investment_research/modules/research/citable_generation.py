@@ -109,6 +109,8 @@ class CitableGenerationInputBuilder:
                         continue
                     report_title = canonical.document_title
                 tail: tuple[StructureBlock, ...] = ()
+                table = canonical.html_binding.table if canonical.html_binding else None
+                periods = canonical.html_binding.periods if canonical.html_binding else {}
                 if (
                     selected.source_locator_kind == SourceLocatorKind.HTML_BLOCK
                     or canonical.html_binding is not None
@@ -128,6 +130,11 @@ class CitableGenerationInputBuilder:
                     or block.end_character != canonical.structure_block_end_character
                 ):
                     raise CitableUnitError("selected source has no matching canonical block")
+                if table is not None and table.not_citable.issuperset(
+                    item.id for item in (block, *tail)
+                ):
+                    # Without one certain value or other text, this passage cannot support anything.
+                    continue
                 try:
                     sources.append(
                         CitableUnitSource(
@@ -137,6 +144,8 @@ class CitableGenerationInputBuilder:
                             transcript_contexts=canonical.candidate_turns(),
                             table_unit_header=canonical.table_unit_header,
                             table_pair=canonical.table_pair,
+                            html_table=table,
+                            html_periods=periods,
                             report_title=report_title,
                             text_source_author=canonical.text_source_author,
                         )

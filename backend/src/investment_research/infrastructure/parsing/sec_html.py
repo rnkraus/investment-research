@@ -2,7 +2,7 @@
 
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from typing import Literal
 
@@ -16,7 +16,7 @@ from investment_research.modules.sec.html_transfer import HTML_LIMITS, HtmlLimit
 from .sec_patterns import Path, fingerprint, layer
 from .sec_visibility import Visibility, bounded_translation, stylesheet_risk
 
-VERSION = f"sec-text-v3.11/selectolax-{__version__}"
+VERSION = f"sec-text-v3.12/selectolax-{__version__}"
 _BLOCK_LIMIT = 4000
 _SUPERSCRIPT = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 _PARENTHESIZED = re.compile(r"\([0-9]+\)")
@@ -158,6 +158,7 @@ class TextBlock:
     text: str = field(repr=False)
     cell: Position | None
     continues_paragraph: bool
+    grid: Position | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -270,6 +271,11 @@ class _Reader:
         self.parts: list[str] = []
         self.kind = Kind.PARAGRAPH
         self.cell: Position | None = None
+        # Displayed columns of the current table. A row span occupies its columns in later rows.
+        self.grid: Position | None = None
+        self.grid_column = 1
+        self.occupied: dict[int, int] = {}
+        self.irregular: set[int] = set()
         self.review = False
         self.withheld: set[int] = set()
         self.patterns: dict[str, set[int]] = {}
@@ -307,7 +313,14 @@ class _Reader:
         _check(start + len(text) <= self.limits.characters, "output_characters")
         self.blocks.append(
             TextBlock(
-                len(self.blocks), self.kind, start, start + len(text), text, self.cell, continued
+                len(self.blocks),
+                self.kind,
+                start,
+                start + len(text),
+                text,
+                self.cell,
+                continued,
+                self.grid if self.cell else None,
             )
         )
 
@@ -366,21 +379,54 @@ class _Reader:
             value = value.translate(_SUPERSCRIPT)
         self.parts.append(value)
 
-    def structure(self, tag: str, attrs: dict[str, str | None], in_table: bool) -> None:
+    def place(self, columns: int, rows: int) -> None:
+        """Find the displayed columns of a cell behind earlier cells and row spans."""
+        while self.occupied.get(self.grid_column):
+            self.grid_column += 1
+        end = self.grid_column + columns
+        if any(self.occupied.get(column) for column in range(self.grid_column, end)):
+            self.irregular.add(self.tables)
+        if rows > 1:
+            # The current row still has to end before the span reaches its first later row.
+            self.occupied.update(dict.fromkeys(range(self.grid_column, end), rows))
+        self.grid = (self.grid_column, end, rows)
+        self.grid_column = end
+
+    def start_row(self, *, hidden: bool) -> None:
+        self.grid_column = 1
+        self.occupied = {column: left - 1 for column, left in self.occupied.items() if left > 1}
+        if hidden and self.occupied:
+            self.irregular.add(self.tables)
+
+    def end_row_group(self) -> None:
+        """A row span ends with its row group, so a longer one has no certain end."""
+        if any(left > 1 for left in self.occupied.values()):
+            self.irregular.add(self.tables)
+        self.occupied.clear()
+
+    def structure(
+        self, tag: str, attrs: dict[str, str | None], in_table: bool, *, hidden: bool = False
+    ) -> None:
         if tag == "table":
             _check(not in_table, "nested_table")
             self.tables += 1
             _check(self.tables <= self.limits.tables, "tables")
             self.row = 0
+            self.occupied.clear()
         if tag == "tr":
             self.row += 1
             self.column = 0
+            self.start_row(hidden=hidden)
         if tag in {"td", "th"}:
             self.cells += 1
             self.column += 1
-            self.slots += _span(attrs.get("rowspan", "1")) * _span(attrs.get("colspan", "1"))
+            rows, columns = _span(attrs.get("rowspan", "1")), _span(attrs.get("colspan", "1"))
+            self.slots += rows * columns
             _check(self.cells <= self.limits.cells and self.slots <= self.limits.slots, "cells")
             self.cell = (self.tables, self.row, self.column)
+            self.grid = None
+            if not hidden:
+                self.place(columns, rows)
             self.kind = Kind.TABLE
         elif tag in _HEADINGS:
             self.kind = Kind.HEADING
@@ -446,9 +492,16 @@ class _Reader:
         if boundary:
             if not self.cell or tag == "table":
                 self.flush()
-                self.structure(tag, attrs, in_table)
+                self.structure(
+                    tag,
+                    attrs,
+                    in_table,
+                    hidden=visibility.reason in {"display_none", "hidden_attribute"},
+                )
             else:
                 self.parts.append(" ")
+        if tag in {"thead", "tbody", "tfoot"}:
+            self.end_row_group()
         first = len(self.blocks)
         if tag in _HEADINGS or tag in {"li", "p", "td", "th", "div", "pre", "blockquote"}:
             self.candidates += 1
@@ -470,6 +523,8 @@ class _Reader:
         while child is not None:
             self.walk(child, visibility, depth + 1, in_table or tag == "table", context, scope)
             child = child.next
+        if tag in {"thead", "tbody", "tfoot", "table"}:
+            self.end_row_group()
         if "transform" in reasons and bounded_translation(attrs.get("style") or ""):
             if self.visible_chars == before_children:
                 reasons.remove("transform")
@@ -598,7 +653,10 @@ def extract_html(source: bytes, *, character_limit: int = 2000000) -> Extraction
     return Extraction(
         status,
         sha256(source).hexdigest() if len(source) <= MAX_BYTES else "",
-        tuple(reader.blocks),
+        tuple(
+            replace(block, grid=None) if block.cell and block.cell[0] in reader.irregular else block
+            for block in reader.blocks
+        ),
         diagnostics,
         patterns_truncated=reader.pattern_overflow,
         patterns=tuple((key, tuple(sorted(v))) for key, v in sorted(reader.patterns.items())),
@@ -643,6 +701,7 @@ def extract_original(source: bytes, request: ExtractRequest) -> bytes:
                     end_character=b.end_character,
                     cell=list(b.cell) if b.cell else None,
                     continues_paragraph=b.continues_paragraph,
+                    grid=list(b.grid) if b.grid else None,
                 )
                 for b in result.blocks
             ],
