@@ -68,6 +68,7 @@ from investment_research.modules.sec.persistence import (
 )
 from investment_research.modules.sec.sources import SecSourceUnavailableError
 
+from .sec_categories import classify_first_extraction
 from .sec_sources import lock_source_workspace
 from .session import SessionFactory, transactional_session
 
@@ -374,7 +375,16 @@ class SecHtmlExtractionService:
                 raise SecSourceUnavailableError
             if existing is not None:
                 return ExtractionSummary.from_record(existing)
-            return _publish(session, original, run_id, validated, config, reviewed=reviewed)
+            summary = _publish(session, original, run_id, validated, config, reviewed=reviewed)
+            if summary.block_count:
+                classify_first_extraction(
+                    session,
+                    context.workspace_id,
+                    original.document_version_id,
+                    run_id,
+                    [b.text for b in validated.publishable_blocks if b.cell is None],
+                )
+            return summary
 
 
 def _publish(

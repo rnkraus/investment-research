@@ -60,7 +60,6 @@ def render_configuration(
             "POSTGRES_DB": "synthetic_research",
             "POSTGRES_USER": "synthetic_user",
             "INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL": "synthetic@example.test",
-            "INVESTMENT_RESEARCH_SEC_CATEGORY": "earnings_brief",
             "INVESTMENT_RESEARCH_S3_BUCKET": "synthetic-config-only",
             "INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD": "5000000",
             "INVESTMENT_RESEARCH_PINECONE_INDEX_HOST": "synthetic-index.example.svc.pinecone.io",
@@ -102,7 +101,7 @@ def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None)
             mode = "local_html_chat" if name == "api" else "local_html"
         assert env.get("INVESTMENT_RESEARCH_SEC_MODE") == (mode if enabled else None)
         assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
-        assert ("INVESTMENT_RESEARCH_SEC_CATEGORY" in env) == worker_delivery
+        assert "INVESTMENT_RESEARCH_SEC_CATEGORY" not in env
         assert ("sec-egress" in service.get("networks", {})) == worker_delivery
 
 

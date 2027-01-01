@@ -17,7 +17,6 @@ from investment_research.modules.documents.deletion_contracts import (
     DocumentDeletionReceipt,
     DocumentPurgeJobV1,
 )
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.evidence.page_view import PageViewJobV1
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.processing.contracts import ProcessingJobV1
@@ -114,13 +113,7 @@ def create_worker_application(
         if sec is not None or settings.processing_profile != "m1":
             raise ValueError("Invalid SEC worker configuration")
         if settings.sec.mode == "pdf" or settings.sec.permits_html(settings):
-            if settings.sec_category is None:
-                raise ValueError("An explicit SEC archive category is required for imports")
-            sec = SecWorkerOptions(
-                settings.sec.client,
-                DocumentCategory(settings.sec_category),
-                settings.max_parser_request_bytes,
-            )
+            sec = SecWorkerOptions(settings.sec.client, settings.max_parser_request_bytes)
     if settings.processing_profile == "m1":
         settings.require_m1_processing_configuration()
     application = create_celery_app(settings)

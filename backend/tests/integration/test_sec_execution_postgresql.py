@@ -26,7 +26,6 @@ from investment_research.infrastructure.object_storage.local import LocalObjectS
 from investment_research.modules.delivery.application import DrainOutboxService
 from investment_research.modules.delivery.persistence import OutboxEventRow
 from investment_research.modules.documents.application import CaptureDocumentService
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.sec import SecOperationBudgetError
 from investment_research.modules.sec.application import SecFilingService
 from investment_research.modules.sec.confirmation import ConfirmSecImportService
@@ -83,9 +82,7 @@ def test_worker_execution(
             processing_dispatcher=RecordingProcessingDispatcher(),
         ),
     )
-    worker = ExecuteSecFilingService(
-        store, resolver, reservations, capture, DocumentCategory.EARNINGS_BRIEF
-    )
+    worker = ExecuteSecFilingService(store, resolver, reservations, capture)
     assert drain.drain(context).published == 1
     original = publisher.publish_sec_filing.call_args.args[0]
     assert store.claim(workspace(engine), original) is None
@@ -266,7 +263,6 @@ def test_thirty_filing_budgets_and_one_failed_index(
         SecFilingService(scenario.client),
         reserve,
         capture,
-        DocumentCategory.EARNINGS_BRIEF,
     )
     for delivery in publisher.publish_sec_filing.call_args_list:
         worker.execute(context, delivery.args[0])
@@ -349,7 +345,6 @@ def test_only_selected_exhibits_reach_processing(
         Mock(resolve_documents=resolve),
         service(engine),
         capture,
-        DocumentCategory.EARNINGS_BRIEF,
         allow_html=True,
     )
     for call in reversed(publisher.publish_sec_filing.call_args_list):

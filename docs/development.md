@@ -139,11 +139,10 @@ The website cannot import SEC documents in this mode.
 ### Local SEC HTML import
 
 Use the HTML overlay in place of the discovery or PDF overlay. Keep it on
-subsequent starts. This example assigns **Earnings brief** to new imports.
-The SEC form is preserved separately.
+subsequent starts. New documents are [sorted into categories](#document-categories).
 
 ```shell
-INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml up --build --detach --wait
+docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml up --build --detach --wait
 ```
 
 Open **New document → SEC EDGAR**. If the worker has just started, wait for
@@ -173,7 +172,7 @@ overlay last. This allows selected text from SEC filings to reach the configured
 ranking, answer and support providers. Questions can incur charges.
 
 ```shell
-INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml up --build --detach --wait
+docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml up --build --detach --wait
 ```
 
 Wait for **Searchable**, then select or focus a filing in **Documents** and ask a
@@ -211,12 +210,42 @@ After successful gates and explicit activation approval, drain pending
 imports and start the local stack with migration 0042.
 
 ```sh
-INVESTMENT_RESEARCH_SEC_CATEGORY=earnings_brief docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
+docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
 ```
 
 New eligible runs use the [v6 policy](adr/0025-sec-html-chunk-mapping.md#step-10--local-v6-notice-review) and can send one bounded public window with filing metadata
 to Luna. The worker charges the shared monthly budget. Omit the final
 overlay to return new runs to v4. Existing snapshots remain unchanged.
+
+### Document categories
+
+The category helps to find documents in the list. SEC documents get theirs automatically:
+
+| SEC document | Category |
+| --- | --- |
+| 10-K, 20-F | Annual report |
+| 10-Q | Quarterly report |
+| EX-99 with quarterly or annual results in its title | Earnings release |
+| EX-99 that calls itself a presentation | Investor presentation |
+| Other EX-99 press releases | Press release |
+| 8-K, 6-K, other exhibits, EX-99 without a clear sign, EX-99 as PDF | Regulatory filing |
+
+[Fixed rules](../backend/src/investment_research/modules/sec/categories.py) read the title and
+text of an EX-99 HTML exhibit when its text is stored for the first time. No model is called. After
+that only the owner changes a category, in the document details. Uploads start as **Other**.
+
+Earlier imports all have the category that is now called **Earnings release**. List the changes for
+these SEC documents first. `--apply` saves them. Since the old default was not marked, the list also
+contains documents for which the owner chose this category. Nothing is downloaded, processed again or
+sent to a provider.
+
+```shell
+docker exec investment-research-m0-0-api-1 /app/.venv/bin/python -m investment_research.assign_sec_categories
+```
+
+An application version from before these categories cannot read the new values. Run the same command
+with `--restore-legacy` before starting such a version. It sets every newer category to **Earnings
+release** and does not remember the previous one.
 
 ### Retry processing
 

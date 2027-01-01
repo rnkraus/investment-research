@@ -19,7 +19,6 @@ from investment_research.infrastructure.search.openai import (
     OPENAI_EMBEDDING_INPUT_MICRO_USD_PER_MILLION_TOKENS,
     OPENAI_EMBEDDING_MODEL,
 )
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.operations.application import (
     ProviderCostPolicy,
     ProviderOperationAttempt,
@@ -259,13 +258,7 @@ def main() -> None:
         if settings.sec is not None and (
             settings.sec.mode == "pdf" or settings.sec.permits_html(settings)
         ):
-            if settings.sec_category is None:
-                raise ValueError("category")
-            sec = SecWorkerOptions(
-                settings.sec.client,
-                DocumentCategory(settings.sec_category),
-                settings.max_parser_request_bytes,
-            )
+            sec = SecWorkerOptions(settings.sec.client, settings.max_parser_request_bytes)
         with closing(build_worker_container(settings, sec=sec)) as worker:
             run(
                 worker,

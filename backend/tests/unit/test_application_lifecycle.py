@@ -1743,7 +1743,6 @@ def test_provider_answer_services_require_an_operation_executor(tmp_path: Path) 
 def test_sec_worker_composition_is_explicit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from investment_research.modules.documents.domain import DocumentCategory
     from investment_research.settings import SecClientSettings
     from tests.unit.test_sec_http import CONTACT
 
@@ -1751,13 +1750,10 @@ def test_sec_worker_composition_is_explicit(
     factory = Mock(wraps=create_outbox_delivery_unit_of_work_factory)
     monkeypatch.setattr(bootstrap_module, "create_outbox_delivery_unit_of_work_factory", factory)
     monkeypatch.setattr(bootstrap_module, "open_sec_redis", lambda _: nullcontext(Mock()))
-    options = bootstrap_module.SecWorkerOptions(
-        SecClientSettings(contact_email=CONTACT), DocumentCategory.TRANSCRIPT, 4096
-    )
+    options = bootstrap_module.SecWorkerOptions(SecClientSettings(contact_email=CONTACT), 4096)
     container = build_worker_container(settings, sec=options)
     try:
         assert container.sec_executor is not None
-        assert container.sec_executor.category == DocumentCategory.TRANSCRIPT
         factory.assert_called_with(
             container.session_factory,
             maximum_processing_attempts=container.process_document_service._profile.maximum_attempts,

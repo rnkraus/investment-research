@@ -442,7 +442,7 @@ def main() -> int:
         (SecRuntimeSettings(mode="pdf", client=CLIENT), OfflineEdgar(pdf), verify),
         (SecRuntimeSettings(mode="test_html", client=CLIENT), MixedEdgar(pdf), verify_mixed),
     ):
-        configured = worker.model_copy(update={"sec": runtime, "sec_category": "earnings_brief"})
+        configured = worker.model_copy(update={"sec": runtime})
         app, executor = create_worker_application(configured)
         try:
             with (

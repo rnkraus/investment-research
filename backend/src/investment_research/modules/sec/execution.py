@@ -11,7 +11,6 @@ from investment_research.modules.documents.application import (
     UploadTooLargeError,
 )
 from investment_research.modules.documents.contracts import CaptureDocumentResult
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.ports import ObjectStorageError
 from investment_research.modules.identity.domain import WorkspaceContext
 from investment_research.modules.sec import (
@@ -80,7 +79,6 @@ class ArchiveCapture(Protocol):
         context: WorkspaceContext,
         claim: SecSourceClaim,
         *,
-        category: DocumentCategory,
         execution_deadline: float,
     ) -> CaptureDocumentResult: ...
 
@@ -130,7 +128,6 @@ class ExecuteSecFilingService:
     resolver: SecFilingService
     reservations: SourceReservations
     archive: ArchiveCapture
-    category: DocumentCategory
     allow_html: bool = False
 
     def execute(self, context: WorkspaceContext, job: SecFilingJobV1) -> None:
@@ -174,9 +171,7 @@ class ExecuteSecFilingService:
                 if isinstance(result, SecSourceReuse):
                     continue
                 claim = result
-                self.archive.capture(
-                    lease.context, claim, category=self.category, execution_deadline=deadline
-                )
+                self.archive.capture(lease.context, claim, execution_deadline=deadline)
             except (
                 SecAccessError,
                 SecImportBudgetError,

@@ -425,9 +425,8 @@ class SecRuntimeSettings(BaseModel):
             if (
                 settings.indexing_providers is None
                 or settings.parser_endpoint_url != "http://parser:8100"
-                or settings.sec_category is None
             ):
-                raise ValueError("Local SEC HTML requires indexing, isolated parser and category")
+                raise ValueError("Local SEC HTML requires indexing and the isolated parser")
         elif settings.query_providers is None or settings.generation_provider is None:
             raise ValueError("Local SEC HTML requires the live M1 API configuration")
         return True
@@ -725,7 +724,6 @@ class WorkerSettings(ObjectStorageSettings):
 
     sec: SecRuntimeSettings | None = Field(default=None, repr=False)
     sec_notice_key: SecretStr | None = Field(default=None, repr=False, exclude=True)
-    sec_category: Literal["earnings_brief", "transcript"] | None = None
     processing_profile: ProcessingProfileName = "m1"
     parser_endpoint_url: str | None = None
     max_parser_request_bytes: int = Field(

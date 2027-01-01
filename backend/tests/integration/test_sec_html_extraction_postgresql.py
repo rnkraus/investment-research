@@ -35,7 +35,7 @@ from investment_research.modules.documents.deletion_contracts import (
     DeleteDocumentsCommand,
     DocumentDeletionState,
 )
-from investment_research.modules.documents.domain import DocumentCategory, SourceLocatorKind
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.documents.persistence import OriginalArtifactRow
 from investment_research.modules.evidence.persistence import EvidenceSpanRow
 from investment_research.modules.identity.domain import WorkspaceContext
@@ -116,6 +116,7 @@ def _capture(
     *,
     cell_text: str = "12%",
     quarterly: bool = False,
+    paragraphs: str = "",
 ) -> tuple[
     WorkspaceContext, CaptureDocumentResult, fixture.SyntheticHtml, LocalObjectStorage, bytes
 ]:
@@ -162,7 +163,7 @@ def _capture(
     body = (
         (
             f"<html><body><p{style}>Revenue &amp; profit</p><p hidden>omitted</p>"
-            f"{extra}{images}<table><tr><td></td><td>{cell_text}</td></tr></table></body></html>"
+            f"{paragraphs}{extra}{images}<table><tr><td></td><td>{cell_text}</td></tr></table></body></html>"
         )
         .encode()
         .ljust(2048, b" ")
@@ -173,7 +174,6 @@ def _capture(
     captured = SecArchiveCapture(sessions, Mock(), archive, stager=staged, admitter=staged).capture(
         context,
         claim,
-        category=DocumentCategory.EARNINGS_BRIEF,
         execution_deadline=monotonic() + 60,
     )
     return context, captured, staged, storage, body

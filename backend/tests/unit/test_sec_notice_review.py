@@ -436,7 +436,6 @@ def test_notice_activation_rejects_non_local_or_shared_secret() -> None:
         runtime_location="container",
         processing_profile="m1",
         parser_endpoint_url="http://parser:8100",
-        sec_category="earnings_brief",
         sec=dict(
             mode="local_html", review_notices=True, client=dict(contact_email="test@example.com")
         ),

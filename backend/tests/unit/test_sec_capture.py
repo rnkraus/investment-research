@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from investment_research.infrastructure.database import sec_capture
 from investment_research.infrastructure.database.sec_capture import SecArchiveCapture
 from investment_research.infrastructure.database.session import SessionFactory
-from investment_research.modules.documents.domain import DocumentCategory
 from investment_research.modules.documents.ports import (
     CaptureCommitUncertainError,
     CaptureUnitOfWork,
@@ -105,9 +104,7 @@ def test_capture_orders_writes_and_compensates_only_known_failures(
         db.scalars.side_effect = RuntimeError("database unavailable")
 
     def capture() -> None:
-        service.capture(
-            context, claim, category=DocumentCategory.EARNINGS_BRIEF, execution_deadline=100
-        )
+        service.capture(context, claim, execution_deadline=100)
 
     if scenario == "ok":
         capture()
