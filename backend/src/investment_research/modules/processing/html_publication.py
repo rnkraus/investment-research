@@ -41,7 +41,7 @@ def verify_manifest_block(block: StructureBlock, entry: dict[str, object]) -> Ex
             label not in (None, "about", "contact", "disclaimer")
             and not (key in (V4_KEY, *REVIEW_KEYS) and label == "footer")
         )
-        or entry.keys() - ({key} if key else set())
+        or entry.keys() - ({key, "grid"} if key else {"grid"})
         != {"id", "ordinal", "digest", "cell", "continues_paragraph"}
         or entry.get("id") != str(block.id)
         or entry.get("ordinal") != block.ordinal

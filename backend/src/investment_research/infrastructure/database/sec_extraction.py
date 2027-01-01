@@ -435,6 +435,8 @@ def _publish(
                     continues_paragraph=data.continues_paragraph,
                 )
             )
+            if data.grid is not None:
+                manifest[-1]["grid"] = data.grid
             if sections is not None and layout:
                 manifest[-1][layout[0]] = sections.get(data.ordinal)
     record = SecHtmlExtractionRow(

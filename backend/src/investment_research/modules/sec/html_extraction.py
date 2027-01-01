@@ -12,7 +12,8 @@ from .html_transfer import PARSER as PARSER
 
 NORMALIZATION: Final = "sec-text-normalization-v1"
 RUN_PARSER: Final = PARSER.replace("/", ":")
-PREVIOUS_PARSER: Final = "sec-text-v3.10/selectolax-1.0.2"
+PREVIOUS_PARSER: Final = "sec-text-v3.11/selectolax-1.0.2"
+_V310: Final = "sec-text-v3.10/selectolax-1.0.2"
 _V39: Final = "sec-text-v3.9/selectolax-1.0.2"
 _V38: Final = "sec-text-v3.8/selectolax-1.0.2"
 _V37: Final = "sec-text-v3.7/selectolax-1.0.2"
@@ -24,6 +25,7 @@ PREVIOUS_RUN_PARSER: Final = PREVIOUS_PARSER.replace("/", ":")
 READABLE_PARSERS: Final = (
     (RUN_PARSER, PARSER),
     (PREVIOUS_RUN_PARSER, PREVIOUS_PARSER),
+    (_V310.replace("/", ":"), _V310),
     (_V39.replace("/", ":"), _V39),
     (_V38.replace("/", ":"), _V38),
     (_V37.replace("/", ":"), _V37),
@@ -124,6 +126,8 @@ class ExtractBlock(_Wire):
     digest: Digest
     cell: list[Positive] | None
     continues_paragraph: bool
+    # First column, end column and row span as displayed. Missing if the layout is not certain.
+    grid: list[Positive] | None = Field(default=None, exclude_if=lambda grid: grid is None)
 
     @model_validator(mode="after")
     def check_block(self) -> Self:
@@ -143,6 +147,13 @@ class ExtractBlock(_Wire):
             or self.cell[2] > HTML_LIMITS.cells
         ):
             raise ValueError("invalid position")
+        if self.grid is not None and (
+            self.cell is None
+            or len(self.grid) != 3
+            or not self.grid[0] < self.grid[1] <= HTML_LIMITS.slots + 1
+            or self.grid[2] > HTML_LIMITS.slots
+        ):
+            raise ValueError("invalid displayed position")
         return self
 
 
@@ -264,6 +275,8 @@ class ExtractionResult(_Wire):
                     or table + row + d.candidates + d.text_nodes > d.nodes
                 ):
                     raise ValueError("impossible table coordinates")
+                if block.cell == last_cell and block.grid != self.blocks[index - 1].grid:
+                    raise ValueError("inconsistent displayed position")
                 if last_cell and (
                     block.cell < last_cell
                     or (block.cell == last_cell and self.blocks[index - 1].cell != last_cell)
