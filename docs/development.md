@@ -76,27 +76,28 @@ The non-secret `*_SECRET_FILE` entries in `.env` select these source paths for D
 Inside a container, Compose mounts the selected file under `/run/secrets`; the settings layer reads
 the value there without placing it in the container environment or process arguments.
 
-For the explicitly credentialed local M1 stack, create five more ignored files and put one
+For the explicitly credentialed local M1 stack, create six more ignored files and put one
 role-specific provider key in each using a local editor or password manager:
 
 ```shell
 umask 077
 touch .secrets/openai_query_api_key .secrets/pinecone_query_api_key
 touch .secrets/openai_generation_api_key .secrets/openai_document_api_key
-touch .secrets/pinecone_index_api_key
+touch .secrets/pinecone_index_api_key .secrets/openai_sec_notice_api_key
 chmod 600 .secrets/openai_query_api_key .secrets/pinecone_query_api_key
 chmod 600 .secrets/openai_generation_api_key .secrets/openai_document_api_key
-chmod 600 .secrets/pinecone_index_api_key
+chmod 600 .secrets/pinecone_index_api_key .secrets/openai_sec_notice_api_key
 ```
 
 `touch` and `chmod` leave any existing file contents untouched. Do not paste keys into shell
 commands or terminal output.
 Set `INVESTMENT_RESEARCH_PROVIDER_MONTHLY_BUDGET_MICRO_USD` to a positive amount up to `10000000`
 (USD 10 per workspace and UTC month) and set the hostname-only
-`INVESTMENT_RESEARCH_PINECONE_INDEX_HOST` in the ignored `.env`. Do not put the five provider keys
-there for Compose: `compose.m1-live.yaml` mounts their files only into the process that needs each
-key. The optional `*_SECRET_FILE` entries in `.env.example` select alternative source paths; the
-default names above need no extra path configuration. Existing direct provider-key entries in a
+`INVESTMENT_RESEARCH_PINECONE_INDEX_HOST` in the ignored `.env`. SEC access also needs
+`INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` there. Do not put the six provider keys
+there for Compose: `compose.m1-live.yaml` and `compose.sec.yaml` mount their files only into the
+process that needs each key. The optional `*_SECRET_FILE` entries in `.env.example` select
+alternative source paths; the default names above need no extra path configuration. Existing direct provider-key entries in a
 host `.env` are not passed into containers by `--env-file`; move their values to the matching
 ignored files if switching from host development to live Compose. Keep live-provider use limited to
 approved public or synthetic material; this local single-user stack is not a public deployment.
@@ -111,8 +112,8 @@ placing credential values in container environment variables.
 Start the complete provider-backed local M1 runtime from the repository root:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml ps
+pnpm app:start
+pnpm app ps
 ```
 
 Compose waits for PostgreSQL, runs the reviewed one-shot migration to Alembic `head`, initializes the
@@ -122,35 +123,42 @@ seed or reset commands below when deterministic synthetic workspaces are require
 `compose.yaml` remains the credential-free foundation for isolated tests; by itself it does not
 configure a working M1 indexing worker.
 
-For **New document → SEC EDGAR** discovery, use the following full start instead.
-Set the project contact as described in [local SEC website capability](04-security-and-operations.md#local-sec-website-capability).
-Keep both overlays on subsequent recreations to preserve the provider profile and SEC browsing.
+`pnpm app` is the short form of `docker compose` with the three files of this application, so
+`pnpm app ps`, `pnpm app logs --follow api` and `pnpm app down` always act on the same setup.
+Leaving a file out recreates the services without its settings.
+
+| File | Purpose |
+| --- | --- |
+| `compose.yaml` | Foundation: database, storage, queue, parser, API, worker and website |
+| `compose.m1-live.yaml` | OpenAI and Pinecone |
+| `compose.sec.yaml` | SEC import, search, chat and notice review |
+| `compose.api-local.yaml` | Optional: publishes the API for host-side frontend development |
+| `compose.langsmith.yaml` | Optional: [tracing](#optional-local-langsmith-tracing) |
+| `compose.m1-local-diagnostics.yaml` | Optional: raw model output in the logs |
+| `compose.test.yaml`, `compose.m1-acceptance.yaml` | Automated checks only |
+| [`compose/`](../compose) | One-off SEC probes, used by their scripts only |
+
+To run PDFs and pasted text without any SEC access, name the files yourself:
+
+```shell
+docker compose -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait
+```
+
 Do not skip the migration dependency when updating an older stack. The API checks the exact
 database revision before the website can start.
 
-```shell
-docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-website.yaml up --build --detach --wait
-```
-
-This enables metadata search only. Opening the panel reads local availability.
-Submitting a search or selecting a company can contact EDGAR through the backend.
-The website cannot import SEC documents in this mode.
-
 ### Local SEC HTML import
 
-Use the HTML overlay in place of the discovery or PDF overlay. Keep it on
-subsequent starts. New documents are [sorted into categories](#document-categories).
-
-```shell
-docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml up --build --detach --wait
-```
+`pnpm app:start` includes the SEC import. It needs the project contact described in
+[local SEC website capability](04-security-and-operations.md#local-sec-website-capability).
+New documents are [sorted into categories](#document-categories).
 
 Open **New document → SEC EDGAR**. If the worker has just started, wait for
 the next 30-second delivery check and choose **Check again**. Verify **PDF · HTML**
 and the HTML limit (at most 4 MiB) before selecting documents. **Confirm import**
 authorizes retrieval and budgeted indexing, which may incur provider charges.
-After processing, use **Search archive** for HTML passages. Chat still uses
-PDF and pasted text. Local HTML originals cannot be opened in the browser.
+After processing, use **Search archive** for HTML passages or ask in the chat.
+Local HTML originals cannot be opened in the browser.
 
 ### Local SEC HTML chat
 
@@ -167,13 +175,9 @@ new tags require a one-time container replacement. Subsequent unchanged
 builds can reuse the running services. Storage or configuration changes can
 still require a planned restart.
 
-For a local M1.5 workspace containing approved public material, add the chat
-overlay last. This allows selected text from SEC filings to reach the configured
-ranking, answer and support providers. Questions can incur charges.
-
-```shell
-docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml up --build --detach --wait
-```
+Use a local M1.5 workspace containing approved public material. Selected text from
+SEC filings reaches the configured ranking, answer and support providers. Questions
+can incur charges.
 
 Wait for **Searchable**, then select or focus a filing in **Documents** and ask a
 question. All-document searches also include eligible filings. Citations open
@@ -182,8 +186,8 @@ states them [with certainty](adr/0032-assign-sec-table-values.md). A document re
 parser v3.12 needs **Preview reprocessing** and **Confirm reprocessing** first. For a paragraph that names no
 year, they show the [line above that names its period](adr/0033-show-period-line-of-sec-paragraphs.md)
 if one is certain. Pictures are
-outside this scope. Omit the final overlay and recreate the stack to return to archive-only
-access. HTML citation routes are unavailable while chat access is off.
+outside this scope. Starting without `compose.sec.yaml` turns off all SEC functions, including
+the citations of SEC filings. Stored documents remain.
 
 ### Local SEC notice review
 
@@ -210,16 +214,13 @@ receipt before requesting a new approval.
 (cd backend && .venv/bin/python -m scripts.verify_sec_html_import --notice-live)
 ```
 
-After successful gates and explicit activation approval, drain pending
-imports and start the local stack with migration 0042.
-
-```sh
-docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec-html.yaml -f compose.sec-chat.yaml -f compose.sec-notices.yaml up --build --detach --wait
-```
+`compose.sec.yaml` turns the review on for new imports. Use it only after successful gates and
+explicit activation approval, and let pending imports finish before the first start with it.
 
 New eligible runs use the [v6 policy](adr/0025-sec-html-chunk-mapping.md#step-10--local-v6-notice-review) and can send one bounded public window with filing metadata
-to Luna. The worker charges the shared monthly budget. Omit the final
-overlay to return new runs to v4. Existing snapshots remain unchanged.
+to Luna. The worker charges the shared monthly budget. To return new runs to v4, set
+`INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW` to `off` for the API and the worker in
+`compose.sec.yaml`. Existing snapshots remain unchanged.
 
 ### Document categories
 
@@ -296,7 +297,7 @@ return to the filtered list. A newly searchable document is then visible under
 The button appears only for [eligible failures](17-sec-edgar-implementation-plan.md#8143--retry-processing).
 A confirmed formatting retry can start a new extraction for eligible v3.5–v3.11
 CSS failures. The current parser must independently pass publication checks.
-Keep the review overlay enabled when upgrading reviewed layouts. Retry limits,
+Keep the notice review enabled when upgrading reviewed layouts. Retry limits,
 partial provider success and unknown outcomes still block recovery.
 
 ### Background repair
@@ -310,8 +311,7 @@ The scheduler receives only the Redis secret and runs on its own internal networ
 `investment_research.scheduler_health` check inspects only the init-supervised scheduler process,
 without loading settings or contacting Redis. This explicit liveness check also supports Compose
 versions that reject a disabled inherited healthcheck during `up --wait`. Do not scale it above
-one. Process liveness is not proof of successful scheduling or healthy processing. The former
-`compose.m2-repair.yaml` is an optional compatibility overlay, no longer required to enable repair.
+one. Process liveness is not proof of successful scheduling or healthy processing.
 Worker-only development commands that deliberately omit the API must also start `scheduler` if
 periodic repair is wanted. No new secret files or paid test calls are required by scheduling.
 
@@ -324,7 +324,7 @@ retain their existing profiles. With the live stack above already running, rebui
 only the API:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait api
+pnpm app:start api
 ```
 
 An explicit `INVESTMENT_RESEARCH_RESEARCH_PROFILE=m1` in the process environment or the
@@ -358,7 +358,7 @@ a fixed suggestion to narrow the question or select a single document. Inspect t
 diagnostic without enabling raw model output:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml logs --since 15m --no-color api \
+pnpm app logs --since 15m --no-color api \
   | grep '"event":"research.context_limit.exceeded"'
 ```
 
@@ -369,11 +369,12 @@ metadata counters are conservative input-accounting units, not measured provider
 diagnostic does not raise limits or silently discard evidence. Rebuild both API and web when
 updating to this error-contract version so the web client recognizes the new code.
 
-To explicitly select the retained M1 comparison policy without changing or deleting archive data:
+To explicitly select the retained M1 comparison policy without changing or deleting archive data,
+start without `compose.sec.yaml`. SEC chat needs the default profile.
 
 ```shell
 INVESTMENT_RESEARCH_RESEARCH_PROFILE=m1 \
-  docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --detach --wait api
+  docker compose -f compose.yaml -f compose.m1-live.yaml up --detach --wait api
 ```
 
 The API writes one structured JSON completion or failure event per HTTP request at the configured
@@ -395,8 +396,8 @@ For explicitly approved public or synthetic documents, the separate local overri
 provider output in logs. To watch the terminal logs:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml -f compose.m1-local-diagnostics.yaml up --build --detach --wait api
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml -f compose.m1-local-diagnostics.yaml logs --follow api
+pnpm app -f compose.m1-local-diagnostics.yaml up --build --detach --wait api
+pnpm app -f compose.m1-local-diagnostics.yaml logs --follow api
 ```
 
 Look for `local.model_failure_output` with `role` (`answer`, `statement_support`, or
@@ -414,7 +415,7 @@ failures without a model response have no output text to show. Docker may retain
 the request. After debugging, restart without the override to disable the output:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait api
+pnpm app:start api
 ```
 
 Research may make several bounded provider calls before its first response event. It streams safe
@@ -493,8 +494,8 @@ and explicitly publish FastAPI on loopback for the host Next.js process. Wait fo
 active requests to finish first because changing ports recreates the API container.
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml stop web
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml -f compose.api-local.yaml up --detach --wait api
+pnpm app stop web
+pnpm app -f compose.api-local.yaml up --detach --wait api
 pnpm dev
 ```
 
@@ -508,13 +509,13 @@ After stopping `pnpm dev`, restore the web-only stack by omitting the override.
 Recreate the API even if a previous container still publishes its port.
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --detach --wait api web
+pnpm app up --detach --wait api web
 ```
 
 Stop the Compose stack without deleting its named volumes:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml down
+pnpm app down
 ```
 
 ### Optional local LangSmith tracing
@@ -529,8 +530,7 @@ With an EU LangSmith key scoped to the demo workspace, write the key to the igno
 additional overlay:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml \
-  -f compose.langsmith.yaml up --build --detach --wait api
+pnpm app -f compose.langsmith.yaml up --build --detach --wait api
 ```
 
 Run a demo question and open the `research.answer` trace in the LangSmith project. Expand it
@@ -543,7 +543,7 @@ no document selection was supplied. Filter values such as names, dates, and IDs 
 Use the [evaluation report](../eval/README.md#review-retrieval-ranks) for
 the underlying passages and per-stage ranks.
 
-To disable the export, rerun the same Compose command without `-f compose.langsmith.yaml`.
+To disable the export, run `pnpm app:start api`.
 
 For a host-run development API, the same opt-in uses
 `INVESTMENT_RESEARCH_LANGSMITH_API_KEY`. Existing `OTEL_EXPORTER_OTLP_*` settings disable this

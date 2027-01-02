@@ -413,7 +413,7 @@ using synthetic submissions.
 
 ### Block 4.8.1 — Opt-in EDGAR diagnostics
 
-The [one-off Compose profile](../compose.sec-live.yaml) mounts the
+The [one-off Compose profile](../compose/sec-live.yaml) mounts the
 [probe](../backend/scripts/verify_sec_live.py) read-only and writes only to
 the ignored `tmp/sec-live/` directory. Create that directory with write access
 for the container user (UID 65532). Compose passes the configured contact and
@@ -1125,7 +1125,7 @@ step. Keep both production SEC entry points disabled.
 ### Block 5.13 — Discard-only SEC HTML transfer
 
 The [transfer CLI](../backend/scripts/verify_sec_transfer.py) runs in a
-[separate Compose profile](../compose.sec-transfer.yaml) with the same contact
+[separate Compose profile](../compose/sec-transfer.yaml) with the same contact
 and Redis prerequisites as block 4.8.1. It has no archive credentials or
 writable results mount. The metadata-only probe remains independent.
 
@@ -1133,7 +1133,7 @@ From the repository root, check startup with `--help`. Only after explicit
 approval for external SEC traffic, replace `--help` with `--live` outside CI.
 
 ```sh
-docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --help
+docker compose -f compose.yaml -f compose/sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --help
 ```
 
 Bypass the issuer cache and keep shared Redis admission. For each issuer,
@@ -1165,7 +1165,7 @@ This run did not measure the suffix. To repeat the subsequent investigation
 with separate approval, run from the repository root:
 
 ```sh
-docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --inspect-size
+docker compose -f compose.yaml -f compose/sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --inspect-size
 ```
 
 Check accession and sequence before comparing runs. The diagnostic prefers
@@ -1209,7 +1209,7 @@ submissions and an unambiguous index match. If unavailable, report `pending`
 without substituting another filing. After separate live approval, run:
 
 ```sh
-docker compose -f compose.yaml -f compose.sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --compare-submission
+docker compose -f compose.yaml -f compose/sec-transfer.yaml --profile sec-transfer run --rm --build sec-transfer --live --compare-submission
 ```
 
 Allow at most eight requests per run without retries. For each case allow
@@ -1449,7 +1449,7 @@ code without source text. Invalid encoding stops before rendering.
 
 The separate `--live-v3` mode requires explicit approval and a successful
 offline preflight. Only the transfer service in
-[the comparison overlay](../compose.sec-structure.yaml) contacts EDGAR. It uses only the three pinned cases in order, rejects
+[the comparison overlay](../compose/sec-structure.yaml) contacts EDGAR. It uses only the three pinned cases in order, rejects
 subsets and CI, and stops at the first failure without retrying. It does
 not archive, index or call AI providers. Exit 0 means the selected check
 passed, 1 means a quality or review failure and 2 means the measurement
@@ -1660,7 +1660,7 @@ form, and stops after 25 distinct original attempts. The 4 MiB limit, shared
 Redis admission, zero retries and separate networkless parser apply.
 Collection requires separate approval, an empty directory, SEC contact,
 running Redis and current parser and collector images. Build the collector
-from the root with `docker compose -f compose.yaml -f compose.sec-transfer.yaml -f compose.sec-corpus.yaml --profile sec-transfer build --quiet sec-transfer`.
+from the root with `docker compose -f compose.yaml -f compose/sec-transfer.yaml -f compose/sec-corpus.yaml --profile sec-transfer build --quiet sec-transfer`.
 
 Run from `backend/`. Only collection contacts EDGAR.
 
@@ -2295,7 +2295,7 @@ test worker cannot inherit a PDF-only handler from an earlier application.
 ### 8.7–8.9 — Website discovery
 
 The [typed client](../frontend/src/lib/api/sec.ts) reads runtime limits when
-**New document → SEC EDGAR** opens. Use the existing [browse overlay](04-security-and-operations.md#local-sec-website-capability)
+**New document → SEC EDGAR** opens. Use the [local SEC setup](04-security-and-operations.md#local-sec-website-capability)
 for local metadata access. No search runs automatically on startup or panel open.
 The [issuer search](../frontend/src/features/archive/sec-company-search.tsx)
 requires an explicit choice even for an exact match. Editing a query or changing
@@ -2453,9 +2453,9 @@ list through the web port without submitting a live import or model request.
 
 ### 8.14.2 — Local SEC HTML chat
 
-The [optional chat overlay](development.md#local-sec-html-chat) enables mixed research
+The [local SEC setup](development.md#local-sec-html-chat) enables mixed research
 on the local M1.5 API. It preserves the import worker, isolated parser and 4 MiB limit.
-The archive-only overlay keeps its previous behavior. Only eligible HTML catalog
+Only eligible HTML catalog
 entries with `html_chat_enabled: true` and searchable status can be selected or
 focused for chat. Verify eligibility again on the server for every use.
 

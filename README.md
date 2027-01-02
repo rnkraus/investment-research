@@ -216,7 +216,7 @@ local budget. Use approved public or synthetic documents. Live provider usage ma
 From the repository root:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait
+pnpm app:start
 ```
 
 Open <http://127.0.0.1:3000>. Import a demo document, wait for **Searchable**, then ask a question

@@ -7,6 +7,8 @@
     "pnpm": ">=11 <12"
   },
   "scripts": {
+    "app": "docker compose -f compose.yaml -f compose.m1-live.yaml -f compose.sec.yaml",
+    "app:start": "pnpm app up --build --detach --wait",
     "check": "node scripts/check.mjs",
     "check:full": "node scripts/check.mjs --full",
     "build": "pnpm --filter @investment-research/frontend build",

@@ -155,8 +155,8 @@ Its menu offers a separate tab and a central editor for category, attribution an
 An HTML title opens document details directly, including the [reading view](#sec-reading-view) for searchable filings. The sidebar labels the format and hides
 original-file actions. The **SEC HTML** list filter is available when the API advertises
 it, independently of the current page contents. This does not enable HTML uploads.
-The local import overlay supports **Search archive** and deletion. The additional
-[chat overlay](../../../../docs/development.md#local-sec-html-chat) advertises
+HTML entries support **Search archive** and deletion. The
+[local SEC setup](../../../../docs/development.md#local-sec-html-chat) advertises
 `html_chat_enabled: true` for HTML entries. Only searchable entries with this flag
 can be focused or selected for chat. Mixed selections with an archive-only item
 block submission until the user changes the scope. Context and source lists display

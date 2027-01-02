@@ -1,0 +1,25 @@
+# Use after compose.m1-live.yaml: SEC imports, archive search, chat and notice review.
+# Only the worker downloads filings and holds the notice review key.
+services:
+  api:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: local_html_chat
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
+      INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW: luna
+  worker:
+    environment:
+      INVESTMENT_RESEARCH_SEC_MODE: local_html
+      INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL: ${INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL:-}
+      INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW: luna
+      INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_FILE: /run/secrets/openai_sec_notice_api_key
+    secrets:
+      - openai_sec_notice_api_key
+    networks:
+      - sec-egress
+
+networks:
+  sec-egress: {}
+
+secrets:
+  openai_sec_notice_api_key:
+    file: ${INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_SECRET_FILE:-.secrets/openai_sec_notice_api_key}

@@ -291,7 +291,6 @@ def test_verification_runs_worker_loss_sequence_and_cleans_up(
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) in calls[-1][1]
     assert str(verify_queue_recovery.COMPOSE_FILE) in calls[0][1]
     assert str(verify_queue_recovery.COMPOSE_TEST_FILE) in calls[0][1]
-    assert all("compose.m2-repair.yaml" not in argument for argument in calls[0][1])
     http_label = "Start isolated M1 API and worker with default repair scheduler"
     assert commands[http_label][-2:] == ("api", "worker")
     assert str(verify_queue_recovery.COMPOSE_M1_FILE) in commands[http_label]

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -20,7 +21,9 @@ PROVIDER_ROLES = (
     "OPENAI_GENERATION",
     "OPENAI_DOCUMENT",
     "PINECONE_INDEX",
+    "OPENAI_SEC_NOTICE",
 )
+SEC_TOOLS = ("sec-live", "sec-transfer", "sec-corpus", "sec-structure")
 
 
 def render_configuration(
@@ -29,7 +32,8 @@ def render_configuration(
     live: bool,
     profile: str | None,
     langsmith: bool = False,
-    sec: str | None = None,
+    sec: bool = False,
+    tools: tuple[str, ...] = (),
     variables: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Use a clean environment and disposable synthetic files to render actual Compose YAML."""
@@ -45,10 +49,10 @@ def render_configuration(
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.m1-live.yaml")])
     if langsmith:
         command.extend(["--file", str(REPOSITORY_ROOT / "compose.langsmith.yaml")])
-    if sec == "chat":
-        command.extend(["--file", str(REPOSITORY_ROOT / "compose.sec-html.yaml")])
     if sec:
-        command.extend(["--file", str(REPOSITORY_ROOT / f"compose.sec-{sec}.yaml")])
+        command.extend(["--file", str(REPOSITORY_ROOT / "compose.sec.yaml")])
+    for tool in tools:
+        command.extend(["--file", str(REPOSITORY_ROOT / "compose" / f"{tool}.yaml")])
     command.extend(["config", "--format", "json"])
 
     with disposable_compose_secret_environment(
@@ -85,8 +89,8 @@ def render_configuration(
     return cast(dict[str, Any], json.loads(result.stdout))
 
 
-@pytest.mark.parametrize("sec", [None, "website", "pdf", "html", "chat"])
-def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None) -> None:
+@pytest.mark.parametrize("sec", [False, True])
+def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: bool) -> None:
     config = render_configuration(tmp_path, live=True, profile=None, sec=sec)
     services = config["services"]
     assert set(services["parser"]["networks"]) == {"parser"}
@@ -94,15 +98,53 @@ def test_sec_overlay_isolates_parser_and_worker(tmp_path: Path, sec: str | None)
     assert not services["api"].get("ports")
     for name, service in services.items():
         env = service.get("environment", {})
-        worker_delivery = name == "worker" and sec in ("pdf", "html", "chat")
-        enabled = (name == "api" and sec is not None) or worker_delivery
-        mode = {"website": "browse", "pdf": "pdf", "html": "local_html"}.get(sec or "")
-        if sec == "chat":
-            mode = "local_html_chat" if name == "api" else "local_html"
+        worker_delivery = name == "worker" and sec
+        enabled = name in ("api", "worker") and sec
+        mode = "local_html_chat" if name == "api" else "local_html"
         assert env.get("INVESTMENT_RESEARCH_SEC_MODE") == (mode if enabled else None)
+        assert env.get("INVESTMENT_RESEARCH_SEC_NOTICE_REVIEW") == ("luna" if enabled else None)
+        # The API never receives the key that pays for the notice review.
+        sources = {secret["source"] for secret in service.get("secrets", [])}
+        assert ("openai_sec_notice_api_key" in sources) == worker_delivery
+        assert ("INVESTMENT_RESEARCH_OPENAI_SEC_NOTICE_API_KEY_FILE" in env) == worker_delivery
         assert ("INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL" in env) == enabled
         assert "INVESTMENT_RESEARCH_SEC_CATEGORY" not in env
         assert ("sec-egress" in service.get("networks", {})) == worker_delivery
+
+
+def test_start_command_uses_the_complete_local_stack() -> None:
+    scripts = json.loads((REPOSITORY_ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
+    command = shlex.split(scripts["app"])
+    assert command[:2] == ["docker", "compose"]
+    assert command[2:] == [
+        "-f",
+        "compose.yaml",
+        "-f",
+        "compose.m1-live.yaml",
+        "-f",
+        "compose.sec.yaml",
+    ]
+    assert scripts["app:start"].startswith("pnpm app up ")
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [SEC_TOOLS[:1], SEC_TOOLS[1:2], SEC_TOOLS[1:3], (SEC_TOOLS[1], SEC_TOOLS[3])],
+    ids=["live", "transfer", "corpus", "structure"],
+)
+def test_sec_tool_files_mount_repository_paths(tmp_path: Path, tools: tuple[str, ...]) -> None:
+    """Paths in a file below compose/ still start at the repository root."""
+
+    service = "sec-live" if tools[0] == "sec-live" else "sec-transfer"
+    config = render_configuration(
+        tmp_path, live=False, profile=None, tools=tools, variables={"COMPOSE_PROFILES": service}
+    )
+    tool = config["services"][service]
+    assert tool["build"]["context"] == str(REPOSITORY_ROOT / "backend")
+    scripts = [mount["source"] for mount in tool["volumes"] if mount["target"].endswith(".py")]
+    assert scripts
+    assert all(Path(source).is_file() for source in scripts)
+    assert {secret["source"] for secret in tool["secrets"]} == {"redis_password"}
 
 
 @pytest.mark.parametrize("live", [False, True])

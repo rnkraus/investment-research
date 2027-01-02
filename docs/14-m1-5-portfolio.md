@@ -149,7 +149,7 @@ inspect secrets, or enable raw diagnostics to prepare a recording. Normal provid
 From the repository root, start the provider-backed stack with its M1.5 default:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait
+pnpm app:start
 ```
 
 Remove an old explicit `INVESTMENT_RESEARCH_RESEARCH_PROFILE=m1` override or change it to

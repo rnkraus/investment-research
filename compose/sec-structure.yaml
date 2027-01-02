@@ -1,4 +1,4 @@
-# Apply after compose.sec-transfer.yaml for the opt-in v3 browser comparison.
+# Apply after compose/sec-transfer.yaml for the opt-in v3 browser comparison.
 services:
   sec-transfer:
     image: investment-research-sec-structure:local

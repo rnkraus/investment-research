@@ -20,9 +20,9 @@ COMPOSE = [
     "-f",
     "compose.yaml",
     "-f",
-    "compose.sec-transfer.yaml",
+    "compose/sec-transfer.yaml",
     "-f",
-    "compose.sec-structure.yaml",
+    "compose/sec-structure.yaml",
     "--profile",
     "sec-transfer",
 ]
