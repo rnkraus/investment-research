@@ -68,7 +68,7 @@ research requests without reprocessing documents or rebuilding vectors.
 - Existing live Compose stack, from the repository root:
 
   ```bash
-  docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml restart api
+  pnpm app restart api
   ```
 
 Compose mounts the file read-only at `/config/rag.toml`. After initially installing this

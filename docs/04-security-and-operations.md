@@ -204,17 +204,19 @@ implementation and negative-test sequence is maintained in
 ### Local SEC website capability
 
 The base Compose application omits SEC routes. For an explicitly enabled local
-M1 deployment use **one** additional overlay with the existing M1 configuration:
+M1 deployment add [compose.sec.yaml](../compose.sec.yaml) to the existing M1
+configuration, as [`pnpm app:start`](development.md#run-locally) does:
 
-| Overlay | Behavior |
+| Part | Behavior |
 | --- | --- |
-| [compose.sec-website.yaml](../compose.sec-website.yaml) | API discovery only. No additional worker network or SEC task. |
-| [compose.sec-pdf.yaml](../compose.sec-pdf.yaml) | API discovery and gated PDF confirmation. Adds worker egress for verified SEC downloads. |
-| [compose.sec-html.yaml](../compose.sec-html.yaml) | Local M1 PDF and SEC HTML import, indexing and archive search. Requires the isolated parser. |
-| [compose.sec-notices.yaml](../compose.sec-notices.yaml) | Opt-in local SEC HTML review. Only the worker gets a dedicated Responses credential. The chat key stays API-only. |
+| Import and archive search | SEC HTML and PDF. Adds worker egress for verified SEC downloads. Requires the isolated parser. |
+| Chat | Allows eligible filing text in research. Applies to the API only. |
+| Notice review | Only the worker gets a dedicated Responses credential. The chat key stays API-only. |
 
-These overlays set the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
-`browse`, `pdf` or `local_html`. The default is `off`. All three require a valid
+The file sets the process-only `INVESTMENT_RESEARCH_SEC_MODE` to
+`local_html_chat` for the API and `local_html` for the worker. The settings also
+accept `browse` and `pdf`, which no Compose file uses. The default is `off`.
+Every other mode requires a valid
 `INVESTMENT_RESEARCH_SEC_CONTACT_EMAIL` for identification. A configured
 address alone never enables SEC. The former setting
 `INVESTMENT_RESEARCH_SEC_CATEGORY` has no effect. The worker
@@ -232,8 +234,7 @@ requires the provider-backed M1 development containers, their monthly budget
 and the private parser endpoint. A confirmed import can incur embedding costs.
 Keep raw HTML and external image loading disabled.
 
-[Local SEC HTML chat](development.md#local-sec-html-chat) requires an additional
-[API overlay](../compose.sec-chat.yaml) after the HTML import overlay. It sets
+[Local SEC HTML chat](development.md#local-sec-html-chat) uses
 `local_html_chat` on the API only and requires `m1-5-citable-units`. The worker
 keeps `local_html`. Search, ranking, generation and support can use eligible
 filing text under the same approved provider and budget rules as PDF and text.

@@ -31,8 +31,7 @@ post-commit publication with bounded outbox repair for eligible pending deletion
 
 The worker repair task and manual command reuse canonical bounded repair. Its single periodic
 scheduler is part of `compose.yaml` and an API startup dependency. It retains broker-only secrets,
-the dedicated internal network, and the existing thirty-second cadence; the former
-`compose.m2-repair.yaml` is only a compatibility overlay. The isolated queue gate verifies normal
+the dedicated internal network, and the existing thirty-second cadence. The isolated queue gate verifies normal
 HTTP PDF/text capture while Redis is stopped and automatic processing after Redis returns, without
 manual delivery or state changes. Publication receipts alone never prove processing completion or
 durable retention in Redis. Worker-only commands must explicitly start the scheduler if needed.

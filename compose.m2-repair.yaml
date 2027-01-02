@@ -1,4 +1,0 @@
-# Compatibility overlay: the same single scheduler now belongs to compose.yaml.
-# Existing commands may retain this file; it adds no service, secret, or network authority.
-services:
-  scheduler: {}

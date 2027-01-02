@@ -449,7 +449,8 @@ automatic HTTP-capture outage/recovery gate remain pending before Step 1 accepta
 **Default scheduler and HTTP recovery (2026-10-23):** `compose.yaml` now owns the single
 broker-only scheduler and its internal `repair` network. The API depends on scheduler startup;
 full Compose startup includes it, while worker-only tools opt in explicitly by naming it.
-The former `compose.m2-repair.yaml` is a no-op compatibility overlay. All existing secret, network,
+The former `compose.m2-repair.yaml` was a no-op compatibility overlay and has been removed.
+All existing secret, network,
 non-root, read-only, capability, private tmpfs, and resource limits remain enforced. There is no
 new scheduler credential, provider key, timing policy, schema, or paid-provider test.
 

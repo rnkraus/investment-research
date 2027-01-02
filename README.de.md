@@ -224,7 +224,7 @@ Bei Live-Aufrufen können Providerkosten anfallen. [Einrichtungsanleitung](docs/
 Im Hauptordner des Repositorys ausführen:
 
 ```shell
-docker compose --env-file .env -f compose.yaml -f compose.m1-live.yaml up --build --detach --wait
+pnpm app:start
 ```
 
 <http://127.0.0.1:3000> öffnen, ein Demo-Dokument importieren, auf **Searchable** warten und eine

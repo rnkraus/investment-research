@@ -536,7 +536,7 @@ The operator command's usage and exit semantics are in the
 
 After the controlled M0 fixtures are purged, the existing `compose.m1-acceptance.yaml` switches the
 API and worker to the credential-free M1 PDF/text profile and deterministic test index. Starting
-the API starts the default single scheduler from `compose.yaml`, without the former repair overlay.
+the API starts the default single scheduler from `compose.yaml`.
 `repair_scheduler_probe.py` checks actual non-root/read-only/capability/resource/tmpfs controls,
 the sole read-only Redis secret mount, its environment allowlist, and the dedicated internal
 network. Active checks permit Redis and deny source writes, database-IP/parser/storage/external

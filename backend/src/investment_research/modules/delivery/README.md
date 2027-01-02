@@ -357,8 +357,7 @@ Do not scale it above one. There is no worker-style ping health check: running-c
 does not prove periodic publication, worker availability, or completed business work.
 
 API startup includes that scheduler; worker-only commands must name it explicitly when periodic
-repair is required. `compose.m2-repair.yaml` remains a no-op compatibility overlay and cannot create
-a second scheduler. The queue verifier starts the API/scheduler only after its controlled M0
+repair is required. The queue verifier starts the API/scheduler only after its controlled M0
 worker-loss fixtures are purged, using the existing M1 acceptance override for both PDF and text.
 It checks actual container controls/secret mounts, internal networking, blocked PostgreSQL
 IP/parser/storage/external connections, and permitted authenticated Redis access. It waits for two

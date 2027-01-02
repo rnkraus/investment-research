@@ -833,8 +833,8 @@ All disposable projects, their volumes/networks, and acceptance images were remo
 internal repair network moved into `compose.yaml`; API startup includes it. Its existing image,
 dedicated entry point, disabled worker health check, broker-only secret, non-root/read-only/capability
 controls, private 16 MiB tmpfs, and 256 MiB/0.5 CPU/64-PID limits are unchanged. The former
-`compose.m2-repair.yaml` remains a no-op compatibility overlay. Worker-only tooling must explicitly
-start the scheduler when periodic repair is needed. No live/normal archive was started or changed.
+`compose.m2-repair.yaml` was a no-op compatibility overlay and has been removed. Worker-only
+tooling must explicitly start the scheduler when periodic repair is needed. No live/normal archive was started or changed.
 
 `scripts.verify_queue_recovery` retains its M0 publication-loss, worker-loss, expired-fence, purge,
 explicit-tick, and manual-repair checks. Only after those sources are purged does it start API and
