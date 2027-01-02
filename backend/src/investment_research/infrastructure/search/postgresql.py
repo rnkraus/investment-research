@@ -654,14 +654,15 @@ class PostgresLexicalSearch:
                 StructureBlockRow.page_number == neighbor_keys.c.page_number,
             )
             .add_columns(neighbor_keys.c.anchor_id)
+            .execution_options(fixed_join_order=True)
         )
+        with _join_order_scope(self._session, statement):
+            rows = self._session.execute(statement).tuples().all()
         return tuple(
             PdfNeighbor(
                 anchor_id, _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0)
             )
-            for chunk_id, document_id, version, block, kind, page, body, anchor_id in (
-                self._session.execute(statement).tuples()
-            )
+            for chunk_id, document_id, version, block, kind, page, body, anchor_id in rows
         )
 
     def earlier_pdf_chunks(
@@ -750,16 +751,17 @@ class PostgresLexicalSearch:
                 ),
             )
             .add_columns(nearby_keys.c.anchor_id, nearby_keys.c.distance)
+            .execution_options(fixed_join_order=True)
         )
+        with _join_order_scope(self._session, statement):
+            rows = self._session.execute(statement).tuples().all()
         return tuple(
             NearbyPdfChunk(
                 anchor_id,
                 distance,
                 _page_hit(chunk_id, document_id, version, block, kind, page, body, 1.0),
             )
-            for chunk_id, document_id, version, block, kind, page, body, anchor_id, distance in (
-                self._session.execute(statement).tuples()
-            )
+            for chunk_id, document_id, version, block, kind, page, body, anchor_id, distance in rows
         )
 
     def image_evidence(

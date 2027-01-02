@@ -38,7 +38,16 @@ QUERY = build_lexical_search_query(
 
 @pytest.mark.parametrize(
     "read",
-    ["vector hits", "vector hits with filings", "titles for Luna", "pages", "quarterly reports"],
+    [
+        "vector hits",
+        "vector hits with filings",
+        "titles for Luna",
+        "pages",
+        "passages beside a page hit",
+        "headings of a table",
+        "next pages of a table",
+        "quarterly reports",
+    ],
 )
 def test_archive_reads_fix_the_join_order_first(read: str) -> None:
     session = MagicMock(spec=Session)
@@ -53,6 +62,12 @@ def test_archive_reads_fix_the_join_order_first(read: str) -> None:
             lexical.passage_labels(CONTEXT, QUERY, (CHUNK,))
         case "pages":
             lexical.search_pages(CONTEXT, QUERY, INDEX)
+        case "passages beside a page hit":
+            lexical.pdf_neighbors(CONTEXT, QUERY, INDEX, (CHUNK,))
+        case "headings of a table":
+            lexical.earlier_pdf_chunks(CONTEXT, QUERY, INDEX, (CHUNK,))
+        case "next pages of a table":
+            lexical.later_pdf_chunks(CONTEXT, QUERY, INDEX, (CHUNK,))
         case _:
             lexical.quarter_reports(CONTEXT, QUERY, INDEX)
     issued = [str(call.args[0]) for call in session.execute.call_args_list]

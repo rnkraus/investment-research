@@ -24,8 +24,13 @@ from investment_research.infrastructure.database.unit_of_work import (
 from investment_research.infrastructure.search.company_priority import (
     PostgresCompanyPriorityReader,
 )
+from investment_research.modules.documents.domain import SourceLocatorKind
 from investment_research.modules.identity.application import FixedLocalIdentityContextProvider
 from investment_research.modules.processing.application import M1_PROCESSING_PROFILE
+from investment_research.modules.processing.pdf_table_pairs import (
+    ends_with_open_table,
+    has_table_row,
+)
 from investment_research.modules.research.company_search import company_queries
 from investment_research.modules.research.context_selection import ResearchContextSelector
 from investment_research.modules.search.application import build_lexical_search_query
@@ -46,6 +51,8 @@ QUESTIONS = (
     "Who is building new data centers?",
 )
 ARCHIVE_LIMIT, COMPANY_LIMIT = 20, 40
+# An answer uses up to eight passages, and each of them can be a table.
+TABLE_LIMIT = 8
 SLOW_MS = 300
 VARIANTS = (
     ("default settings", ()),
@@ -151,12 +158,14 @@ def measure(question: str) -> None:
         with units() as unit:
             reader, qualifier = unit.lexical_search, unit.dense_qualifier
             hits = tuple(step("keyword search, archive", partial(reader.search, context, query)))
+            candidates = list(hits)
             for scope in company_queries(query, named, COMPANY_LIMIT):
                 step(
                     "versions of the company",
                     partial(reader.eligible_versions, context, scope, 100),
                 )
                 found = step("keyword search, company", partial(reader.search, context, scope))
+                candidates.extend(found)
                 step(
                     "check vector hits, company",
                     partial(qualifier.qualify, context, index(found, scope)),
@@ -181,6 +190,21 @@ def measure(question: str) -> None:
             )
             passages = tuple(each.chunk_id for each in chosen.candidates)
             step("titles for Luna", partial(reader.passage_labels, context, query, passages))
+            # Grading decides which tables stay, so this takes the first ones of all keyword hits.
+            pages = {
+                hit.chunk_id: hit.text
+                for hit in candidates
+                if hit.source_locator_kind is SourceLocatorKind.PDF_PAGE
+            }
+            for label, is_wanted, read in (
+                ("headings", has_table_row, reader.earlier_pdf_chunks),
+                ("next pages", ends_with_open_table, reader.later_pdf_chunks),
+            ):
+                tables = tuple(key for key, body in pages.items() if is_wanted(body))[:TABLE_LIMIT]
+                step(
+                    f"{label} of {len(tables)} tables",
+                    partial(read, context, query, archive, tables),
+                )
         print(f"{'together':<34}{(perf_counter() - begun) * 1000:>9.0f} ms")
         slow = sorted((each for each in recorder.calls if each[1] > SLOW_MS), key=lambda c: -c[1])
         for name, took, _, _ in slow:

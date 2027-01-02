@@ -782,7 +782,13 @@ application now fixes the join order for these reads. One run each for the IREN 
 | Choose passages, including the page search | 11,127 ms | 138 ms |
 | All steps | 14.3 s | 0.35 s |
 
-A research question with Luna pointwise runs this search twice, before and after grading.
+A research question with Luna pointwise runs this search twice, before and after grading. Only the
+second run adds the headings and the next pages of tables. The check takes up to eight tables from
+the keyword hits for these two steps, because it does not grade passages.
+
+On the same day, a question whose selected passages included six tables took 114 s. The read of
+their next pages had the same slow join order and took 107 s. With the fixed join order, the same
+query took 44 ms.
 
 ### Compare individual and batched evidence checks
 
