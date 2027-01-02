@@ -349,6 +349,12 @@ treats omitted and empty focus lists as equivalent. Changing the focus set inval
 the current result. Chat requests still send an explicit empty list to clear prior focus.
 
 The result shows the generation model, tokens and estimated USD cost when available.
+Select the clock beside the per-answer usage to expand **Processing time**.
+It lists recorded operations and the time spent preparing and checking the
+result. Parallel requests count once. Earlier answers use the same display
+when their records are complete. A missing breakdown leaves the clock hidden.
+The chat-wide total remains a cost summary.
+
 Hover over or focus a price to inspect the operation breakdown, including any follow-up
 rewrite. Pinecone is excluded. **Chat total** beside the composer adds visible turns once
 per research request ID, including the latest result before the history refresh. Incognito

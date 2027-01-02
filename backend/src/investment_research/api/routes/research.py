@@ -537,9 +537,18 @@ async def stream_research_events(
         provider_usage = None
         if usage_service is not None and result.answer.state is not AnswerState.REJECTED:
             try:
-                provider_usage = await run_in_threadpool(
-                    _turn_usage, usage_service, context, result.answer.research_request_id, turn
-                )
+                if retrieval_input.incognito:
+                    # Temporary answers have no persisted completion timestamp.
+                    provider_usage = await run_in_threadpool(
+                        usage_service.summarize,
+                        context,
+                        result.answer.research_request_id,
+                        temporary_end=result.answer.completed_at,
+                    )
+                else:
+                    provider_usage = await run_in_threadpool(
+                        _turn_usage, usage_service, context, result.answer.research_request_id, turn
+                    )
             except SQLAlchemyError, ValidationError:
                 logger.warning("research.usage_summary_unavailable")
         citation_ids = None

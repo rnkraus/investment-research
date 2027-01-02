@@ -18,6 +18,7 @@ from investment_research.modules.operations.domain import (
     ProviderOperationState,
     ProviderUsage,
     ResearchModelUse,
+    ResearchTiming,
     ResearchUsageReport,
     ResearchUsageSummary,
     follow_up_correlation_id,
@@ -28,6 +29,11 @@ from investment_research.modules.operations.ports import (
     OperationTracer,
     ProviderOperationUnitOfWorkFactory,
     TraceAttributes,
+)
+from investment_research.modules.operations.timing import (
+    RequestWindow,
+    WindowReader,
+    processing_time,
 )
 
 MAX_MICRO_USD: Final = 9_223_372_036_854_775_807
@@ -120,6 +126,7 @@ class ReadResearchUsageService:
     """Summarize only ledger attempts owned by the completed workspace request."""
 
     unit_of_work_factory: ProviderOperationUnitOfWorkFactory
+    windows: WindowReader | None = None
 
     def summarize(
         self,
@@ -127,6 +134,7 @@ class ReadResearchUsageService:
         research_request_id: UUID,
         *,
         submission_key: UUID | None = None,
+        temporary_end: datetime | None = None,
     ) -> ResearchUsageSummary | None:
         if submission_key is not None:
             return self.reports(
@@ -134,7 +142,12 @@ class ReadResearchUsageService:
                 (research_request_id,),
                 submission_keys={research_request_id: submission_key},
             )[research_request_id].summary
-        return _summarize_attempts(self._owned_attempts(context, research_request_id))
+        attempts = self._owned_attempts(context, research_request_id)
+        timing = None
+        if self.windows and attempts:
+            window = self.windows(context, (research_request_id,)).get(research_request_id)
+            timing = processing_time(attempts, window, temporary_end=temporary_end)
+        return _summarize_attempts(attempts, timing)
 
     def rewrite_usage(
         self, context: WorkspaceContext, submission_key: UUID
@@ -143,20 +156,21 @@ class ReadResearchUsageService:
         correlation = follow_up_correlation_id(context.workspace_id, submission_key)
         with self.unit_of_work_factory() as unit_of_work:
             attempts = unit_of_work.provider_operations.list_by_correlation_id(context, correlation)
-        return _summarize_attempts(
-            tuple(
-                a
-                for a in attempts
-                if a.workspace_id == context.workspace_id
-                and a.correlation_id == correlation
-                and _is_rewrite(a)
-            )
+        owned = tuple(
+            a
+            for a in attempts
+            if a.workspace_id == context.workspace_id
+            and a.correlation_id == correlation
+            and _is_rewrite(a)
         )
+        return _summarize_attempts(owned, processing_time(owned, None))
 
     def report(self, context: WorkspaceContext, research_request_id: UUID) -> ResearchUsageReport:
         """Return the usage summary and every model the request invoked, from one ledger read."""
 
-        return _report_attempts(self._owned_attempts(context, research_request_id))
+        attempts = self._owned_attempts(context, research_request_id)
+        windows = self.windows(context, (research_request_id,)) if self.windows and attempts else {}
+        return _report_attempts(attempts, windows.get(research_request_id))
 
     def reports(
         self,
@@ -193,8 +207,9 @@ class ReadResearchUsageService:
             owned = grouped.get(attempt.correlation_id)
             if owned is not None and attempt.research_request_id == attempt.correlation_id:
                 owned.append(attempt)
+        windows = self.windows(context, grouped.keys()) if self.windows else {}
         return {
-            request_id: _report_attempts(tuple(attempts))
+            request_id: _report_attempts(tuple(attempts), windows.get(request_id))
             for request_id, attempts in grouped.items()
         }
 
@@ -222,7 +237,9 @@ def _is_rewrite(attempt: ProviderOperation) -> bool:
     )
 
 
-def _report_attempts(owned_attempts: tuple[ProviderOperation, ...]) -> ResearchUsageReport:
+def _report_attempts(
+    owned_attempts: tuple[ProviderOperation, ...], window: RequestWindow | None
+) -> ResearchUsageReport:
     models: list[ResearchModelUse] = []
     for attempt in owned_attempts:
         use = ResearchModelUse(
@@ -230,11 +247,15 @@ def _report_attempts(owned_attempts: tuple[ProviderOperation, ...]) -> ResearchU
         )
         if use not in models:
             models.append(use)
-    return ResearchUsageReport(summary=_summarize_attempts(owned_attempts), models=tuple(models))
+    timing = processing_time(owned_attempts, window) if window else None
+    return ResearchUsageReport(
+        summary=_summarize_attempts(owned_attempts, timing), models=tuple(models)
+    )
 
 
 def _summarize_attempts(
     owned_attempts: tuple[ProviderOperation, ...],
+    timing: ResearchTiming | None = None,
 ) -> ResearchUsageSummary | None:
     """Sum recorded usage; failed or unmetered attempts stay counted as unknown, never zero."""
 
@@ -271,6 +292,7 @@ def _summarize_attempts(
             output_tokens = (output_tokens or 0) + attempt.output_units
 
     return ResearchUsageSummary(
+        timing=timing,
         generation_model=generation_model,
         input_tokens=input_tokens,
         output_tokens=output_tokens,

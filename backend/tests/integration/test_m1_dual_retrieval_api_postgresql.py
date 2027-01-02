@@ -479,6 +479,16 @@ def test_m1_api_selects_exact_lexical_evidence_in_dual_lane_mode(
         "answer.citation",
         "answer.completed",
     ]
+    timing = events[-1]["payload"]["provider_usage"]["timing"]
+    stages = timing["stages_ms"]
+    assert timing["total_ms"] == sum(stages.values())
+    assert set(stages) == {
+        "RETRIEVAL",
+        "QUERY_EMBEDDING",
+        "ANSWER_GENERATION",
+        "STATEMENT_SUPPORT",
+        "OTHER",
+    }
     assert run.mode is RetrievalMode.DUAL_LANE
     assert [
         (candidate.origin, candidate.chunk_id, candidate.selection_rank) for candidate in candidates

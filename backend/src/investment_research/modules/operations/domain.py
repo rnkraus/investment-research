@@ -125,6 +125,15 @@ def follow_up_correlation_id(workspace_id: UUID, submission_key: UUID) -> UUID:
     )
 
 
+class ResearchTiming(BaseModel):
+    """Non-overlapping wall time in milliseconds. No timestamps or source data."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    total_ms: PublicUsageAmount
+    stages_ms: dict[str, PublicUsageAmount]
+
+
 class ResearchUsageSummary(BaseModel):
     """Content-free provider usage for one completed research request."""
 
@@ -139,6 +148,7 @@ class ResearchUsageSummary(BaseModel):
     cost_by_operation_micro_usd: dict[ProviderOperationKind, PublicUsageAmount] = Field(
         default_factory=dict, exclude_if=lambda value: not value
     )
+    timing: ResearchTiming | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ResearchModelUse(BaseModel):
